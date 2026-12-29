@@ -269,21 +269,13 @@ impl ColorF32 {
     /// Convert sRGB to linear space.
     #[inline]
     fn srgb_to_linear(c: f32) -> f32 {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
+        hiwave_math::srgb_to_linear_f32(c)
     }
 
     /// Convert linear to sRGB space.
     #[inline]
     fn linear_to_srgb(c: f32) -> f32 {
-        if c <= 0.0031308 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        }
+        hiwave_math::linear_to_srgb_f32(c)
     }
 
     /// Convert to array for GPU vertex buffers.
@@ -2826,22 +2818,22 @@ impl TransformList {
                 TransformOp::ScaleX(s) => [*s, 0.0, 0.0, 1.0, 0.0, 0.0],
                 TransformOp::ScaleY(s) => [1.0, 0.0, 0.0, *s, 0.0, 0.0],
                 TransformOp::Rotate(deg) => {
-                    let rad = deg.to_radians();
-                    let cos = rad.cos();
-                    let sin = rad.sin();
+                    let rad = f64::from(*deg).to_radians();
+                    let cos = hiwave_math::cos(rad) as f32;
+                    let sin = hiwave_math::sin(rad) as f32;
                     [cos, sin, -sin, cos, 0.0, 0.0]
                 }
                 TransformOp::SkewX(deg) => {
-                    let tan = deg.to_radians().tan();
+                    let tan = hiwave_math::tan(f64::from(*deg).to_radians()) as f32;
                     [1.0, 0.0, tan, 1.0, 0.0, 0.0]
                 }
                 TransformOp::SkewY(deg) => {
-                    let tan = deg.to_radians().tan();
+                    let tan = hiwave_math::tan(f64::from(*deg).to_radians()) as f32;
                     [1.0, tan, 0.0, 1.0, 0.0, 0.0]
                 }
                 TransformOp::Skew(dx, dy) => {
-                    let tan_x = dx.to_radians().tan();
-                    let tan_y = dy.to_radians().tan();
+                    let tan_x = hiwave_math::tan(f64::from(*dx).to_radians()) as f32;
+                    let tan_y = hiwave_math::tan(f64::from(*dy).to_radians()) as f32;
                     [1.0, tan_y, tan_x, 1.0, 0.0, 0.0]
                 }
                 TransformOp::Matrix(a, b, c, d, e, f) => [*a, *b, *c, *d, *e, *f],

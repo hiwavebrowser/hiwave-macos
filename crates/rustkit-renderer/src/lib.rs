@@ -5607,21 +5607,13 @@ impl Renderer {
     /// Convert sRGB to linear space for interpolation.
     #[inline]
     fn srgb_to_linear(c: f32) -> f32 {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
+        hiwave_math::srgb_to_linear_f32(c)
     }
 
     /// Convert linear to sRGB space after interpolation.
     #[inline]
     fn linear_to_srgb(c: f32) -> f32 {
-        if c <= 0.0031308 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        }
+        hiwave_math::linear_to_srgb_f32(c)
     }
 
     /// Convert linear RGB to oklab color space.

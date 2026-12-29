@@ -7,6 +7,7 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+hiwave-math = { path = "../hiwave-math" }
 sg-bigint = { path = "../sg-bigint" }
 sg-bytecode = { path = "../sg-bytecode" }
 # Only for `word_value.rs`: the object model's value as the interpreter's word.

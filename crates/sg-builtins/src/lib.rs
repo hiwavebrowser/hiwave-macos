@@ -19,7 +19,6 @@ mod dataview;
 mod date;
 mod disposable;
 mod error;
-mod fdlibm;
 mod function;
 mod generator;
 mod iterator;

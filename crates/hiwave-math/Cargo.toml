@@ -1,0 +1,9 @@
+[package]
+name = "hiwave-math"
+version = "0.1.0"
+edition = "2021"
+description = "Original HiWave binary64 kernels: trigonometry, exponentials, logarithms, and friends"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]

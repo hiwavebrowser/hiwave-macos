@@ -3137,8 +3137,8 @@ SOFTWARE.
 For the typed-array sort ported from `src/builtins/typed-array-sort.tq` (section 3).
 Also for the code that follows `src/date/dateparser*` and
 `src/numbers/conversions.cc` (sections 3 and 6), and for the mathematics translated
-from `src/base/ieee754.cc` and `src/builtins/math.tq` into
-`crates/sg-builtins/src/fdlibm/` (section 6).
+from `src/base/ieee754.cc` and `src/builtins/math.tq`.
+Those mathematics translations are no longer in this tree.
 
 ````text
 Copyright 2006-2011, the V8 project authors. All rights reserved.
@@ -4135,20 +4135,9 @@ is compiled into `hiwave` or copied into an app bundle.
   authors. All rights reserved." BSD-3-Clause; V8's `LICENSE.v8` is reproduced in
   full in section 5. The `sg-*` crates are not in the dependency closure of the
   `hiwave` binary.
-- **Mathematics translated into the `sg-builtins` crate**
-  (`crates/sg-builtins/src/fdlibm/`). The `sg-*`
-  crates are not in the dependency closure of the `hiwave` binary. Each file
-  carries its notice.
-  - `fdlibm/`: Rust translations of the fdlibm routines in V8 14.8's
-    `src/base/ieee754.cc`. "Copyright (C) 1993 by Sun Microsystems, Inc. All
-    rights reserved. Developed at SunSoft, a Sun Microsystems, Inc. business.
-    Permission to use, copy, modify, and distribute this software is freely
-    granted, provided that this notice is preserved." Modified by Google Inc.,
-    "Copyright 2016 the V8 project authors. All rights reserved."
-    BSD-3-Clause. `fdlibm/hypot.rs` is not from fdlibm: it follows
-    `Math.hypot` in V8's `src/builtins/math.tq`, "Copyright 2019 the V8
-    project authors. All rights reserved." BSD-3-Clause. V8's `LICENSE.v8`
-    is reproduced in full in section 5.
+- **Mathematics in the `sg-builtins` crate** is HiWave's own (`crates/hiwave-math/`).
+  The earlier fdlibm/V8 translations are gone. The `sg-*` crates are not in the
+  dependency closure of the `hiwave` binary.
 - **Array sort translated into the `sg-builtins` crate**
   (`crates/sg-builtins/src/sort.rs`): V8 14.8's
   `third_party/v8/builtins/array-sort.tq`, itself from CPython's

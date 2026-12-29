@@ -278,19 +278,11 @@ pub fn coverage_for_behavior(
 pub const GRADIENT_TEXT_LUMINANCE: [u8; 3] = [0x7F, 0x80, 0x7F];
 
 fn srgb_to_linear(x: f32) -> f32 {
-    if x <= 0.04045 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
-    }
+    hiwave_math::srgb_to_linear_f32(x)
 }
 
 fn linear_to_srgb(x: f32) -> f32 {
-    if x <= 0.003_130_8 {
-        x * 12.92
-    } else {
-        1.055 * x.max(0.0).powf(1.0 / 2.4) - 0.055
-    }
+    hiwave_math::linear_to_srgb_f32(x.max(0.0))
 }
 
 /// Skia's mask pre-blend table for coverage law `coverage` (see

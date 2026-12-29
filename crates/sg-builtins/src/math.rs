@@ -1,13 +1,11 @@
 //! `Math`.
 //!
-//! Where the language only asks for an approximation, V8 has code of its own, and the same steps are taken here so
-//! that the results have Chrome's bits on every platform: the logarithms, the exponentials, the inverse circular and
-//! the hyperbolic functions, `tan`, `cbrt`, `atan2` and `hypot` in [`crate::fdlibm`], and `sin` and `cos`, which V8
-//! takes from glibc, in [`crate::glibc`]. `tanh` and `pow` call the platform's mathematics, as V8 does for them: their
-//! last digits are the platform's.
+//! Where the language only asks for an approximation, this engine uses its own portable kernels in
+//! [`crate::glibc`] (the implementations live in `hiwave-math`). Results are the same bits on every platform
+//! and sit within about one unit in the last place of the correctly rounded value.
 mod sum;
 
-use crate::{fdlibm, glibc, global, Out};
+use crate::{glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
 
@@ -102,33 +100,33 @@ macro_rules! unary {
 
 unary! {
     abs: f64::abs;
-    acos: fdlibm::acos;
-    acosh: fdlibm::acosh;
-    asin: fdlibm::asin;
-    asinh: fdlibm::asinh;
-    atan: fdlibm::atan;
-    atanh: fdlibm::atanh;
-    cbrt: fdlibm::cbrt;
+    acos: glibc::acos;
+    acosh: glibc::acosh;
+    asin: glibc::asin;
+    asinh: glibc::asinh;
+    atan: glibc::atan;
+    atanh: glibc::atanh;
+    cbrt: glibc::cbrt;
     ceil: f64::ceil;
     cos: glibc::cos;
-    cosh: fdlibm::cosh;
-    exp: fdlibm::exp;
-    expm1: fdlibm::expm1;
+    cosh: glibc::cosh;
+    exp: glibc::exp;
+    expm1: glibc::expm1;
     floor: f64::floor;
     fround: |n| f64::from(n as f32);
     f16round: to_half;
-    log: fdlibm::log;
-    log1p: fdlibm::log1p;
-    log10: fdlibm::log10;
-    log2: fdlibm::log2;
+    log: glibc::log;
+    log1p: glibc::log1p;
+    log10: glibc::log10;
+    log2: glibc::log2;
     // A half goes up, also below zero, where `f64::round` goes away from zero.
     round: |n| if n.fract() == -0.5 { n.ceil() } else { n.round() };
     sign: |n| if n == 0.0 { n } else { n.signum() };
     sin: glibc::sin;
-    sinh: fdlibm::sinh;
+    sinh: glibc::sinh;
     sqrt: f64::sqrt;
-    tan: fdlibm::tan;
-    tanh: f64::tanh;
+    tan: glibc::tan;
+    tanh: glibc::tanh;
     trunc: f64::trunc;
 }
 
@@ -148,14 +146,13 @@ fn to_half(n: f64) -> f64 {
 fn atan2<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let y = cx.to_number(args.get(0))?;
     let x = cx.to_number(args.get(1))?;
-    Ok(cx.number(fdlibm::atan2(y, x)))
+    Ok(cx.number(glibc::atan2(y, x)))
 }
 
 fn pow<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let x = cx.to_number(args.get(0))?;
     let y = cx.to_number(args.get(1))?;
-    // The language says NaN where the platform's `pow` says 1.
-    Ok(cx.number(if y.is_nan() || x.abs() == 1.0 && y.is_infinite() { f64::NAN } else { x.powf(y) }))
+    Ok(cx.number(glibc::pow(x, y)))
 }
 
 fn clz32<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -174,7 +171,7 @@ fn hypot<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     for arg in args.iter() {
         values.push(cx.to_number(arg)?);
     }
-    Ok(cx.number(fdlibm::hypot(&values)))
+    Ok(cx.number(glibc::hypot(&values)))
 }
 
 /// `max` and `min`: every argument becomes a number even after the answer is known to be NaN, and of the two zeros

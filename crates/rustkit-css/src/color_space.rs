@@ -434,19 +434,11 @@ fn fix_hues(h1: f64, h2: f64, method: HueMethod) -> (f64, f64) {
 }
 
 fn to_linear(c: f64) -> f64 {
-    if c.abs() <= 0.04045 {
-        c / 12.92
-    } else {
-        c.signum() * ((c.abs() + 0.055) / 1.055).powf(2.4)
-    }
+    hiwave_math::srgb_to_linear(c)
 }
 
 fn from_linear(c: f64) -> f64 {
-    if c.abs() <= 0.0031308 {
-        c * 12.92
-    } else {
-        c.signum() * (1.055 * c.abs().powf(1.0 / 2.4) - 0.055)
-    }
+    hiwave_math::linear_to_srgb(c)
 }
 
 /// The epsilon below which a polar colour's hue is powerless.

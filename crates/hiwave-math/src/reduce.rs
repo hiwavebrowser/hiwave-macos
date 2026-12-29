@@ -1,7 +1,9 @@
 //! Argument reduction: `|x| = n·π/2 + (r_hi + r_lo)` with `|r_hi| <= π/4`, returning `(n mod 4, r_hi, r_lo)`.
 
-use super::consts::{PIO2_0, PIO2_1, PIO2_2, PIO2_3, PIO2_HI, PIO2_LO, PIO4, TWO_OVER_PI, TWO_OVER_PI_F64};
 use super::kernel::{two_prod, two_sum};
+use super::sincos_consts::{
+    PIO2_0, PIO2_1, PIO2_2, PIO2_3, PIO2_HI, PIO2_LO, PIO4, TWO_OVER_PI, TWO_OVER_PI_F64,
+};
 
 /// Below `2^20` we use a 4-piece exact `f64` Cody–Waite reduction; at or above `2^20` we use a sliding 4-limb
 /// Payne–Hanek reduction.
@@ -9,7 +11,7 @@ const MEDIUM_LIMIT: f64 = 1_048_576.0;
 
 /// Reduce a finite positive `x`. Returns `(n mod 4, r_hi, r_lo)`.
 #[inline]
-pub(super) fn reduce(x: f64) -> (i32, f64, f64) {
+pub(crate) fn reduce(x: f64) -> (i32, f64, f64) {
     if x <= PIO4 {
         return (0, x, 0.0);
     }
@@ -76,7 +78,13 @@ fn payne_hanek(x: f64) -> (i32, f64, f64) {
     let p2 = m * (TWO_OVER_PI[limb_start + 2] as u128) + (p3 >> 64);
     let p1 = m * (TWO_OVER_PI[limb_start + 1] as u128) + (p2 >> 64);
     let p0 = m * (TWO_OVER_PI[limb_start] as u128) + (p1 >> 64);
-    let limbs: [u64; 5] = [p3 as u64, p2 as u64, p1 as u64, p0 as u64, (p0 >> 64) as u64];
+    let limbs: [u64; 5] = [
+        p3 as u64,
+        p2 as u64,
+        p1 as u64,
+        p0 as u64,
+        (p0 >> 64) as u64,
+    ];
 
     // Binary point of `x * 2/π` sits at bit `bp = 256 - bit_shift` (in [191..=288]).
     let bp = 256 - bit_shift;
@@ -97,12 +105,24 @@ fn payne_hanek(x: f64) -> (i32, f64, f64) {
     // Normalize the 192-bit fractional magnitude into the top bits of a u128 so `value == top * 2^exp_shift`.
     let (top, exp_shift): (u128, i32) = if f2 != 0 {
         let lz = f2.leading_zeros();
-        let hi = if lz == 0 { f2 } else { (f2 << lz) | (f1 >> (64 - lz)) };
-        let lo = if lz == 0 { f1 } else { (f1 << lz) | (f0 >> (64 - lz)) };
+        let hi = if lz == 0 {
+            f2
+        } else {
+            (f2 << lz) | (f1 >> (64 - lz))
+        };
+        let lo = if lz == 0 {
+            f1
+        } else {
+            (f1 << lz) | (f0 >> (64 - lz))
+        };
         (((hi as u128) << 64) | (lo as u128), -(lz as i32) - 128)
     } else if f1 != 0 {
         let lz = f1.leading_zeros();
-        let hi = if lz == 0 { f1 } else { (f1 << lz) | (f0 >> (64 - lz)) };
+        let hi = if lz == 0 {
+            f1
+        } else {
+            (f1 << lz) | (f0 >> (64 - lz))
+        };
         let lo = if lz == 0 { f0 } else { f0 << lz };
         (((hi as u128) << 64) | (lo as u128), -(lz as i32) - 192)
     } else if f0 != 0 {

@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 
 [dependencies]
 # CSS parsing (RustKit-owned)
+hiwave-math = { path = "../hiwave-math" }
 rustkit-cssparser = { path = "../rustkit-cssparser" }
 
 # Error handling

@@ -35,6 +35,7 @@ members = [
     "crates/sg-store",
     "crates/sg-bytecode",
     "crates/sg-vm",
+    "crates/hiwave-math",
     "crates/sg-builtins",
     "crates/sg-intl",
     "crates/sg-regexp",

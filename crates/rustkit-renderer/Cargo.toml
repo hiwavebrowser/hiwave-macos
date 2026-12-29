@@ -9,6 +9,7 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 # RustKit crates
 rustkit-layout = { path = "../rustkit-layout" }
+hiwave-math = { path = "../hiwave-math" }
 rustkit-css = { path = "../rustkit-css" }
 # rustkit-svg = { path = "../rustkit-svg" }
 rustkit-common = { path = "../rustkit-common" }
