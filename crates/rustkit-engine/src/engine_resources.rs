@@ -1482,7 +1482,7 @@ impl Engine {
                     );
                     let loader = loader.clone();
                     let (node, serial, start) = (f.node, f.serial, f.start);
-                    let future = Box::pin(async move {
+                    let work = async move {
                         let span = match loader.fetch_capped(request, cap).await {
                             Ok(response) => media::read_span(response, start).await,
                             Err(rustkit_net::NetError::HttpError(rustkit_http::HttpError::BodyTooLarge(_))) => {
@@ -1491,7 +1491,19 @@ impl Engine {
                             Err(_) => Err(media::FetchFailed::NotSupported),
                         };
                         media::MediaFetched { node, serial, span }
-                    }) as script_net::LiveFuture<media::MediaFetched>;
+                    };
+                    // Run direct media Range fetches on the multi-threaded network runtime so
+                    // chunks stream at full speed between live turns and wake the loop on arrival.
+                    let future: script_net::LiveFuture<media::MediaFetched> = match script_net::spawn_on_net(work) {
+                        Ok(spawned) => Box::pin(async move {
+                            spawned.await.unwrap_or(media::MediaFetched {
+                                node,
+                                serial,
+                                span: Err(media::FetchFailed::NotSupported),
+                            })
+                        }),
+                        Err(inline) => Box::pin(inline),
+                    };
                     (node, serial, future)
                 })
                 .collect();

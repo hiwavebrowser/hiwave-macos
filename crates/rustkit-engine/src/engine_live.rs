@@ -2181,6 +2181,12 @@ impl Engine {
         }
         if let Some(view) = self.views.get(&id) {
             out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_media.len();
+            // Re-check `media.busy()` after `settle_media` so newly discovered `<video>`
+            // elements or fresh `play()` calls schedule the next tick in 16 ms instead of
+            // waiting out the 50 ms `idle_cap`.
+            if view.media.busy() {
+                out.next_timer_ms = Some(out.next_timer_ms.map_or(LIVE_FRAME_MS, |ms| ms.min(LIVE_FRAME_MS)));
+            }
         }
         if out.timers_ran > 0 || out.requests > 0 {
             debug!(?id, ?out, "Live turn");

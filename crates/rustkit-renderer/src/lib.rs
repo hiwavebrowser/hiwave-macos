@@ -1135,6 +1135,9 @@ impl Renderer {
     }
 
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
+        if self.viewport_size == (width, height) {
+            return;
+        }
         // The uniform write below must not reach passes recorded earlier.
         self.submit_frame();
         self.viewport_size = (width, height);
@@ -7491,11 +7494,14 @@ impl Renderer {
 
 
     fn flush_to(&mut self, target: &wgpu::TextureView) -> Result<(), RendererError> {
-        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1)
+        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1), cached once per process.
         // When enabled, clear to magenta to prove pixels are hitting the screen
-        let debug_visual = std::env::var("RUSTKIT_DEBUG_VISUAL")
-            .map(|v| v == "1" || v.to_lowercase() == "true")
-            .unwrap_or(false);
+        static DEBUG_VISUAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let debug_visual = *DEBUG_VISUAL.get_or_init(|| {
+            std::env::var("RUSTKIT_DEBUG_VISUAL")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
 
         let clear_color = if debug_visual {
             // Magenta - very visible, proves rendering works

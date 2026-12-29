@@ -93,6 +93,11 @@ struct TrackBuffer {
     /// The longest frame this track was ever given. Removing it changes nothing, as in Chrome 148
     /// (media_mse_start_gap_cft148, long_removed_half).
     longest: f64,
+    /// Indices into `frames` ordered by `(config, dts)` for video tracks, rebuilt only
+    /// when `frames` mutates so `video_gop` avoids an O(N log N) full-track sort per tick.
+    dts_index: Vec<usize>,
+    /// Inverse of `dts_index`: `pts_to_dts_pos[frame_idx]` is `frame_idx`'s position in `dts_index`.
+    pts_to_dts_pos: Vec<usize>,
 }
 
 /// Ranges this close are one range: rounding of frame times, not a gap.
@@ -131,6 +136,26 @@ impl TrackBuffer {
     /// (Chrome 148, at 10 and 25 frames/s and with one frame of 2 s: media_mse_start_gap_cft148).
     fn near(&self) -> f64 {
         2.0 * self.longest
+    }
+
+    fn rebuild_dts_index(&mut self) {
+        if !self.video {
+            return;
+        }
+        let n = self.frames.len();
+        self.dts_index.clear();
+        self.dts_index.extend(0..n);
+        let frames = &self.frames;
+        self.dts_index.sort_by(|&a, &b| {
+            frames[a]
+                .config
+                .cmp(&frames[b].config)
+                .then_with(|| frames[a].dts.total_cmp(&frames[b].dts))
+        });
+        self.pts_to_dts_pos.resize(n, 0);
+        for (pos, &frame_idx) in self.dts_index.iter().enumerate() {
+            self.pts_to_dts_pos[frame_idx] = pos;
+        }
     }
 }
 
@@ -253,6 +278,8 @@ impl SourceBuffer {
                     ranges: Vec::new(),
                     frames: Vec::new(),
                     longest: 0.0,
+                    dts_index: Vec::new(),
+                    pts_to_dts_pos: Vec::new(),
                 })
                 .collect();
         } else {
@@ -384,9 +411,17 @@ impl SourceBuffer {
             let by_start = |a: &&CodedFrame, b: &&CodedFrame| a.pts.total_cmp(&b.pts);
             let before = left(t.frames.iter().filter(|f| f.pts < from).max_by(by_start));
             let after = left(mine.iter().max_by(by_start));
-            t.frames.extend(mine);
+            let mut mine = mine;
+            let append_at_end = t.frames.last().is_none_or(|last| last.pts <= from);
+            if append_at_end {
+                mine.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+                t.frames.extend(mine);
+            } else {
+                t.frames.extend(mine);
+                t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            }
             add_span(&mut t.ranges, (group_start.min(from), to), before, after);
-            t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            t.rebuild_dts_index();
         }
         Ok(count)
     }
@@ -546,7 +581,9 @@ impl SourceBuffer {
     /// without an audio track.
     pub fn audio_run(&self, from: f64, to: f64) -> Option<(&Codec, Vec<&CodedFrame>)> {
         let track = self.tracks.iter().find(|t| !t.video)?;
-        let mut frames = track.frames.iter().filter(|f| f.pts >= from && f.pts < to);
+        // `track.frames` is sorted by `pts`, so binary-search the window start in O(log N).
+        let start = track.frames.partition_point(|f| f.pts < from);
+        let mut frames = track.frames[start..].iter().take_while(|f| f.pts < to);
         let Some(first) = frames.next() else {
             return Some((&track.codec, Vec::new()));
         };
@@ -580,25 +617,49 @@ impl SourceBuffer {
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
         let range = range_at(&track.ranges, t, track.near())?;
-        // Sorted by presentation time.
-        let shown = frames
+        // `frames` is sorted by presentation time (`pts`). Find the last frame with
+        // `pts <= t + EPS` whose interval covers `t`, falling back to the first frame
+        // after `t` inside `range`.
+        let hi = frames.partition_point(|f| f.pts <= t + EPS);
+        let shown_idx = frames[..hi]
             .iter()
-            .rev()
-            .find(|f| f.pts <= t + EPS && t < f.pts + f.duration.max(EPS) + EPS)
-            .or_else(|| frames.iter().find(|f| f.pts > t && f.pts < range.1))?;
-        // The frames coded with the shown frame's configuration (a quality switch's
-        // frames are never a reference for another rendition's).
-        let mut order: Vec<&CodedFrame> =
-            frames.iter().filter(|f| f.config == shown.config).collect();
-        order.sort_by(|a, b| a.dts.total_cmp(&b.dts));
-        let at = order.iter().position(|f| std::ptr::eq(*f, shown))?;
-        let start = order[..=at].iter().rposition(|f| f.sync)?;
-        let end = order[start + 1..]
-            .iter()
-            .position(|f| f.sync)
-            .map_or(order.len(), |rel| start + 1 + rel);
-        let codec = track.configs.get(shown.config as usize)?;
-        Some((codec, order[start..end].to_vec(), at - start, shown.pts))
+            .rposition(|f| t < f.pts + f.duration.max(EPS) + EPS)
+            .or_else(|| {
+                let lo = frames.partition_point(|f| f.pts <= t);
+                frames[lo..]
+                    .first()
+                    .filter(|f| f.pts < range.1)
+                    .map(|_| lo)
+            })?;
+        let shown = &frames[shown_idx];
+        let dts_pos = *track.pts_to_dts_pos.get(shown_idx)?;
+        let dts_index = &track.dts_index;
+        let cfg = shown.config;
+        let mut start = dts_pos;
+        loop {
+            let f = &frames[dts_index[start]];
+            if f.config != cfg {
+                return None;
+            }
+            if f.sync {
+                break;
+            }
+            if start == 0 {
+                return None;
+            }
+            start -= 1;
+        }
+        let mut end = dts_pos + 1;
+        while end < dts_index.len() {
+            let f = &frames[dts_index[end]];
+            if f.config != cfg || f.sync {
+                break;
+            }
+            end += 1;
+        }
+        let codec = track.configs.get(cfg as usize)?;
+        let gop: Vec<&CodedFrame> = dts_index[start..end].iter().map(|&idx| &frames[idx]).collect();
+        Some((codec, gop, dts_pos - start, shown.pts))
     }
 }
 
@@ -698,6 +759,7 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
         .map_or(removal_end, |r| removal_end.min(r.1));
     subtract_span(&mut t.ranges, (kept_end, cut_end));
+    t.rebuild_dts_index();
 }
 
 /// Chrome 148's SourceBuffer memory limits per stream: a stream holds at most this many
@@ -1094,7 +1156,10 @@ mod tests {
                 frame(3.0, true),
                 frame(4.0, false),
             ],
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
         });
+        sb.tracks.last_mut().unwrap().rebuild_dts_index();
         sb.remove(0.5, 1.5);
         assert_eq!(sb.buffered(false), vec![(0.0, 1.0), (3.0, 5.0)]);
         let left: Vec<f64> = sb.frames(true).iter().map(|f| f.pts).collect();
@@ -1133,7 +1198,10 @@ mod tests {
                 frame(3.0, 3.0, true),
                 frame(6.0, 6.0, false),
             ],
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
         });
+        sb.tracks.last_mut().unwrap().rebuild_dts_index();
         let pts = |run: Option<(&Codec, Vec<&CodedFrame>, f64)>| {
             run.map(|(_, frames, shown)| (frames.iter().map(|f| f.pts).collect::<Vec<_>>(), shown))
         };
@@ -1244,6 +1312,8 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            dts_index: vec![],
+            pts_to_dts_pos: vec![],
         });
         // Two groups of I P B B (decode order), 30 fps: shown I0 B1 B2 P3, then I4 B5 B6 P7.
         let group = |base: i64| -> Vec<fmp4::Frame> {
@@ -1284,6 +1354,8 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            dts_index: vec![],
+            pts_to_dts_pos: vec![],
         });
         let frame = |t: i64, sync: bool| fmp4::Frame {
             track: 1,
@@ -1345,6 +1417,8 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            dts_index: vec![],
+            pts_to_dts_pos: vec![],
         });
         let frame = |dts: i64, pts: i64, sync: bool| fmp4::Frame {
             track: 1,
@@ -1381,5 +1455,75 @@ mod tests {
         let (_, gop2, idx2, pts2) = sb.video_gop(0.55).expect("GOP 2");
         assert_eq!((gop2.len(), idx2), (2, 0));
         assert!((pts2 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn video_gop_and_audio_run_indexed_lookup_handles_large_buffers_and_removals() {
+        let mut sb = SourceBuffer::new();
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![1, 2, 3]),
+            configs: vec![Codec::Avc(vec![1, 2, 3])],
+            config: 0,
+            id: 1,
+            timescale: 30,
+            edit_start: 0,
+            need_sync: false,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            longest: 0.0,
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
+        });
+        sb.tracks.push(TrackBuffer {
+            video: false,
+            codec: fmp4::Codec::Aac(vec![0x11, 0x90]),
+            configs: vec![fmp4::Codec::Aac(vec![0x11, 0x90])],
+            config: 0,
+            id: 2,
+            timescale: 30,
+            edit_start: 0,
+            need_sync: false,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            longest: 0.0,
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
+        });
+        // 60 seconds at 30fps = 1800 frames across 60 GOPs of 30 frames each.
+        let mut frames = Vec::with_capacity(3600);
+        for i in 0..1800i64 {
+            frames.push(fmp4::Frame {
+                track: 1,
+                dts: i,
+                pts: i,
+                duration: 1,
+                sync: i % 30 == 0,
+                data: 0..1,
+            });
+            frames.push(fmp4::Frame {
+                track: 2,
+                dts: i,
+                pts: i,
+                duration: 1,
+                sync: true,
+                data: 0..1,
+            });
+        }
+        sb.add_group(&[0], frames).unwrap();
+        let (_, gop, idx, pts) = sb.video_gop(45.5).expect("mid-buffer GOP");
+        assert_eq!(gop.len(), 30);
+        assert_eq!(idx, 15);
+        assert!((pts - 45.5).abs() < 1e-6);
+
+        let (_, audio) = sb.audio_run(45.0, 46.0).expect("audio window");
+        assert_eq!(audio.len(), 30);
+
+        // Removing the first 30 seconds keeps dts_index consistent.
+        sb.remove(0.0, 30.0);
+        let (_, gop_after, idx_after, pts_after) = sb.video_gop(45.5).expect("post-remove GOP");
+        assert_eq!(gop_after.len(), 30);
+        assert_eq!(idx_after, 15);
+        assert!((pts_after - 45.5).abs() < 1e-6);
     }
 }

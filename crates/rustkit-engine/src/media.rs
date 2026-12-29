@@ -354,7 +354,9 @@ fn decode_shown(
     else {
         return Ok(None);
     };
-    let picture = d.pictures[at].1.clone();
+    // Move the selected frame out before `retain` drops frames behind `pts` — avoids
+    // cloning an 8–33 MiB RGBA buffer on every MSE video frame.
+    let picture = d.pictures.swap_remove(at).1;
     d.last_pts = pts;
     // What is behind the shown frame is not shown again going forward.
     d.pictures.retain(|(t, _)| *t > pts + 1e-3);

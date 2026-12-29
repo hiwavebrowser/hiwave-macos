@@ -1344,31 +1344,21 @@ impl EndpointSide {
                 engine.load_url_serving(view, url, nav_id, lend).await
             });
             let forward = |side: &std::cell::RefCell<&mut EndpointSide>| side.borrow_mut().forward_events(nav_id);
-            loop {
-                // Polled on the runtime's waker via the sleep below: a fetch
-                // that completes during the sleep is observed on the next poll.
-                // `yield_now` inside the load returns Pending on the first poll
-                // and Ready on the next, so a frame sent before that yield is
-                // forwarded before the load continues into scripts.
-                let polled = std::future::Future::poll(
-                    load.as_mut(),
-                    &mut std::task::Context::from_waker(futures::task::noop_waker_ref()),
-                );
-                match polled {
-                    std::task::Poll::Ready(result) => {
-                        let failed = result.as_ref().err().map(|e| e.to_string());
-                        if let Some(e) = &failed {
-                            tracing::error!(error = %e, "Failed to load URL");
-                        }
-                        forward(&side);
-                        break failed;
-                    }
-                    std::task::Poll::Pending => {
-                        forward(&side);
-                        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                    }
-                }
+            let result = std::future::poll_fn(|cx| {
+                // Poll with the runtime's real waker so I/O and timer completions wake
+                // the load immediately without a 2 ms busy-sleep loop. `yield_now` inside
+                // the load wakes `cx` and returns Pending once, letting `forward` publish
+                // the frame before the load continues into scripts.
+                let polled = std::future::Future::poll(load.as_mut(), cx);
+                forward(&side);
+                polled
+            })
+            .await;
+            let failed = result.as_ref().err().map(|e| e.to_string());
+            if let Some(e) = &failed {
+                tracing::error!(error = %e, "Failed to load URL");
             }
+            failed
         };
         self.end_uncommitted_nav(engine, nav_id, failed);
     }

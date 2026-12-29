@@ -1012,6 +1012,7 @@ impl RustKitView {
         counter_clone: Option<Arc<AtomicU64>>,
         host_view: isize,
     ) -> Self {
+        let inline_mode = content.is_none();
         let devtools_page = endpoint.as_ref().and_then(|endpoint| {
             let endpoint = endpoint.borrow();
             Some((endpoint.inspector()?, endpoint.devtools_counters()))
@@ -1059,11 +1060,17 @@ impl RustKitView {
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
-            live_runtime: tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| warn!(error = %e, "No runtime for the live loop; page timers will not run"))
-                .ok(),
+            // Only inline mode (`HIWAVE_CONTENT_THREAD=0`) polls a window-thread Tokio runtime;
+            // content-thread views own their own runtime on the page thread.
+            live_runtime: if inline_mode {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| warn!(error = %e, "No runtime for the live loop; page timers will not run"))
+                    .ok()
+            } else {
+                None
+            },
             host_view,
             closed: Cell::new(false),
             context_menu: Cell::new(None),
