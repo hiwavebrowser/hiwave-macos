@@ -1282,8 +1282,7 @@
    {
     "prop": "aspect-ratio",
     "value": "1.5",
-    "chrome": "1.5 / 1",
-    "gap": "one number kept: reads 3 / 2"
+    "chrome": "1.5 / 1"
    }
   ],
   "box_shorthands": [

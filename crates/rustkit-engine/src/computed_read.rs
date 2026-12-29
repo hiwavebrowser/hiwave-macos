@@ -602,18 +602,6 @@ fn seconds(s: f32) -> String {
     format!("{}s", numf(s))
 }
 
-/// `aspect-ratio` keeps one number. A small whole ratio is what a page wrote
-/// (`16 / 9`); a `1.5` a page wrote as a number reads `3 / 2`, Chrome `1.5 / 1`.
-fn ratio(r: f32) -> String {
-    for d in 1..=64u32 {
-        let n = r * d as f32;
-        if (n - n.round()).abs() < 1e-4 {
-            return format!("{} / {d}", n.round() as i64);
-        }
-    }
-    format!("{} / 1", numf(r))
-}
-
 fn track(t: &css::TrackSize) -> String {
     use css::TrackSize as T;
     match t {
@@ -1161,7 +1149,11 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         row("max-height", &len(&s.max_height));
     }
     if let Some(r) = s.aspect_ratio {
-        row("aspect-ratio", &ratio(r));
+        // The quotient is for layout. CSSOM preserves the authored pair,
+        // including unreduced ratios and the optional auto keyword.
+        let (w, h) = s.aspect_ratio_pair.unwrap_or((r, 1.0));
+        let prefix = if s.aspect_ratio_auto { "auto " } else { "" };
+        row("aspect-ratio", &format!("{prefix}{} / {}", numf(w), numf(h)));
     }
     if s.clear != css::Clear::None {
         row("clear", &keyword(s.clear));
