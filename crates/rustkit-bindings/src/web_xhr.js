@@ -241,11 +241,18 @@
             if (s.state !== LOADING && s.state !== DONE) return '';
             return s.bytes ? text(s) : '';
         }
-        if (s.state !== DONE || !s.bytes) return null;
+        if (s.state !== DONE || (!s.bytes && !(s.cache && s.cache.value !== undefined))) return null;
         if (s.cache && s.cache.value !== undefined) return s.cache.value;
         var v;
         if (t === 'json') { try { v = JSON.parse(text(s)); } catch (_) { v = null; } }
-        else if (t === 'arraybuffer') { v = s.bytes.buffer.slice(s.bytes.byteOffset, s.bytes.byteOffset + s.bytes.byteLength); }
+        else if (t === 'arraybuffer') {
+            if (s.bytes.byteOffset === 0 && s.bytes.byteLength === s.bytes.buffer.byteLength) {
+                v = s.bytes.buffer;
+                s.bytes = null;
+            } else {
+                v = s.bytes.buffer.slice(s.bytes.byteOffset, s.bytes.byteOffset + s.bytes.byteLength);
+            }
+        }
         else if (t === 'blob') { v = new g.Blob([s.bytes], { type: s.mime || headerValue(s, 'content-type') || '' }); }
         else { return responseDocument(s); }
         (s.cache = s.cache || {}).value = v;

@@ -1411,6 +1411,7 @@ mod lists;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
+mod engine_teardown;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;
@@ -2907,6 +2908,18 @@ impl ViewState {
         self.lay.tree_styles.borrow_mut().clear();
         self.lay.checked_states.borrow_mut().clear();
         self.lay.shown_images.borrow_mut().clear();
+        self.lay.boxless_styles.borrow_mut().clear();
+        self.lay.pseudo_styles.borrow_mut().clear();
+        self.lay.svg_paint.borrow_mut().take();
+        self.lay.svg_inline_display.borrow_mut().clear();
+        self.lay.svg_walked.borrow_mut().clear();
+        self.lay.layout_loan.borrow_mut().take();
+        self.lay.forced_numbering.borrow_mut().take();
+        *self.lay.attr_reads.borrow_mut() = Rc::new(None);
+        *self.lay.select_typeahead.borrow_mut() = (0, crate::select_popup::TypeAhead::default());
+        self.lay.forget_script_restyle();
+        self.bindings = None;
+        self.presented = None;
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
@@ -4821,6 +4834,7 @@ impl Engine {
 
     /// Destroy a view.
     pub fn destroy_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
+        self.destroy_frame_subtree(id);
         let view = self
             .views
             .remove(&id)

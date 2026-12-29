@@ -4687,12 +4687,18 @@ impl FontCacheKey {
     }
 }
 
+/// Maximum bytes of loaded webfont payloads retained across all partitions in [`FontLoader`].
+pub(crate) const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
+const FONT_FAILED_MAX_ENTRIES: usize = 4096;
+
 pub struct FontLoader {
     /// Loaded font faces, keyed by (partition, face identity).
-    loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    pub(crate) loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    /// Monotonic access sequence for LRU eviction of loaded webfonts.
+    access_seq: std::sync::atomic::AtomicU64,
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
-    failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    pub(crate) failed: RwLock<std::collections::HashSet<FontCacheKey>>,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
     /// The order each document declares its faces in.
@@ -4701,15 +4707,16 @@ pub struct FontLoader {
 
 /// The bytes of one fetched face plus the descriptors its rule declared.
 /// The bytes are shared, not copied, into the platform registry on install.
-struct LoadedFont {
+pub(crate) struct LoadedFont {
     family: String,
     weight: u16,
     weights: Option<(u16, u16)>,
     stretches: Option<(u32, u32)>,
     variations: Vec<([u8; 4], f32)>,
     italic: bool,
-    data: std::sync::Arc<Vec<u8>>,
+    pub(crate) data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
+    pub(crate) last_used: std::sync::atomic::AtomicU64,
 }
 
 impl FontLoader {
@@ -4717,6 +4724,7 @@ impl FontLoader {
     pub fn new() -> Self {
         Self {
             loaded: RwLock::new(HashMap::new()),
+            access_seq: std::sync::atomic::AtomicU64::new(1),
             failed: RwLock::new(std::collections::HashSet::new()),
             pending: RwLock::new(Vec::new()),
             rule_order: Default::default(),
@@ -4752,6 +4760,9 @@ impl FontLoader {
     /// the bytes can never be filed under a different identity than the rule
     /// that asked for them.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let entry = LoadedFont {
             family: key.family.clone(),
             weight: key.weight,
@@ -4765,14 +4776,22 @@ impl FontLoader {
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
+            last_used: std::sync::atomic::AtomicU64::new(seq),
         };
         self.failed.write().unwrap().remove(&key);
-        self.loaded.write().unwrap().insert(key, entry);
+        let mut loaded = self.loaded.write().unwrap();
+        let insert_partition = key.partition.clone();
+        loaded.insert(key, entry);
+        Self::evict_over_budget(&mut loaded, &insert_partition);
     }
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
     pub fn mark_failed(&self, key: FontCacheKey) {
-        self.failed.write().unwrap().insert(key);
+        let mut failed = self.failed.write().unwrap();
+        if failed.len() >= FONT_FAILED_MAX_ENTRIES {
+            failed.clear();
+        }
+        failed.insert(key);
     }
 
     pub fn is_failed(&self, key: &FontCacheKey) -> bool {
@@ -4789,11 +4808,18 @@ impl FontLoader {
     /// ever returned — this is the slice the engine installs before laying
     /// out a view of that site, and it is the only way faces leave here.
     pub fn faces_for(&self, partition: &TopLevelSite) -> Vec<rustkit_text::webfonts::WebFontFace> {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let loaded = self.loaded.read().unwrap();
         let mut faces: Vec<(&FontCacheKey, &LoadedFont)> = loaded
             .iter()
             .filter(|(k, _)| k.partition == *partition)
             .collect();
+        for (_, f) in &faces {
+            f.last_used
+                .store(seq, std::sync::atomic::Ordering::Relaxed);
+        }
         // The rules' own order, whatever order their files arrived in; a face no rule names (another
         // document's) first. Where two faces of a family cover one character the later rule wins.
         // Ties go by identity: HashMap order would move the set between relayouts.

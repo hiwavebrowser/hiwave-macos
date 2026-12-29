@@ -22,6 +22,7 @@ impl Engine {
     /// Drop the view's document, as before its first load: the view goes to
     /// another tab, whose page is not here yet.
     pub(crate) fn empty_view(&mut self, id: EngineViewId) {
+        self.cleanup_for_navigation(id);
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };

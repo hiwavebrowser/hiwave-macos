@@ -383,6 +383,10 @@ impl ImageManager {
     /// a response answered from a cache may not repeat its redirects.
     pub fn record_response_urls(&self, url: &Url, urls: impl IntoIterator<Item = Url>) {
         let mut map = self.response_urls.write().unwrap();
+        if map.len() >= 2048 && !map.contains_key(url) {
+            let cache = self.cache.read().unwrap();
+            map.retain(|u, _| cache.contains(u));
+        }
         let kept = map.entry(url.clone()).or_default();
         for u in urls {
             if !kept.contains(&u) {
@@ -672,11 +676,17 @@ impl ImageManager {
     /// Start supplying pixels for a new document, retiring the previous document's working set.
     pub fn begin_page(&self) {
         self.cache.write().unwrap().begin_page();
+        let cache = self.cache.read().unwrap();
+        self.response_urls
+            .write()
+            .unwrap()
+            .retain(|u, _| cache.contains(u));
     }
 
     /// Clear the cache
     pub fn clear_cache(&self) {
         self.cache.write().unwrap().clear();
+        self.response_urls.write().unwrap().clear();
     }
 
     /// Get cache statistics
