@@ -3878,8 +3878,11 @@ impl DomBindings {
         // `URL` and `URLSearchParams` (parsing is the `url` crate's).
         web_url::install(runtime)?;
 
-        // crypto.getRandomValues / randomUUID over the OS random source.
+        // crypto.getRandomValues / randomUUID / subtle.digest.
         web_crypto::install(runtime)?;
+
+        // EventSource (HTML §9.2 Server-Sent Events).
+        runtime.install_script(include_str!("web_eventsource.js"))?;
 
         // btoa/atob, escape/unescape, TextEncoder/TextDecoder (web_encoding.js).
         runtime.install_with_host(include_str!("web_encoding.js"))?;
