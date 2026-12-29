@@ -447,7 +447,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "height" => sizes!(height),
         "min-height" => sizes!(min_height),
         "max-height" => sizes!(max_height),
-        "aspect-ratio" => take!(aspect_ratio, aspect_ratio_auto),
+        "aspect-ratio" => take!(aspect_ratio, aspect_ratio_pair, aspect_ratio_auto),
         "margin" => sizes!(margin_top, margin_right, margin_bottom, margin_left),
         "margin-top" => sizes!(margin_top),
         "margin-right" => sizes!(margin_right),

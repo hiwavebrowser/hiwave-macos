@@ -600,15 +600,14 @@ impl Engine {
             .map(|_| ())
     }
 
-    /// Load `url` through `DOMContentLoaded`, then return while an inserted
-    /// script is still arriving.
+    /// Load `url` through `DOMContentLoaded`, then return while inserted
+    /// scripts or eager markup images are still arriving.
     ///
     /// [`LoadYield::Complete`] is [`Engine::load_url`]: `window` `load` has
-    /// fired and `PageLoaded` was sent. A page that inserted no external
-    /// script during the parse or `DOMContentLoaded` always completes here.
+    /// fired and `PageLoaded` was sent.
     /// [`LoadYield::Yielded`] means `readyState` is `interactive` and the
-    /// chain is still queued. Each later [`Engine::pump_live`] runs at most
-    /// one arrived script. When the chain is idle that turn fires
+    /// load is pending. Each later [`Engine::pump_live`] runs at most
+    /// one arrived script. Once scripts settle and images settle or time out, the engine fires
     /// `readystatechange` / `complete` and `window` `load`, runs the timer
     /// horizon and any script the load handler inserted, then sends
     /// `PageLoaded`. A newer navigation abandons the chain and does not

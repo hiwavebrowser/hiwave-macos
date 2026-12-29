@@ -282,3 +282,31 @@ fn a_links_media_follows_script_and_the_viewport() {
         .expect("resize");
     assert_eq!(width(&mut engine, view), "77", "the media query is re-evaluated on resize");
 }
+
+#[test]
+fn a_print_link_cannot_hide_a_later_screen_request_for_the_same_sheet() {
+    let (mut engine, view, server, _rt) = served(
+        "<link rel=stylesheet media=print href=/a.css>\
+         <link rel=stylesheet href=/b.css>\
+         <link rel=stylesheet media=screen href=/a.css>",
+        "",
+    );
+    assert_eq!(width(&mut engine, view), "77");
+    assert_eq!(server.served("/a.css").len(), 1);
+}
+
+#[test]
+fn live_partition_prioritizes_the_first_matching_owner_and_keeps_distinct_requests() {
+    let doc = Document::parse_html("<link rel=stylesheet href=/a.css media=print>\
+        <link rel=stylesheet href=/b.css>\
+        <link rel=stylesheet href=/a.css media=screen>\
+        <link rel=stylesheet href=/a.css media=print crossorigin=anonymous>\
+        <link rel=stylesheet href=/a.css media=print crossorigin=anonymous>").unwrap();
+    let engine = Engine::new(EngineConfig::default()).unwrap();
+    let base = Url::parse("https://example.test/").unwrap();
+    let links = engine.discover_stylesheet_links(&doc, Some(&base));
+    let (seen, blocking, late) = Engine::partition_stylesheet_links(&doc, &links, Some((800.0, 600.0)));
+    assert_eq!(seen.len(), 3);
+    assert_eq!(blocking, [links[1].request.clone(), links[2].request.clone()]);
+    assert_eq!(late, [links[3].request.clone()]);
+}

@@ -1120,6 +1120,14 @@ impl Engine {
             warn!(?id, ?e, "Relayout between lifecycle steps failed");
             return;
         }
+        self.publish_script_layout(id, bindings);
+        bindings.tick_observers();
+        info!(?id, elapsed_ms = started.elapsed().as_millis() as u64, "Relaid out for script");
+    }
+
+    /// During load the script runner owns the bindings outside the view.
+    /// Publish non-DOM relayouts there too, before dispatching image events.
+    pub(crate) fn publish_script_layout(&self, id: EngineViewId, bindings: &DomBindings) {
         if let Some(view) = self.views.get(&id) {
             if let Some(layout) = view.layout.as_ref() {
                 publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
@@ -1127,8 +1135,6 @@ impl Engine {
             bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         }
         bindings.set_forced_layout(self.forced_layout_for(id));
-        bindings.tick_observers();
-        info!(?id, elapsed_ms = started.elapsed().as_millis() as u64, "Relaid out for script");
     }
 }
 

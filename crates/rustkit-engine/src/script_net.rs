@@ -720,12 +720,18 @@ pub(crate) fn send_for_leaving_page(
     sent
 }
 
-/// Let what is out make progress for at most `slice`, and take the results
-/// that are ready, in the order the work was started. Returns as soon as one
-/// is; the rest stays in `in_flight` for a later turn.
-///
-/// The work lives on the runtime that polls it: every turn of one view must
-/// come from the same runtime.
+/// Poll once in submission order. Compact the pending jobs in one pass so
+/// a burst of image or stylesheet completions does not shift the tail per job.
+fn poll_ready_live<T>(jobs: &mut Vec<LiveFuture<T>>, done: &mut Vec<T>, cx: &mut std::task::Context<'_>) {
+    jobs.retain_mut(|job| match job.as_mut().poll(cx) {
+        Poll::Ready(value) => {
+            done.push(value);
+            false
+        }
+        Poll::Pending => true,
+    });
+}
+
 /// Non-blocking drain of every future in `in_flight` that is already `Poll::Ready`, registering
 /// the caller's waker on pending ones without sleeping. Used for tasks already running on the
 /// background `rustkit-net` runtime (which wake the page via `poke_live_turn()` on completion).
@@ -735,16 +741,7 @@ pub(crate) async fn drain_ready_live<T>(in_flight: &mut Vec<LiveFuture<T>>) -> V
         return done;
     }
     std::future::poll_fn(|cx| {
-        let mut i = 0;
-        while i < in_flight.len() {
-            match in_flight[i].as_mut().poll(cx) {
-                Poll::Ready(outcome) => {
-                    drop(in_flight.remove(i));
-                    done.push(outcome);
-                }
-                Poll::Pending => i += 1,
-            }
-        }
+        poll_ready_live(in_flight, &mut done, cx);
         Poll::Ready(())
     })
     .await;
@@ -756,6 +753,12 @@ pub(crate) fn has_net_runtime() -> bool {
     net_runtime().is_some()
 }
 
+/// Let what is out make progress for at most `slice`, and take the results
+/// that are ready, in the order the work was started. Returns as soon as one
+/// is; the rest stays in `in_flight` for a later turn.
+///
+/// The work lives on the runtime that polls it: every turn of one view must
+/// come from the same runtime.
 pub(crate) async fn settle_live<T>(in_flight: &mut Vec<LiveFuture<T>>, slice: std::time::Duration) -> Vec<T> {
     let mut done = Vec::new();
     if in_flight.is_empty() {
@@ -781,16 +784,7 @@ pub(crate) async fn settle_live<T>(in_flight: &mut Vec<LiveFuture<T>>, slice: st
     let pause = tokio::time::sleep(slice);
     tokio::pin!(pause);
     std::future::poll_fn(|cx| {
-        let mut i = 0;
-        while i < in_flight.len() {
-            match in_flight[i].as_mut().poll(cx) {
-                Poll::Ready(outcome) => {
-                    drop(in_flight.remove(i));
-                    done.push(outcome);
-                }
-                Poll::Pending => i += 1,
-            }
-        }
+        poll_ready_live(in_flight, &mut done, cx);
         if !done.is_empty() {
             return Poll::Ready(());
         }
