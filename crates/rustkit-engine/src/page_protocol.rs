@@ -1839,19 +1839,26 @@ impl EndpointSide {
                 if cmds.is_empty() {
                     // A timer this turn's own timers set is aimed at its exact instant (to the
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
+                    // When the page is genuinely idle (no in-flight fetches/media/images/sockets,
+                    // not yielded for a frame, and a `cmd_wake` handle is wired so incoming
+                    // commands/input wake the thread immediately), park up to 2 s instead of
+                    // waking at 20 Hz.
+                    let can_idle_park = turn.in_flight == 0
+                        && !turn.yielded_for_frame
+                        && self.cmd_wake.is_some();
+                    let cap_ms = if can_idle_park { IDLE_PARK_CAP_MS } else { 50 };
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
-                    let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    let wait = exact.unwrap_or_else(|| content_turn_wait_capped(turn.next_timer_ms, cap_ms));
                     #[cfg(test)]
                     let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
-                    // timer or frame, or the loop's 50 ms cap with no timer (`idle_cap`) or with
+                    // timer or frame, or the loop's cap with no timer (`idle_cap`) or with
                     // a later one (`cap`).
-                    // An exact wait is capped at 50 ms too.
                     wake_reason = match turn.next_timer_ms {
                         None => "idle_cap",
-                        Some(ms) if ms > 50 => "cap",
+                        Some(ms) if ms > cap_ms => "cap",
                         Some(_) => "timer",
                     };
                     if due <= now {
@@ -1972,13 +1979,22 @@ thread_local! {
 /// time.) parity-capture's live loop paces with this function, so a
 /// headless capture paces as the app does.
 
+/// Maximum idle park duration (ms) when a page has no pending timers, no
+/// in-flight network/image/media work, and a `cmd_wake` notifier is installed
+/// so incoming commands or input still wake the content thread immediately.
+const IDLE_PARK_CAP_MS: u64 = 2_000;
+
 pub fn content_turn_wait(next_timer_ms: Option<u64>) -> std::time::Duration {
+    content_turn_wait_capped(next_timer_ms, 50)
+}
+
+pub(crate) fn content_turn_wait_capped(next_timer_ms: Option<u64>, cap_ms: u64) -> std::time::Duration {
     // The 2 ms floor is for a page whose timer is always due (a wait of 0): a timer due in 1 ms is
     // waited for 1 ms (LINKS-SLOW).
     let ms = match next_timer_ms {
         Some(0) => 2,
-        Some(ms) => ms.min(50),
-        None => 50,
+        Some(ms) => ms.min(cap_ms),
+        None => cap_ms,
     };
     std::time::Duration::from_millis(ms)
 }

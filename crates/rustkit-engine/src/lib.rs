@@ -1248,6 +1248,9 @@ mod media_fetch_tests;
 #[path = "tests/media_host_tests.rs"]
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/render_pacing_tests.rs"]
+mod render_pacing_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_attach_tests.rs"]
 mod media_mse_attach_tests;
 // AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
@@ -2578,6 +2581,11 @@ struct ViewState {
     frames_presented: u64,
     /// SKIP-IDENTICAL-RENDER: commits that were the frame on screen, so not drawn again.
     frames_unchanged: u64,
+    /// Nesting depth of deferred-render scopes: while > 0, `Engine::render`
+    /// records `render_deferred = true` instead of committing/presenting
+    /// immediately so multi-relayout turns coalesce into one frame at turn end.
+    defer_render: u32,
+    render_deferred: bool,
     /// CH3.A7: the app owns this view (its chrome, a panel). Only a
     /// document the app loads into such a view (`load_html`) gets the app
     /// bridge (`window.ipc`, `window.hiwaveChrome`); web content never does.
@@ -4655,6 +4663,8 @@ impl Engine {
             presented: None,
             frames_presented: 0,
             frames_unchanged: 0,
+            defer_render: 0,
+            render_deferred: false,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),

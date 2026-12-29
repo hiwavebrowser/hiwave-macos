@@ -171,6 +171,10 @@ pub struct RustKitView {
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    /// Dirty flag for the content-thread render path: true when a new commit
+    /// arrived, the picture was emptied, or a previous present failed so
+    /// `render()` avoids cloning `FrameCommit` and re-checking on idle wakes.
+    needs_present: Cell<bool>,
     /// When the picture of a document the page has left is cleared, if its
     /// next one has not drawn by then ([`Self::clear_left_page`]).
     clear_at: Cell<Option<Instant>>,
@@ -1055,6 +1059,7 @@ impl RustKitView {
             downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            needs_present: Cell::new(false),
             clear_at: Cell::new(None),
             picture_hold: Cell::new(PICTURE_HOLD),
             window_scroll: RefCell::default(),
@@ -1271,7 +1276,10 @@ impl RustKitView {
         rustkit_viewhost::clip_raw_view(self.host_view);
         if self.content.is_some() {
             self.harvest();
-            self.present_latest();
+            let _ = self.clear_left_page();
+            if self.needs_present.replace(false) || render_every_wake() {
+                self.present_latest();
+            }
             return;
         }
         // The live turn lays out a resized view; without a live runtime
@@ -1393,6 +1401,7 @@ impl RustKitView {
             self.chrome_updates.borrow_mut().history = true;
             let mut latest = self.latest_commit.borrow_mut();
             *latest = latest.take().map(|frame| frame.emptied());
+            self.needs_present.set(true);
             self.emptied.set(true);
             *self.accessibility.borrow_mut() = None;
             if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
@@ -2636,6 +2645,7 @@ impl RustKitView {
                     }
                     self.window_scroll.borrow_mut().reconcile(&mut commit);
                     *latest = Some(commit);
+                    self.needs_present.set(true);
                 }
                 PageEvent::Title { text, .. } => {
                     self.chrome_updates.borrow_mut().title = Some(text.clone());
@@ -2896,11 +2906,13 @@ impl RustKitView {
         }
         self.clear_at.set(None);
         *latest = latest.take().map(|frame| rustkit_engine::FrameCommit { document: current, ..frame.emptied() });
+        self.needs_present.set(true);
         None
     }
 
     fn present_latest(&self) {
         let _ = self.clear_left_page();
+        self.needs_present.set(false);
         let Some(commit) = self.latest_commit.borrow().clone() else {
             return;
         };
@@ -2916,6 +2928,7 @@ impl RustKitView {
         // The presenter reports the first failure and the recovery. Logging
         // every retry here would block the window on console output.
         if presented.is_err() {
+            self.needs_present.set(true);
             return;
         }
         // The region follows the frame just presented, on this same turn.

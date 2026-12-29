@@ -1122,6 +1122,36 @@ pub fn raw_view_backing_scale(raw: isize) -> Option<f64> {
     }
 }
 
+/// Maximum refresh rate (Hz) of the display hosting the view's window
+/// (e.g. 60.0 or 120.0 on ProMotion displays); `None` when not attached to a
+/// window/screen or unavailable. Main thread.
+#[cfg(target_os = "macos")]
+pub fn raw_view_refresh_hz(raw: isize) -> Option<f64> {
+    if raw == 0 {
+        return None;
+    }
+    // SAFETY: `raw` is a live `RustKitContentView` owned by the caller on the
+    // main thread. Both `window` and `screen` are checked against `nil` before
+    // sending `maximumFramesPerSecond` (macOS 12+ NSScreen property, returns
+    // `NSInteger`, i.e. `isize` on 64-bit).
+    unsafe {
+        let window: id = msg_send![raw as id, window];
+        if window == nil {
+            return None;
+        }
+        let screen: id = msg_send![window, screen];
+        if screen == nil {
+            return None;
+        }
+        let responds: bool = msg_send![screen, respondsToSelector: sel!(maximumFramesPerSecond)];
+        if !responds {
+            return None;
+        }
+        let fps: isize = msg_send![screen, maximumFramesPerSecond];
+        (fps > 0).then_some(fps as f64)
+    }
+}
+
 /// `RustKitContentView`s made transparent (CH3.A3c): their region is a hit
 /// region only.
 #[cfg(target_os = "macos")]
