@@ -152,6 +152,7 @@ impl CmdSender {
 pub struct PageAccessibility {
     cmd: CmdSender,
     generation: Arc<AtomicU64>,
+    cached: Mutex<Option<(u64, Option<Arc<rustkit_a11y::AxSnapshot>>)>>,
 }
 
 impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
@@ -159,24 +160,39 @@ impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
         self.generation.load(Ordering::Acquire)
     }
 
-    /// Waits at most `wait` for the answer (`None` past it, or once the
-    /// page is gone): the window thread waits inside the platform's
-    /// question, so the wait is short and bounded, and only taken when
-    /// the window's tree is not of the current generation.
+    /// Returns the cached snapshot in O(1) when its generation is current;
+    /// otherwise waits at most `wait` for the content thread to answer with
+    /// exponential backoff instead of busy-sleeping at a fixed 200 us rate.
     fn build(&self, wait: Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        let gen_now = self.generation.load(Ordering::Acquire);
+        if let Ok(guard) = self.cached.lock() {
+            if let Some((cached_gen, snapshot)) = guard.as_ref() {
+                if *cached_gen == gen_now {
+                    return snapshot.clone();
+                }
+            }
+        }
         let (reply, mut rx) = oneshot::channel();
         self.cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
         let deadline = Instant::now() + wait;
+        let mut step = Duration::from_micros(50);
         loop {
             match rx.try_recv() {
-                Ok(tree) => return tree,
+                Ok(tree) => {
+                    if let Ok(mut guard) = self.cached.lock() {
+                        *guard = Some((gen_now, tree.clone()));
+                    }
+                    return tree;
+                }
                 Err(oneshot::error::TryRecvError::Closed) => return None,
                 Err(oneshot::error::TryRecvError::Empty) => {}
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= deadline {
                 return None;
             }
-            std::thread::sleep(Duration::from_micros(200));
+            std::thread::sleep(step.min(deadline - now));
+            step = (step * 2).min(Duration::from_millis(1));
         }
     }
 }
@@ -549,6 +565,7 @@ impl ContentThread {
         PageAccessibility {
             cmd: self.cmd.clone(),
             generation: Arc::clone(&self.accessibility_generation),
+            cached: Mutex::new(None),
         }
     }
 

@@ -48,8 +48,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// How often the host reads a loading item.
-const POLL: Duration = Duration::from_millis(20);
+/// Fast poll cadence while an item is loading or a seek is in flight.
+const POLL_FAST: Duration = Duration::from_millis(16);
+
+/// Steady-state playback poll cadence: frames are pulled independently at full
+/// refresh via `OutputPuller::pull()`, so 50 ms keeps `currentTime`/`ended`
+/// well ahead of HTML's 250 ms `timeupdate` cadence with 2.5x fewer wakes.
+const POLL_PLAYING: Duration = Duration::from_millis(50);
 
 /// The snapshots waiting for the engine, by player. Shared by the host's main-thread
 /// work (which adds) and the engine (which drains).
@@ -267,23 +272,28 @@ fn report(id: PlayerId, outbox: &Outbox) {
         let mut players = p.borrow_mut();
         let host = players.get_mut(&id)?;
         let snapshot = read(id, host);
-        // Read again soon while the item loads, plays, or a seek is out.
-        let live = snapshot.status == ItemStatus::Loading
-            || (host.playing && !snapshot.ended)
-            || host.seeks < host.seeks_sent;
-        let again = live && !host.polling;
-        if again {
+        let fast_needed = snapshot.status == ItemStatus::Loading || host.seeks < host.seeks_sent;
+        let playing_live = host.playing && !snapshot.ended;
+        let delay = if fast_needed {
+            Some(POLL_FAST)
+        } else if playing_live {
+            Some(POLL_PLAYING)
+        } else {
+            None
+        };
+        let next_poll = delay.filter(|_| !host.polling);
+        if next_poll.is_some() {
             host.polling = true;
         }
-        Some((snapshot, again))
+        Some((snapshot, next_poll))
     });
-    let Some((snapshot, again)) = snapshot else {
+    let Some((snapshot, next_poll)) = snapshot else {
         return;
     };
     outbox.lock().unwrap().entry(id).or_default().push(snapshot);
-    if again {
+    if let Some(interval) = next_poll {
         let outbox = outbox.clone();
-        let when = DispatchTime::try_from(POLL).unwrap_or(DispatchTime::NOW);
+        let when = DispatchTime::try_from(interval).unwrap_or(DispatchTime::NOW);
         let _ = DispatchQueue::main().after(when, move || {
             PLAYERS.with(|p| {
                 if let Some(host) = p.borrow_mut().get_mut(&id) {

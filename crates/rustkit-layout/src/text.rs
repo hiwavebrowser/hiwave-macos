@@ -2759,9 +2759,13 @@ impl TextShaper {
         });
         if let Some(cell) = await_cell {
             let started = std::time::Instant::now();
+            let mut step = std::time::Duration::from_millis(1);
             let answer = loop {
                 match cell.load(std::sync::atomic::Ordering::Acquire) {
-                    0 if started.elapsed().as_secs() < 10 => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    0 if started.elapsed() < std::time::Duration::from_millis(250) => {
+                        std::thread::sleep(step);
+                        step = (step * 2).min(std::time::Duration::from_millis(4));
+                    }
                     answer => break answer,
                 }
             };

@@ -1009,22 +1009,42 @@ impl Engine {
                         }
                     }
                     match text {
-                        Ok(css_text) => match {
-                            let _style = wgate::bucket(wgate::HoldBucket::Style);
-                            Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
-                        } {
-                            Ok(mut stylesheet) => {
-                                debug!(rules = stylesheet.rules.len(), url = %url_for_log(&url), "Parsed external stylesheet");
-                                if origin_clean {
-                                    stylesheet.cssom_text = Some(Arc::from(css_text.as_str()));
+                        Ok(css_text) => {
+                            // Offload parsing of large stylesheets (>= 16 KiB) onto Tokio's
+                            // blocking pool so heavy CSS bundles do not stall async I/O workers.
+                            const OFFLOAD_CSS_BYTES: usize = 16 * 1024;
+                            let parsed = if css_text.len() >= OFFLOAD_CSS_BYTES {
+                                let url_for_parse = url.clone();
+                                let css_for_parse = css_text.clone();
+                                match tokio::task::spawn_blocking(move || {
+                                    Stylesheet::parse(&absolutize_css_urls(&css_for_parse, &url_for_parse))
+                                })
+                                .await
+                                {
+                                    Ok(res) => res,
+                                    Err(_) => {
+                                        let _style = wgate::bucket(wgate::HoldBucket::Style);
+                                        Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
+                                    }
                                 }
-                                Some(stylesheet)
+                            } else {
+                                let _style = wgate::bucket(wgate::HoldBucket::Style);
+                                Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
+                            };
+                            match parsed {
+                                Ok(mut stylesheet) => {
+                                    debug!(rules = stylesheet.rules.len(), url = %url_for_log(&url), "Parsed external stylesheet");
+                                    if origin_clean {
+                                        stylesheet.cssom_text = Some(Arc::from(css_text.as_str()));
+                                    }
+                                    Some(stylesheet)
+                                }
+                                Err(e) => {
+                                    warn!(?e, url = %url_for_log(&url), "Failed to parse external stylesheet");
+                                    None
+                                }
                             }
-                            Err(e) => {
-                                warn!(?e, url = %url_for_log(&url), "Failed to parse external stylesheet");
-                                None
-                            }
-                        },
+                        }
                         Err(e) => {
                             warn!(?e, url = %url_for_log(&url), "Failed to read stylesheet body");
                             None

@@ -329,7 +329,6 @@ mod macos {
             done.current_time
         );
         let frame = rig.frame().expect("the frame at 0.55");
-        let at = ((24 * 64 + 32) * 4) as usize;
         let rgb = frame.pixel_rgb(32, 24);
         assert_eq!(nearest(rgb), "magenta", "{rgb:?}");
         host.send(Command::Destroy { player: rig.player });

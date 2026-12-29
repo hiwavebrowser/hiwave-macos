@@ -66,17 +66,37 @@ pub(crate) struct FindState {
     pub(crate) index: i64,
 }
 
+/// Default maximum live content views kept simultaneously under `HIWAVE_VIEW_PER_TAB=1`
+/// (active tab + 7 most recently used background tabs). Older background tabs are
+/// discarded cleanly and reload on next selection to cap memory and thread count.
+pub(crate) const DEFAULT_MAX_LIVE_TABS: usize = 8;
+
+fn configured_max_live_tabs() -> usize {
+    static MAX_LIVE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MAX_LIVE.get_or_init(|| {
+        std::env::var("HIWAVE_MAX_LIVE_TABS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|n| n.max(1))
+            .unwrap_or(DEFAULT_MAX_LIVE_TABS)
+    })
+}
+
 struct Live {
     content: Arc<UnifiedContentWebView>,
     /// Built, never loaded: the first show loads the tab's URL.
     fresh: bool,
     /// The last live turn the window loop gave it in the background.
     last_turn: Option<Instant>,
+    /// Monotonic activation sequence for LRU discard when live tabs exceed cap.
+    last_used: u64,
 }
 
 /// The content views, one per live tab (flag on) or one for all (flag off).
 pub(crate) struct TabViews {
     per_tab: bool,
+    max_live: usize,
+    use_tick: u64,
     live: HashMap<TabId, Live>,
     active: Option<TabId>,
     /// The shown view. Flag off it is the only one. Flag on it is the
@@ -97,13 +117,17 @@ impl TabViews {
     /// (the restored tab), which the app loads itself.
     pub(crate) fn new(per_tab: bool, active: Option<TabId>, content: Arc<UnifiedContentWebView>) -> Self {
         let mut live = HashMap::new();
+        let mut use_tick = 0u64;
         if per_tab {
             if let Some(tab) = active {
-                live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None });
+                use_tick += 1;
+                live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None, last_used: use_tick });
             }
         }
         Self {
             per_tab,
+            max_live: configured_max_live_tabs(),
+            use_tick,
             live,
             active,
             current: content,
@@ -224,24 +248,29 @@ impl TabViews {
             return Activation::Shown { load: true };
         }
         let previous = self.active;
+        self.use_tick = self.use_tick.saturating_add(1);
+        let tick = self.use_tick;
         // The startup view before any tab owned it (no restored tab).
         if previous.is_none() && !self.live.values().any(|l| Arc::ptr_eq(&l.content, &self.current)) {
-            self.live.insert(tab, Live { content: Arc::clone(&self.current), fresh: true, last_turn: None });
+            self.live.insert(tab, Live { content: Arc::clone(&self.current), fresh: true, last_turn: None, last_used: tick });
             self.active = Some(tab);
             return Activation::Shown { load: true };
         }
-        let (content, load) = match self.live.get(&tab) {
-            Some(live) => (Arc::clone(&live.content), live.fresh),
+        let (content, load) = match self.live.get_mut(&tab) {
+            Some(live) => {
+                live.last_used = tick;
+                (Arc::clone(&live.content), live.fresh)
+            }
             None => match make() {
                 Some(content) => {
-                    self.live.insert(tab, Live { content: Arc::clone(&content), fresh: true, last_turn: None });
+                    self.live.insert(tab, Live { content: Arc::clone(&content), fresh: true, last_turn: None, last_used: tick });
                     (content, true)
                 }
                 None => {
                     // No new view: the old tab gives up its view and is
                     // loaded again when it is next shown (the old way).
                     if let Some(old) = previous.and_then(|old| self.live.remove(&old)) {
-                        self.live.insert(tab, Live { content: old.content, fresh: true, last_turn: None });
+                        self.live.insert(tab, Live { content: old.content, fresh: true, last_turn: None, last_used: tick });
                     }
                     self.active = Some(tab);
                     return Activation::Shown { load: true };
@@ -256,7 +285,27 @@ impl TabViews {
         }
         self.current = content;
         self.active = Some(tab);
+        self.discard_over_cap();
         Activation::Shown { load }
+    }
+
+    /// Discard the least-recently-used background tab views when `live.len() > max_live`.
+    /// Never discards the active tab; discarded tabs reload cleanly on next activation.
+    fn discard_over_cap(&mut self) {
+        let active = self.active;
+        while self.live.len() > self.max_live {
+            let Some(victim) = self
+                .live
+                .iter()
+                .filter(|(tab, _)| Some(**tab) != active)
+                .min_by_key(|(_, live)| live.last_used)
+                .map(|(tab, _)| *tab)
+            else {
+                break;
+            };
+            self.live.remove(&victim);
+            self.find.remove(&victim);
+        }
     }
 
     /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`), and `tab` is the one the app made
