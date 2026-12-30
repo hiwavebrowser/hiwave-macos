@@ -62,6 +62,8 @@ pub mod avf {
             Arc::new(MediaSource)
         }
         pub fn set_info(&self, _content_type: Option<String>, _total: u64) {}
+        /// macOS AVF registers a live-turn poke here; off-macOS media never wants bytes.
+        pub fn set_on_want(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
         pub fn add(&self, _start: u64, _bytes: bytes::Bytes) {}
         pub fn fail(&self) {}
         pub fn failed(&self) -> bool {
