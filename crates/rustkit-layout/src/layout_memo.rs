@@ -283,7 +283,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     // pass: keyed on it unconditionally, the two passes never shared a result.
     // A box left to the root, or to a containing block that is `b` or outside it, is not laid out
     // here: no input, and laid out by the time the key is asked for again.
-    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut Vec<bool>, floats: &mut bool, left_out: bool) {
+    fn walk(b: &LayoutBox, h: &mut impl Hasher, roots: &mut impl Hasher, floats: &mut bool, left_out: bool) {
         b.children.len().hash(h);
         for c in &b.children {
             if (left_out && c.position == Position::Absolute) || (c.position == Position::Fixed && c.is_left_to_a_walk()) {
@@ -291,20 +291,26 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
             }
             c.percent_height_is_auto.hash(h);
             c.context_floats.is_some().hash(h);
-            roots.push(c.formatting_root);
+            c.formatting_root.hash(roots);
             *floats |= c.float != Float::None;
-            walk(c, h, roots, floats, left_out && (crate::positioned::RootWalks::come() || !c.is_abspos_containing_block()));
+            if c.children.is_empty() {
+                0usize.hash(h);
+            } else {
+                walk(c, h, roots, floats, left_out && (crate::positioned::RootWalks::come() || !c.is_abspos_containing_block()));
+            }
         }
     }
     let mut h = crate::hashers::fingerprint_hasher();
-    let (mut roots, mut floats) = (Vec::new(), false);
+    // Stream the ordered root flags separately. Only mix them into the key if
+    // a float was seen, including flags preceding the first float.
+    let (mut roots, mut floats) = (crate::hashers::fingerprint_hasher(), false);
     let walk_comes = crate::positioned::ContainingBlockWalk::comes() || b.is_abspos_containing_block();
     walk_comes.hash(&mut h);
     walk(b, &mut h, &mut roots, &mut floats, walk_comes);
     floats.hash(&mut h);
     if floats {
         b.formatting_root.hash(&mut h);
-        roots.hash(&mut h);
+        roots.finish().hash(&mut h);
     }
     h.finish()
 }
@@ -451,14 +457,16 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                 },
                 starts_wrapped_line: c.starts_wrapped_line,
             });
-            if !c.awaits_containing_block && !walk(c, ox, oy, out) {
+            if !c.awaits_containing_block && !c.children.is_empty() && !walk(c, ox, oy, out) {
                 return false;
             }
         }
         true
     }
     let (ox, oy) = (b.dimensions.content.x, b.dimensions.content.y);
-    let mut out = Vec::new();
+    // Every successful snapshot contains at least the direct children. In
+    // particular a single text child needs only one BoxOutputs, not four.
+    let mut out = Vec::with_capacity(b.children.len());
     walk(b, ox, oy, &mut out).then_some(out)
 }
 
@@ -679,13 +687,19 @@ impl LayoutBox {
             return self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
         }
         let epoch = EPOCH.with(|e| e.get());
-        let key = key_for(self, definite_height, margin_context);
         let mut memo = self
             .layout_memo
             .take()
             .filter(|m| m.epoch == epoch)
             .unwrap_or_else(|| Box::new(BoxMemo { epoch, entries: Vec::new() }));
-        let mut hit = memo.entries.iter().position(|e| e.key == key);
+        // The first run can change the tree. Only fingerprint it before layout
+        // when there is actually a saved result to look up.
+        let mut hit = if memo.entries.is_empty() {
+            None
+        } else {
+            let key = key_for(self, definite_height, margin_context);
+            memo.entries.iter().position(|e| e.key == key)
+        };
 
         let mut predicted: Option<String> = None;
         let mut verifying = false;
@@ -755,7 +769,7 @@ impl LayoutBox {
         // layout prepares the tree (anonymous boxes and the like), so the next call, which sees the
         // prepared tree, could never match a result recorded under the key taken before it.
         let margin_in = margin_context.clone();
-        let shares_in = key.shares_floats;
+        let shares_in = self.context_floats.is_some();
         self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
 
         if verifying {
@@ -812,6 +826,25 @@ impl LayoutBox {
 mod restore_tests {
     use super::*;
     use crate::BoxType;
+
+    #[test]
+    fn leaf_snapshot_and_float_sensitive_roots() {
+        let style = rustkit_css::ComputedStyle::default();
+        let mut parent = LayoutBox::new(BoxType::Block, style.clone());
+        parent.children.push(LayoutBox::new(BoxType::Block, style.clone()));
+        let leaf = snapshot(&parent).unwrap();
+        assert_eq!(leaf.len(), 1);
+        assert_eq!(leaf.capacity(), 1);
+
+        parent.children.push(LayoutBox::new(BoxType::Block, style));
+        let before = input_fingerprint(&parent);
+        parent.children[0].formatting_root = !parent.children[0].formatting_root;
+        assert_eq!(before, input_fingerprint(&parent));
+        parent.children[1].float = Float::Left;
+        let floated = input_fingerprint(&parent);
+        parent.children[0].formatting_root = !parent.children[0].formatting_root;
+        assert_ne!(floated, input_fingerprint(&parent));
+    }
 
     /// A memo hit writes the recorded (width, base) back, both components: LAY1's re-anchor skip
     /// compares the width, so a restore that dropped it would leave a stale one.
@@ -1024,13 +1057,17 @@ impl LayoutBox {
             return run(self);
         }
         let epoch = EPOCH.with(|e| e.get());
-        let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
         let mut memo = self
             .layout_memo
             .take()
             .filter(|m| m.epoch == epoch)
             .unwrap_or_else(|| Box::new(BoxMemo { epoch, entries: Vec::new() }));
-        let found = memo.entries.iter().position(|e| e.key == key);
+        let found = if memo.entries.is_empty() {
+            None
+        } else {
+            let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
+            memo.entries.iter().position(|e| e.key == key)
+        };
         let mut verify: Option<(Vec<BoxOutputs>, f32, f32)> = None;
         let mut predicted: Option<String> = None;
         match (found, mode) {

@@ -82,5 +82,42 @@ pub fn parse<S: TreeSink>(html: &str, sink: S, scripting: bool) -> S {
 /// Parse a fragment (§13.4), what `innerHTML` does: `html` as the contents
 /// of the `context` element, whose document has this `scripting` flag.
 pub fn parse_fragment<S: TreeSink>(html: &str, sink: S, context: FragmentContext, scripting: bool) -> S {
+    if let Some((tag, text)) = simple_fragment(html, &context) {
+        let mut sink = sink;
+        let mut parent = sink.document();
+        if let Some(name) = tag {
+            let child = sink.create_element(name.to_owned(), Namespace::Html, Vec::new());
+            sink.append(&parent, child.clone());
+            parent = child;
+        }
+        if !text.is_empty() {
+            sink.append_text(&parent, text.to_owned());
+        }
+        return sink;
+    }
     tree_builder::TreeBuilder::new_fragment(sink, context, scripting).parse(html)
+}
+
+/// Recognize the entire input before touching the sink. Only ordinary in-body
+/// contexts and literal text, optionally inside one attribute-free wrapper.
+fn simple_fragment<'a>(html: &'a str, context: &FragmentContext) -> Option<(Option<&'a str>, &'a str)> {
+    if context.namespace != Namespace::Html
+        || !matches!(context.name.as_str(), "body" | "div" | "span" | "section" | "main" | "li" | "ul" | "ol" | "p")
+    {
+        return None;
+    }
+    let (tag, text) = if let Some(rest) = html.strip_prefix('<') {
+        let (name, body) = rest.split_once('>')?;
+        if !matches!(name, "div" | "span" | "p" | "li" | "label" | "button") {
+            return None;
+        }
+        let body = body.strip_suffix('>')?.strip_suffix(name)?.strip_suffix("</")?;
+        (Some(name), body)
+    } else {
+        (None, html)
+    };
+    if text.bytes().any(|b| matches!(b, b'<' | b'&' | b'\r' | 0)) {
+        return None;
+    }
+    Some((tag, text))
 }
