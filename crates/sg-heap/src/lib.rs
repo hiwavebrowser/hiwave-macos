@@ -370,6 +370,46 @@ impl<W: Word> Heap<W> {
         Some(W::pointer(kind, addr))
     }
 
+    /// Fast-path nursery bump allocation for a dense elements backing array (`[len, present, args...]`).
+    /// Returns `None` if nursery is full, too large, or GC is due so the caller falls back to `Scope::alloc`.
+    #[inline]
+    pub fn alloc_nursery_dense_elements_fast(
+        &self,
+        kind: u16,
+        args: &[Cell<W>],
+        len_word: W,
+    ) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let slots = u32::try_from(2usize.checked_add(args.len())?).ok()?;
+        let words = HEADER_WORDS + slots as usize;
+        if words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words inside the active nursery; young writes need no WB.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, 0);
+            space::write(addr + HEADER_WORDS as u64 * 8, len_word.bits());
+            space::write(addr + (HEADER_WORDS + 1) as u64 * 8, len_word.bits());
+            for (i, cell) in args.iter().enumerate() {
+                space::write(addr + (HEADER_WORDS + 2 + i) as u64 * 8, cell.get().bits());
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
     /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`
     /// and not 0. An `old` one starts in the old space and so never moves. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32, sort: u64, old: bool) -> Result<u64, OutOfMemory> {

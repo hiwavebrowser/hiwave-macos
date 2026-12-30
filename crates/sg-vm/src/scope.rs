@@ -931,14 +931,34 @@ impl<'v, S: Store> Scope<'v, S> {
         }
     }
 
-    /// Fast `Call(function, this, array)` when `array` is a hole-free dense `Class::Array` within argument limits.
-    /// Returns `None` if `array` is not a dense packed `Class::Array` (caller falls back to `CreateListFromArrayLike`).
+    /// Fast `Call(function, this, array)` when `array` is a hole-free dense `Class::Array` or unmapped
+    /// `Class::Arguments` within argument limits.
+    /// Returns `None` otherwise (caller falls back to `CreateListFromArrayLike`).
     pub fn try_call_dense_array(&self, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
         let arr_val = self.peek(array);
-        if !arr_val.is_object() || self.store().class(arr_val) != Class::Array {
+        if !arr_val.is_object() {
             return None;
         }
-        let len = self.store().length(arr_val) as usize;
+        let class = self.store().class(arr_val);
+        let len = match class {
+            Class::Array => self.store().length(arr_val) as usize,
+            Class::Arguments => {
+                // Only unmapped arguments (slot 1 is `undefined`) read straight from dense elements.
+                if !self.store().slot(arr_val, 1).is_undefined() {
+                    return None;
+                }
+                let own_len = self.store().own(arr_val, crate::names::LENGTH)?;
+                if own_len.attrs.accessor() {
+                    return None;
+                }
+                let n = own_len.value.as_int32()?;
+                if n < 0 {
+                    return None;
+                }
+                n as usize
+            }
+            _ => return None,
+        };
         if len > 65_535 {
             return None;
         }
@@ -951,7 +971,7 @@ impl<'v, S: Store> Scope<'v, S> {
         if base + 2 + len + 4 * RESERVE > registers.len() {
             return Some(Err(self.vm.error(ErrorKind::Range, "Maximum call stack size exceeded")));
         }
-        let copied = self.store().with_elements(arr_val, |elems| {
+        let copy_slice = |elems: &[S::V]| {
             if elems.len() < len {
                 return false;
             }
@@ -962,7 +982,12 @@ impl<'v, S: Store> Scope<'v, S> {
                 registers[base + 2 + i].set(v);
             }
             true
-        });
+        };
+        let copied = if class == Class::Arguments {
+            self.store().with_dense_arguments(arr_val, copy_slice)
+        } else {
+            self.store().with_elements(arr_val, copy_slice)
+        };
         if copied != Some(true) {
             return None;
         }

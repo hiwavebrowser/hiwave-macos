@@ -1152,6 +1152,8 @@ impl Store for HeapStore {
     fn ic_plan_keyed_set(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_set_impl(object, key) }
     fn own_for_in_keys(&self, object: Value, out: &mut Vec<(Key, bool)>) -> bool { self.own_for_in_keys_impl(object, out) }
     fn furnish_function(&self, function: &Cell<Value>, length: u16, name: u32, obj_proto: Option<&Cell<Value>>) -> Result<bool, OutOfMemory> { self.furnish_function_impl(function, length, name, obj_proto) }
+    fn new_arguments(&self, proto: &Cell<Value>, callee_or_thrower: &Cell<Value>, array_values: &Cell<Value>, mapped: bool, args: &[Cell<Value>]) -> Result<Option<Value>, OutOfMemory> { self.new_arguments_impl(proto, callee_or_thrower, array_values, mapped, args) }
+    fn with_dense_arguments<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> { self.with_dense_arguments_impl(object, f) }
     #[inline]
     fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
     #[inline(always)]
