@@ -181,6 +181,38 @@ pub(super) fn node_info(
         "last" => node_id(node.last_child()),
         "next" => node_id(node.next_sibling()),
         "prev" => node_id(node.previous_sibling()),
+        "firstEl" => node_id(node.borrow_children().iter().find(|c| c.is_element()).cloned()),
+        "lastEl" => node_id(node.borrow_children().iter().rev().find(|c| c.is_element()).cloned()),
+        "childElCount" => JsValue::Number(
+            node.borrow_children().iter().filter(|c| c.is_element()).count() as f64,
+        ),
+        "nextEl" => {
+            let mut cur = node.next_sibling();
+            while let Some(n) = cur {
+                if n.is_element() {
+                    return node_id(Some(n));
+                }
+                cur = n.next_sibling();
+            }
+            JsValue::Null
+        }
+        "prevEl" => {
+            let mut cur = node.previous_sibling();
+            while let Some(n) = cur {
+                if n.is_element() {
+                    return node_id(Some(n));
+                }
+                cur = n.previous_sibling();
+            }
+            JsValue::Null
+        }
+        "connected" => {
+            let mut top = node.clone();
+            while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+                top = up;
+            }
+            JsValue::Boolean(matches!(top.node_type, NodeType::Document))
+        }
         "children" => id_list(node.children()),
         // Space-separated (a name never holds whitespace), in the element's
         // own order.
@@ -211,5 +243,91 @@ pub(super) fn node_info(
         // The NodeId of the node's Document node, 0 for the page's (HTML2).
         "owner" => JsValue::Number(node.owner_document_id() as f64),
         _ => JsValue::Undefined,
+    }
+}
+
+/// Encode node type, off-tree flag, namespace kind, and tag name in a single value for `wrap(id)`:
+/// - Elements return a compact string `<code_digit><tag_name>` where bit 0 is off-tree and bits 1..
+///   encode namespace (0 = HTML/empty, 1 = SVG, 2 = other), avoiding 2 extra host calls (`ns` + `local`).
+/// - Non-elements return `nodeType` (plus 256 when off the page's tree).
+pub(super) fn node_wrap(node: &Rc<Node>, document: Option<&Rc<Document>>) -> JsValue {
+    node.set_wrapped();
+    let mut top = node.clone();
+    while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+        top = up;
+    }
+    let in_page = document.is_some_and(|d| Rc::ptr_eq(d.root(), &top));
+    match &node.node_type {
+        NodeType::Element { tag_name, namespace, .. } => {
+            let ns_code = if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml" {
+                0u8
+            } else if namespace == "http://www.w3.org/2000/svg" {
+                2u8
+            } else {
+                4u8
+            };
+            let prefix = (b'0' + ns_code + u8::from(!in_page)) as char;
+            let mut out = String::with_capacity(1 + tag_name.len());
+            out.push(prefix);
+            out.push_str(tag_name);
+            JsValue::String(out)
+        }
+        _ => {
+            let t = match node.node_type {
+                NodeType::Element { .. } => 1.0,
+                NodeType::Text(_) => 3.0,
+                NodeType::ProcessingInstruction { .. } => 7.0,
+                NodeType::Comment(_) => 8.0,
+                NodeType::Document => 9.0,
+                NodeType::DocumentType { .. } => 10.0,
+                NodeType::DocumentFragment => 11.0,
+            };
+            JsValue::Number(if in_page { t } else { t + 256.0 })
+        }
+    }
+}
+
+/// DOM §6.2 `TreeWalker.prototype.nextNode()` when `filter === null`: walks in document order
+/// within `root` starting after `cur`, returning the first node whose `NodeType` bit is set in
+/// `what_to_show`, without wrapping skipped nodes in JS.
+pub(super) fn tw_next(root: &Rc<Node>, cur: &Rc<Node>, what_to_show: u32) -> Option<Rc<Node>> {
+    if what_to_show == 0 {
+        return None;
+    }
+    let accepts = |n: &Node| -> bool {
+        let bit: u32 = match n.node_type {
+            NodeType::Element { .. } => 1 << 0,
+            NodeType::Text(_) => 1 << 2,
+            NodeType::ProcessingInstruction { .. } => 1 << 6,
+            NodeType::Comment(_) => 1 << 7,
+            NodeType::Document => 1 << 8,
+            NodeType::DocumentType { .. } => 1 << 9,
+            NodeType::DocumentFragment => 1 << 10,
+        };
+        (what_to_show & bit) != 0
+    };
+    let mut node = cur.clone();
+    loop {
+        while let Some(child) = node.first_child() {
+            node = child;
+            if accepts(&node) {
+                return Some(node);
+            }
+        }
+        let mut temp = Some(node);
+        let next = loop {
+            let Some(t) = temp else { return None };
+            if t.id == root.id {
+                return None;
+            }
+            if let Some(sibling) = t.next_sibling() {
+                break sibling;
+            }
+            temp = t.parent();
+        };
+        node = next;
+        if accepts(&node) {
+            return Some(node);
+        }
     }
 }

@@ -59,6 +59,8 @@ thread_local! {
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
     static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Counts the changes that can affect window named access (`named_generation`).
+    static NAMED_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -88,7 +90,13 @@ pub fn form_generation() -> u64 {
     FORM_GENERATION.with(Cell::get)
 }
 
-/// Note a tree change of `node` (inserted or removed) for [`form_generation`].
+/// A number that changes whenever window named access (`id` or `name` on elements, or non-leaf
+/// tree structure) may have changed, so class/style/text writes keep the named-access index warm.
+pub fn named_generation() -> u64 {
+    NAMED_GENERATION.with(Cell::get)
+}
+
+/// Note a tree change of `node` (inserted or removed) for [`form_generation`] and [`named_generation`].
 fn note_form_tree_change(node: &Node) {
     let leaf = matches!(
         node.node_type,
@@ -96,22 +104,22 @@ fn note_form_tree_change(node: &Node) {
     );
     if !leaf {
         FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+        NAMED_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
     }
 }
 
-/// Note a data change from `old` to `new` for [`form_generation`].
+/// Note a data change from `old` to `new` for [`form_generation`] and [`named_generation`].
 fn note_form_data_change(old: &NodeType, new: &NodeType) {
-    let same = match (old, new) {
-        (
-            NodeType::Element { tag_name: a, attributes: x, .. },
-            NodeType::Element { tag_name: b, attributes: y, .. },
-        ) => a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
-        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => false,
-        _ => true,
+    let (form_same, named_same) = match (old, new) {
+        (NodeType::Element { tag_name: a, attributes: x, .. }, NodeType::Element { tag_name: b, attributes: y, .. }) => (
+            a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
+            a == b && x.get("id") == y.get("id") && x.get("name") == y.get("name"),
+        ),
+        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => (false, false),
+        _ => (true, true),
     };
-    if !same {
-        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
-    }
+    if !form_same { FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1))); }
+    if !named_same { NAMED_GENERATION.with(|g| g.set(g.get().wrapping_add(1))); }
 }
 
 pub(crate) fn note_mutation() {
@@ -318,6 +326,8 @@ pub struct Node {
     /// DOM-NODE-TABLE: script has a wrapper for this node (the bindings set it when they make
     /// one), so a sweep of a detached subtree looks for this node's wrapper.
     wrapped: Cell<bool>,
+    /// Cached hint for this node's index in its parent's `children` vec (`child_index`).
+    child_index: Cell<usize>,
     /// META-REFERRER-STICKY, on a Document node only: the `<meta name=referrer>` policy set last
     /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
     /// connected one's name or content changes; never cleared by a removal.
@@ -438,6 +448,7 @@ impl Node {
             adopted_generation: Cell::new(0),
             owner: Cell::new(0),
             wrapped: Cell::new(false),
+            child_index: Cell::new(0),
             meta_referrer: Cell::new(0),
         })
     }
@@ -609,6 +620,12 @@ impl Node {
         self.children.borrow().clone()
     }
 
+    /// Borrow child nodes without cloning the `Vec`.
+    #[inline]
+    pub fn borrow_children(&self) -> std::cell::Ref<'_, [Rc<Node>]> {
+        std::cell::Ref::map(self.children.borrow(), Vec::as_slice)
+    }
+
     /// Get first child.
     pub fn first_child(&self) -> Option<Rc<Node>> {
         self.children.borrow().first().cloned()
@@ -663,7 +680,10 @@ impl Node {
         }
 
         // Add to children
-        self.children.borrow_mut().push(child.clone());
+        let mut children = self.children.borrow_mut();
+        child.child_index.set(children.len());
+        children.push(child.clone());
+        drop(children);
         self.note_meta_referrer(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
@@ -826,6 +846,7 @@ impl Node {
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
 
             // Insert into children
+            new_child.child_index.set(idx);
             children.insert(idx, new_child.clone());
             drop(children);
             self.note_meta_referrer(&new_child);
@@ -836,6 +857,28 @@ impl Node {
             drop(children);
             self.append_child(new_child);
         }
+    }
+
+    /// Remove all children in O(K) without per-child vector shifting.
+    pub fn clear_children(self: &Rc<Self>) {
+        self.take_children_for_move().iter().for_each(note_detached);
+    }
+
+    /// Detach and return all children in O(K) for bulk removal or fragment transfer.
+    pub fn take_children_for_move(self: &Rc<Self>) -> Vec<Rc<Node>> {
+        let kids = std::mem::take(&mut *self.children.borrow_mut());
+        if kids.is_empty() { return kids; }
+        note_mutation();
+        self.end_sheet();
+        for child in &kids {
+            slot_changes::note_removed(self, child);
+            note_form_tree_change(child);
+            child.moved();
+            *child.parent.borrow_mut() = None;
+            *child.prev_sibling.borrow_mut() = None;
+            *child.next_sibling.borrow_mut() = None;
+        }
+        kids
     }
 }
 
@@ -989,15 +1032,23 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
-/// Where `node` is in `children`, searched from both ends: the parser moves
-/// first and last children, of which there can be many.
+/// Where `node` is in `children`: checks the node's cached index hint first, then
+/// searches from both ends (the parser moves first and last children, of which there can be many).
 fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
+    let hint = node.child_index.get();
+    if children.get(hint).is_some_and(|c| Rc::ptr_eq(c, node)) {
+        return Some(hint);
+    }
     let last = children.len().checked_sub(1)?;
-    (0..=last / 2).find_map(|i| {
+    let found = (0..=last / 2).find_map(|i| {
         #[cfg(test)]
         CHILD_VISITS.with(|v| v.set(v.get() + 1));
         [i, last - i].into_iter().find(|at| Rc::ptr_eq(&children[*at], node))
-    })
+    });
+    if let Some(at) = found {
+        node.child_index.set(at);
+    }
+    found
 }
 
 /// Sink for building a Document from HTML parsing.
@@ -1713,6 +1764,7 @@ impl Document {
         // DOM-NODE-TABLE: and its wrapper (made once; a later wrap takes the cache), so the sweep
         // still finds it in a detached tree (Pollux, #1561 R1).
         new.wrapped.set(old.wrapped.get());
+        new.child_index.set(old.child_index.get());
         if let Some(p) = old.parent() {
             p.end_sheet();
         }

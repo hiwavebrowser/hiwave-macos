@@ -521,9 +521,11 @@
     var adopters = new WeakMap();
     function sheetCss(sheet) {
         if (!sheet || sheet.disabled) return '';
+        if (sheet._cachedCss != null) return sheet._cachedCss;
         var css = (sheet._rules || []).map(sourceOf).join('\n');
         // A constructed sheet's media list applies like a <style media>.
-        return sheet._media ? '@media ' + sheet._media + ' {\n' + css + '\n}' : css;
+        sheet._cachedCss = sheet._media ? '@media ' + sheet._media + ' {\n' + css + '\n}' : css;
+        return sheet._cachedCss;
     }
     function publishAdopted(node) {
         var entry = adopted.get(node);
@@ -593,7 +595,9 @@
         relink(node, entry);
     }
     function refreshAdopted(sheet) {
-        if (!sheet || !sheet._constructed) return;
+        if (!sheet) return;
+        sheet._cachedCss = null;
+        if (!sheet._constructed) return;
         var nodes = adopters.get(sheet);
         if (!nodes) return;
         nodes.forEach(publishAdopted);

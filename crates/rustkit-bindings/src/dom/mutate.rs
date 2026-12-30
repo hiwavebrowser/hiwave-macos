@@ -70,18 +70,16 @@ fn pre_insert(
         Some(c) if c.id == node.id => node.next_sibling(),
         other => other,
     };
-    // Inserting a fragment inserts its children, in order, and empties it.
-    let insert = |node: Rc<Node>| {
-        node.remove_from_parent();
-        match &child {
-            Some(c) => parent.insert_before(node, c.clone()),
-            None => parent.append_child(node),
-        }
+    // Inserting a fragment inserts its children, in order, and empties it in O(K).
+    let insert_detached = |node: Rc<Node>| match &child {
+        Some(c) => parent.insert_before(node, c.clone()),
+        None => parent.append_child(node),
     };
     if is_fragment(node) {
-        node.children().into_iter().for_each(insert);
+        node.take_children_for_move().into_iter().for_each(insert_detached);
     } else {
-        insert(node.clone());
+        node.remove_from_parent();
+        insert_detached(node.clone());
     }
     Ok(())
 }
@@ -392,7 +390,9 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 }
             }
         }
-        adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+        if matches!(&node.node_type, NodeType::Element { tag_name, .. } if tag_name == "template") {
+            adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+        }
         return Ok((node_id(Some(node)), DomDirty::Clean));
     }
     let node = host.node_at(args, 2).ok_or("NotFoundError")?;
@@ -423,16 +423,22 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                     host.image_loading.borrow_mut().insert(node.id.raw());
                 }
             }
-            let mut attributes = attributes.clone();
-            let changed = if op == "setAttr" {
-                let value = string_arg(args, 4).unwrap_or("").to_string();
-                attributes.insert(name, value.clone()) != Some(value)
+            let attributes = if op == "setAttr" {
+                let value = string_arg(args, 4).unwrap_or("");
+                if attributes.get(&name).map(String::as_str) == Some(value) {
+                    return Ok((JsValue::Null, DomDirty::Clean));
+                }
+                let mut next = attributes.clone();
+                next.insert(name, value.to_string());
+                next
             } else {
-                attributes.remove(&name).is_some()
+                if !attributes.contains_key(&name) {
+                    return Ok((JsValue::Null, DomDirty::Clean));
+                }
+                let mut next = attributes.clone();
+                next.remove(&name);
+                next
             };
-            if !changed {
-                return Ok((JsValue::Null, DomDirty::Clean));
-            }
             document.replace_node_data(
                 node.id,
                 NodeType::Element {
@@ -463,13 +469,13 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
         // DOM §4.4 textContent setter on an element or fragment: replace
         // all children with one Text node (none for the empty string).
         ("setText", NodeType::Element { .. } | NodeType::DocumentFragment) => {
-            let removed: usize = node.children().iter().map(|child| child.subtree_len()).sum();
-            let tag = node.tag_name().unwrap_or("-").to_string();
-            let id = node.get_attribute("id").unwrap_or("").to_string();
-            rustkit_dom::note_large_clear(&tag, &id, removed);
-            for child in node.children() {
-                child.remove_from_parent();
+            if rustkit_dom::removal_armed() {
+                let removed: usize = node.borrow_children().iter().map(|child| child.subtree_len()).sum();
+                let tag = node.tag_name().unwrap_or("-");
+                let id = node.get_attribute("id").unwrap_or("");
+                rustkit_dom::note_large_clear(tag, id, removed);
             }
+            node.clear_children();
             let data = string_arg(args, 3).unwrap_or("");
             if !data.is_empty() {
                 node.append_child(document.create_node(NodeType::Text(data.to_string())));
@@ -526,13 +532,13 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 .get(&node.id.raw())
                 .cloned()
                 .unwrap_or(node.clone());
-            let removed: usize = target.children().iter().map(|child| child.subtree_len()).sum();
-            let tag = target.tag_name().unwrap_or("-").to_string();
-            let id = target.get_attribute("id").unwrap_or("").to_string();
-            rustkit_dom::note_large_clear(&tag, &id, removed);
-            for child in target.children() {
-                child.remove_from_parent();
+            if rustkit_dom::removal_armed() {
+                let removed: usize = target.borrow_children().iter().map(|child| child.subtree_len()).sum();
+                let tag = target.tag_name().unwrap_or("-");
+                let id = target.get_attribute("id").unwrap_or("");
+                rustkit_dom::note_large_clear(tag, id, removed);
             }
+            target.clear_children();
             for child in nodes {
                 adopt_template_contents(document, &child, templates);
                 target.append_child(child);
@@ -549,7 +555,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
 
 /// Does this node, or anything under it, own a sheet (`<style>`, `<link rel=stylesheet>`).
 fn holds_sheet_owner(node: &Rc<Node>) -> bool {
-    node.is_sheet_owner() || node.children().iter().any(holds_sheet_owner)
+    node.is_sheet_owner() || node.borrow_children().iter().any(holds_sheet_owner)
 }
 
 /// The per-node record a `write` op makes (the `MutationLog`), read before
