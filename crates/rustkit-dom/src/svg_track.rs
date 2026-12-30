@@ -17,6 +17,14 @@ pub(crate) const IS_STYLE: u8 = 1 << 2;
 /// Node is or contains a `<style>` or `<link>` (propagated upward across parents and shadow hosts).
 pub(crate) const HAS_STYLE: u8 = 1 << 3;
 
+impl Node {
+    /// True if this node or any descendant is an SVG element (conservative upward-propagated bit).
+    #[inline]
+    pub fn holds_svg(&self) -> bool {
+        self.svg_bits.get() & HAS_SVG != 0
+    }
+}
+
 thread_local! {
     static SVG_GENERATION: Cell<u64> = const { Cell::new(0) };
     static STYLE_GENERATION: Cell<u64> = const { Cell::new(0) };

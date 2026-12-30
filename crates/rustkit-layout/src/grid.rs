@@ -1585,6 +1585,7 @@ pub fn layout_grid_container(
     container_width: f32,
     container_height: f32,
 ) {
+    let _measuring = crate::table::MeasuringPass::enter();
     layout_grid_container_in(container, container_width, container_height, None)
 }
 
@@ -1606,6 +1607,7 @@ pub(crate) fn layout_grid_container_at_percent_height(
     container_height: f32,
     resolved: Option<f32>,
 ) {
+    let _measuring = crate::table::MeasuringPass::enter();
     layout_grid_container_in(container, container_width, container_height, Some(resolved))
 }
 
@@ -4840,6 +4842,25 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
         return form_control_min_content_width(style, control);
     }
 
+    let pass = if !layout_box.children.is_empty() {
+        crate::table::MeasuringPass::current()
+    } else {
+        0
+    };
+    let compressible = COMPRESSIBLE_REPLACED_MIN.with(Cell::get);
+    if pass != 0 {
+        if let Some(cached) = layout_box.table_widths.get_min_content(pass, compressible, false) {
+            return cached;
+        }
+    }
+    let result = min_content_width_container(layout_box, style, padding_border);
+    if pass != 0 {
+        layout_box.table_widths.set_min_content(pass, compressible, false, result);
+    }
+    result
+}
+
+fn min_content_width_container(layout_box: &LayoutBox, style: &ComputedStyle, padding_border: f32) -> f32 {
     // A grid container's width comes from its column tracks.
     if let Some(w) = grid_columns_content_width(layout_box, true) {
         return w + padding_border;

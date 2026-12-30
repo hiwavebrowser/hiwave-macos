@@ -3384,6 +3384,19 @@ impl Animations {
                 .any(|t| t.t.node == node && t.prop == prop)
     }
 
+    /// Raw node IDs currently tracked by the svg paint transition lane.
+    pub(crate) fn svg_held_nodes(&self) -> Vec<usize> {
+        let mut nodes: Vec<usize> = self
+            .svg_base
+            .keys()
+            .map(|(n, _)| *n)
+            .chain(self.svg_transitions.iter().map(|t| t.t.node))
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes
+    }
+
     fn push_svg_event(&mut self, t: &SvgTransition, kind: &'static str, elapsed_s: f32) {
         self.events.push(AnimationEvent {
             node: t.t.node,

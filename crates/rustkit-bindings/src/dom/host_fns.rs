@@ -8,7 +8,7 @@ use super::node_info::{
 };
 use super::query::{
     collect_by_tag_or_class, exact_id_selector, first_with_id, has_id_like, is_connected,
-    named_lookup, query_id_anchor, query_walk,
+    named_lookup, query_id_anchor, query_walk, try_simple_selector_collect,
 };
 use super::serialize::is_descendant;
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
@@ -308,6 +308,12 @@ pub(crate) fn install(
             if let (Some(kind @ ("selector" | "selector1")), Some(matcher)) =
                 (string_arg(args, 2), host.matcher.as_ref())
             {
+                let first = kind == "selector1";
+                if host.standard_matcher {
+                    if let Some(found) = try_simple_selector_collect(document, &scope, arg, first) {
+                        return id_list(found.into_iter());
+                    }
+                }
                 // One query: the matcher may share what it derives from the tree between the
                 // elements it is asked about, and nothing past it (NODE-MATCHES-NO-COPY).
                 let _query = rustkit_dom::QueryScope::enter();
@@ -318,16 +324,15 @@ pub(crate) fn install(
                 if matcher(&scope, arg, &host.checked).is_none() {
                     return JsValue::Boolean(false);
                 }
-                if kind == "selector1" {
-                    if let Some(id) = exact_id_selector(arg) {
-                        if let Some(hit) = document.get_element_by_id(id) {
-                            if hit.get_attribute("id") == Some(id)
-                                && is_descendant(&hit, &scope)
-                                && matcher(&hit, arg, &host.checked) == Some(true)
-                            {
-                                return id_list(std::iter::once(hit));
-                            }
-                        }
+                if first {
+                    if let Some(hit) = exact_id_selector(arg).and_then(|id| {
+                        document.get_element_by_id(id).filter(|h| {
+                            h.get_attribute("id") == Some(id)
+                                && is_descendant(h, &scope)
+                                && matcher(h, arg, &host.checked) == Some(true)
+                        })
+                    }) {
+                        return id_list(std::iter::once(hit));
                     }
                 }
                 // QUERY-SCOPE: `selector1` (querySelector) stops at the first
@@ -340,7 +345,7 @@ pub(crate) fn install(
                 });
                 let mut found = Vec::new();
                 let test = |n: &Rc<Node>| matcher(n, arg, &host.checked) == Some(true);
-                query_walk(&scope, anchor, anchor.is_none() || inside, kind == "selector1", &test, &mut found);
+                query_walk(&scope, anchor, anchor.is_none() || inside, first, &test, &mut found);
                 return id_list(found.into_iter());
             }
             // HTML §7.2.2.3 named access on the Window object: the elements

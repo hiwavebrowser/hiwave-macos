@@ -20,6 +20,9 @@ pub(crate) struct DomHost {
     pub(super) generation: u32,
     /// The injected selector matcher (`DomBindings::set_selector_matcher`).
     pub(crate) matcher: Option<SelectorMatchFn>,
+    /// True when the standard CSS selector matcher is installed, allowing simple tag/`.class`/`#id`
+    /// selectors to bypass per-element matcher closure calls in non-quirks documents.
+    pub(crate) standard_matcher: bool,
     /// Where each element's box is, by NodeId; empty until the engine has
     /// laid the page out (`DomBindings::set_geometry`).
     pub(crate) geometry: HashMap<usize, BoxGeometry>,
