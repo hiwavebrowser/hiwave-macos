@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::sync::LazyLock;
 
-pub use rustc_hash::FxHashMap;
+pub use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A seeded fast hash state: random per process, and per map.
 pub type SeededState = foldhash::fast::RandomState;

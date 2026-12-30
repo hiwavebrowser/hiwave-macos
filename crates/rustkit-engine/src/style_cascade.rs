@@ -111,7 +111,7 @@ impl layout_ctx::LayoutCtx {
         siblings_before: &[SiblingKey],
         sib: SiblingContext,
         parent_style: Option<&ComputedStyle>,
-    ) -> ComputedStyle {
+    ) -> rustkit_layout::LayoutStyle {
         #[cfg(test)]
         CASCADES.with(|c| c.set(c.get() + 1));
         work_counters::count(|c| c.elements_restyled += 1);
@@ -119,50 +119,15 @@ impl layout_ctx::LayoutCtx {
         let _ua_control_border = UaControlBorderScope::enter(tag_name);
         let _border_style_declared = BorderStyleDeclaredScope::enter(tag_name);
         let _css_wide = css_wide::CssWideScope::enter();
-        let mut style = ComputedStyle::new();
+        let initial_font = parent_style.map_or_else(
+            || rustkit_css::INITIAL_FONT_FAMILY.to_string(),
+            |p| p.font_family.clone(),
+        );
+        let mut style = ComputedStyle::new_with_font_family(initial_font);
         style.color = rustkit_css::Color::BLACK;
-        // CSS Display 3: the initial value of `display` is `inline`.
-        // `ComputedStyle`'s Rust default is `Block`, which made every
-        // unknown and custom element a block box (`shreddit-post-flair`
-        // filled the post width). The UA arms below set the elements HTML
-        // renders as blocks; everything else stays inline.
         style.display = rustkit_css::Display::Inline;
-
-        // CSS inheritance (CSS 2.1 §6.2): inherited properties default to the
-        // PARENT's computed value; UA defaults and author rules below
-        // override. Until now only TEXT nodes inherited — an element with no
-        // matching font-size rule silently reset to 16px, so
-        // `body { font-size: 14px }` never reached any descendant div/span
-        // (css-selectors: every unruled row +2px tall, sections drifting
-        // +29px by the page bottom). font-size seeds the parent's already-
-        // absolutized px; a relative author value (em/%) still resolves
-        // against the parent right after cascade in the build walk.
-        // line-height is NOT seeded here: it has its own inheritance pass.
-        //
-        // white-space / word-break / overflow-wrap / line-break /
-        // text-transform ARE seeded (css-text-3: all five inherit). Until
-        // n36 this comment said white-space was "handled separately" — it
-        // was not: only TEXT nodes copied it, from their own element, which
-        // had never received it. So `.title { white-space: nowrap }` reached
-        // the title's bare text but not `<span>` inside it: the span's text
-        // wrapped onto a second (clipped) line, and the run after the span
-        // painted on line one where the ellipsis belonged
-        // (parity-tests/repro/nowrap-span-probe.html: every span variant
-        // wrapped unless it restated nowrap itself).
-        //
-        // text-align IS seeded (it is a genuinely inherited CSS property).
-        // The old "double-shift" fear was a PRE-Slice-A artifact: back then
-        // both the leaf AND the parent shifted a centered run. IFC Slice A
-        // made the line-owning block the SOLE owner of horizontal alignment
-        // (apply_text_align_offset reads the block's own text_align; leaves
-        // never self-align). So `<div style="text-align:center"><h1>…</h1>`
-        // only centers if the h1 itself carries Center — a block child is
-        // never shifted by its parent's line alignment, so there is no
-        // double-shift. Without this, about's hero (logo/tagline/version) and
-        // any centered-container heading left-aligned.
         if let Some(parent) = parent_style {
             style.copy_font_size_from(parent);
-            style.font_family = parent.font_family.clone();
             style.font_weight = parent.font_weight;
             style.font_style = parent.font_style;
             style.font_stretch = parent.font_stretch;
@@ -602,7 +567,7 @@ impl layout_ctx::LayoutCtx {
             }
             "video" => {
                 style.display = rustkit_css::Display::Inline;
-                style.object_fit = "contain".to_string();
+                style.object_fit = Cow::Borrowed("contain");
                 style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
             "audio" => {
@@ -978,12 +943,15 @@ impl layout_ctx::LayoutCtx {
                     // `<audio controls>`, `[popover]` (fixed and inset; `ua_hidden` alone matches
                     // a `[hidden]` look-alike) and `<dialog open>` (#2944: a skip link with no
                     // `href` shared an `href="#"` one's pointer).
-                    let ua_attrs: String = ["href", "controls", "popover", "open", FOCUS_VISIBLE_MARK]
-                        .iter()
-                        .map(|name| if attributes.contains_key(*name) { '1' } else { '0' })
-                        .collect();
-                    if ua_attrs.contains('1') {
-                        h.push(("ua-attributes", ua_attrs));
+                    let ua_flags = [
+                        attributes.contains_key("href"),
+                        attributes.contains_key("controls"),
+                        attributes.contains_key("popover"),
+                        attributes.contains_key("open"),
+                        attributes.contains_key(FOCUS_VISIBLE_MARK),
+                    ];
+                    if ua_flags.iter().any(|&present| present) {
+                        h.push(("ua-attributes", ua_flags.iter().map(|&p| if p { '1' } else { '0' }).collect()));
                     }
                     // `dir` sets `logical_flow` above: a `dir="rtl"` row must not take
                     // an identical ltr row's style (its children then mapped
@@ -998,7 +966,7 @@ impl layout_ctx::LayoutCtx {
             _ => StyleShared::Untracked,
         };
         let share = match share {
-            StyleShared::Hit(shared) => return *shared,
+            StyleShared::Hit(shared) => return shared,
             other => other,
         };
 
@@ -1239,6 +1207,7 @@ impl layout_ctx::LayoutCtx {
         };
         style.custom_properties = vars;
 
+        let style = rustkit_layout::LayoutStyle::from(style);
         style_share_store(share, &style);
 
         if recording {

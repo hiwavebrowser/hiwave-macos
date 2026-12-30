@@ -427,7 +427,7 @@ fn an_element_whose_parent_is_not_the_enclosing_scope_shares_nothing() {
     // Under the named parent: a miss, then a hit once stored.
     let miss = style_share_lookup(&named, key);
     assert!(matches!(miss, StyleShared::Miss(_)));
-    style_share_store(miss, &ComputedStyle::new());
+    style_share_store(miss, &rustkit_layout::LayoutStyle::from(ComputedStyle::new()));
     assert!(matches!(style_share_lookup(&named, key), StyleShared::Hit(_)));
 
     // The scope ends: the same style is no longer a known parent.
@@ -455,7 +455,7 @@ fn every_untracked_or_computed_style_gets_an_id_of_its_own() {
     let id_of = |tag: &'static str| {
         style_share_tracked(|| {
             let found = style_share_lookup(&named, key(tag));
-            style_share_store(found, &ComputedStyle::new());
+            style_share_store(found, &rustkit_layout::LayoutStyle::from(ComputedStyle::new()));
         })
         .1
     };

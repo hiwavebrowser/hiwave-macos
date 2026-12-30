@@ -150,7 +150,7 @@ fn digest(ix: &RuleIndex) -> String {
         k.iter().map(|k| format!("{:?}/{:?}/{:?}/{:?}", k.id, k.tag, k.class, k.attr)).collect::<Vec<_>>().join(",")
     }
     fn buckets(b: &RuleBuckets) -> String {
-        let sorted = |m: &HashMap<String, Vec<u32>>| {
+        let sorted = |m: &rustkit_layout::hashers::SeededMap<String, Vec<u32>>| {
             let mut v: Vec<_> = m.iter().collect();
             v.sort();
             format!("{v:?}")

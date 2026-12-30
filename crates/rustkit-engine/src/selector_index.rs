@@ -701,7 +701,7 @@ pub(crate) struct WalkState {
     /// Valid for one scope: the DOM, checkedness and the
     /// prepared selectors (kept by the rule index or the query) stand
     /// still in it. None outside a scope: nothing is kept.
-    pub(crate) memo: Option<HashMap<(usize, usize), Option<Rc<Node>>>>,
+    pub(crate) memo: Option<rustkit_layout::hashers::FxHashMap<(usize, usize), Option<Rc<Node>>>>,
 }
 
 thread_local! {
@@ -733,7 +733,7 @@ impl WalkCheckedScope {
                 focus,
                 focus_within,
                 focus_visible,
-                memo: Some(HashMap::new()),
+                memo: Some(Default::default()),
             })
         }))
     }
@@ -749,7 +749,7 @@ impl WalkCheckedScope {
                 focus: state.focus,
                 focus_within: state.focus_within.clone(),
                 focus_visible: state.focus_visible,
-                memo: Some(HashMap::new()),
+                memo: Some(Default::default()),
             })
         }))
     }
@@ -848,7 +848,7 @@ impl QueryWalkGuard {
                 .then(|| std::mem::replace(&mut w.checked, checked.clone()));
             let clear_memo = w.memo.is_none();
             if clear_memo {
-                w.memo = Some(HashMap::new());
+                w.memo = Some(Default::default());
             }
             QueryWalkGuard { prev_checked, clear_memo }
         })

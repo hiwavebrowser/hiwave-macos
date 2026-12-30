@@ -86,8 +86,7 @@ impl layout_ctx::LayoutCtx {
                 );
 
                 if is_hidden {
-                    // Return an empty block for hidden elements
-                    return LayoutBox::new(BoxType::Block, ComputedStyle::new());
+                    return LayoutBox::new(BoxType::Block, style_memo::hidden_box_style());
                 }
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
@@ -120,11 +119,8 @@ impl layout_ctx::LayoutCtx {
                     // Transitions: start what this cascade's changes call for
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
-                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                    // TRANS-F: a registered custom property moves. What reads
-                    // it (`var()` in this element's own declarations) is
-                    // cascaded again with the moving values; what the
-                    // animations set over the cascade is carried across.
+                    let may_animate = self.animate_style_layout(node.id.raw(), &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
                         let _override = registered_props::OverrideScope::install(values);
@@ -145,18 +141,14 @@ impl layout_ctx::LayoutCtx {
                             animations::carry_animated(&cascaded, &style, &mut fresh);
                         }
                         fresh.custom_properties = style.custom_properties.clone();
-                        *style = fresh;
+                        style = fresh;
                     }
-                    // Its memo entry is the bare cascade, and transitions and animations are applied
-                    // after it: an element that animates, or may (it names an animation or a
-                    // transition), hands its children values its entry does not show. A retained
-                    // build treats it as changed, so they cascade (#1246 R1 item 1).
                     if may_animate {
                         note_retained_animating(node.id);
                     }
 
-                    self.resolve_computed_values(&mut style, parent_style);
-                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                    self.resolve_computed_values_layout(&mut style, parent_style);
+                    (style, share_id, may_animate)
                 };
 
                 // Check for display: none. The element generates no box,
@@ -178,44 +170,12 @@ impl layout_ctx::LayoutCtx {
                         &styled.style,
                         false,
                     );
-                    // The empty box handed back says `none`, so the parent
-                    // drops it even where an empty block is kept (a flex or
-                    // grid item): CH2.B10, chrome.html's hidden panels were
-                    // flex items and took a `gap` each.
-                    let mut none = ComputedStyle::new();
-                    none.display = rustkit_css::Display::None;
-                    return LayoutBox::new(BoxType::Block, none);
+                    return LayoutBox::new(BoxType::Block, style_memo::display_none_box_style());
                 }
 
-                // CSS Display 3 §2.7 / CSS 2.1 §9.7: flex and grid items,
-                // floats, and absolutely positioned boxes are blockified.
-                // `none` and `contents` generate no box, so `blockified`
-                // leaves them. An absolute box's float computes to none
-                // before that, or a `float: left; position: absolute` span
-                // would be blockified twice and still report a float.
-                let out_of_flow = matches!(
-                    style.position,
-                    rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
-                );
-                if out_of_flow {
-                    style.float = rustkit_css::Float::None;
-                }
-                let is_item = parent_style.is_some_and(ComputedStyle::blockifies_children);
-                let floated = style.float != rustkit_css::Float::None;
-                // The root is blockified where `<html>`'s style is computed
-                // (layout starts at body). A document with no body builds
-                // the html box here, so the same rule applies.
-                if tag_lower == "html" && style.display == rustkit_css::Display::Contents {
-                    style.display = rustkit_css::Display::Block;
-                }
-                // An inline-level abspos box keeps its static position on
-                // the line (CH2.B25), so layout is told what it was.
-                if out_of_flow {
-                    style.abspos_was_inline_level = style.display.is_inline_level();
-                }
-                if is_item || out_of_flow || floated || tag_lower == "html" {
-                    style.display = style.display.blockified();
-                }
+                // CSS Display 3 §2.7 / CSS 2.1 §9.7: blockify flex/grid items, floats, abspos, and root.
+                let (out_of_flow, floated, is_item) =
+                    style_memo::blockify_box_style(&mut style, parent_style, &tag_lower);
 
                 // Handle replaced elements (images)
                 if tag_lower == "img" {

@@ -395,9 +395,9 @@ fn the_heading_scale_is_monotonically_decreasing() {
             let s = e.lctx.compute_style_for_element(t, &attrs, &[], &vars, &[], &[], SiblingContext::SOLE, None);
             // The UA heading sizes are em of the parent (CH2.B31); the
             // cascade absolutizes them, here against the 16px default.
-            match s.font_size {
-                rustkit_css::Length::Px(px) => px,
-                rustkit_css::Length::Em(em) => em * 16.0,
+            match &s.font_size {
+                rustkit_css::Length::Px(px) => *px,
+                rustkit_css::Length::Em(em) => *em * 16.0,
                 other => panic!("<{t}> font-size is {other:?}, expected Px or Em"),
             }
         })
