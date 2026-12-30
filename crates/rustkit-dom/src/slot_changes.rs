@@ -99,6 +99,7 @@ pub fn assign_nodes(slot: &Rc<Node>, nodes: &[Rc<Node>]) {
     manual.slots.insert(slot.id, (Rc::downgrade(slot), list));
     MANUAL.with(|map| keep(&mut map.borrow_mut(), &root, manual));
     crate::note_mutation();
+    crate::svg_track::note_all();
     touch(&root, |t| {
         if changed {
             t.assigned.insert(slot.id);

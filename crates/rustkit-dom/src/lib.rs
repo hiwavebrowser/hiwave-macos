@@ -19,6 +19,7 @@ pub mod images;
 pub mod shadow;
 mod autofocus;
 pub mod slot_changes;
+mod svg_track;
 pub mod xml;
 
 pub use events::{
@@ -37,6 +38,7 @@ pub use images::{
 pub use attr_map::AttrMap;
 pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
+pub use svg_track::{style_generation, svg_generation};
 
 use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
@@ -328,6 +330,8 @@ pub struct Node {
     wrapped: Cell<bool>,
     /// Cached hint for this node's index in its parent's `children` vec (`child_index`).
     child_index: Cell<usize>,
+    /// Impact flags for `svg_generation()` / `style_generation()` (`svg_track`).
+    pub(crate) svg_bits: Cell<u8>,
     /// META-REFERRER-STICKY, on a Document node only: the `<meta name=referrer>` policy set last
     /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
     /// connected one's name or content changes; never cleared by a removal.
@@ -433,6 +437,7 @@ impl Node {
         if !AUTOFOCUS_SEEN.with(Cell::get) && has_autofocus(&node_type) {
             AUTOFOCUS_SEEN.with(|seen| seen.set(true));
         }
+        let svg_bits = Cell::new(svg_track::initial_bits(&node_type));
         Rc::new(Self {
             id,
             node_type,
@@ -449,6 +454,7 @@ impl Node {
             owner: Cell::new(0),
             wrapped: Cell::new(false),
             child_index: Cell::new(0),
+            svg_bits,
             meta_referrer: Cell::new(0),
         })
     }
@@ -511,6 +517,7 @@ impl Node {
     /// string is a disabled sheet and is skipped by style resolution.
     pub fn set_adopted_styles(&self, texts: Vec<String>) {
         note_mutation();
+        svg_track::note_all();
         self.adopted_generation.set(self.adopted_generation.get().wrapping_add(1));
         *self.adopted_styles.borrow_mut() = texts;
     }
@@ -684,6 +691,7 @@ impl Node {
         child.child_index.set(children.len());
         children.push(child.clone());
         drop(children);
+        svg_track::on_insert(self, &child);
         self.note_meta_referrer(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
@@ -794,6 +802,7 @@ impl Node {
         if let Some(parent) = self.parent() {
             slot_changes::note_removed(&parent, self);
             note_mutation();
+            svg_track::on_remove(&parent, self);
             note_form_tree_change(self);
             parent.end_sheet();
             self.moved();
@@ -849,6 +858,7 @@ impl Node {
             new_child.child_index.set(idx);
             children.insert(idx, new_child.clone());
             drop(children);
+            svg_track::on_insert(self, &new_child);
             self.note_meta_referrer(&new_child);
             slot_changes::note_inserted(self, &new_child);
             self.note_autofocus(&new_child);
@@ -871,6 +881,7 @@ impl Node {
         note_mutation();
         self.end_sheet();
         for child in &kids {
+            svg_track::on_remove(self, child);
             slot_changes::note_removed(self, child);
             note_form_tree_change(child);
             child.moved();
@@ -984,6 +995,8 @@ pub struct Document {
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
     shadow_roots: Cell<usize>,
+    /// True once any `<svg>` (or SVG-namespace) element has been created in this document.
+    has_svg: Cell<bool>,
     /// The scripting flag the document was parsed with (HTML §13.2.3.5):
     /// its scripts run, so `<noscript>` holds text. Fragments parsed for
     /// its elements (`innerHTML`) follow it.
@@ -1260,6 +1273,7 @@ impl Document {
             by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
+            has_svg: Cell::new(false),
             scripting: Cell::new(false),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
             defined_custom_elements: RefCell::new(std::collections::HashSet::new()),
@@ -1278,6 +1292,7 @@ impl Document {
     pub fn set_parser_sheets(&self, scope: Option<(Rc<ParserSheets>, usize)>) {
         // A forced layout made in this scope must not be reused outside it.
         note_mutation();
+        svg_track::note_all();
         *self.parser_sheets.borrow_mut() = scope;
     }
 
@@ -1293,6 +1308,7 @@ impl Document {
     /// again after one.
     pub fn set_style_sheet_disabled(&self, element: &Node, disabled: bool) {
         note_mutation();
+        svg_track::note_all();
         let mut map = self.disabled_style_sheets.borrow_mut();
         if disabled {
             map.insert(element.id, element.sheet_generation());
@@ -1367,6 +1383,7 @@ impl Document {
             return false;
         }
         note_mutation();
+        svg_track::note_all();
         list.push((name.to_string(), rule));
         true
     }
@@ -1509,10 +1526,15 @@ impl Document {
     fn note_default_muted(&self, node: &Rc<Node>) {
         if let NodeType::Element {
             tag_name,
+            namespace,
             attributes,
-            ..
         } = &node.node_type
         {
+            if !self.has_svg.get()
+                && (namespace == "http://www.w3.org/2000/svg" || tag_name.eq_ignore_ascii_case("svg"))
+            {
+                self.has_svg.set(true);
+            }
             if attributes.contains_key("muted")
                 && (tag_name.eq_ignore_ascii_case("video")
                     || tag_name.eq_ignore_ascii_case("audio"))
@@ -1520,6 +1542,12 @@ impl Document {
                 self.default_muted.borrow_mut().insert(node.id);
             }
         }
+    }
+
+    /// Whether any `<svg>` (or SVG-namespace) element has ever been created in this document.
+    #[inline]
+    pub fn has_svg(&self) -> bool {
+        self.has_svg.get()
     }
 
     /// Whether media element `id` was made with a `muted` attribute: its `muted` starts
@@ -1549,12 +1577,18 @@ impl Document {
     /// extraction) silently depend on document order — CSS rule order breaks
     /// ties, so random sheet order made identical renders differ run-to-run.
     pub fn get_elements_by_tag_name(&self, tag_name: &str) -> Vec<Rc<Node>> {
-        // Bound both the vocabulary and the space per entry. Script can
-        // request arbitrary tag names, and some pages have thousands of images.
-        let resource = ["meta", "img", "base"].into_iter().find(|t| *t == tag_name);
-        if let Some(tag) = resource {
+        let cached_spec: Option<(&'static str, u64, usize)> = match tag_name {
+            "meta" => Some(("meta", mutation_generation(), 256)),
+            "img" => Some(("img", mutation_generation(), 256)),
+            "base" => Some(("base", mutation_generation(), 256)),
+            "style" => Some(("style", style_generation(), 256)),
+            "link" => Some(("link", style_generation(), 256)),
+            "svg" => Some(("svg", svg_generation(), 2048)),
+            _ => None,
+        };
+        if let Some((tag, expected_gen, _)) = cached_spec {
             if let Some((generation, nodes)) = self.resource_tags.borrow().get(tag) {
-                if *generation == mutation_generation() {
+                if *generation == expected_gen {
                     if let Some(result) = nodes.iter().map(Weak::upgrade).collect::<Option<Vec<_>>>() {
                         return result;
                     }
@@ -1569,10 +1603,10 @@ impl Document {
                 result.push(n.clone());
             }
         });
-        if let Some(tag) = resource.filter(|_| result.len() <= 256) {
+        if let Some((tag, expected_gen, _)) = cached_spec.filter(|(_, _, cap)| result.len() <= *cap) {
             self.resource_tags.borrow_mut().insert(
                 tag,
-                (mutation_generation(), result.iter().map(Rc::downgrade).collect()),
+                (expected_gen, result.iter().map(Rc::downgrade).collect()),
             );
         }
         result
@@ -1742,6 +1776,7 @@ impl Document {
         note_form_data_change(&old.node_type, &node_type);
         slot_changes::note_data(&old, &node_type);
         let new = Node::new(id, node_type);
+        svg_track::on_replace(&old, &new);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
         new.adopted_generation.set(old.adopted_generation.get());
