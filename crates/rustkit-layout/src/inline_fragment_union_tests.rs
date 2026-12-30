@@ -7,7 +7,7 @@ use rustkit_css::ComputedStyle;
 fn text_box(text: &str, content: Rect, lines: &[(f32, f32)]) -> LayoutBox {
     let mut b = LayoutBox::new(BoxType::Text(text.to_string()), ComputedStyle::new());
     b.dimensions.content = content;
-    b.text_lines = Some(
+    b.text_lines = Some(std::sync::Arc::new(
         lines
             .iter()
             .map(|(width, x_offset)| TextLine {
@@ -17,7 +17,7 @@ fn text_box(text: &str, content: Rect, lines: &[(f32, f32)]) -> LayoutBox {
                 justify_space: 0.0,
             })
             .collect(),
-    );
+    ));
     b
 }
 
@@ -374,7 +374,7 @@ fn paint_seats_every_line_where_the_fragment_rule_puts_it() {
     style.line_height = rustkit_css::LineHeight::Number(1.25);
     let mut text = LayoutBox::new(BoxType::Text("abc".into()), style);
     text.dimensions.content = Rect::new(10.0, 100.0, 90.0, 60.0);
-    text.text_lines = Some(vec![
+    text.text_lines = Some(std::sync::Arc::new(vec![
         TextLine {
             text: "one".into(),
             width: 50.0,
@@ -393,7 +393,7 @@ fn paint_seats_every_line_where_the_fragment_rule_puts_it() {
             x_offset: 20.0,
             justify_space: 0.0,
         },
-    ]);
+    ]));
     let frags = text.text_line_fragments().expect("wrapped text has fragments");
     root.children.push(text);
 

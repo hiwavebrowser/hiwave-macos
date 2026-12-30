@@ -24,6 +24,7 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+mod layout_memo_outputs;
 pub mod font_rule_order;
 mod font_stand_ins;
 #[cfg(target_os = "macos")]
@@ -892,8 +893,9 @@ pub struct LayoutBox {
     /// blocked click-to-focus and keyboard dispatch — without it a hit test
     /// can locate a box but not the element it came from.
     pub node_id: Option<usize>,
-    /// Wrapped lines for text boxes (`None` = single-run text, no wrap).
-    pub text_lines: Option<Vec<TextLine>>,
+    /// Wrapped lines for text boxes (`None` = single-run text, no wrap). Shared via `Arc` so
+    /// `layout_memo` snapshot/restore clones in O(1) without deep-copying `TextLine` strings.
+    pub text_lines: Option<std::sync::Arc<Vec<TextLine>>>,
     /// FLOW offset of visual line 0 when this text box was laid out
     /// MID-LINE by `layout_text_in_flow` (phase-5 split): line 0 starts at
     /// the inline cursor, not the container origin. `None` = block-path

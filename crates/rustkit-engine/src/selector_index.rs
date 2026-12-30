@@ -366,16 +366,18 @@ impl SubjectCompound {
             Self::Root => tag_name.eq_ignore_ascii_case("html"),
             Self::IdOnly(id) => attributes.get("id").is_some_and(|el_id| el_id == id),
             Self::ClassesOnly(classes) => attributes.get("class").is_some_and(|el_class| {
-                classes.iter().all(|c| el_class.split_whitespace().any(|e| e == c))
+                classes.iter().all(|c| el_class.split_ascii_whitespace().any(|e| e == c))
             }),
             Self::General { tag, parts } => {
                 if !tag.is_empty() && !tag.eq_ignore_ascii_case(tag_name) {
                     return false;
                 }
+                let mut cached_class: Option<Option<&str>> = None;
                 parts.iter().all(|part| match part {
-                    SubjectPart::Class(class) => attributes
-                        .get("class")
-                        .is_some_and(|el_class| el_class.split_whitespace().any(|c| c == class)),
+                    SubjectPart::Class(class) => {
+                        let el_class = *cached_class.get_or_insert_with(|| attributes.get("class").map(String::as_str));
+                        el_class.is_some_and(|cls| cls.split_ascii_whitespace().any(|c| c == class))
+                    }
                     SubjectPart::Id(id) => attributes.get("id") == Some(id),
                     SubjectPart::Attr(attr) => SelectorMatcher.match_attribute_selector(attr, attributes),
                     SubjectPart::Pseudo(name, arg) => {

@@ -38,6 +38,7 @@
 //! every position computed as `origin + (local terms)` (parked row LAYOUT-REASSOCIATE).
 
 use super::*;
+use crate::layout_memo_outputs::{close, restore, snapshot, snapshot_and_fingerprint, BoxOutputs};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,28 +78,38 @@ pub fn take_memo_counters() -> MemoCounters {
     COUNTERS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
-fn count(f: impl FnOnce(&mut MemoCounters)) {
-    let mut d = MemoCounters::default();
-    f(&mut d);
+#[inline]
+fn count_hit(restored: usize) {
+    let restored = restored as u64;
     COUNTERS.with(|c| {
         let mut c = c.borrow_mut();
-        c.hits += d.hits;
-        c.verified += d.verified;
-        c.misses += d.misses;
-        c.stored += d.stored;
-        c.refused += d.refused;
-        c.restored_boxes += d.restored_boxes;
+        c.hits += 1;
+        c.restored_boxes += restored;
     });
-    // Process-wide totals count only runs using the default mode (a corpus run),
-    // not the tests that set a mode on their thread.
     if MODE_OVERRIDE.with(|m| m.get()).is_none() {
         use std::sync::atomic::Ordering::Relaxed;
-        TOTALS[0].fetch_add(d.hits, Relaxed);
-        TOTALS[1].fetch_add(d.verified, Relaxed);
-        TOTALS[2].fetch_add(d.misses, Relaxed);
-        TOTALS[3].fetch_add(d.stored, Relaxed);
-        TOTALS[4].fetch_add(d.refused, Relaxed);
-        TOTALS[5].fetch_add(d.restored_boxes, Relaxed);
+        TOTALS[0].fetch_add(1, Relaxed);
+        if restored != 0 {
+            TOTALS[5].fetch_add(restored, Relaxed);
+        }
+    }
+}
+
+#[inline]
+fn count_one(idx: usize) {
+    COUNTERS.with(|c| {
+        let mut c = c.borrow_mut();
+        match idx {
+            1 => c.verified += 1,
+            2 => c.misses += 1,
+            3 => c.stored += 1,
+            4 => c.refused += 1,
+            _ => {}
+        }
+    });
+    if MODE_OVERRIDE.with(|m| m.get()).is_none() {
+        use std::sync::atomic::Ordering::Relaxed;
+        TOTALS[idx].fetch_add(1, Relaxed);
     }
 }
 
@@ -152,41 +163,6 @@ pub(crate) struct MemoKey {
     /// FLEX-REMEASURE: the box shares its parent's float context, which is empty (a box whose shared
     /// context holds floats is not memoised): a restore writes the empty context back.
     shares_floats: bool,
-}
-
-/// The fields layout writes on a descendant, positions relative to the memoised box's content
-/// origin. (`incremental.rs`'s `own_inputs_equal` destructure is the full field list; the others
-/// are style-derived, set by the engine after layout, or set before it.) `formatting_root` is an input,
-/// hashed into the key (`input_fingerprint`), not an output.
-#[derive(Clone)]
-struct BoxOutputs {
-    dimensions: Dimensions,
-    text_lines: Option<Vec<TextLine>>,
-    used_grid_tracks: Option<std::sync::Arc<crate::grid::UsedTracks>>,
-    text_flow_first_offset: Option<f32>,
-    table_caption_shift: Option<(f32, f32)>,
-    percent_height_is_auto: bool,
-    context_floats: Option<Box<FloatContext>>,
-    /// `ListMarker::float_shift`, which the loop around a list item writes.
-    marker_shift: f32,
-    /// LAY1 bookkeeping (the (width, percentage base) the children were last laid out at, and a padding-box
-    /// rect in absolute coordinates, so relative here):
-    /// set or reset by every layout of the box, so a skipped layout must leave what it would have.
-    children_laid_at: Option<(f32, f32)>,
-    abspos_cb_hint: Option<Rect>,
-    /// The containing block outside lays this box out later: nothing below it is recorded.
-    awaits_containing_block: bool,
-    static_share_x: f32,
-    /// SET2: the pitch `set_wrapped_pitch` gave a wrapped text run, which the next visit reads back
-    /// to take it out of the run's height again.
-    text_line_pitch: Option<f32>,
-    /// INLINE-MID-LINE: a wrapped inline's (line boxes, end x, line height), the x relative here.
-    inline_flow_end: Option<(usize, f32, f32)>,
-    /// The height `layout_replaced_overlay` gave the root of a media element's controls, in its style: later
-    /// passes read it there.
-    controls_height: Option<f32>,
-    /// The inline loop of the block around a run sets it, in the layout that is recorded.
-    starts_wrapped_line: bool,
 }
 
 struct MemoEntry {
@@ -324,7 +300,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
     h.finish()
 }
 
-fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseContext) -> MemoKey {
+fn key_for_with_inputs(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseContext, inputs: u64) -> MemoKey {
     use std::hash::{Hash, Hasher};
     let mut h = crate::hashers::fingerprint_hasher();
     let d = &b.dimensions;
@@ -338,9 +314,13 @@ fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseC
         definite_height: definite_height.map(f32::to_bits),
         edges: h.finish(),
         margin: margin.clone(),
-        inputs: input_fingerprint(b),
+        inputs,
         shares_floats: b.context_floats.is_some(),
     }
+}
+
+fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseContext) -> MemoKey {
+    key_for_with_inputs(b, definite_height, margin, input_fingerprint(b))
 }
 
 /// Every field of a box, classed for the memo. The destructure names every field, so a new one does
@@ -423,110 +403,6 @@ fn classify_every_field(b: &LayoutBox) {
     } = b;
 }
 
-/// The recorded outputs of every descendant of `b` (pre-order), or `None` when one of them
-/// depends on state outside the subtree.
-fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
-    snapshot_with_cap(b, b.children.len())
-}
-
-fn snapshot_with_cap(b: &LayoutBox, cap: usize) -> Option<Vec<BoxOutputs>> {
-    fn walk(b: &LayoutBox, ox: f32, oy: f32, out: &mut Vec<BoxOutputs>) -> bool {
-        for c in &b.children {
-            // Fixed boxes are placed against the viewport and sticky ones against a scroll
-            // container, neither of which moves with this box's origin, so a translated restore
-            // would be wrong for them; but one that waits for its containing block has only its
-            // static position, which does move with this box. An absolute box is anchored to its PARENT's padding box
-            // (`reanchor_absolute_children`), always inside this subtree, so it translates like
-            // any other descendant. A stacking context is a z-order record built before layout.
-            if !c.awaits_containing_block
-                && (c.sticky_state.is_some()
-                || matches!(c.position, Position::Fixed | Position::Sticky)
-                || matches!(c.style.position, rustkit_css::Position::Fixed | rustkit_css::Position::Sticky))
-            {
-                return false;
-            }
-            let mut dimensions = c.dimensions.clone();
-            dimensions.content.x -= ox;
-            dimensions.content.y -= oy;
-            let context_floats = c.context_floats.as_ref().map(|f| Box::new(f.translated(-ox, -oy)));
-            out.push(BoxOutputs {
-                dimensions,
-                text_lines: c.text_lines.clone(),
-                used_grid_tracks: c.used_grid_tracks.clone(),
-                text_flow_first_offset: c.text_flow_first_offset,
-                table_caption_shift: c.table_caption_shift,
-                percent_height_is_auto: c.percent_height_is_auto,
-                context_floats,
-                marker_shift: c.list_marker.as_deref().map_or(0.0, |m| m.float_shift),
-                children_laid_at: c.children_laid_at,
-                abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
-                awaits_containing_block: c.awaits_containing_block,
-                static_share_x: c.static_share_x,
-                text_line_pitch: c.text_line_pitch,
-                inline_flow_end: c.inline_flow_end.map(|(n, x, lh)| (n, x - ox, lh)),
-                controls_height: match (&b.box_type, &c.style.height) {
-                    (BoxType::Image { .. }, Length::Px(h)) => Some(*h),
-                    _ => None,
-                },
-                starts_wrapped_line: c.starts_wrapped_line,
-            });
-            if !c.awaits_containing_block && !c.children.is_empty() && !walk(c, ox, oy, out) {
-                return false;
-            }
-        }
-        true
-    }
-    let (ox, oy) = (b.dimensions.content.x, b.dimensions.content.y);
-    let mut out = Vec::with_capacity(cap.max(b.children.len()));
-    walk(b, ox, oy, &mut out).then_some(out)
-}
-
-/// Write `outputs` onto the descendants of `b`, translated to `b`'s content origin. `false`, with
-/// nothing written, when the tree below `b` has a different shape from the one recorded.
-fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
-    fn fits(b: &LayoutBox, it: &mut std::slice::Iter<'_, BoxOutputs>) -> bool {
-        b.children.iter().all(|c| it.next().is_some_and(|o| o.awaits_containing_block || fits(c, it)))
-    }
-    let mut left = outputs.iter();
-    if !fits(b, &mut left) || left.next().is_some() {
-        return false;
-    }
-    fn walk(b: &mut LayoutBox, ox: f32, oy: f32, it: &mut std::slice::Iter<'_, BoxOutputs>) {
-        for c in &mut b.children {
-            let Some(o) = it.next() else { return };
-            c.dimensions = o.dimensions.clone();
-            c.dimensions.content.x += ox;
-            c.dimensions.content.y += oy;
-            c.awaits_containing_block = o.awaits_containing_block;
-            c.static_share_x = o.static_share_x;
-            if o.awaits_containing_block {
-                continue;
-            }
-            c.text_lines = o.text_lines.clone();
-            c.used_grid_tracks.clone_from(&o.used_grid_tracks);
-            c.text_flow_first_offset = o.text_flow_first_offset;
-            c.table_caption_shift = o.table_caption_shift;
-            c.percent_height_is_auto = o.percent_height_is_auto;
-            c.context_floats = o.context_floats.as_ref().map(|f| f.translated(ox, oy));
-            if let Some(marker) = c.list_marker.as_deref_mut() {
-                marker.float_shift = o.marker_shift;
-            }
-            c.children_laid_at = o.children_laid_at;
-            c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
-            c.text_line_pitch = o.text_line_pitch;
-            c.inline_flow_end = o.inline_flow_end.map(|(n, x, lh)| (n, x + ox, lh));
-            if let Some(h) = o.controls_height {
-                c.style.height = Length::Px(h);
-            }
-            c.starts_wrapped_line = o.starts_wrapped_line;
-            walk(c, ox, oy, it);
-        }
-    }
-    let (ox, oy) = (b.dimensions.content.x, b.dimensions.content.y);
-    walk(b, ox, oy, &mut outputs.iter());
-    true
-}
-
 /// `b` for the whole-box comparison, without what is left from an earlier pass in a box that waits
 /// for its containing block.
 fn settled(b: &LayoutBox) -> String {
@@ -569,102 +445,6 @@ fn rounded(s: &str) -> String {
         }
     }
     out
-}
-
-const EPS: f32 = 0.01;
-
-fn close(a: f32, b: f32) -> bool {
-    (a - b).abs() <= EPS || (a.is_nan() && b.is_nan())
-}
-
-fn close_edges(a: &EdgeSizes, b: &EdgeSizes) -> bool {
-    close(a.top, b.top) && close(a.right, b.right) && close(a.bottom, b.bottom) && close(a.left, b.left)
-}
-
-fn close_rect(a: &Rect, b: &Rect) -> bool {
-    close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height)
-}
-
-fn close_floats(a: &Option<Box<FloatContext>>, b: &Option<Box<FloatContext>>) -> bool {
-    fn side(a: &[FloatExclusion], b: &[FloatExclusion]) -> bool {
-        a.len() == b.len()
-            && a.iter().zip(b).all(|(x, y)| close_rect(&x.rect, &y.rect) && format!("{:?}", x.float_type) == format!("{:?}", y.float_type))
-    }
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => side(&a.left_floats, &b.left_floats) && side(&a.right_floats, &b.right_floats),
-        _ => false,
-    }
-}
-
-impl BoxOutputs {
-    /// The same layout result, up to float rounding from translating positions.
-    fn close_to(&self, other: &BoxOutputs) -> bool {
-        let (a, b) = (&self.dimensions, &other.dimensions);
-        if self.static_share_x != other.static_share_x {
-            return false;
-        }
-        if self.awaits_containing_block && other.awaits_containing_block {
-            // The rest is left from an earlier pass, and its containing block writes it.
-            return close_rect(&a.content, &b.content);
-        }
-        close_rect(&a.content, &b.content)
-            && close_edges(&a.padding, &b.padding)
-            && close_edges(&a.border, &b.border)
-            && close_edges(&a.margin, &b.margin)
-            && close_edges(&a.scrollbar, &b.scrollbar)
-            && match (&self.text_lines, &other.text_lines) {
-                (None, None) => true,
-                (Some(x), Some(y)) => {
-                    x.len() == y.len()
-                        && x.iter().zip(y).all(|(p, q)| {
-                            p.text == q.text && close(p.width, q.width) && close(p.x_offset, q.x_offset) && close(p.justify_space, q.justify_space)
-                        })
-                }
-                _ => false,
-            }
-            && match (self.text_flow_first_offset, other.text_flow_first_offset) {
-                (None, None) => true,
-                (Some(x), Some(y)) => close(x, y),
-                _ => false,
-            }
-            && match (self.table_caption_shift, other.table_caption_shift) {
-                (None, None) => true,
-                (Some((a1, a2)), Some((b1, b2))) => close(a1, b1) && close(a2, b2),
-                _ => false,
-            }
-            && self.percent_height_is_auto == other.percent_height_is_auto
-            && self.awaits_containing_block == other.awaits_containing_block
-            && self.starts_wrapped_line == other.starts_wrapped_line
-            && close_floats(&self.context_floats, &other.context_floats)
-            && close(self.marker_shift, other.marker_shift)
-            && match (self.children_laid_at, other.children_laid_at) {
-                (None, None) => true,
-                (Some((w1, b1)), Some((w2, b2))) => close(w1, w2) && close(b1, b2),
-                _ => false,
-            }
-            && match (&self.abspos_cb_hint, &other.abspos_cb_hint) {
-                (None, None) => true,
-                (Some(x), Some(y)) => close_rect(x, y),
-                _ => false,
-            }
-            && self.used_grid_tracks == other.used_grid_tracks
-            && match (self.text_line_pitch, other.text_line_pitch) {
-                (None, None) => true,
-                (Some(a), Some(b)) => close(a, b),
-                _ => false,
-            }
-            && match (self.inline_flow_end, other.inline_flow_end) {
-                (None, None) => true,
-                (Some((n1, x1, h1)), Some((n2, x2, h2))) => n1 == n2 && close(x1, x2) && close(h1, h2),
-                _ => false,
-            }
-            && match (self.controls_height, other.controls_height) {
-                (None, None) => true,
-                (Some(a), Some(b)) => close(a, b),
-                _ => false,
-            }
-    }
 }
 
 /// Subtrees up to this many boxes also get the whole-box Debug comparison in verify mode, which
@@ -724,10 +504,7 @@ impl LayoutBox {
                     // A recorded result for a tree of another shape cannot be written back: it is
                     // dropped, and this call is a miss that records a fresh one.
                     if restore(self, &entry.outputs) {
-                        count(|c| {
-                            c.hits += 1;
-                            c.restored_boxes += entry.outputs.len() as u64;
-                        });
+                        count_hit(entry.outputs.len());
                         self.dimensions.content.height = entry.end_height;
                         *margin_context = entry.end_margin.clone();
                         if entry.key.shares_floats {
@@ -738,7 +515,7 @@ impl LayoutBox {
                         return;
                     }
                     memo.entries.remove(0);
-                    count(|c| c.misses += 1);
+                    count_one(2);
                     hit = None;
                 }
                 MemoMode::Verify => {
@@ -775,7 +552,7 @@ impl LayoutBox {
                 MemoMode::Off => {}
             }
         } else {
-            count(|c| c.misses += 1);
+            count_one(2);
         }
 
         // FLEX-REMEASURE: the key is taken again after the run, from the tree the run leaves: a first
@@ -786,7 +563,7 @@ impl LayoutBox {
         self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
 
         if verifying {
-            count(|c| c.verified += 1);
+            count_one(1);
             let recorded = &memo.entries[0];
             let ok = match snapshot(self) {
                 Some(actual) => {
@@ -816,20 +593,23 @@ impl LayoutBox {
         // restore (the floats are not in the snapshot), so it is not recorded.
         let added_floats = self.context_floats.as_ref().is_some_and(|f| !f.is_empty());
         if hit.is_none() && added_floats {
-            count(|c| c.refused += 1);
+            count_one(4);
         } else if hit.is_none() {
             let cap = memo.entries.first().map_or(self.children.len(), |e| e.outputs.len());
-            match snapshot_with_cap(self, cap) {
-                Some(outputs) => {
-                    count(|c| c.stored += 1);
-                    let key = MemoKey { shares_floats: shares_in, ..key_for(self, definite_height, &margin_in) };
+            match snapshot_and_fingerprint(self, cap) {
+                Some((outputs, inputs)) => {
+                    count_one(3);
+                    let key = MemoKey {
+                        shares_floats: shares_in,
+                        ..key_for_with_inputs(self, definite_height, &margin_in, inputs)
+                    };
                     memo.entries.insert(
                         0,
                         MemoEntry::new(key, outputs, self.dimensions.content.height, margin_context.clone()),
                     );
                     memo.entries.truncate(2);
                 }
-                None => count(|c| c.refused += 1),
+                None => count_one(4),
             }
         }
         self.layout_memo = Some(memo);
@@ -899,6 +679,28 @@ mod restore_tests {
         let mut other = outputs.clone();
         other[0].text_line_pitch = None;
         assert!(!outputs[0].close_to(&other[0]));
+    }
+
+    #[test]
+    fn snapshot_and_fingerprint_matches_input_fingerprint() {
+        let style = rustkit_css::ComputedStyle::default();
+        let mut root = LayoutBox::new(BoxType::Block, style.clone());
+        let mut c1 = LayoutBox::new(BoxType::Block, style.clone());
+        c1.context_floats = Some(FloatContext::new());
+        let mut gc = LayoutBox::new(BoxType::Block, style.clone());
+        gc.float = Float::Left;
+        c1.children.push(gc);
+        let mut c2 = LayoutBox::new(BoxType::Block, style.clone());
+        c2.position = Position::Absolute;
+        c2.awaits_containing_block = true;
+        c2.children.push(LayoutBox::new(BoxType::Block, style));
+        root.children.push(c1);
+        root.children.push(c2);
+        let (outputs, fp) = snapshot_and_fingerprint(&root, 0).expect("snapshot");
+        assert_eq!(fp, input_fingerprint(&root));
+        assert_eq!(outputs.len(), 3);
+        assert!(outputs[0].has_empty_floats());
+        assert!(outputs[0].context_floats.is_none());
     }
 
     #[test]
@@ -1000,13 +802,14 @@ fn abspos_escapes(b: &LayoutBox) -> bool {
 /// (`layout_flex_container_at`'s containing box, positioning box, used and resolved inner heights),
 /// the box's own edges and the input state below it (`input_fingerprint`); a tag keeps the entries
 /// apart from the block-children entries in the same box memo.
-fn flex_key(
+fn flex_key_with_inputs(
     b: &LayoutBox,
     container_box: &Dimensions,
     positioning_cb: Option<&Dimensions>,
     used_inner_height: Option<f32>,
     resolved: Option<f32>,
     percent_min: Option<f32>,
+    inputs: u64,
 ) -> MemoKey {
     use std::hash::{Hash, Hasher};
     let mut h = crate::hashers::fingerprint_hasher();
@@ -1039,9 +842,20 @@ fn flex_key(
         definite_height: used_inner_height.map(f32::to_bits),
         edges: h.finish(),
         margin: MarginCollapseContext::new(),
-        inputs: input_fingerprint(b),
+        inputs,
         shares_floats: false,
     }
+}
+
+fn flex_key(
+    b: &LayoutBox,
+    container_box: &Dimensions,
+    positioning_cb: Option<&Dimensions>,
+    used_inner_height: Option<f32>,
+    resolved: Option<f32>,
+    percent_min: Option<f32>,
+) -> MemoKey {
+    flex_key_with_inputs(b, container_box, positioning_cb, used_inner_height, resolved, percent_min, input_fingerprint(b))
 }
 
 impl LayoutBox {
@@ -1095,17 +909,14 @@ impl LayoutBox {
                 }
                 let entry = &memo.entries[0];
                 if restore(self, &entry.outputs) {
-                    count(|c| {
-                        c.hits += 1;
-                        c.restored_boxes += entry.outputs.len() as u64;
-                    });
+                    count_hit(entry.outputs.len());
                     self.dimensions.content.height = entry.end_height;
                     self.dimensions.content.width = entry.end_width;
                     self.layout_memo = Some(memo);
                     return;
                 }
                 memo.entries.remove(0);
-                count(|c| c.misses += 1);
+                count_one(2);
             }
             (Some(i), MemoMode::Verify) => {
                 let e = &memo.entries[i];
@@ -1131,7 +942,7 @@ impl LayoutBox {
                 }
                 verify = Some((e.outputs.clone(), e.end_height, e.end_width));
             }
-            _ => count(|c| c.misses += 1),
+            _ => count_one(2),
         }
         run(self);
         // Entries a nested block-children layout of this box recorded during the run.
@@ -1143,7 +954,7 @@ impl LayoutBox {
             }
         }
         if let Some((outputs, h, w)) = verify {
-            count(|c| c.verified += 1);
+            count_one(1);
             let ok = snapshot(self)
                 .is_some_and(|a| a.len() == outputs.len() && a.iter().zip(&outputs).all(|(x, y)| x.close_to(y)))
                 && close(self.dimensions.content.height, h)
@@ -1164,17 +975,25 @@ impl LayoutBox {
             }
         } else {
             let cap = memo.entries.first().map_or(self.children.len(), |e| e.outputs.len());
-            match snapshot_with_cap(self, cap) {
-                Some(outputs) => {
-                    count(|c| c.stored += 1);
-                    let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
+            match snapshot_and_fingerprint(self, cap) {
+                Some((outputs, inputs)) => {
+                    count_one(3);
+                    let key = flex_key_with_inputs(
+                        self,
+                        container_box,
+                        positioning_cb,
+                        used_inner_height,
+                        resolved,
+                        percent_min,
+                        inputs,
+                    );
                     let mut entry =
                         MemoEntry::new(key, outputs, self.dimensions.content.height, MarginCollapseContext::new());
                     entry.end_width = self.dimensions.content.width;
                     memo.entries.retain(|e| e.key != entry.key);
                     memo.entries.insert(0, entry);
                 }
-                None => count(|c| c.refused += 1),
+                None => count_one(4),
             }
         }
         memo.entries.truncate(4);

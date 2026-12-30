@@ -18,6 +18,41 @@
 //! element with a hundred thousand attributes (a generated page, or a
 //! hostile one) is linear and not a search of the list for each.
 
+/// Fast non-cryptographic multiply-xor hasher for engine-assigned monotonic `NodeId` keys.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct NodeIdBuildHasher;
+
+pub(crate) struct NodeIdHasher(u64);
+
+impl std::hash::BuildHasher for NodeIdBuildHasher {
+    type Hasher = NodeIdHasher;
+    #[inline]
+    fn build_hasher(&self) -> NodeIdHasher {
+        NodeIdHasher(0)
+    }
+}
+
+impl std::hash::Hasher for NodeIdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
 /// Attribute names to values, in insertion order.
 #[derive(Debug, Clone, Default)]
 pub struct AttrMap {
@@ -60,25 +95,30 @@ impl AttrMap {
     }
 
     /// False only when the name is known not to be here.
+    #[inline]
     fn may_have(&self, name: &str) -> bool {
         self.names.as_ref().is_none_or(|names| names.contains(name))
     }
 
+    #[inline]
     fn position(&self, name: &str) -> Option<usize> {
-        if !self.may_have(name) {
+        if self.pairs.is_empty() || !self.may_have(name) {
             return None;
         }
         self.pairs.iter().position(|(n, _)| n == name)
     }
 
+    #[inline]
     pub fn get(&self, name: &str) -> Option<&String> {
         self.position(name).map(|at| &self.pairs[at].1)
     }
 
+    #[inline]
     pub fn get_mut(&mut self, name: &str) -> Option<&mut String> {
         self.position(name).map(|at| &mut self.pairs[at].1)
     }
 
+    #[inline]
     pub fn contains_key(&self, name: &str) -> bool {
         self.position(name).is_some()
     }
