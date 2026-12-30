@@ -6145,6 +6145,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sg-jit"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "sg-bytecode",
+ "sg-value",
+]
+
+[[package]]
 name = "sg-object"
 version = "0.1.0"
 dependencies = [
@@ -6182,6 +6191,7 @@ dependencies = [
  "ryu-js",
  "sg-bigint",
  "sg-bytecode",
+ "sg-jit",
  "sg-value",
 ]
 

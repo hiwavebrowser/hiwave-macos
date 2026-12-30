@@ -27,7 +27,7 @@ const fn class(words: usize) -> usize {
     words.ilog2() as usize
 }
 
-const STARTS_CACHE_LEN: usize = 1024;
+const STARTS_CACHE_LEN: usize = 16384;
 
 pub(crate) struct OldSpace {
     /// Both by first address, so the block an address is in can be found.

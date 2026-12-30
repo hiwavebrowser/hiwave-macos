@@ -1,0 +1,426 @@
+//! Polymorphic property ICs, dense element ICs, globals, and closure environment codegen.
+
+use super::{
+    emit_ic_addr, emit_store_slot_with_wb, emit_sync_fuel_and_call, ENV_KIND, OBJECT_KIND, OFF_ARRAY_LEN,
+    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PROTO, OFF_SHAPE_ID, T_HOLE,
+};
+use crate::arm64::*;
+use crate::{
+    JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_WAYS,
+};
+use sg_bytecode::{Function, Op};
+use std::mem::offset_of;
+
+pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue: Label) -> bool {
+    match op {
+        Op::GetProp { d, o, name, fb } => emit_get_prop(a, pc, d, o, name, fb, epilogue),
+        Op::SetProp { o, name, a: ra, fb } | Op::SetPropStrict { o, name, a: ra, fb } => {
+            let strict = func.flags.strict || matches!(op, Op::SetPropStrict { .. });
+            emit_set_prop(a, pc, o, name, ra, fb, strict, epilogue);
+        }
+        Op::GetElem { d, o, k, fb } => emit_get_elem(a, pc, d, o, k, fb, epilogue),
+        Op::SetElem { o, k, a: ra, fb } | Op::SetElemStrict { o, k, a: ra, fb } => {
+            let strict = func.flags.strict || matches!(op, Op::SetElemStrict { .. });
+            emit_set_elem(a, pc, o, k, ra, fb, strict, epilogue);
+        }
+        Op::LoadGlobal { d, name, .. } | Op::LoadGlobalOrUndefined { d, name, .. } => {
+            let or_undef = matches!(op, Op::LoadGlobalOrUndefined { .. });
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(d));
+            a.mov_imm32(W3, u32::from(name));
+            a.mov_imm32(W4, u32::from(or_undef));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, load_global), true, epilogue);
+        }
+        Op::StoreGlobal { name, a: ra, .. } | Op::StoreGlobalStrict { name, a: ra, .. } => {
+            let strict = func.flags.strict || matches!(op, Op::StoreGlobalStrict { .. });
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(name));
+            a.mov_imm32(W3, u32::from(ra));
+            a.mov_imm32(W4, u32::from(strict));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, store_global), true, epilogue);
+        }
+        Op::LoadEnv { d, env, depth, slot } => emit_load_env(a, d, env, depth, slot),
+        Op::StoreEnv { env, depth, slot, a: ra } => emit_store_env(a, env, depth, slot, ra),
+        _ => return false,
+    }
+    true
+}
+
+fn emit_probe_prop_ic(a: &mut Asm, fb: u16, matched: Label, slow: Label) {
+    let probe = a.label();
+    emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
+    a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.mov_imm32(W8, IC_WAYS as u32);
+
+    a.bind(probe);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
+    a.cbz_w(W11, slow);
+    a.cmp_w(W12, W11);
+    a.b_cond(Cond::Eq, matched);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow);
+    a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
+    a.b(probe);
+}
+
+fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, epilogue: Label) {
+    let slow = a.label();
+    let matched = a.label();
+    let check_other = a.label();
+    let check_ov = a.label();
+    let check_proto = a.label();
+    let proto_holder_ready = a.label();
+    let proto_inline = a.label();
+    let done = a.label();
+
+    a.ldr_x(X0, X19, u32::from(o) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+
+    emit_probe_prop_ic(a, fb, matched, slow);
+
+    a.bind(matched);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+
+    a.cmp_w_imm(W13, u16::from(IC_OWN_INLINE));
+    a.b_cond(Cond::Ne, check_other);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X9, X14);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(check_other);
+    a.cmp_w_imm(W13, u16::from(IC_ARRAY_LENGTH));
+    a.b_cond(Cond::Ne, check_ov);
+    a.ldr_x(X0, X9, OFF_ARRAY_LEN);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(check_ov);
+    a.cmp_w_imm(W13, u16::from(IC_OWN_OVERFLOW));
+    a.b_cond(Cond::Ne, check_proto);
+    a.ldr_x(X11, X9, OFF_OVERFLOW);
+    a.ubfx_x_48(X11, X11);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X11, X14);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(check_proto);
+    a.cmp_w_imm(W13, u16::from(IC_PROTO_DATA));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X11, X9, OFF_PROTO);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W12, X11, OFF_SHAPE_ID);
+    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cmp_w(W12, W15);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W15, X10, offset_of!(PropIc, p2_shape) as u32);
+    a.cbz_w(W15, proto_holder_ready);
+    a.ldr_x(X11, X11, OFF_PROTO);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W12, X11, OFF_SHAPE_ID);
+    a.cmp_w(W12, W15);
+    a.b_cond(Cond::Ne, slow);
+
+    a.bind(proto_holder_ready);
+    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
+    a.cmp_w_imm(W15, u16::from(IC_FLAG_OVERFLOW));
+    a.b_cond(Cond::Ne, proto_inline);
+    a.ldr_x(X11, X11, OFF_OVERFLOW);
+    a.ubfx_x_48(X11, X11);
+    a.bind(proto_inline);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X11, X14);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(d));
+    a.mov_imm32(W3, u32::from(o));
+    a.mov_imm32(W4, u32::from(name));
+    a.mov_imm32(W5, u32::from(fb));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, get_prop_slow), true, epilogue);
+
+    a.bind(done);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, strict: bool, epilogue: Label) {
+    let slow = a.label();
+    let matched = a.label();
+    let check_ov = a.label();
+    let check_trans = a.label();
+    let done = a.label();
+
+    a.ldr_x(X0, X19, u32::from(o) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+
+    emit_probe_prop_ic(a, fb, matched, slow);
+
+    a.bind(matched);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+    a.ldr_x(X1, X19, u32::from(ra) * 8);
+
+    a.cmp_w_imm(W13, u16::from(IC_OWN_INLINE));
+    a.b_cond(Cond::Ne, check_ov);
+    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
+    a.cmp_w_imm(W15, u16::from(IC_FLAG_WRITABLE));
+    a.b_cond(Cond::Ne, slow);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(check_ov);
+    a.cmp_w_imm(W13, u16::from(IC_OWN_OVERFLOW));
+    a.b_cond(Cond::Ne, check_trans);
+    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
+    a.cmp_w_imm(W15, u16::from(IC_FLAG_WRITABLE));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X0, X9, OFF_OVERFLOW);
+    a.ubfx_x_48(X9, X0);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(check_trans);
+    a.cmp_w_imm(W13, u16::from(IC_TRANSITION_INLINE));
+    a.b_cond(Cond::Ne, slow);
+    let do_trans = a.label();
+    let check_p1_obj = a.label();
+    let check_p2_obj = a.label();
+    a.ldr_x(X11, X9, OFF_PROTO);
+    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cbnz_w(W15, check_p1_obj);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Eq, slow);
+    a.b(do_trans);
+
+    a.bind(check_p1_obj);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W12, X11, OFF_SHAPE_ID);
+    a.cmp_w(W12, W15);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X11, X11, OFF_PROTO);
+    a.ldr_w(W15, X10, offset_of!(PropIc, p2_shape) as u32);
+    a.cbnz_w(W15, check_p2_obj);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Eq, slow);
+    a.b(do_trans);
+
+    a.bind(check_p2_obj);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W12, X11, OFF_SHAPE_ID);
+    a.cmp_w(W12, W15);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X11, X11, OFF_PROTO);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Eq, slow);
+
+    a.bind(do_trans);
+    a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);
+    a.str_w(W12, X9, OFF_SHAPE_ID);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(o));
+    a.mov_imm32(W3, u32::from(name));
+    a.mov_imm32(W4, u32::from(ra));
+    a.mov_imm32(W5, u32::from(fb));
+    a.mov_imm32(W6, u32::from(strict));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, set_prop_slow), true, epilogue);
+
+    a.bind(done);
+}
+
+fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue: Label) {
+    let slow = a.label();
+    let done = a.label();
+    a.ldr_x(X0, X19, u32::from(o) * 8);
+    a.ldr_x(X1, X19, u32::from(k) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+    a.eor_x(X10, X1, X23);
+    a.tst_x_hi32(X10);
+    a.b_cond(Cond::Ne, slow);
+    a.cmp_w_imm(W1, 0);
+    a.b_cond(Cond::Lt, slow);
+    emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
+    a.cbz_w(W11, slow);
+    a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.cmp_w(W12, W11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X11, X9, OFF_ELEMENTS);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X12, X11, OFF_ELEMS_LEN);
+    a.eor_x(X13, X12, X23);
+    a.tst_x_hi32(X13);
+    a.b_cond(Cond::Ne, slow);
+    a.cmp_w(W1, W12);
+    a.b_cond(Cond::Hs, slow);
+    a.add_w_imm(W14, W1, 4);
+    a.ldr_x_reg_lsl3(X0, X11, X14);
+    a.mov_imm64(X15, T_HOLE);
+    a.cmp_x(X0, X15);
+    a.b_cond(Cond::Eq, slow);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(d));
+    a.mov_imm32(W3, u32::from(o));
+    a.mov_imm32(W4, u32::from(k));
+    a.mov_imm32(W5, u32::from(fb));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, get_elem_slow), true, epilogue);
+    a.bind(done);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: bool, epilogue: Label) {
+    let slow = a.label();
+    let done = a.label();
+    a.ldr_x(X0, X19, u32::from(o) * 8);
+    a.ldr_x(X1, X19, u32::from(k) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+    a.eor_x(X10, X1, X23);
+    a.tst_x_hi32(X10);
+    a.b_cond(Cond::Ne, slow);
+    a.cmp_w_imm(W1, 0);
+    a.b_cond(Cond::Lt, slow);
+    emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
+    a.cbz_w(W11, slow);
+    a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.cmp_w(W12, W11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X0, X9, OFF_ELEMENTS);
+    a.eor_x(X11, X0, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X12, X11, OFF_ELEMS_LEN);
+    a.eor_x(X13, X12, X23);
+    a.tst_x_hi32(X13);
+    a.b_cond(Cond::Ne, slow);
+    a.cmp_w(W1, W12);
+    a.b_cond(Cond::Hs, slow);
+    a.add_w_imm(W14, W1, 2);
+    a.add_w_imm(W15, W14, 2);
+    a.ldr_x_reg_lsl3(X12, X11, X15);
+    a.mov_imm64(X13, T_HOLE);
+    a.cmp_x(X12, X13);
+    a.b_cond(Cond::Eq, slow);
+    a.ldr_x(X2, X19, u32::from(ra) * 8);
+    emit_store_slot_with_wb(a, X0, X11, W14, X2);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(o));
+    a.mov_imm32(W3, u32::from(k));
+    a.mov_imm32(W4, u32::from(ra));
+    a.mov_imm32(W5, u32::from(fb));
+    a.mov_imm32(W6, u32::from(strict));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, set_elem_slow), true, epilogue);
+    a.bind(done);
+}
+
+fn emit_walk_env(a: &mut Asm, env: u8, depth: u8, slow: Label) {
+    let is_env = a.label();
+    a.ldr_x(X0, X19, u32::from(env) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+    a.ldrh(W10, X9, 2);
+    a.cmp_w_imm(W10, OBJECT_KIND);
+    a.b_cond(Cond::Ne, is_env);
+    a.ldr_x(X0, X9, OFF_FN_ENV);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+    a.ldrh(W10, X9, 2);
+    a.bind(is_env);
+    a.cmp_w_imm(W10, ENV_KIND);
+    a.b_cond(Cond::Ne, slow);
+    for _ in 0..depth {
+        a.ldr_x(X0, X9, OFF_ENV_OUTER);
+        a.eor_x(X9, X0, X24);
+        a.tst_x_hi16(X9);
+        a.b_cond(Cond::Ne, slow);
+    }
+}
+
+fn emit_load_env(a: &mut Asm, d: u8, env: u8, depth: u8, slot: u16) {
+    let slow = a.label();
+    let done = a.label();
+    emit_walk_env(a, env, depth, slow);
+    let word_off = 3u32 + u32::from(slot);
+    if word_off < 4096 {
+        a.ldr_x(X0, X9, word_off * 8);
+    } else {
+        a.mov_imm32(W11, word_off);
+        a.ldr_x_reg_lsl3(X0, X9, X11);
+    }
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, u32::from(d));
+    a.mov_imm32(W2, u32::from(env));
+    a.mov_imm32(W3, u32::from(depth));
+    a.mov_imm32(W4, u32::from(slot));
+    a.ldr_x(X16, X26, offset_of!(JitHelpers, load_env) as u32);
+    a.blr(X16);
+    a.bind(done);
+}
+
+fn emit_store_env(a: &mut Asm, env: u8, depth: u8, slot: u16, ra: u8) {
+    let slow = a.label();
+    let done = a.label();
+    emit_walk_env(a, env, depth, slow);
+    a.ldr_x(X1, X19, u32::from(ra) * 8);
+    a.mov_imm32(W14, 1 + u32::from(slot));
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, u32::from(env));
+    a.mov_imm32(W2, u32::from(depth));
+    a.mov_imm32(W3, u32::from(slot));
+    a.mov_imm32(W4, u32::from(ra));
+    a.ldr_x(X16, X26, offset_of!(JitHelpers, store_env) as u32);
+    a.blr(X16);
+    a.bind(done);
+}

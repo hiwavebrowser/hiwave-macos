@@ -140,6 +140,35 @@ impl OriginState {
         OriginGuard { state: self, prev_origin, prev_page, prev_frames }
     }
 
+    /// Pushes the active JIT frame's script provenance before a JIT slow-path call into native/script code,
+    /// preserving any outer page site and frame chain.
+    pub(crate) fn enter_jit_frame(&self, at: &Loaded, pc: u32) -> OriginGuard<'_> {
+        let pos = at.f.position(pc as usize);
+        let line = pos.map_or(0, |p| p.line);
+        let column = pos.map_or(0, |p| p.column);
+        let prev_origin = self.active_origin.borrow_mut().replace(at.origin.clone());
+        let prev_page = {
+            let mut slot = self.active_page_site.borrow_mut();
+            let old = slot.clone();
+            if at.origin.withheld.is_some() {
+                *slot = Some(ThrowSite { origin: at.origin.clone(), line, column });
+            }
+            old
+        };
+        let prev_frames = {
+            let mut active = self.active_frames.borrow_mut();
+            let old = active.clone();
+            if active.len() < 64 {
+                active.insert(
+                    0,
+                    ThrowFrame { origin: at.origin.clone(), function: at.f.name.clone(), line, column },
+                );
+            }
+            old
+        };
+        OriginGuard { state: self, prev_origin, prev_page, prev_frames }
+    }
+
     pub(crate) fn clear_throw(&self) {
         *self.last_throw.borrow_mut() = None;
         self.last_throw_frames.borrow_mut().clear();

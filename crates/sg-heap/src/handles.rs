@@ -113,12 +113,14 @@ impl<'h, W: Word> Scope<'h, W> {
     }
 
     /// The object's shape word, 0 until it is set. Its meaning is the caller's.
+    #[inline(always)]
     pub fn shape(&self, object: Local) -> u64 {
-        self.heap.shape_of(self.get(object)).expect("the handle does not hold an object")
+        self.heap.shape_raw(self.object(object))
     }
 
+    #[inline(always)]
     pub fn set_shape(&self, object: Local, shape: u64) {
-        assert!(self.heap.set_shape_of(self.get(object), shape), "the handle does not hold an object");
+        self.heap.set_shape_raw(self.object(object), shape);
     }
 
     /// A handle on a value that is not a pointer; panics if it is one.

@@ -74,9 +74,9 @@ impl<W: Word> Heap<W> {
     }
 
     /// Whether `value` currently points into the active nursery semispace.
-    #[inline]
+    #[inline(always)]
     pub fn is_young(&self, value: W) -> bool {
-        value.addr().is_some_and(|a| self.active.borrow().contains(a))
+        value.addr().is_some_and(|a| a >= self.active_start.get() && a < self.active_end.get())
     }
 
     /// The address and header of the object `value` points at, if it points at one.
@@ -230,5 +230,381 @@ impl<W: Word> Heap<W> {
         let at = self.object_at(object);
         // SAFETY: as in `shape_of`.
         at.inspect(|&(addr, _)| unsafe { space::write(addr + 8, shape) }).is_some()
+    }
+
+    /// Reads slot `slot` of `object` if `object` is a live object whose low 32-bit shape word equals `expected_shape`.
+    #[inline]
+    pub fn read_slot_if_shape(&self, object: W, expected_shape: u32, slot: u32) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        if self.shape_raw(addr) as u32 != expected_shape || (slot as usize) >= value_slots(header) {
+            return None;
+        }
+        Some(self.load_raw(addr, slot))
+    }
+
+    /// Reads `index` from the overflow array in `overflow_slot` of `object` if its shape matches `expected_shape`.
+    #[inline]
+    pub fn read_overflow_if_shape(&self, object: W, expected_shape: u32, overflow_slot: u32, index: u32) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        if self.shape_raw(addr) as u32 != expected_shape || (overflow_slot as usize) >= value_slots(header) {
+            return None;
+        }
+        let overflow = self.load_raw(addr, overflow_slot);
+        let ov_addr = overflow.addr()?;
+        let ov_header = self.header_of(ov_addr);
+        if (index as usize) >= value_slots(ov_header) {
+            return None;
+        }
+        Some(self.load_raw(ov_addr, index))
+    }
+
+    /// Walks 1 or 2 prototype hops from `object` checking cached shape IDs at each hop, then reads `slot`
+    /// (inline when `overflow_slot` is `None`, or `slot` inside the holder's overflow array at `overflow_slot`).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_proto_if_shape(
+        &self,
+        object: W,
+        expected_shape: u32,
+        proto_slot: u32,
+        p1_shape: u32,
+        p2_shape: u32,
+        slot: u32,
+        overflow_slot: Option<u32>,
+    ) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        if self.shape_raw(addr) as u32 != expected_shape || (proto_slot as usize) >= value_slots(header) {
+            return None;
+        }
+        let p1 = self.load_raw(addr, proto_slot);
+        let p1_addr = p1.addr()?;
+        if self.shape_raw(p1_addr) as u32 != p1_shape {
+            return None;
+        }
+        let (holder_addr, holder_header) = if p2_shape == 0 {
+            (p1_addr, self.header_of(p1_addr))
+        } else {
+            let p1_header = self.header_of(p1_addr);
+            if (proto_slot as usize) >= value_slots(p1_header) {
+                return None;
+            }
+            let p2 = self.load_raw(p1_addr, proto_slot);
+            let p2_addr = p2.addr()?;
+            if self.shape_raw(p2_addr) as u32 != p2_shape {
+                return None;
+            }
+            (p2_addr, self.header_of(p2_addr))
+        };
+        match overflow_slot {
+            None => ((slot as usize) < value_slots(holder_header)).then(|| self.load_raw(holder_addr, slot)),
+            Some(ov_slot) => {
+                if (ov_slot as usize) >= value_slots(holder_header) {
+                    return None;
+                }
+                let ov = self.load_raw(holder_addr, ov_slot);
+                let ov_addr = ov.addr()?;
+                let ov_header = self.header_of(ov_addr);
+                ((slot as usize) < value_slots(ov_header)).then(|| self.load_raw(ov_addr, slot))
+            }
+        }
+    }
+
+    /// Writes `value` into `slot` of `object` if its shape matches `expected_shape`.
+    #[inline]
+    pub fn write_slot_if_shape(&self, object: W, expected_shape: u32, slot: u32, value: W) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if self.shape_raw(addr) as u32 != expected_shape || (slot as usize) >= value_slots(header) {
+            return false;
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        self.store_raw(addr, slot, value);
+        true
+    }
+
+    /// Writes `value` into `index` of `object`'s overflow array if its shape matches `expected_shape`.
+    #[inline]
+    pub fn write_overflow_if_shape(&self, object: W, expected_shape: u32, overflow_slot: u32, index: u32, value: W) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if self.shape_raw(addr) as u32 != expected_shape || (overflow_slot as usize) >= value_slots(header) {
+            return false;
+        }
+        let overflow = self.load_raw(addr, overflow_slot);
+        let Some(ov_addr) = overflow.addr() else { return false };
+        let ov_header = self.header_of(ov_addr);
+        if (index as usize) >= value_slots(ov_header) {
+            return false;
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        self.store_raw(ov_addr, index, value);
+        true
+    }
+
+    /// Transitions `object` from `from_shape` to `to_shape` and stores `value` into inline `slot`, after
+    /// verifying up to two prototype shapes (`p1_shape`, `p2_shape`; 0 means prototype must be non-object/null).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn transition_inline_if_shape(
+        &self,
+        object: W,
+        from_shape: u32,
+        proto_slot: u32,
+        p1_shape: u32,
+        p2_shape: u32,
+        to_shape: u32,
+        slot: u32,
+        value: W,
+    ) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        let shape_word = self.shape_raw(addr);
+        if shape_word as u32 != from_shape
+            || (slot as usize) >= value_slots(header)
+            || (proto_slot as usize) >= value_slots(header)
+        {
+            return false;
+        }
+        let p1 = self.load_raw(addr, proto_slot);
+        if p1_shape == 0 {
+            if p1.addr().is_some() {
+                return false;
+            }
+        } else {
+            let Some(p1_addr) = p1.addr() else { return false };
+            if self.shape_raw(p1_addr) as u32 != p1_shape {
+                return false;
+            }
+            let p1_header = self.header_of(p1_addr);
+            if (proto_slot as usize) >= value_slots(p1_header) {
+                return false;
+            }
+            let p2 = self.load_raw(p1_addr, proto_slot);
+            if p2_shape == 0 {
+                if p2.addr().is_some() {
+                    return false;
+                }
+            } else {
+                let Some(p2_addr) = p2.addr() else { return false };
+                if self.shape_raw(p2_addr) as u32 != p2_shape {
+                    return false;
+                }
+                let p2_header = self.header_of(p2_addr);
+                if (proto_slot as usize) >= value_slots(p2_header) {
+                    return false;
+                }
+                if self.load_raw(p2_addr, proto_slot).addr().is_some() {
+                    return false;
+                }
+            }
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        let new_word = (shape_word & !u64::from(u32::MAX)) | u64::from(to_shape);
+        self.set_shape_raw(addr, new_word);
+        self.store_raw(addr, slot, value);
+        true
+    }
+
+    /// Reads dense element `index` from `object`'s elements array at `elements_slot` if `allow_shape(shape_id)` holds
+    /// and the stored value is not `hole`.
+    #[inline]
+    pub fn read_dense_element(
+        &self,
+        object: W,
+        expected_kind: u16,
+        elements_slot: u32,
+        index: u32,
+        hole: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        allow_shape: impl FnOnce(u32) -> bool,
+    ) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
+            return None;
+        }
+        if !allow_shape(self.shape_raw(addr) as u32) {
+            return None;
+        }
+        let elems = self.load_raw(addr, elements_slot);
+        let elems_addr = elems.addr()?;
+        let elems_header = self.header_of(elems_addr);
+        let elems_slots = value_slots(elems_header);
+        if elems_slots < 2 {
+            return None;
+        }
+        let len = len_of(self.load_raw(elems_addr, 0))?;
+        let slot = 2usize.checked_add(index as usize)?;
+        if index >= len || slot >= elems_slots {
+            return None;
+        }
+        let v = self.load_raw(elems_addr, slot as u32);
+        (v.bits() != hole.bits()).then_some(v)
+    }
+
+    /// Overwrites an existing non-hole dense element `index` in `object`'s elements array.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_dense_element(
+        &self,
+        object: W,
+        expected_kind: u16,
+        elements_slot: u32,
+        index: u32,
+        value: W,
+        hole: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        allow_shape: impl FnOnce(u32) -> bool,
+    ) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
+            return false;
+        }
+        if !allow_shape(self.shape_raw(addr) as u32) {
+            return false;
+        }
+        let elems = self.load_raw(addr, elements_slot);
+        let Some(elems_addr) = elems.addr() else { return false };
+        let elems_header = self.header_of(elems_addr);
+        let elems_slots = value_slots(elems_header);
+        if elems_slots < 2 {
+            return false;
+        }
+        let Some(len) = len_of(self.load_raw(elems_addr, 0)) else { return false };
+        let Some(slot) = 2usize.checked_add(index as usize) else { return false };
+        if index >= len || slot >= elems_slots {
+            return false;
+        }
+        if self.load_raw(elems_addr, slot as u32).bits() == hole.bits() {
+            return false;
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        self.store_raw(elems_addr, slot as u32, value);
+        true
+    }
+
+    /// Lends `f` the dense elements slice `[0..len]` of `object` without allocating.
+    #[inline]
+    pub fn lend_dense_elements<R>(
+        &self,
+        object: W,
+        expected_kind: u16,
+        elements_slot: u32,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        allow_shape: impl FnOnce(u32) -> bool,
+        f: impl FnOnce(&[W]) -> R,
+    ) -> Option<R> {
+        let (addr, header) = self.object_at(object)?;
+        if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
+            return None;
+        }
+        if !allow_shape(self.shape_raw(addr) as u32) {
+            return None;
+        }
+        let elems = self.load_raw(addr, elements_slot);
+        let Some(elems_addr) = elems.addr() else {
+            return Some(f(&[]));
+        };
+        let elems_header = self.header_of(elems_addr);
+        let elems_slots = value_slots(elems_header);
+        if elems_slots < 2 {
+            return Some(f(&[]));
+        }
+        let len = len_of(self.load_raw(elems_addr, 0))? as usize;
+        if 2 + len > elems_slots {
+            return None;
+        }
+        let at = elems_addr + (HEADER_WORDS as u64 + 2) * 8;
+        // SAFETY: `2 + len <= elems_slots`, every slot holds a valid `W` (`size_of::<W>() == 8`, 8-byte aligned),
+        // and `Lent::to_reader` prevents any allocation, collection, or mutation while `f` runs.
+        const { assert!(std::mem::size_of::<W>() == 8 && std::mem::align_of::<W>() <= 8) };
+        let slice = unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<W>(at as usize), len) };
+        let _lent = Lent::to_reader(&self.lent);
+        Some(f(slice))
+    }
+
+    /// Walks an environment chain `depth` hops from `env` (either an `env_kind` object or a script function whose
+    /// environment sits in `fn_env_slot`) and reads `slot + 1`.
+    #[inline]
+    pub fn env_get_fast(&self, env: W, env_kind: u16, obj_kind: u16, fn_env_slot: u32, depth: u8, slot: u32) -> Option<W> {
+        let (mut addr, mut header) = self.object_at(env)?;
+        if header_kind(header) == obj_kind {
+            if (fn_env_slot as usize) >= value_slots(header) {
+                return None;
+            }
+            let e = self.load_raw(addr, fn_env_slot);
+            addr = e.addr()?;
+            header = self.header_of(addr);
+        }
+        if header_kind(header) != env_kind {
+            return None;
+        }
+        for _ in 0..depth {
+            let outer = self.load_raw(addr, 0);
+            addr = outer.addr()?;
+            header = self.header_of(addr);
+            if header_kind(header) != env_kind {
+                return None;
+            }
+        }
+        let idx = slot.checked_add(1)?;
+        ((idx as usize) < value_slots(header)).then(|| self.load_raw(addr, idx))
+    }
+
+    /// Walks an environment chain `depth` hops and writes `value` to `slot + 1` with the write barrier.
+    #[inline]
+    pub fn env_set_fast(
+        &self,
+        env: W,
+        env_kind: u16,
+        obj_kind: u16,
+        fn_env_slot: u32,
+        depth: u8,
+        slot: u32,
+        value: W,
+    ) -> bool {
+        let Some((mut addr, mut header)) = self.object_at(env) else { return false };
+        if header_kind(header) == obj_kind {
+            if (fn_env_slot as usize) >= value_slots(header) {
+                return false;
+            }
+            let e = self.load_raw(addr, fn_env_slot);
+            let Some(next) = e.addr() else { return false };
+            addr = next;
+            header = self.header_of(addr);
+        }
+        if header_kind(header) != env_kind {
+            return false;
+        }
+        for _ in 0..depth {
+            let outer = self.load_raw(addr, 0);
+            let Some(next) = outer.addr() else { return false };
+            addr = next;
+            header = self.header_of(addr);
+            if header_kind(header) != env_kind {
+                return false;
+            }
+        }
+        let Some(idx) = slot.checked_add(1) else { return false };
+        if (idx as usize) >= value_slots(header) {
+            return false;
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        self.store_raw(addr, idx, value);
+        true
+    }
+
+    /// Executes the generational write barrier for a slot write already performed by JIT code into `object`.
+    #[inline]
+    pub fn write_barrier_after_jit_store(&self, object: W, slot: u32, value: W) {
+        if let Some((addr, _)) = self.object_at(object) {
+            self.store_raw(addr, slot, value);
+        }
     }
 }

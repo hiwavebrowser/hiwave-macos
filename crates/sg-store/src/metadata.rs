@@ -23,6 +23,8 @@ pub(crate) struct MetadataState {
     pub(crate) last_swept_shapes: Cell<usize>,
     pub(crate) last_swept_atoms: Cell<usize>,
     pub(crate) last_swept_symbols: Cell<usize>,
+    /// Bumped whenever `ShapeTable::sweep` frees any dead `ShapeId`s.
+    pub(crate) shape_epoch: Cell<u64>,
 }
 
 impl HeapStore {
@@ -233,7 +235,11 @@ impl HeapStore {
                 live_shapes.insert(id);
             }
         });
+        let shapes_before = self.shapes.borrow().len();
         self.shapes.borrow_mut().sweep(|id| live_shapes.contains(&id));
+        if self.shapes.borrow().len() != shapes_before {
+            self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
+        }
 
         let atom_len = self.roots.atoms.borrow().len();
         let mut live_atoms = vec![false; atom_len];

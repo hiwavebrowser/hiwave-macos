@@ -24,6 +24,9 @@ pub trait Word: Copy {
     fn bool(b: bool) -> Self;
     fn hole() -> Self;
     fn bits(self) -> u64;
+    fn from_value_bits(_bits: u64) -> Option<Self> {
+        None
+    }
     fn kind(self) -> Kind;
     fn as_int32(self) -> Option<i32>;
     fn as_f64(self) -> Option<f64>;
@@ -518,6 +521,11 @@ impl Room {
     }
 }
 
+pub use sg_jit::{
+    CallIc, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
+    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE,
+};
+
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
 pub const MOST_BYTES: u64 = 1 << 30;
 
@@ -828,4 +836,68 @@ pub trait Store {
     fn drain_cleared_finalizers(&self);
     /// Pops one `(registry, held)` pair from the GC-rooted pending cleanup queue.
     fn pop_pending_cleanup(&self) -> Option<(Self::V, Self::V)>;
+
+    /// Monotonic epoch bumped whenever dead `ShapeId`s are reclaimed so inline caches can invalidate.
+    fn shape_epoch(&self) -> u64 {
+        0
+    }
+
+    /// Direct access to the NaN-boxed `sg_value::Value` register stack when `Self::V` is `sg_value::Value`.
+    fn value_registers(&self) -> Option<&[Cell<sg_value::Value>]> {
+        None
+    }
+
+    /// Active nursery address range `[start, end)` for JIT write-barrier checks.
+    fn nursery_range(&self) -> (u64, u64) {
+        (0, 0)
+    }
+
+    /// Runs the generational write barrier after JIT code wrote `value` into `slot` of `object`.
+    fn jit_write_barrier(&self, _object: Self::V, _slot: u32, _value: Self::V) {}
+
+    /// Low 32-bit `ShapeId` of `object`, or `0` if not an object / unsupported store.
+    fn object_shape(&self, _object: Self::V) -> u32 {
+        0
+    }
+
+    /// Fast inline-cached property read using `ic`. Returns `None` on IC miss.
+    fn ic_get(&self, _object: Self::V, _ic: PropIc) -> Option<Self::V> {
+        None
+    }
+
+    /// Fast inline-cached property write using `ic`. Returns `false` on IC miss.
+    fn ic_set(&self, _object: Self::V, _ic: PropIc, _value: Self::V) -> bool {
+        false
+    }
+
+    /// Computes a cacheable [`PropIc`] for reading `key` from `object`, if eligible.
+    fn ic_plan_get(&self, _object: Self::V, _key: Key) -> Option<PropIc> {
+        None
+    }
+
+    /// Computes a cacheable [`PropIc`] for writing `key` to `object` (either existing writable own property
+    /// or inline shape transition from `from_shape`), if eligible.
+    fn ic_plan_set(&self, _object: Self::V, _from_shape: u32, _key: Key) -> Option<PropIc> {
+        None
+    }
+
+    /// Fast dense element read for `object[index]` on plain `Array`/`Ordinary` objects.
+    fn ic_get_elem(&self, _object: Self::V, _index: u32) -> Option<Self::V> {
+        None
+    }
+
+    /// Fast in-place dense element overwrite for `object[index] = value` on plain `Array`/`Ordinary` objects.
+    fn ic_set_elem(&self, _object: Self::V, _index: u32, _value: Self::V) -> bool {
+        false
+    }
+
+    /// Computes a dense-element [`PropIc`] for `object` (`Class::Array` or `Class::Ordinary`) for JIT fast paths.
+    fn ic_plan_elem(&self, _object: Self::V) -> Option<PropIc> {
+        None
+    }
+
+    /// Packed `TAG` int32 for a non-arrow script function belonging to `realm`, used by JIT direct call ICs.
+    fn script_function_tag(&self, _realm: u32) -> u32 {
+        0
+    }
 }

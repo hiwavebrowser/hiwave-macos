@@ -18,8 +18,8 @@ pub use sg_heap::{BorrowedGuard, BorrowedSpan};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
 use sg_vm::{
-    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put,
-    Room, Store, Word, MOST_BYTES,
+    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own,
+    PropIc, Put, Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -27,6 +27,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
 mod buffer_source;
+mod ic;
 mod metadata;
 mod weak;
 pub use weak::CollectHandle;
@@ -34,6 +35,8 @@ pub use weak::CollectHandle;
 pub(crate) const WELL_KNOWN_SYMBOLS: usize = Key::WELL_KNOWN.len();
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
+// Pinned for `sg-jit`'s inline `LoadEnv`/`StoreEnv` AArch64 fast path.
+const _: () = assert!(object::OBJECT_KIND == 1 && ENV_KIND == 9);
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
 const WEAK_TABLE_KIND: u16 = object::FIRST_FREE_KIND + 2;
 const WEAK_CELL_KIND: u16 = object::FIRST_FREE_KIND + 3;
@@ -648,19 +651,8 @@ impl Store for HeapStore {
         Ok(scope.get(copy))
     }
 
-    fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value {
-        self.with(env, |scope, env| {
-            let at = self.env_at(scope, env, depth);
-            scope.peek(at, u32::from(slot) + 1)
-        })
-    }
-
-    fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) {
-        self.with(env, |scope, env| {
-            let at = self.env_at(scope, env, depth);
-            scope.store(at, u32::from(slot) + 1, handle(scope, value));
-        });
-    }
+    fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value { self.env_get_impl(env, depth, slot) }
+    fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) { self.env_set_impl(env, depth, slot, value); }
 
     fn new_function(
         &self,
@@ -1158,5 +1150,29 @@ impl Store for HeapStore {
     fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
     fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
     fn drain_cleared_finalizers(&self) { self.drain_cleared_finalizers_impl(); }
+    fn with_elements<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> { self.with_elements_impl(object, f) }
     fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
+    #[inline(always)]
+    fn shape_epoch(&self) -> u64 { self.meta.shape_epoch.get() }
+    #[inline(always)]
+    fn value_registers(&self) -> Option<&[Cell<Value>]> { Some(&self.roots.registers) }
+    #[inline(always)]
+    fn nursery_range(&self) -> (u64, u64) { self.heap.active_nursery_range() }
+    #[inline]
+    fn jit_write_barrier(&self, object: Value, slot: u32, value: Value) { self.heap.write_barrier_after_jit_store(object, slot, value); }
+    #[inline]
+    fn object_shape(&self, object: Value) -> u32 { self.object_shape_impl(object) }
+    #[inline]
+    fn ic_get(&self, object: Value, ic: PropIc) -> Option<Value> { self.ic_get_impl(object, ic) }
+    #[inline]
+    fn ic_set(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_set_impl(object, ic, value) }
+    fn ic_plan_get(&self, object: Value, key: Key) -> Option<PropIc> { self.ic_plan_get_impl(object, key) }
+    fn ic_plan_set(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_set_impl(object, from_shape, key) }
+    #[inline]
+    fn ic_get_elem(&self, object: Value, index: u32) -> Option<Value> { self.ic_get_elem_impl(object, index) }
+    #[inline]
+    fn ic_set_elem(&self, object: Value, index: u32, value: Value) -> bool { self.ic_set_elem_impl(object, index, value) }
+    fn ic_plan_elem(&self, object: Value) -> Option<PropIc> { self.ic_plan_elem_impl(object) }
+    #[inline(always)]
+    fn script_function_tag(&self, realm: u32) -> u32 { self.script_function_tag_impl(realm) }
 }

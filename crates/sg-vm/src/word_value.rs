@@ -35,6 +35,11 @@ impl Word for Value {
     }
 
     #[inline(always)]
+    fn from_value_bits(bits: u64) -> Option<Self> {
+        Some(Value::from_bits(bits))
+    }
+
+    #[inline(always)]
     fn kind(self) -> Kind {
         match Value::kind(self) {
             sg_value::Kind::Double => Kind::Double,

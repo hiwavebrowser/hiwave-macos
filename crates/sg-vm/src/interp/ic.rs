@@ -1,0 +1,371 @@
+//! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
+
+use super::{realm::sync_realm, Frame, Halt, Loaded, Vm, JIT_TIER_THRESHOLD};
+use crate::store::{PropIcSlot, Store, Word};
+use sg_bytecode::NEAR;
+use std::cell::Cell;
+
+pub(super) enum JitStep<V> {
+    Continue,
+    Returned(V),
+    Halt(Halt),
+}
+
+impl Loaded {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn clear_ic(&self, epoch: u64) {
+        for slot in &self.ic {
+            slot.set(PropIcSlot::default());
+        }
+        self.ic_epoch.set(epoch);
+    }
+}
+
+impl<S: Store> Vm<S> {
+    /// Enables or disables the ARM64 JIT on this VM (useful for differential interpreter-vs-JIT tests).
+    pub fn set_jit_enabled(&self, on: bool) {
+        self.jit_enabled.set(on && cfg!(all(target_os = "macos", target_arch = "aarch64")));
+    }
+
+    /// Returns whether the ARM64 JIT is currently enabled on this VM.
+    pub fn jit_enabled(&self) -> bool {
+        self.jit_enabled.get()
+    }
+
+    /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible.
+    pub(super) fn ensure_compiled<'a>(&self, at: &'a Loaded) -> Option<&'a sg_jit::CompiledFn> {
+        if !self.jit_enabled.get() {
+            return None;
+        }
+        at.compiled
+            .get_or_init(|| sg_jit::compile_function(&mut self.jit.borrow_mut(), &at.f))
+            .as_ref()
+    }
+
+    /// Invalidates all property/element inline caches across every loaded function whenever a major GC
+    /// has swept shapes (`Store::shape_epoch` advanced).
+    #[inline(always)]
+    pub(super) fn sync_all_ics(&self) {
+        let epoch = self.store.shape_epoch();
+        if self.ic_epoch.get() != epoch {
+            self.clear_all_ics(epoch);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn clear_all_ics(&self, epoch: u64) {
+        for loaded in self.functions.iter() {
+            loaded.clear_ic(epoch);
+        }
+        self.ic_epoch.set(epoch);
+    }
+
+    #[inline(always)]
+    pub(super) fn op_get_prop(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        name: u16,
+        fb: u16,
+    ) -> Result<S::V, Halt> {
+        self.sync_all_ics();
+        let bucket = at.ic[usize::from(fb)].get();
+        let obj = r[usize::from(o)].get();
+        for entry in bucket.entries {
+            if entry.kind == 0 {
+                break;
+            }
+            if let Some(v) = self.store.ic_get(obj, entry) {
+                return Ok(v);
+            }
+        }
+        self.get_prop_slow(r, at, o, name, fb)
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn op_set_prop(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        name: u16,
+        a: u8,
+        fb: u16,
+        strict: bool,
+    ) -> Result<(), Halt> {
+        self.sync_all_ics();
+        let bucket = at.ic[usize::from(fb)].get();
+        let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
+        for entry in bucket.entries {
+            if entry.kind == 0 {
+                break;
+            }
+            if self.store.ic_set(obj, entry, val) {
+                return Ok(());
+            }
+        }
+        self.set_prop_slow(r, at, o, name, a, fb, strict)
+    }
+
+    #[inline(always)]
+    pub(super) fn op_get_elem(&self, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
+        self.sync_all_ics();
+        if let Some(i) = r[usize::from(k)].get().as_int32().filter(|&i| i >= 0) {
+            if let Some(v) = self.store.ic_get_elem(r[usize::from(o)].get(), i as u32) {
+                return Ok(v);
+            }
+            let v = self.get_elem_slow(r, o, k)?;
+            self.sync_all_ics();
+            if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
+                if let Some(cell) = at.ic.get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.entries[0] = plan;
+                    cell.set(bucket);
+                }
+            }
+            return Ok(v);
+        }
+        self.get_elem_slow(r, o, k)
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn op_set_elem(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        k: u8,
+        a: u8,
+        fb: u16,
+        strict: bool,
+    ) -> Result<(), Halt> {
+        self.sync_all_ics();
+        if let Some(i) = r[usize::from(k)].get().as_int32().filter(|&i| i >= 0) {
+            if self.store.ic_set_elem(r[usize::from(o)].get(), i as u32, r[usize::from(a)].get()) {
+                return Ok(());
+            }
+        }
+        self.set_elem_slow(r, o, k, a, strict)?;
+        self.sync_all_ics();
+        if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
+            if let Some(cell) = at.ic.get(usize::from(fb)) {
+                let mut bucket = cell.get();
+                bucket.entries[0] = plan;
+                cell.set(bucket);
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn get_prop_slow(&self, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, name: u16, fb: u16) -> Result<S::V, Halt> {
+        let key = at.consts[usize::from(name)].key;
+        let obj = &r[usize::from(o)];
+        let v = self.get(obj, key)?;
+        self.sync_all_ics();
+        if let Some(plan) = self.store.ic_plan_get(obj.get(), key) {
+            if let Some(cell) = at.ic.get(usize::from(fb)) {
+                let mut bucket = cell.get();
+                bucket.insert(plan);
+                cell.set(bucket);
+            }
+        }
+        Ok(v)
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn set_prop_slow(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        name: u16,
+        a: u8,
+        fb: u16,
+        strict: bool,
+    ) -> Result<(), Halt> {
+        let key = at.consts[usize::from(name)].key;
+        let obj = &r[usize::from(o)];
+        let epoch_before = self.store.shape_epoch();
+        let from_shape = self.store.object_shape(obj.get());
+        self.assign(obj, key, &r[usize::from(a)], strict)?;
+        self.sync_all_ics();
+        if from_shape != 0 && self.store.shape_epoch() == epoch_before {
+            if let Some(plan) = self.store.ic_plan_set(obj.get(), from_shape, key) {
+                if let Some(cell) = at.ic.get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn get_elem_slow(&self, r: &[Cell<S::V>; NEAR], o: u8, k: u8) -> Result<S::V, Halt> {
+        let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
+        match self.own_element(object.get(), key.get()) {
+            Some(v) => Ok(v),
+            None => self.get_element(object, key),
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn set_elem_slow(&self, r: &[Cell<S::V>; NEAR], o: u8, k: u8, a: u8, strict: bool) -> Result<(), Halt> {
+        let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+        if !self.save_primitive(object.get(), key.get(), value.get()) {
+            self.write_element(object, key, value, strict)?;
+        }
+        Ok(())
+    }
+
+    /// Attempts to tier up and execute `at` in ARM64 machine code starting at `pc`.
+    /// Returns `Some(exit)` if JIT code ran, or `None` if the interpreter should execute the op.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_enter_jit(
+        &self,
+        at: &Loaded,
+        val_regs: &[Cell<sg_value::Value>],
+        pc: usize,
+        base: usize,
+        top: usize,
+        constructing: bool,
+        fuel: &mut u32,
+        refuels: &mut u64,
+        calls: &mut u64,
+        bounded: bool,
+        remaining: &mut u64,
+        depth: u32,
+    ) -> Option<sg_jit::JitExit> {
+        let hot = at.hotness.get().saturating_add(1);
+        at.hotness.set(hot);
+        if hot < JIT_TIER_THRESHOLD {
+            return None;
+        }
+        let compiled = self.ensure_compiled(at)?;
+        if !compiled.has_pc_entry(pc) {
+            return None;
+        }
+        self.sync_all_ics();
+        let mut jit_rem = if bounded { *remaining } else { u64::MAX };
+        let exit = sg_jit::execute(
+            compiled,
+            self,
+            val_regs,
+            &at.ic,
+            &at.call_ic,
+            at.id,
+            pc as u32,
+            base as u32,
+            top as u32,
+            constructing,
+            fuel,
+            refuels,
+            calls,
+            bounded,
+            &mut jit_rem,
+            self.store.nursery_range(),
+            depth,
+        );
+        if bounded {
+            *remaining = jit_rem;
+        }
+        self.store.set_top(top);
+        self.sync_all_ics();
+        Some(exit)
+    }
+
+    /// Runs one JIT invocation if `at` is hot and compiled, updating interpreter frame state on exit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step_jit<'a>(
+        &self,
+        at: &mut &'a Loaded,
+        val_regs: &[Cell<sg_value::Value>],
+        pc: &mut usize,
+        base: &mut usize,
+        top: &mut usize,
+        constructing: &mut bool,
+        cur_argc: &mut u32,
+        fuel: &mut u32,
+        refuels: &mut u64,
+        calls: &mut u64,
+        bounded: bool,
+        remaining: &mut u64,
+        frames: &mut Vec<Frame<'a>>,
+    ) -> Option<JitStep<S::V>> {
+        let exit = self.try_enter_jit(
+            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames.len() as u32,
+        )?;
+        Some(match exit {
+            sg_jit::JitExit::Return(bits) => {
+                let v = S::V::from_value_bits(bits).expect("Value bits");
+                let Some(caller) = frames.pop() else {
+                    return Some(JitStep::Returned(v));
+                };
+                self.origin.pop_call();
+                if bounded {
+                    *remaining = caller.remaining;
+                }
+                (*pc, *base, *top, *constructing, *cur_argc, *at) = (
+                    caller.pc as usize,
+                    caller.base as usize,
+                    caller.top as usize,
+                    caller.construct,
+                    caller.argc,
+                    caller.at,
+                );
+                self.store.set_top(*top);
+                sync_realm(&self.store, caller.realm);
+                self.store.registers()[*base + usize::from(caller.d)].set(v);
+                JitStep::Continue
+            }
+            sg_jit::JitExit::Throw { pc: p } => {
+                *pc = (p + 1) as usize;
+                JitStep::Halt(Halt::Throw)
+            }
+            sg_jit::JitExit::Interrupted { pc: p } => {
+                *pc = (p + 1) as usize;
+                JitStep::Halt(Halt::Interrupted)
+            }
+            sg_jit::JitExit::Bailout { pc: p } => {
+                *pc = p as usize;
+                JitStep::Continue
+            }
+        })
+    }
+
+    /// Executes an inline-cached property, element, or global fast-path op.
+    #[inline(always)]
+    pub(super) fn ic_op(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded) -> Result<(), Halt> {
+        match *op {
+            sg_bytecode::Op::LoadGlobal { d, name, .. } | sg_bytecode::Op::LoadGlobalOrUndefined { d, name, .. } => {
+                let v = self.store.global_get(at.consts[usize::from(name)].global);
+                if v.kind() == crate::store::Kind::Hole {
+                    self.object_op(op, r, at)?;
+                } else {
+                    r[usize::from(d)].set(v);
+                }
+            }
+            sg_bytecode::Op::StoreGlobal { name, a, .. } | sg_bytecode::Op::StoreGlobalStrict { name, a, .. } => {
+                if !self.store.global_put(at.consts[usize::from(name)].global, r[usize::from(a)].get()) {
+                    self.object_op(op, r, at)?;
+                }
+            }
+            sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(r, at, o, name, fb)?),
+            sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, true)?,
+            sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(r, at, o, k, fb)?),
+            sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, true)?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+}
