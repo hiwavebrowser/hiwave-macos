@@ -115,9 +115,10 @@ impl SelectorMatcher {
         }
         #[cfg(test)]
         QUERY_CONTEXT_BUILDS.with(|n| n.set(n.get() + 1));
-        // An ancestor's earlier siblings are read from the DOM, with this
-        // checkedness (`dom_sibling_key`).
-        let _walk_checked = WalkCheckedScope::enter((!checked.is_empty()).then(|| checked.clone()), None);
+        // An ancestor's earlier siblings and `:has` are read from the DOM with
+        // this checkedness (`dom_sibling_key`). Only selectors that read siblings
+        // or `:has` consult `WALK.checked`/`WALK.memo`.
+        let _walk_checked = reads_siblings.then(|| QueryWalkGuard::enter(checked));
 
         let ancestors = QueryKeys::ancestors(node, carry, attr, checked);
 

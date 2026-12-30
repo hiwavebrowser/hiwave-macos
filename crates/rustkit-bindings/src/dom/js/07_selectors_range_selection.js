@@ -97,7 +97,7 @@
             lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
             proto = elementProtos[lt] || HTMLElement.prototype;
         }
-        var el = wrapNew(r, 1, proto);
+        var el = wrapNew(r, 1, proto, lt);
         // Only a <script> is told of its creation (`created` answers for anything else with no change).
         if (lt === 'script' && HOOKS.scripts) HOOKS.scripts.created(el);
         return el;

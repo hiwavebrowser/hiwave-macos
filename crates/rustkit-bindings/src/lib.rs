@@ -2977,7 +2977,7 @@ impl DomBindings {
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
         runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
-        runtime.install_script(include_str!("web_traversal.js"))?;
+        runtime.install_with_host(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this

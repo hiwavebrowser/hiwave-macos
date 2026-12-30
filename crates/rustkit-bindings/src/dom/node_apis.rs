@@ -54,11 +54,14 @@ pub(super) fn install(runtime: &mut JsRuntime, host: &SharedDomHost) -> Result<(
             let namespace = string_arg(args, 2).unwrap_or("");
             let qualified = string_arg(args, 3).unwrap_or("");
             match string_arg(args, 1) {
-                Some("of") => match host.node_at(args, 2).map(|n| n.node_type.clone()) {
-                    Some(NodeType::Element { namespace, .. }) if !namespace.is_empty() => {
-                        JsValue::String(namespace)
-                    }
-                    _ => JsValue::Null,
+                Some("of") => match host.node_at(args, 2) {
+                    Some(node) => match &node.node_type {
+                        NodeType::Element { namespace, .. } if !namespace.is_empty() => {
+                            JsValue::String(namespace.clone())
+                        }
+                        _ => JsValue::Null,
+                    },
+                    None => JsValue::Null,
                 },
                 Some(op @ ("create" | "check")) => {
                     if let Err(name) = validate_and_extract(namespace, qualified) {
@@ -67,12 +70,15 @@ pub(super) fn install(runtime: &mut JsRuntime, host: &SharedDomHost) -> Result<(
                     if op == "check" {
                         return JsValue::Null;
                     }
+                    let is_template = qualified.eq_ignore_ascii_case("template");
                     let node = document.create_node(NodeType::Element {
                         tag_name: qualified.to_string(),
                         namespace: namespace.to_string(),
                         attributes: Default::default(),
                     });
-                    adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+                    if is_template {
+                        adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+                    }
                     node_id(Some(node))
                 }
                 _ => JsValue::Null,

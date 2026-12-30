@@ -158,7 +158,7 @@ fn slots_in(node: &Rc<Node>) -> Vec<Rc<Node>> {
     let mut found = Vec::new();
     let mut pending = vec![node.clone()];
     while let Some(node) = pending.pop() {
-        pending.extend(node.children().into_iter().rev());
+        pending.extend(node.borrow_children().iter().rev().cloned());
         if node.is_slot() {
             found.push(node);
         }

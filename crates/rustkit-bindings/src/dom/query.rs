@@ -15,20 +15,57 @@ pub(super) fn query_walk(
     test: &dyn Fn(&Rc<Node>) -> bool,
     out: &mut Vec<Rc<Node>>,
 ) -> bool {
-    for child in node.children() {
+    for child in node.borrow_children().iter() {
         let element = child.is_element();
-        if element && inside && test(&child) {
+        if element && inside && test(child) {
             out.push(child.clone());
             if first {
                 return true;
             }
         }
-        let child_inside = inside || (element && anchor.is_some_and(|id| has_id_like(&child, id)));
-        if query_walk(&child, anchor, child_inside, first, test, out) {
+        let child_inside = inside || (element && anchor.is_some_and(|id| has_id_like(child, id)));
+        if query_walk(child, anchor, child_inside, first, test, out) {
             return true;
         }
     }
     false
+}
+
+/// A bare `#id` selector with no combinators, escapes, classes, attributes, or pseudo-classes.
+pub(super) fn exact_id_selector(selector: &str) -> Option<&str> {
+    let rest = selector.trim().strip_prefix('#')?;
+    if rest.is_empty()
+        || rest.starts_with(|c: char| c.is_ascii_digit())
+        || !rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    Some(rest)
+}
+
+/// Walk only `scope`'s descendants (without cloning per-node child `Vec`s) for `getElementsByTagName`
+/// or `getElementsByClassName`.
+pub(super) fn collect_by_tag_or_class(scope: &Rc<Node>, is_tag: bool, arg: &str) -> Vec<Rc<Node>> {
+    let mut under = Vec::new();
+    let wanted: Vec<&str> = if is_tag { Vec::new() } else { arg.split_whitespace().collect() };
+    if !is_tag && wanted.is_empty() {
+        return under;
+    }
+    let mut stack: Vec<Rc<Node>> = scope.borrow_children().iter().rev().cloned().collect();
+    while let Some(n) = stack.pop() {
+        stack.extend(n.borrow_children().iter().rev().cloned());
+        let hit = n.is_element()
+            && if is_tag {
+                arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
+            } else {
+                n.get_attribute("class")
+                    .is_some_and(|c| wanted.iter().all(|w| c.split_whitespace().any(|cls| cls == *w)))
+            };
+        if hit {
+            under.push(n);
+        }
+    }
+    under
 }
 
 /// The id a selector is anchored to: `#id` then a descendant or child
@@ -107,7 +144,7 @@ thread_local! {
 /// that reads missing globals (or the engine's own dispatch, before STRESS-SPEED's fix) no longer
 /// walks the document per read. The answers are the walk's: same matches, same order.
 pub(super) fn named_lookup(document: &Document, name: &str) -> (Vec<Rc<Node>>, bool) {
-    let key = (document as *const Document as usize, rustkit_dom::mutation_generation());
+    let key = (document as *const Document as usize, rustkit_dom::named_generation());
     NAMED_INDEX.with(|cell| {
         let mut slot = cell.borrow_mut();
         if !matches!(&*slot, Some((p, g, _)) if (*p, *g) == key) {

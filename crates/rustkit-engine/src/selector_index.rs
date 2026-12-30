@@ -830,6 +830,43 @@ impl Drop for WalkCheckedScope {
     }
 }
 
+/// Lightweight per-query walk guard for `node_matches_prepared`: avoids cloning `hover`/`active`/
+/// `focus_within`, skips cloning `checked` when empty or unchanged, and preserves any enclosing
+/// `memo` (e.g. `enter_for_svg_paint`).
+pub(crate) struct QueryWalkGuard {
+    prev_checked: Option<HashMap<usize, bool>>,
+    clear_memo: bool,
+}
+
+impl QueryWalkGuard {
+    pub(crate) fn enter(checked: &HashMap<usize, bool>) -> Self {
+        WALK.with(|w| {
+            let mut w = w.borrow_mut();
+            let prev_checked = (!checked.is_empty() && w.checked != *checked)
+                .then(|| std::mem::replace(&mut w.checked, checked.clone()));
+            let clear_memo = w.memo.is_none();
+            if clear_memo {
+                w.memo = Some(HashMap::new());
+            }
+            QueryWalkGuard { prev_checked, clear_memo }
+        })
+    }
+}
+
+impl Drop for QueryWalkGuard {
+    fn drop(&mut self) {
+        WALK.with(|w| {
+            let mut w = w.borrow_mut();
+            if let Some(prev) = self.prev_checked.take() {
+                w.checked = prev;
+            }
+            if self.clear_memo {
+                w.memo = None;
+            }
+        });
+    }
+}
+
 /// CH2.E22: sets the focus of [`WALK`] for a view's build (its
 /// `focus_chain`, innermost first, and whether the focused element matches
 /// `:focus-visible`), and puts the previous focus back.

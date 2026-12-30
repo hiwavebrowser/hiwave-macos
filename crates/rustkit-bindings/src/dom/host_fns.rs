@@ -2,8 +2,14 @@ use super::controls::{control_checked, control_indeterminate, control_record, co
 use super::dirty_reach::{layer_reads, log_tree, mutate_reach, node_label, trace_dirty};
 use super::host::{DomHost, SharedDomHost};
 use super::mutate::{attr_name, dom_write, mutate, mutate_records, note_mutation};
-use super::node_info::{box_hit, id_list, node_id, node_info, number_arg, string_arg, text_offsets, NodeHandle};
-use super::query::{first_with_id, has_id_like, is_connected, named_lookup, query_id_anchor, query_walk};
+use super::node_info::{
+    box_hit, id_list, node_id, node_info, node_wrap, number_arg, string_arg, text_offsets, tw_next,
+    NodeHandle,
+};
+use super::query::{
+    collect_by_tag_or_class, exact_id_selector, first_with_id, has_id_like, is_connected,
+    named_lookup, query_id_anchor, query_walk,
+};
 use super::serialize::is_descendant;
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
 use super::{node_apis, shadow, wrappers_js};
@@ -268,6 +274,21 @@ pub(crate) fn install(
         }
     })?;
 
+    reg.with_host("__rustkit_dom_tw_next", 4, |h, args| {
+        let host = h.borrow();
+        let (Some(root), Some(cur), Some(mask)) = (
+            host.node_at(args, 1),
+            host.node_at(args, 2),
+            match args.get(3) {
+                Some(JsValue::Number(n)) if n.is_finite() => Some((*n as i64) as u32),
+                _ => None,
+            },
+        ) else {
+            return JsValue::Null;
+        };
+        node_id(tw_next(&root, &cur, mask))
+    })?;
+
     // collect(gen, scopeId, kind, arg): elements in document order, limited
     // to the descendants of `scopeId` (the document root means all).
     reg.with_host("__rustkit_dom_collect", 4, |h, args| {
@@ -296,6 +317,18 @@ pub(crate) fn install(
                 // an inner element still sees `.outer` above the scope.
                 if matcher(&scope, arg, &host.checked).is_none() {
                     return JsValue::Boolean(false);
+                }
+                if kind == "selector1" {
+                    if let Some(id) = exact_id_selector(arg) {
+                        if let Some(hit) = document.get_element_by_id(id) {
+                            if hit.get_attribute("id") == Some(id)
+                                && is_descendant(&hit, &scope)
+                                && matcher(&hit, arg, &host.checked) == Some(true)
+                            {
+                                return id_list(std::iter::once(hit));
+                            }
+                        }
+                    }
                 }
                 // QUERY-SCOPE: `selector1` (querySelector) stops at the first
                 // match, and a selector led by `#id` and a descendant or
@@ -329,32 +362,13 @@ pub(crate) fn install(
                 }
                 return id_list(all.into_iter().filter(|n| is_connected(n, document)));
             }
-            // A scope the bound document's walk does not reach (a flat frame's document, whose
-            // nodes sit apart from the root's tree) is searched through its own subtree: the
-            // walk below would find the root's elements and drop them all as not under it.
-            // IFRAME-BLANK-DOC-HEAD. A detached element or a fragment's child takes the same
-            // path (jQuery 1.8's support test; DETACHED-SUBTREE-QUERIES).
-            if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
-                let tag = string_arg(args, 2) == Some("tag");
-                let mut under = Vec::new();
-                let mut stack: Vec<Rc<Node>> = scope.children().into_iter().rev().collect();
-                while let Some(n) = stack.pop() {
-                    stack.extend(n.children().into_iter().rev());
-                    let hit = n.is_element()
-                        && if tag {
-                            arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
-                        } else {
-                            // Every token of `arg` (Chrome: 'x y' needs both; none matches nothing).
-                            let wanted: Vec<&str> = arg.split_whitespace().collect();
-                            !wanted.is_empty()
-                                && n.get_attribute("class")
-                                    .is_some_and(|c| wanted.iter().all(|w| c.split_whitespace().any(|cls| cls == *w)))
-                        };
-                    if hit {
-                        under.push(n);
-                    }
-                }
-                return id_list(under.into_iter());
+            // Walk only `scope`'s subtree for tag/class queries on detached or non-root scopes
+            // instead of scanning the entire document and filtering by `is_descendant`.
+            if matches!(string_arg(args, 2), Some("tag" | "class"))
+                && (scope.id != document.root().id || !is_connected(&scope, document))
+            {
+                let is_tag = string_arg(args, 2) == Some("tag");
+                return id_list(collect_by_tag_or_class(&scope, is_tag, arg).into_iter());
             }
             let found = match string_arg(args, 2) {
                 Some("tag") if arg == "*" => {
@@ -485,21 +499,8 @@ pub(crate) fn install(
             let fresh = d.style_fresh();
             let host = h.borrow();
             match (host.node(args), field) {
-                // DOM-NODE-TABLE: the bindings make a wrapper for this node. Its type, plus 256
-                // when the node is not in the bound document's tree (detached, or another
-                // document's): only such a wrapper needs a handle of its own.
-                (Some(node), Some("wrap")) => {
-                    node.set_wrapped();
-                    let mut top = node.clone();
-                    while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
-                        top = up;
-                    }
-                    let in_page = host.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top));
-                    let JsValue::Number(t) = node_info(&node, "type", &host.templates.borrow(), None) else {
-                        return JsValue::Null;
-                    };
-                    JsValue::Number(if in_page { t } else { t + 256.0 })
-                }
+                // DOM-NODE-TABLE: the bindings make a wrapper for this node in one host call.
+                (Some(node), Some("wrap")) => node_wrap(&node, host.document.as_ref()),
                 // `stale:style`: for the rows a read of style alone took (`cstyle`), which a
                 // style-only build since the write brought up to date.
                 (Some(_), Some("stale")) => {

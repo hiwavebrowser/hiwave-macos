@@ -2,7 +2,7 @@
     var SLOT = __rk.nodeSlot;
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
-    function slotRecord(id, t) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; return r; }
+    function slotRecord(id, t, tag) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; r.tag = tag || null; return r; }
     // Hooks web_shadow.js fills in so that events and tree queries can cross
     // a shadow boundary: `shadowParent(root, event)` is the host a composed
     // event goes on to from a shadow root, `retarget(target, against)` the
@@ -23,6 +23,7 @@
     HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = HOOKS.slots = HOOKS.notifyObservers = HOOKS.deliver = undefined;
     HOOKS.promote = undefined;
+    HOOKS.twNext = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
@@ -457,10 +458,15 @@
         if (!s) throw new TypeError('Illegal invocation');
         return s;
     }
-    // An element's interface; node_apis.js extends this by namespace.
-    var elementProto = function (id) {
-        return elementProtos[N.info(gen, id, 'local')] || HTMLElement.prototype;
-    };
+    // An element's interface; node_apis.js fills in SVG interfaces via setSvgProtos.
+    var svgProtos = null, svgElemProto = null;
+    var strCharCodeAt = uncurry(String.prototype.charCodeAt);
+    var strSlice = uncurry(String.prototype.slice);
+    function protoForElement(nsCode, tag) {
+        if (nsCode === 0) return elementProtos[tag] || HTMLElement.prototype;
+        if (nsCode === 1) return tag === 'svg' ? elementProtos.svg : ((svgProtos && svgProtos[tag]) || svgElemProto || HTMLElement.prototype);
+        return Element.prototype;
+    }
     // A shadow root is a fragment the DOM links to a host (dom/shadow.rs);
     // ShadowRoot is defined later, by web_interfaces.js.
     var fragmentProto = function () { return DocumentFragment.prototype; };
@@ -468,10 +474,23 @@
         if (typeof id !== 'number') return null;
         var w = cache[id];
         if (w) return w;
-        // Marks the node wrapped; 256 is added for a node off the page's tree.
-        var t = N.info(gen, id, 'wrap'), off = t >= 256, tok = null;
+        // Marks the node wrapped; elements encode ns/off-tree/tag in one string,
+        // non-elements return nodeType (+ 256 when off the page's tree).
+        var infoVal = N.info(gen, id, 'wrap'), t, off, elTag = null, elNs = 0, tok = null;
+        if (typeof infoVal === 'string') {
+            t = 1;
+            var code = strCharCodeAt(infoVal, 0) - 48;
+            off = (code & 1) !== 0;
+            elNs = code >> 1;
+            elTag = strSlice(infoVal, 1);
+        } else if (typeof infoVal === 'number') {
+            t = infoVal;
+            off = t >= 256;
+            if (off) t -= 256;
+        } else {
+            return null;
+        }
         if (off) {
-            t -= 256;
             // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
             tok = tokenOf(id);
             if (tok) {
@@ -479,14 +498,14 @@
                 if (w) return w;
             }
         }
-        var proto = t === 1 ? elementProto(id)
+        var proto = t === 1 ? protoForElement(elNs, elTag)
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
         // A node in the page's tree is held by the tree (and, once removed, until the sweep
         // gives it a token). Off the tree, the wrapper is the node's handle.
         w = (off && N.handle(gen, id, proto)) || objCreate(proto);
-        var rec = slotRecord(id, t);
+        var rec = slotRecord(id, t, elTag);
         SLOT_DESC.value = rec;
         defineOwn(w, SLOT, SLOT_DESC);
         SLOT_DESC.value = undefined;
@@ -504,9 +523,9 @@
     // token yet, so its wrapper is its handle, as on wrap()'s off-tree path (DOM-NODE-TABLE).
     // One descriptor, its `value` set per call: defineProperty reads it at once and keeps nothing of it.
     var SLOT_DESC = objCreate(null);
-    function wrapNew(id, t, proto) {
+    function wrapNew(id, t, proto, tag) {
         var w = N.handle(gen, id, proto) || objCreate(proto);
-        SLOT_DESC.value = slotRecord(id, t);
+        SLOT_DESC.value = slotRecord(id, t, tag);
         defineOwn(w, SLOT, SLOT_DESC);
         SLOT_DESC.value = undefined;
         cache[id] = w;
@@ -546,7 +565,7 @@
             var parts = lsSplit(ids, ' ');
             for (var i = 0; i < parts.length; i++) {
                 var id = +parts[i], w = wrap(id);
-                if (w && (!onlyElements || N.info(gen, id, 'type') === 1)) {
+                if (w && (!onlyElements || w[SLOT].t === 1)) {
                     lsDef(out, n, { value: w, enumerable: true });
                     items[n] = w;
                     n++;
@@ -566,6 +585,13 @@
     HOOKS.hasMatcher = function () {
         var s = doc ? doc[SLOT] : undefined;
         return !!s && s.gen === gen && N.collect(s.gen, s.id, 'hasMatcher', '') === true;
+    };
+    HOOKS.twNext = function (root, cur, whatToShow) {
+        var sr = root != null ? root[SLOT] : undefined;
+        var sc = cur != null ? cur[SLOT] : undefined;
+        if (!sr || !sc || sr.gen !== gen || sc.gen !== gen) return undefined;
+        var id = N.twNext(gen, sr.id, sc.id, whatToShow >>> 0);
+        return id === null ? null : wrap(id);
     };
     HOOKS.byTag = function (tag) {
         var s = doc ? doc[SLOT] : undefined, out = objCreate(null), n = 0;
