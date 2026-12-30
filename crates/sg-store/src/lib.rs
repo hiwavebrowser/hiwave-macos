@@ -22,7 +22,7 @@ use sg_vm::{
     PropIc, Put, Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
