@@ -126,3 +126,25 @@ Every one of the 19 working subtests improved under the ARM64 JIT:
 - `cargo test -p rustkit-bindings --lib`: **1,065/1,065 passed** (after fixing JIT slow-path `ScriptOrigin` propagation for `unhandledrejection`)
 - `cargo check -p rustkit-engine --features headless && cargo check -p hiwave-app`: **passed**
 - `scripts/maint/file_sizes.py check develop`: **0 violations**
+
+---
+
+## 5. Addendum: Cross-Realm Async/Generator Resume Fix (`Perf-Dashboard` & JetStream 2.2)
+
+### Root Cause
+`resume_async` (`crates/sg-vm/src/async_fn.rs`), `async_gen_step` (`crates/sg-vm/src/async_gen.rs`), and `generator::resume` (`crates/sg-vm/src/generator.rs`) discarded the function's `realm` from `Callable::Script { code, .. }` instead of entering `RealmGuard::enter(store, u32::from(realm))`. Because microtasks drain under `RealmId::MAIN`, any `async`/`await` or generator executing inside an `<iframe>` resumed in the parent realm instead of its own iframe realm. In Speedometer 3.1 `Perf-Dashboard`, `await fetch('..' + url)` resumed in Speedometer's top-level realm and threw `ReferenceError: cachedJSONs is not defined`, rejecting `Promise.all` so `#app-is-ready` was never mounted.
+
+### Post-Fix Verification (`develop` `41ffaeb24` + cross-realm async fix, M2 Max)
+
+- **Speedometer 3.1 — Full 20/20 Subtests (`develop-sg-jit-full20`, 3 iterations, zero skips, `load_valid=true`, `0` errors, `0` engine errors):**
+  - **Overall Score**: **`0.234`** (Geomean `5,755.8 ms`, wall `635.2s`)
+  - **Per-iteration progression**: Iter 1 **`0.430`** (`2,327.5 ms`) → Iter 2 **`0.151`** (`6,627.5 ms`) → Iter 3 **`0.120`** (`8,312.6 ms`)
+  - **`Perf-Dashboard`** (previously hanging): **`1,580.5 ms`** mean across 3 iterations (isolated 1-iter `1,549.0 ms`, `4.8s` wall) vs Chrome 148 **`29.77 ms`**
+  - Note: Iter 1→3 exhibits a ~3.5× linear slowdown (`2.3s → 6.6s → 8.3s`) and monotonic RSS growth (~1.7 GB by iter 3) that also appeared in the pre-JIT V1.8.0 baseline (`3.0s → 6.5s → 9.4s`); tracked separately for iframe/heap teardown investigation.
+- **In-Browser JetStream 2.2 (`sg-jit-js2-fast2`, `crypto` + `navier-stokes`, `load_valid=true`, `0` errors, `0` engine errors):**
+  - **Combined Score**: **`141.70`** (`14.8s` wall) — `crypto` **`145.70`**, `navier-stokes` **`137.81`**
+  - Confirms JetStream 2.2's nested `magic` → `magicframe` driver now advances and posts `/report` cleanly (heavier tests like `richards` at 21.4s still trip the default 15s `--script-budget-ms` watchdog).
+- **Regression Tests**:
+  - `cargo test -p sg-store --test cross_realm_async`: **1/1 passed** (`async`/`await`, `async function*`, and `function*` across child realms)
+  - `cargo test -p sg-store --test jit_differential`: **4/4 passed**
+  - `cargo test -p rustkit-js --lib`: **121/121 passed**

@@ -1,4 +1,5 @@
 //! Async functions and `await`: suspended frame state and resumption through the promise job queue.
+use crate::embed::RealmGuard;
 use crate::generator::{Sent, DONE, FRAME, HOW, MODULE_WAIT, PC, RUNNING, STATE, VALUE, WAITING};
 use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::kept;
@@ -115,9 +116,10 @@ impl<S: Store> Vm<S> {
         }
         self.charge(1)?;
         let frame = store.slot(state.get(), FRAME);
-        let Some(Callable::Script { code, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
+        let Some(Callable::Script { code, realm, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
             return Err(Halt::Unsupported("an async function without its function"));
         };
+        let _realm_guard = RealmGuard::enter(store, u32::from(realm));
         let loaded = self.loaded(code);
         let (registers, base, size) = (store.registers(), store.top(), loaded.f.frame_size());
         if base + size + 4 * RESERVE > registers.len() {
