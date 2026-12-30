@@ -523,8 +523,8 @@ impl Room {
 
 pub use sg_jit::{
     CallIc, CallIcSlot, PropIc, PropIcSlot, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH, IC_ELEM_DENSE,
-    IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE,
-    IC_TRANSITION_OVERFLOW,
+    IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
+    IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.

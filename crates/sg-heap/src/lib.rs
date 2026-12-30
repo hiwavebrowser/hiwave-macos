@@ -137,6 +137,10 @@ const WEAK_NOTIFY: u64 = 1 << 11;
 const WEAK_CLEARED: u64 = 1 << 12;
 const CARDS: u64 = 1 << 13;
 const BORROWED: u64 = 1 << 14;
+/// Object has been used as a `[[Prototype]]` (or sits on a cached prototype chain); mutations
+/// to its own properties or prototype must bump `shape_epoch` to invalidate prototype ICs.
+const PROTO_HOLDER: u64 = 1 << 15;
+pub const HEADER_PROTO_HOLDER_BIT: u32 = 15;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16

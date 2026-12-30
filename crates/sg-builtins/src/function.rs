@@ -155,9 +155,14 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let proto = cx.proto(target)?;
     cx.set_proto(bound, proto)?;
     cx.set_slot(bound, THIS, args.get(0));
-    let first: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
-    let kept_arguments = cx.array_of(&first)?;
-    cx.set_slot(bound, ARGUMENTS, kept_arguments);
+    let bound_argc = args.len().saturating_sub(1);
+    if bound_argc == 0 {
+        cx.set_slot(bound, ARGUMENTS, cx.undefined());
+    } else {
+        let first = crate::ArgumentList::gather(bound_argc, |i| Ok(args.get(i + 1)))?;
+        let kept_arguments = cx.array_of(&first)?;
+        cx.set_slot(bound, ARGUMENTS, kept_arguments);
+    }
 
     let mut length = 0.0;
     if cx.has_own(target, names::LENGTH)? {
@@ -169,7 +174,7 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             } else if n == f64::NEG_INFINITY {
                 0.0
             } else {
-                (cx.to_integer(target_length)? - first.len() as f64).max(0.0)
+                (cx.to_integer(target_length)? - bound_argc as f64).max(0.0)
             };
         }
     }
@@ -188,8 +193,14 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut f = args.callee();
     let mut target = cx.slot(f, TARGET)?;
     let mut this = cx.slot(f, THIS)?;
-    let mut chunks = vec![cx.slot(f, ARGUMENTS)?];
+    let first_args = cx.slot(f, ARGUMENTS)?;
     let mut new_target = args.new_target();
+    // Fast path: single-level `.bind(this)` with no bound arguments and not constructed — zero Vec/Array alloc.
+    if new_target.is_none() && cx.kind(first_args) == Kind::Undefined && cx.stands_for(target).is_none() {
+        let call_args = crate::ArgumentList::gather(args.len(), |i| Ok(args.get(i)))?;
+        return cx.call(target, this, &call_args);
+    }
+    let mut chunks = if cx.kind(first_args) == Kind::Undefined { Vec::new() } else { vec![first_args] };
     if let Some(nt) = new_target {
         if cx.same(nt, f) {
             new_target = Some(target);
@@ -200,7 +211,10 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         f = target;
         target = next_target;
         this = cx.slot(f, THIS)?;
-        chunks.push(cx.slot(f, ARGUMENTS)?);
+        let chunk = cx.slot(f, ARGUMENTS)?;
+        if cx.kind(chunk) != Kind::Undefined {
+            chunks.push(chunk);
+        }
         if let Some(nt) = new_target {
             if cx.same(nt, f) {
                 new_target = Some(target);

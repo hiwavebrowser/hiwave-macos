@@ -179,6 +179,25 @@ extern "C" fn h_call_op<H: JitHost>(ctx: *mut JitCtx, pc: u32, d_w: u32, argc_ki
     rc
 }
 
+extern "C" fn h_call_getter<H: JitHost>(
+    ctx: *mut JitCtx,
+    pc: u32,
+    d: u32,
+    o: u32,
+    getter_bits: u64,
+) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_call_getter(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, o as u8, getter_bits);
+    sync_after_gc(ctx, host);
+    if rc != 0 {
+        ctx.exit_kind = rc;
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
 extern "C" fn h_load_const_atom<H: JitHost>(ctx: *mut JitCtx, k: u32) -> u64 {
     // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
     let ctx = unsafe { &*ctx };
@@ -226,6 +245,7 @@ pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
         load_env: h_load_env::<H>,
         store_env: h_store_env::<H>,
         call_op: h_call_op::<H>,
+        call_getter: h_call_getter::<H>,
         load_const_atom: h_load_const_atom::<H>,
         write_barrier: h_write_barrier::<H>,
         truthy: h_truthy::<H>,
