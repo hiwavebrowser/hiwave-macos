@@ -1480,7 +1480,7 @@ impl<S: Store> Vm<S> {
                 return Err(halt);
             }
             if !interrupted {
-                self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
+                self.origin.record_throw_in(self, at, pc.saturating_sub(1) as u32, &frames);
                 self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
             }
             loop {

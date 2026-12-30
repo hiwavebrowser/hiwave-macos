@@ -229,7 +229,7 @@ impl<S: Store> JitHost for Vm<S> {
     fn jit_get_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, name: u16, fb: u16) -> u32 {
         self.store.set_top(top as usize);
         let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(at, pc);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
         let r = window(self.store.registers(), base as usize);
         match self.get_prop_slow(r, at, o, name, fb) {
             Ok(v) => {
@@ -254,7 +254,7 @@ impl<S: Store> JitHost for Vm<S> {
     ) -> u32 {
         self.store.set_top(top as usize);
         let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(at, pc);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
         let r = window(self.store.registers(), base as usize);
         match self.set_prop_slow(r, at, o, name, a, fb, strict) {
             Ok(()) => 0,
@@ -354,7 +354,7 @@ impl<S: Store> JitHost for Vm<S> {
     fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
         self.store.set_top(top as usize);
         let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(at, pc);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
         let registers = self.store.registers();
         let from = base as usize + usize::from(w);
         let construct = kind != 0;
