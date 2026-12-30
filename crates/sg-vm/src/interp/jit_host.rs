@@ -1,9 +1,9 @@
 //! Safe `sg_jit::JitHost` implementation for [`Vm`] (zero `unsafe` in `sg-vm`).
 
-use super::{as_number, power, seen, truthy, window, Failure, Halt, Loaded, Relation, Seen, Vm};
+use super::{as_number, intrinsic, power, seen, truthy, window, Failure, Halt, Loaded, Relation, Seen, Vm};
 use crate::convert::to_int32;
 use crate::numeric::Operator;
-use crate::store::{ErrorKind, Kind, Store, Word};
+use crate::store::{Class, ErrorKind, Kind, Store, Word};
 use sg_bytecode::{Op, NEAR};
 use sg_jit::{CallIc, JitHost, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
 use std::cell::Cell;
@@ -409,6 +409,64 @@ impl<S: Store> JitHost for Vm<S> {
                 0
             }
             Err(h) => halt_to_exit(h),
+        }
+    }
+
+    fn jit_call_setter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, a: u8, setter_bits: u64) -> u32 {
+        self.store.set_top(top as usize);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
+        let registers = self.store.registers();
+        let dst = top as usize;
+        if dst + 3 + super::RESERVE > registers.len() {
+            return halt_to_exit(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        let setter = Self::from_bits(setter_bits);
+        let receiver = registers[base as usize + usize::from(o)].get();
+        let val = registers[base as usize + usize::from(a)].get();
+        registers[dst].set(setter);
+        registers[dst + 1].set(receiver);
+        registers[dst + 2].set(val);
+        self.store.set_top(dst + 3);
+        let result = self.dispatch_window(dst, 1, false, None, None);
+        self.store.set_top(top as usize);
+        match result {
+            Ok(_) => 0,
+            Err(h) => halt_to_exit(h),
+        }
+    }
+
+    fn jit_define_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, name: u16, a: u8, fb: u16) -> u32 {
+        self.store.set_top(top as usize);
+        let at = self.loaded(loaded_id);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
+        let r = window(self.store.registers(), base as usize);
+        match self.define_prop_slow(r, at, o, name, a, fb) {
+            Ok(()) => 0,
+            Err(h) => halt_to_exit(h),
+        }
+    }
+
+    fn jit_new_object(&self, base: u32, top: u32, d: u8) -> u32 {
+        self.store.set_top(top as usize);
+        let registers = self.store.registers();
+        match self.store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0) {
+            Ok(obj) => {
+                registers[base as usize + usize::from(d)].set(obj);
+                0
+            }
+            Err(e) => halt_to_exit(Failure::halt(e)),
+        }
+    }
+
+    fn jit_new_array(&self, base: u32, top: u32, d: u8) -> u32 {
+        self.store.set_top(top as usize);
+        let registers = self.store.registers();
+        match self.store.new_object(&registers[intrinsic::ARRAY_PROTO], Class::Array, 0) {
+            Ok(arr) => {
+                registers[base as usize + usize::from(d)].set(arr);
+                0
+            }
+            Err(e) => halt_to_exit(Failure::halt(e)),
         }
     }
 

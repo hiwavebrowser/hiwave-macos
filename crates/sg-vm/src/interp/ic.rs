@@ -1,7 +1,7 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
-use super::{realm::sync_realm, Frame, Halt, Loaded, Vm, JIT_TIER_THRESHOLD};
-use crate::store::{PropIcSlot, Store, Word, IC_PROTO_GETTER};
+use super::{realm::sync_realm, Failure, Frame, Halt, Loaded, Vm, JIT_TIER_THRESHOLD};
+use crate::store::{Attrs, PropIcSlot, Store, Word, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
 
@@ -137,12 +137,51 @@ impl<S: Store> Vm<S> {
                 if entry.kind == 0 {
                     break;
                 }
+                if entry.kind == IC_PROTO_SETTER {
+                    if let Some(setter) = self.store.ic_get(obj, entry) {
+                        if setter.is_undefined() {
+                            if !strict {
+                                return Ok(());
+                            }
+                            break;
+                        }
+                        self.call(setter, &r[usize::from(o)], &[&r[usize::from(a)]])?;
+                        return Ok(());
+                    }
+                    continue;
+                }
                 if self.store.ic_set(obj, entry, val) {
                     return Ok(());
                 }
             }
         }
         self.set_prop_slow(r, at, o, name, a, fb, strict)
+    }
+
+    #[inline(always)]
+    pub(super) fn op_define_prop(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        name: u16,
+        a: u8,
+        fb: u16,
+    ) -> Result<(), Halt> {
+        self.sync_all_ics();
+        if let Some(slots) = at.ic.get() {
+            let bucket = slots[usize::from(fb)].get();
+            let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
+            for entry in bucket.entries {
+                if entry.kind == 0 {
+                    break;
+                }
+                if self.store.ic_define(obj, entry, val) {
+                    return Ok(());
+                }
+            }
+        }
+        self.define_prop_slow(r, at, o, name, a, fb)
     }
 
     #[inline(always)]
@@ -235,6 +274,37 @@ impl<S: Store> Vm<S> {
         self.sync_all_ics();
         if from_shape != 0 && self.store.shape_epoch() == epoch_before {
             if let Some(plan) = self.store.ic_plan_set(obj.get(), from_shape, key) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn define_prop_slow(
+        &self,
+        r: &[Cell<S::V>; NEAR],
+        at: &Loaded,
+        o: u8,
+        name: u16,
+        a: u8,
+        fb: u16,
+    ) -> Result<(), Halt> {
+        let key = at.consts[usize::from(name)].key;
+        let obj = &r[usize::from(o)];
+        let epoch_before = self.store.shape_epoch();
+        let from_shape = self.store.object_shape(obj.get());
+        self.store
+            .define_data(obj, key, Attrs::DATA, &r[usize::from(a)])
+            .map_err(Failure::halt)?;
+        self.sync_all_ics();
+        if from_shape != 0 && self.store.shape_epoch() == epoch_before {
+            if let Some(plan) = self.store.ic_plan_define(obj.get(), from_shape, key) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
                     bucket.insert(plan);
@@ -400,6 +470,7 @@ impl<S: Store> Vm<S> {
             sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(r, at, o, name, fb)?),
             sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, at.f.flags.strict)?,
             sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, true)?,
+            sg_bytecode::Op::DefineProp { o, name, a, fb } => self.op_define_prop(r, at, o, name, a, fb)?,
             sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(r, at, o, k, fb)?),
             sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, at.f.flags.strict)?,
             sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, true)?,

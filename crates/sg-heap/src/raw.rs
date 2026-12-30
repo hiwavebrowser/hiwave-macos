@@ -331,8 +331,8 @@ impl<W: Word> Heap<W> {
 
     /// Walks `hops` (`0..=15`) prototype links from `object` after checking `expected_shape` on `object`
     /// and (when `hops >= 1`) `p1_shape` on `object[proto_slot]` (deeper prototype-chain integrity is guarded
-    /// by `ProtoId` in `p1_shape` + `shape_epoch`), then reads `slot` (inline or overflow). When `is_accessor`
-    /// is true, dereferences the accessor pair and returns slot 0 (its getter function).
+    /// by `ProtoId` in `p1_shape` + `shape_epoch`), then reads `slot` (inline or overflow). When `pair_slot`
+    /// is `Some(idx)` (`0` = getter, `1` = setter), dereferences the accessor pair and returns slot `idx`.
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn read_proto_if_shape(
@@ -344,7 +344,7 @@ impl<W: Word> Heap<W> {
         hops: u8,
         slot: u32,
         overflow_slot: Option<u32>,
-        is_accessor: bool,
+        pair_slot: Option<u32>,
     ) -> Option<W> {
         let (mut addr, mut header) = self.object_at(object)?;
         if self.shape_raw(addr) as u32 != expected_shape {
@@ -381,11 +381,11 @@ impl<W: Word> Heap<W> {
                 ((slot as usize) < value_slots(ov_header)).then(|| self.load_raw(ov_addr, slot))?
             }
         };
-        if !is_accessor {
+        let Some(p_slot) = pair_slot else {
             return Some(held);
-        }
+        };
         let pair_addr = held.addr()?;
-        (value_slots(self.header_of(pair_addr)) >= 2).then(|| self.load_raw(pair_addr, 0))
+        ((p_slot as usize) < value_slots(self.header_of(pair_addr))).then(|| self.load_raw(pair_addr, p_slot))
     }
 
     /// Writes `value` into `slot` of `object` if its shape matches `expected_shape`.
@@ -422,8 +422,8 @@ impl<W: Word> Heap<W> {
         true
     }
 
-    /// Transitions a non-prototype `object` from `from_shape` to `to_shape` and stores `value` into inline `slot`,
-    /// after verifying `object[proto_slot]` matches `p1_shape` (0 means prototype must be non-object/null).
+    /// Transitions a non-prototype `object` from `from_shape` to `to_shape` and stores `value` into inline `slot`.
+    /// When `check_proto` is true (`SetProp`), verifies `object[proto_slot]` matches `p1_shape` (`0` = non-object/null).
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn transition_inline_if_shape(
@@ -435,6 +435,7 @@ impl<W: Word> Heap<W> {
         to_shape: u32,
         slot: u32,
         value: W,
+        check_proto: bool,
     ) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
         let shape_word = self.shape_raw(addr);
@@ -442,19 +443,21 @@ impl<W: Word> Heap<W> {
         if header & PROTO_HOLDER != 0
             || shape_word as u32 != from_shape
             || (slot as usize) >= obj_slots
-            || (proto_slot as usize) >= obj_slots
+            || (check_proto && (proto_slot as usize) >= obj_slots)
         {
             return false;
         }
-        let p1 = self.load_raw(addr, proto_slot);
-        if p1_shape == 0 {
-            if p1.addr().is_some() {
-                return false;
-            }
-        } else {
-            let Some(p1_addr) = p1.addr() else { return false };
-            if self.shape_raw(p1_addr) as u32 != p1_shape {
-                return false;
+        if check_proto {
+            let p1 = self.load_raw(addr, proto_slot);
+            if p1_shape == 0 {
+                if p1.addr().is_some() {
+                    return false;
+                }
+            } else {
+                let Some(p1_addr) = p1.addr() else { return false };
+                if self.shape_raw(p1_addr) as u32 != p1_shape {
+                    return false;
+                }
             }
         }
         if value.addr().is_some() && self.object_at(value).is_none() {
@@ -467,7 +470,7 @@ impl<W: Word> Heap<W> {
     }
 
     /// Transitions a non-prototype `object` from `from_shape` to `to_shape` and stores `value` into overflow `slot`
-    /// when an overflow array already exists with capacity > `slot`, after verifying `p1_shape`.
+    /// when an overflow array already exists with capacity > `slot`. When `check_proto` is true, verifies `p1_shape`.
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn transition_overflow_if_shape(
@@ -480,6 +483,7 @@ impl<W: Word> Heap<W> {
         to_shape: u32,
         slot: u32,
         value: W,
+        check_proto: bool,
     ) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
         let shape_word = self.shape_raw(addr);
@@ -487,19 +491,21 @@ impl<W: Word> Heap<W> {
         if header & PROTO_HOLDER != 0
             || shape_word as u32 != from_shape
             || (overflow_slot as usize) >= obj_slots
-            || (proto_slot as usize) >= obj_slots
+            || (check_proto && (proto_slot as usize) >= obj_slots)
         {
             return false;
         }
-        let p1 = self.load_raw(addr, proto_slot);
-        if p1_shape == 0 {
-            if p1.addr().is_some() {
-                return false;
-            }
-        } else {
-            let Some(p1_addr) = p1.addr() else { return false };
-            if self.shape_raw(p1_addr) as u32 != p1_shape {
-                return false;
+        if check_proto {
+            let p1 = self.load_raw(addr, proto_slot);
+            if p1_shape == 0 {
+                if p1.addr().is_some() {
+                    return false;
+                }
+            } else {
+                let Some(p1_addr) = p1.addr() else { return false };
+                if self.shape_raw(p1_addr) as u32 != p1_shape {
+                    return false;
+                }
             }
         }
         let ov = self.load_raw(addr, overflow_slot);

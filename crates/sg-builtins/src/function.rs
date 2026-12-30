@@ -19,6 +19,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     // calls under way.
     link(&cx, proto, function)?;
     members(&cx, proto, &on_prototype)?;
+    if let Ok(call_fn) = cx.get(proto, cx.key("call")?) {
+        cx.register_function_call(call_fn);
+    }
     let has_instance = cx.has_instance_function()?;
     cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
     let args_get = cx.function("get arguments", 0, get_arguments::<S>)?;
@@ -139,14 +142,16 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if cx.is_nullish(list) {
         return cx.call(f, args.get(0), &[]);
     }
+    if let Some(res) = cx.try_call_dense_array(f, args.get(0), list) {
+        return res;
+    }
     let list = list_from(cx, list, "CreateListFromArrayLike called on non-object")?;
     cx.call(f, args.get(0), &list)
 }
 
 fn call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "call")?;
-    let rest = crate::ArgumentList::gather(args.len().saturating_sub(1), |i| Ok(args.get(i + 1)))?;
-    cx.call(f, args.get(0), &rest)
+    cx.call_args_tail(f, args.get(0), &args, 1)
 }
 
 fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -197,8 +202,7 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut new_target = args.new_target();
     // Fast path: single-level `.bind(this)` with no bound arguments and not constructed — zero Vec/Array alloc.
     if new_target.is_none() && cx.kind(first_args) == Kind::Undefined && cx.stands_for(target).is_none() {
-        let call_args = crate::ArgumentList::gather(args.len(), |i| Ok(args.get(i)))?;
-        return cx.call(target, this, &call_args);
+        return cx.call_args_tail(target, this, &args, 0);
     }
     let mut chunks = if cx.kind(first_args) == Kind::Undefined { Vec::new() } else { vec![first_args] };
     if let Some(nt) = new_target {

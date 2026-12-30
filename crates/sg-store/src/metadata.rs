@@ -238,6 +238,8 @@ impl HeapStore {
         let shapes_before = self.shapes.borrow().len();
         self.shapes.borrow_mut().sweep(|id| live_shapes.contains(&id));
         if self.shapes.borrow().len() != shapes_before {
+            self.ordinary_root_word.set(0);
+            self.array_root_word.set(0);
             self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
         }
 

@@ -268,6 +268,8 @@ pub struct Vm<S: Store> {
     pub(crate) native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    /// The native number of `Function.prototype.call`, dispatched in-place from `dispatch_window` without native frame overhead.
+    pub(crate) fn_call: Cell<u32>,
     pub(crate) proxy_apply: OnceCell<u32>,
     pub(crate) proxy_construct: OnceCell<u32>,
     pub(crate) around: Around,
@@ -321,6 +323,7 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            fn_call: Cell::new(u32::MAX),
             proxy_apply: OnceCell::new(),
             proxy_construct: OnceCell::new(),
             around: Around::default(),
@@ -542,7 +545,15 @@ impl<S: Store> Vm<S> {
                 let _guard = RealmGuard::enter(&self.store, u32::from(realm));
                 self.execute_from(self.loaded(code), this, base, argc, construct, bridge)
             }
-            Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
+            Some(Callable::Native(n)) => {
+                if !construct && n == self.fn_call.get() && argc >= 1 {
+                    let target = self.store.registers()[base + 1].get();
+                    if self.store.callable(target).is_some() {
+                        return self.dispatch_window(base + 1, argc - 1, false, bridge, None);
+                    }
+                }
+                self.call_native(n, base, argc, construct)
+            }
             None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
     }
@@ -1442,12 +1453,12 @@ impl<S: Store> Vm<S> {
                     }
 
                     Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
-                    | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } => ok!(self.ic_op(op, r, at)),
+                    | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::DefineProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } => ok!(self.ic_op(op, r, at)),
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. }
                     | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }

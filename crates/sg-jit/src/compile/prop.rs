@@ -2,13 +2,14 @@
 
 use super::{
     emit_ic_addr, emit_store_slot_with_wb, emit_sync_fuel_and_call, ENV_KIND, OBJECT_KIND, OFF_ARRAY_LEN,
-    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PAIR_GETTER, OFF_PROTO, OFF_SHAPE_ID,
-    OFF_STRING_LEN, T_HOLE, T_STRING_HI16, T_UNDEFINED,
+    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PAIR_GETTER, OFF_PAIR_SETTER,
+    OFF_PROTO, OFF_SHAPE_ID, OFF_STRING_LEN, T_HOLE, T_STRING_HI16, T_UNDEFINED,
 };
 use crate::arm64::*;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -25,6 +26,19 @@ pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue
         Op::SetProp { o, name, a: ra, fb } | Op::SetPropStrict { o, name, a: ra, fb } => {
             let strict = func.flags.strict || matches!(op, Op::SetPropStrict { .. });
             emit_set_prop(a, pc, o, name, ra, fb, strict, epilogue);
+        }
+        Op::DefineProp { o, name, a: ra, fb } => emit_define_prop(a, pc, o, name, ra, fb, epilogue),
+        Op::NewObject { d } => {
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(d));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, new_object), true, epilogue);
+        }
+        Op::NewArray { d } => {
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(d));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, new_array), true, epilogue);
         }
         Op::GetElem { d, o, k, fb } => emit_get_elem(a, pc, d, o, k, fb, epilogue),
         Op::SetElem { o, k, a: ra, fb } | Op::SetElemStrict { o, k, a: ra, fb } => {
@@ -91,6 +105,35 @@ fn emit_probe_prop_ic(a: &mut Asm, fb: u16, matched: Label, slow: Label) {
     a.b(probe);
 }
 
+/// Walks `ic.hops` (`0..=15`) prototype links from receiver address `X9` (with IC pointer in `X10`
+/// and slot in `W14`), then loads the inline or overflow slot value into `X0`. Jumps to `slow` if
+/// any prototype link is not a heap object.
+fn emit_proto_walk_and_load(a: &mut Asm, slow: Label) {
+    let proto_loop = a.label();
+    let proto_holder_ready = a.label();
+    let proto_inline = a.label();
+    a.mov_x(X11, X9);
+    a.ldrb(W12, X10, offset_of!(PropIc, hops) as u32);
+    a.cbz_w(W12, proto_holder_ready);
+    a.bind(proto_loop);
+    a.ldr_x(X11, X11, OFF_PROTO);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.subs_w_imm(W12, W12, 1);
+    a.b_cond(Cond::Ne, proto_loop);
+
+    a.bind(proto_holder_ready);
+    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
+    a.cmp_w_imm(W15, u16::from(IC_FLAG_OVERFLOW));
+    a.b_cond(Cond::Ne, proto_inline);
+    a.ldr_x(X11, X11, OFF_OVERFLOW);
+    a.ubfx_x_48(X11, X11);
+    a.bind(proto_inline);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X11, X14);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_length: bool, epilogue: Label) {
     let slow = a.label();
@@ -98,8 +141,6 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     let check_other = a.label();
     let check_ov = a.label();
     let check_proto = a.label();
-    let proto_holder_ready = a.label();
-    let proto_inline = a.label();
     let done = a.label();
 
     a.ldr_x(X0, X19, u32::from(o) * 8);
@@ -161,27 +202,7 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     a.b_cond(Cond::Ne, slow);
 
     a.bind(walk_proto);
-    let proto_loop = a.label();
-    a.mov_x(X11, X9);
-    a.ldrb(W12, X10, offset_of!(PropIc, hops) as u32);
-    a.cbz_w(W12, proto_holder_ready);
-    a.bind(proto_loop);
-    a.ldr_x(X11, X11, OFF_PROTO);
-    a.eor_x(X11, X11, X24);
-    a.tst_x_hi16(X11);
-    a.b_cond(Cond::Ne, slow);
-    a.subs_w_imm(W12, W12, 1);
-    a.b_cond(Cond::Ne, proto_loop);
-
-    a.bind(proto_holder_ready);
-    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
-    a.cmp_w_imm(W15, u16::from(IC_FLAG_OVERFLOW));
-    a.b_cond(Cond::Ne, proto_inline);
-    a.ldr_x(X11, X11, OFF_OVERFLOW);
-    a.ubfx_x_48(X11, X11);
-    a.bind(proto_inline);
-    a.add_w_imm(W14, W14, 2);
-    a.ldr_x_reg_lsl3(X0, X11, X14);
+    emit_proto_walk_and_load(a, slow);
     let is_getter = a.label();
     a.cmp_w_imm(W13, u16::from(IC_PROTO_GETTER));
     a.b_cond(Cond::Eq, is_getter);
@@ -226,6 +247,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     let matched = a.label();
     let check_ov = a.label();
     let check_trans = a.label();
+    let check_setter = a.label();
     let done = a.label();
 
     a.ldr_x(X0, X19, u32::from(o) * 8);
@@ -265,7 +287,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_INLINE));
     a.b_cond(Cond::Eq, do_trans);
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
-    a.b_cond(Cond::Ne, slow);
+    a.b_cond(Cond::Ne, check_setter);
 
     a.bind(do_trans);
     // Prototype objects (`PROTO_HOLDER`, header bit 15) must take the slow path to bump `shape_epoch`.
@@ -305,6 +327,25 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     emit_store_slot_with_wb(a, X0, X9, W14, X1);
     a.b(done);
 
+    a.bind(check_setter);
+    a.cmp_w_imm(W13, u16::from(IC_PROTO_SETTER));
+    a.b_cond(Cond::Ne, slow);
+    emit_proto_walk_and_load(a, slow);
+    // `X0` holds the `PAIR_KIND` accessor pair; slot 1 (`OFF_PAIR_SETTER`) is the setter function.
+    a.eor_x(X11, X0, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X4, X11, OFF_PAIR_SETTER);
+    a.mov_imm64(X12, T_UNDEFINED);
+    a.cmp_x(X4, X12);
+    a.b_cond(Cond::Eq, if strict { slow } else { done });
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(o));
+    a.mov_imm32(W3, u32::from(ra));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, call_setter), true, epilogue);
+    a.b(done);
+
     a.bind(slow);
     a.mov_x(X0, X20);
     a.mov_imm32(W1, pc as u32);
@@ -314,6 +355,84 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.mov_imm32(W5, u32::from(fb));
     a.mov_imm32(W6, u32::from(strict));
     emit_sync_fuel_and_call(a, offset_of!(JitHelpers, set_prop_slow), true, epilogue);
+
+    a.bind(done);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, epilogue: Label) {
+    let slow = a.label();
+    let matched = a.label();
+    let check_ov = a.label();
+    let check_trans = a.label();
+    let do_trans_ov = a.label();
+    let done = a.label();
+
+    a.ldr_x(X0, X19, u32::from(o) * 8);
+    a.eor_x(X9, X0, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+
+    emit_probe_prop_ic(a, fb, matched, slow);
+
+    a.bind(matched);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+    a.ldr_x(X1, X19, u32::from(ra) * 8);
+
+    a.cmp_w_imm(W13, u16::from(IC_TRANSITION_INLINE));
+    a.b_cond(Cond::Ne, check_trans);
+    // Prototype objects (`PROTO_HOLDER`, header bit 15) must take the slow path to bump `shape_epoch`.
+    a.ldrh(W12, X9, 0);
+    a.lsr_x_imm(X12, X12, 15);
+    a.cbnz_w(W12, slow);
+    a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);
+    a.str_w(W12, X9, OFF_SHAPE_ID);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(check_trans);
+    a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
+    a.b_cond(Cond::Eq, do_trans_ov);
+    a.cmp_w_imm(W13, u16::from(IC_OWN_INLINE));
+    a.b_cond(Cond::Ne, check_ov);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(check_ov);
+    a.cmp_w_imm(W13, u16::from(IC_OWN_OVERFLOW));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X0, X9, OFF_OVERFLOW);
+    a.ubfx_x_48(X9, X0);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(do_trans_ov);
+    a.ldrh(W12, X9, 0);
+    a.lsr_x_imm(X12, X12, 15);
+    a.cbnz_w(W12, slow);
+    a.ldr_x(X11, X9, OFF_OVERFLOW);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W15, X12, 4);
+    a.cmp_w(W14, W15);
+    a.b_cond(Cond::Hs, slow);
+    a.ldr_w(W15, X10, offset_of!(PropIc, to_shape) as u32);
+    a.str_w(W15, X9, OFF_SHAPE_ID);
+    a.mov_x(X0, X11);
+    a.mov_x(X9, X12);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(slow);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(o));
+    a.mov_imm32(W3, u32::from(name));
+    a.mov_imm32(W4, u32::from(ra));
+    a.mov_imm32(W5, u32::from(fb));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, define_prop_slow), true, epilogue);
 
     a.bind(done);
 }
