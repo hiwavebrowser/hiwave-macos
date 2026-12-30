@@ -194,3 +194,76 @@ fn jit_differential_major_gc_shape_sweep_invalidates_transition_ics() {
     let jit = run_small(true);
     assert_eq!(jit, interp, "JIT diverged or panicked across major-GC shape sweeps");
 }
+
+#[test]
+fn shared_loaded_program_call_ic_and_templates_stay_realm_isolated() {
+    let source = r#"
+        function leaf() { return REALM_TAG; }
+        function callTarget(fn) {
+            var last = "";
+            for (var i = 0; i < 30; i++) {
+                last = fn();
+            }
+            return last;
+        }
+        function makeTpl() {
+            return (function(s) { return s; })`a${1}b`;
+        }
+        globalThis.__leaf = leaf;
+        globalThis.__callTarget = callTarget;
+        globalThis.__makeTpl = makeTpl;
+        globalThis.__own = callTarget(leaf);
+        globalThis.__tplSame = (makeTpl() === makeTpl());
+        globalThis.__tpl = makeTpl();
+    "#;
+    let main = compile(source, 1 << 20).expect("compiles");
+    let vm = Vm::new(HeapStore::new(1 << 20, 0)).expect("vm");
+    vm.set_jit_enabled(true);
+    sg_builtins::install(&vm).expect("builtins");
+    let prog = vm.load(&main).expect("loads once");
+
+    // Realm 0 warms JIT + CallIc + tagged template cache.
+    let set_r0 = vm.load(&compile("globalThis.REALM_TAG = 'r0';", 1 << 20).unwrap()).unwrap();
+    vm.run(set_r0).unwrap();
+    vm.run(prog).unwrap();
+
+    // Realm 1 reuses the exact same Loaded program ID (`prog`).
+    let realm1 = vm.new_realm().expect("realm1");
+    vm.with_realm(realm1, || {
+        sg_builtins::install(&vm).expect("builtins r1");
+        let set_r1 = vm.load(&compile("globalThis.REALM_TAG = 'r1';", 1 << 20).unwrap()).unwrap();
+        vm.run(set_r1).unwrap();
+        vm.run(prog).unwrap();
+    });
+
+    // Pass Realm 0's `__leaf` and `__tpl` into Realm 1 and verify both CallIc and templates stay isolated.
+    {
+        let cx = vm.scope();
+        let g0 = cx.realm_global(vm.main_realm()).unwrap();
+        let g1 = cx.realm_global(realm1).unwrap();
+        let v_leaf = cx.get_named(g0, "__leaf").unwrap();
+        let v_tpl = cx.get_named(g0, "__tpl").unwrap();
+        let k_leaf = cx.key("__r0Leaf").unwrap();
+        let k_tpl = cx.key("__r0Tpl").unwrap();
+        cx.set(g1, k_leaf, v_leaf).unwrap();
+        cx.set(g1, k_tpl, v_tpl).unwrap();
+    }
+    vm.with_realm(realm1, || {
+        let check = vm
+            .load(
+                &compile(
+                    "print(__own, __callTarget(__r0Leaf), __tplSame, __tpl !== __r0Tpl);",
+                    1 << 20,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        vm.run(check).unwrap();
+    });
+    vm.drop_realm(realm1);
+    let check_r0 = vm
+        .load(&compile("print(__own, __makeTpl() === __tpl);", 1 << 20).unwrap())
+        .unwrap();
+    vm.run(check_r0).unwrap();
+    assert_eq!(vm.output(), vec!["r1 r0 true true", "r0 true"]);
+}

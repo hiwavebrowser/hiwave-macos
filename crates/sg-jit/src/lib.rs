@@ -213,7 +213,9 @@ pub struct JitCtx {
     pub frame_top: u32,
     /// Non-zero when the current frame was invoked via `new` (`construct == true`).
     pub constructing: u32,
-    pub _pad: u32,
+    /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
+    /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
+    pub expected_fn_tag: u32,
 }
 
 /// Vtable of `extern "C"` helper trampolines called by generated ARM64 code on slow paths.
@@ -329,6 +331,7 @@ pub fn execute<H: JitHost>(
     remaining: &mut u64,
     nursery_range: (u64, u64),
     depth: u32,
+    expected_fn_tag: u32,
 ) -> JitExit {
     let Some(&byte_off) = compiled.pc_offsets.get(entry_pc as usize) else {
         return JitExit::Bailout { pc: entry_pc };
@@ -363,7 +366,7 @@ pub fn execute<H: JitHost>(
         frame_base: base,
         frame_top: top,
         constructing: u32::from(constructing),
-        _pad: 0,
+        expected_fn_tag,
     };
 
     // Entry signature: extern "C" fn(ctx: *mut JitCtx, entry_off_bytes: u64) -> u32

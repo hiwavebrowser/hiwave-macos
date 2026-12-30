@@ -679,6 +679,7 @@ impl HeapStore {
             .map(|g| (g.atom, g.attrs, handle(&scope, g.value), handle(&scope, g.setter)))
             .collect();
         let mut shapes = self.shapes.borrow_mut();
+        object::to_dictionary(&scope, &mut shapes, target);
         for (atom, attrs, value, setter) in entries {
             let key = property_key(Key::Name(atom));
             let prop_attrs = attributes(attrs);

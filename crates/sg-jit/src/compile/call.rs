@@ -127,7 +127,7 @@ fn emit_direct_call_fast(
     a.eor_x(X12, X11, X23);
     a.tst_x_hi32(X12);
     a.b_cond(Cond::Ne, slow_call);
-    a.ldr_w(W13, X10, offset_of!(CallIc, expected_tag) as u32);
+    a.ldr_w(W13, X20, offset_of!(JitCtx, expected_fn_tag) as u32);
     a.cmp_w(W11, W13);
     a.b_cond(Cond::Ne, slow_call);
 

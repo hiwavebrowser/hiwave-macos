@@ -155,6 +155,7 @@ impl<S: Store> Vm<S> {
     /// Drops `realm`, releasing its intrinsics and global table so GC can collect closed frames.
     /// Panics if `realm` is [`RealmId::MAIN`] or currently active.
     pub fn drop_realm(&self, realm: RealmId) {
+        self.templates.borrow_mut().retain(|&(r, _, _), _| r != realm.0);
         self.store.drop_realm(realm.0);
     }
 

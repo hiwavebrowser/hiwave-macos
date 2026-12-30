@@ -46,18 +46,17 @@ fn a_later_realm_in_a_runtime_parses_no_binding_source_again() {
 /// `include_str!`, a call split over two lines, `evaluate_script_named`, a file under `src/dom/`)
 /// parses again in every realm and raises this number; a source scan cannot promise that.
 ///
-/// A later realm build begins 6 parses (measured at develop bca52dacc, `parse-count` patch):
+/// A later realm build begins 3 parses:
 /// - three one-line host functions, `__rk.likelySubtags`, `__rk.canvasCall` and `__rk.mediaCall`
-///   (115 to 137 bytes each: `web_intl_likely.rs`, `web_canvas.rs`, `web_media.rs`);
-/// - the navigator identity script (4 KB, its text depends on the user agent, so it cannot be kept);
-/// - the script that hides the embedder's globals (299 bytes);
-/// - `__rustkit_lazy_sources` (206 KB, lazy builds): the same text in every realm of a runtime and
-///   the one real cost left here; row BINDINGS-LAZY-SOURCES-PARSE.
+///   (115 to 137 bytes each: `web_intl_likely.rs`, `web_canvas.rs`, `web_media.rs`).
+/// The navigator identity script (4 KB), hide-globals script (299 bytes), and
+/// `__rustkit_lazy_sources` (206 KB; row BINDINGS-LAZY-SOURCES-PARSE) are now reused across
+/// realms via `SgRuntime`'s loaded-program cache.
 /// A change that adds a parse to the build must say what it is here; one that removes a parse
 /// lowers the number.
 #[test]
 fn a_second_realm_build_parses_only_what_it_has_to() {
-    const PARSES_OF_A_LATER_REALM: u64 = 6;
+    const PARSES_OF_A_LATER_REALM: u64 = 3;
     let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     let warm = parent.new_child().unwrap();
     let before = total_parses(&parent);

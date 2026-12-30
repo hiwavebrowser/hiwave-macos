@@ -81,18 +81,20 @@ pub(crate) struct Loaded {
     nested: Vec<u32>,
     consts: Vec<Loadable>,
     feedback: Vec<Cell<u8>>,
-    /// 4-way polymorphic inline-cache buckets indexed by feedback slot (`0..f.feedback`).
-    pub(crate) ic: Box<[Cell<PropIcSlot>]>,
-    /// Monomorphic direct-call inline-cache entries indexed by feedback slot (`0..f.feedback`).
-    pub(crate) call_ic: Box<[Cell<CallIc>]>,
+    /// 4-way polymorphic inline-cache buckets indexed by feedback slot (`0..f.feedback`),
+    /// allocated lazily on first property/element IC write or JIT compilation.
+    pub(crate) ic: OnceCell<Box<[Cell<PropIcSlot>]>>,
+    /// Monomorphic direct-call inline-cache entries indexed by feedback slot (`0..f.feedback`),
+    /// allocated lazily on first direct-call IC write or JIT compilation.
+    pub(crate) call_ic: OnceCell<Box<[Cell<CallIc>]>>,
     /// Compiled ARM64 machine code (lazily populated once `hotness >= JIT_TIER_THRESHOLD`).
     pub(crate) compiled: OnceCell<Option<sg_jit::CompiledFn>>,
+    /// Whether this function is currently tracked in `Vm::populated_ics`.
+    pub(crate) ic_populated: Cell<bool>,
     /// `Store::shape_epoch()` when `ic` was last validated.
     ic_epoch: Cell<u64>,
     /// Hotness counter (calls + loop back-edges) used to trigger JIT compilation / OSR.
     pub(crate) hotness: Cell<u32>,
-    /// Where in [`intrinsic::TEMPLATES`] each tagged template's array is, once it has been made.
-    templates: Vec<Cell<Option<u32>>>,
     /// The function's name, interned.
     pub(crate) name: u32,
     pub(crate) origin: ScriptOrigin,
@@ -288,8 +290,14 @@ pub struct Vm<S: Store> {
     jit: RefCell<sg_jit::JitArena>,
     /// Runtime kill switch for the ARM64 JIT (`HIWAVE_JS_JIT=0` disables).
     jit_enabled: Cell<bool>,
-    /// Last `Store::shape_epoch()` synced across all `Loaded.ic` tables.
+    /// Last `Store::shape_epoch()` synced across populated `Loaded.ic` tables.
     ic_epoch: Cell<u64>,
+    /// IDs of `Loaded` functions whose `ic` currently holds at least one entry, so
+    /// `clear_all_ics` only clears populated functions instead of scanning all loaded code.
+    populated_ics: RefCell<Vec<u32>>,
+    /// Per-realm tagged template object indices in `intrinsic::TEMPLATES`, keyed by
+    /// `(realm_id, loaded_id, template_place)` so shared `Loaded` functions stay realm-isolated.
+    pub(crate) templates: RefCell<std::collections::HashMap<(u32, u32, usize), u32>>,
 }
 
 impl<S: Store> Vm<S> {
@@ -331,6 +339,8 @@ impl<S: Store> Vm<S> {
             jit: RefCell::new(sg_jit::JitArena::new()),
             jit_enabled: Cell::new(sg_jit::jit_enabled_by_env()),
             ic_epoch: Cell::new(0),
+            populated_ics: RefCell::new(Vec::new()),
+            templates: RefCell::new(std::collections::HashMap::new()),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -439,11 +449,8 @@ impl<S: Store> Vm<S> {
         let name = self.store.intern(&utf16(&f.name))?;
         self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
-        let ic = (0..f.feedback).map(|_| Cell::new(PropIcSlot::default())).collect();
-        let call_ic = (0..f.feedback).map(|_| Cell::new(CallIc::empty())).collect();
-        let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic, call_ic, compiled: OnceCell::new(), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(0), templates, name, origin: origin.clone(), id: 0 })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(0), name, origin: origin.clone(), id: 0 })
     }
 
     #[inline(always)]

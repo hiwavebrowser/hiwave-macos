@@ -24,7 +24,7 @@ impl<S: Store> Vm<S> {
 
     /// Populates `at.call_ic[fb]` if `callee` is a fast-callable compiled script function in the active realm.
     fn try_populate_call_ic(&self, at: &Loaded, fb: u16, callee: S::V) {
-        let Some(slot) = at.call_ic.get(usize::from(fb)) else {
+        let Some(slot) = at.ensure_call_ic().get(usize::from(fb)) else {
             return;
         };
         if let Some(Callable::Script { code, realm, this: None }) = self.store.callable(callee) {
@@ -44,8 +44,8 @@ impl<S: Store> Vm<S> {
                             needs_this_obj: u8::from(compiled.needs_this_obj),
                             _pad: [0; 3],
                             entry: compiled.entry_ptr(),
-                            ic_ptr: target.ic.as_ptr().cast(),
-                            call_ic_ptr: target.call_ic.as_ptr().cast(),
+                            ic_ptr: target.ensure_ic().as_ptr().cast(),
+                            call_ic_ptr: target.ensure_call_ic().as_ptr().cast(),
                         });
                     }
                 }
@@ -273,10 +273,11 @@ impl<S: Store> JitHost for Vm<S> {
         r[usize::from(d)].set(v);
         self.sync_all_ics();
         if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-            if let Some(cell) = at.ic.get(usize::from(fb)) {
+            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
                 bucket.entries[0] = plan;
                 cell.set(bucket);
+                self.note_ic_populated(at);
             }
         }
         0
@@ -302,10 +303,11 @@ impl<S: Store> JitHost for Vm<S> {
         }
         self.sync_all_ics();
         if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-            if let Some(cell) = at.ic.get(usize::from(fb)) {
+            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
                 bucket.entries[0] = plan;
                 cell.set(bucket);
+                self.note_ic_populated(at);
             }
         }
         0

@@ -8,8 +8,10 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(super) fn template(&self, at: &Loaded, place: usize) -> Result<S::V, Halt> {
         let store = &self.store;
+        let realm = store.active_realm();
+        let key = (realm, at.id, place);
         let kept = &store.registers()[intrinsic::TEMPLATES];
-        if let Some(n) = at.templates[place].get() {
+        if let Some(&n) = self.templates.borrow().get(&key) {
             return store.own(kept.get(), Key::Index(n)).map(|own| own.value).ok_or(Halt::Unsupported("a template that was not kept"));
         }
         let cx = Scope::open(self);
@@ -31,7 +33,7 @@ impl<S: Store> Vm<S> {
         }
         let n = store.length(kept.get());
         cx.define(cx.at(intrinsic::TEMPLATES), Key::Index(n), strings, Attrs::DATA)?;
-        at.templates[place].set(Some(n));
+        self.templates.borrow_mut().insert(key, n);
         Ok(cx.peek(strings))
     }
 }

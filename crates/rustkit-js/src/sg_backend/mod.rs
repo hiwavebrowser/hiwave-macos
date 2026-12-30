@@ -6,6 +6,7 @@ pub(crate) mod counters;
 mod events;
 mod host;
 mod module;
+mod program_cache;
 
 pub use convert::PixelSlot;
 
@@ -72,6 +73,7 @@ pub(crate) struct SgRuntime {
     host_fn_uses: u64,
     host_compiles: u64,
     shared_scripts: HashMap<Box<str>, Rc<sg_bytecode::Function>>,
+    programs: program_cache::ProgramCache,
     embedder_parses: u64,
     total_parses: Rc<Cell<u64>>,
     prev_units: Cell<u64>,
@@ -195,6 +197,7 @@ impl SgRuntime {
             host_fn_uses: 0,
             host_compiles: 0,
             shared_scripts: HashMap::new(),
+            programs: program_cache::ProgramCache::default(),
             embedder_parses: 0,
             total_parses,
             prev_units: Cell::new(0),
@@ -626,18 +629,23 @@ impl SgRuntime {
         } else {
             source
         };
-        let main = match self.compile_cached(compile_src, install) {
-            Ok(f) => f,
-            Err(CompileError::Syntax(msg)) => {
-                self.report_script_syntax_error(&msg, &origin, realm_idx, announce, drain_jobs);
-                return Err(JsError::ParseError(format!("SyntaxError: {msg}")));
+        let prog = match self.programs.get(compile_src, &origin, install) {
+            Some(prog) => prog,
+            None => {
+                let main = match self.compile_cached(compile_src, install) {
+                    Ok(f) => f,
+                    Err(CompileError::Syntax(msg)) => {
+                        self.report_script_syntax_error(&msg, &origin, realm_idx, announce, drain_jobs);
+                        return Err(JsError::ParseError(format!("SyntaxError: {msg}")));
+                    }
+                    Err(err) => return Err(map_compile_err(err)),
+                };
+                let loaded = self.vm.load_with_origin(&main, origin.clone())
+                    .map_err(|_| JsError::ExecutionError("Script verification failed".into()))?;
+                self.programs.insert(compile_src, &origin, install, loaded);
+                loaded
             }
-            Err(err) => return Err(map_compile_err(err)),
         };
-        let prog = self
-            .vm
-            .load_with_origin(&main, origin.clone())
-            .map_err(|_| JsError::ExecutionError("Script verification failed".into()))?;
         let realm = self.current_sg_realm()?;
         let host_handle = self.current_host_handle()?;
         self.vm.clear_throw_site();
@@ -711,11 +719,17 @@ impl SgRuntime {
 
     fn host_function(&mut self, wrapped: String, install: bool) -> Result<Persistent, JsError> {
         if install {
-            let main = self.compile_cached(&wrapped, true).map_err(map_compile_err)?;
-            let prog = self
-                .vm
-                .load(&main)
-                .map_err(|_| JsError::ExecutionError("Host script verification failed".into()))?;
+            let origin = ScriptOrigin::default();
+            let prog = match self.programs.get_shared(&wrapped, &origin) {
+                Some(cached) => cached,
+                None => {
+                    let main = self.compile_cached(&wrapped, true).map_err(map_compile_err)?;
+                    let loaded = self.vm.load(&main)
+                        .map_err(|_| JsError::ExecutionError("Host script verification failed".into()))?;
+                    self.programs.insert_shared(&wrapped, &origin, loaded);
+                    loaded
+                }
+            };
             return self.in_current_realm(|vm| {
                 let cx = vm.scope();
                 let val = cx
