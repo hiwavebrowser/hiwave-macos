@@ -268,7 +268,7 @@ impl VarUsesPart {
     /// no URL, owner or position.
     pub(crate) fn key(inputs: &[(Option<&str>, &str)]) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = rustkit_layout::hashers::fingerprint_hasher();
         inputs.hash(&mut h);
         h.finish()
     }
@@ -301,7 +301,7 @@ impl VarUsesPart {
 #[derive(Default)]
 pub(crate) struct VarUsesParts {
     /// Each part with the build that last used it.
-    pub(crate) entries: HashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
+    pub(crate) entries: rustkit_layout::hashers::FxHashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
     pub(crate) inputs: usize,
     pub(crate) build: u64,
     /// The parts the last build merged, in order, and what the merge answered: the same parts
@@ -1136,7 +1136,7 @@ impl RuleIndexPart {
     /// selectors, in order.
     pub(crate) fn key(sheet: &Stylesheet) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = rustkit_layout::hashers::fingerprint_hasher();
         sheet.rules.len().hash(&mut h);
         for rule in &sheet.rules {
             rule.selector.hash(&mut h);
@@ -1155,7 +1155,7 @@ impl RuleIndexPart {
 #[derive(Default)]
 pub(crate) struct RuleIndexParts {
     /// Each part with the build that last used it.
-    pub(crate) entries: HashMap<u64, Vec<(Rc<RuleIndexPart>, u64)>>,
+    pub(crate) entries: rustkit_layout::hashers::FxHashMap<u64, Vec<(Rc<RuleIndexPart>, u64)>>,
     pub(crate) rules: usize,
     pub(crate) build: u64,
 }

@@ -505,7 +505,10 @@ impl Engine {
             }
             // The build walk blockifies before the box exists. This catches
             // a float whose display was set later.
-            layout_box.style.display = layout_box.style.display.blockified();
+            let blockified = layout_box.style.display.blockified();
+            if layout_box.style.display != blockified {
+                layout_box.style.display = blockified;
+            }
         }
     }
 

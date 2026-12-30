@@ -137,7 +137,7 @@ fn children_sig(node: &Rc<Node>) -> u64 {
     }) {
         return known;
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
     for child in node.borrow_children().iter() {
         (Rc::as_ptr(child) as usize).hash(&mut h);
         if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &child.node_type {
@@ -163,7 +163,7 @@ fn children_sig(node: &Rc<Node>) -> u64 {
 /// siblings and its own children, with their attributes.
 pub(crate) fn neighbourhood(node: &Rc<Node>) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
     node.parent().map(|p| children_sig(&p)).hash(&mut h);
     children_sig(node).hash(&mut h);
     h.finish()

@@ -600,7 +600,7 @@ fn verify_mode_catches_a_wrong_entry_and_names_the_field() {
     // A key that missed an input would answer with another input's lines: plant one.
     crate::text::PASS_WRAP_MEMO.with(|m| {
         m.borrow_mut().for_each_value_mut(|lines| {
-            if let Some(l) = lines.first_mut() {
+            if let Some(l) = std::sync::Arc::make_mut(lines).first_mut() {
                 l.width += 3.0;
             }
         })

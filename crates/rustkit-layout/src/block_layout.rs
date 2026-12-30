@@ -8,14 +8,13 @@ use crate::{
     MarginCollapseContext, Position, Rect, FIXED_BOXES_PLACED,
 };
 use rustkit_css::{Clear, Float, Length, TextAlign};
-use std::collections::HashMap;
 
 /// Which sides a float has been placed on so far in a formatting context
 /// (`collapses_through`): a `clear` can only take clearance from a float on
 /// a side it clears.
 /// What one walk decided about whether boxes collapse through (`LayoutBox::collapses_through_in`): by
 /// box address and the floats before it. Lives for one walk over a tree it does not change.
-type CollapseMemo = HashMap<(usize, FloatSides), bool>;
+type CollapseMemo = crate::hashers::FxHashMap<(usize, FloatSides), bool>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct FloatSides {
@@ -399,12 +398,8 @@ impl LayoutBox {
 
         // Check for flex or grid container - these have special child layout
         if self.style.display.is_flex() {
-            // For flex containers, layout children normally first to get their intrinsic sizes
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            // For flex containers, layout children normally first to get their intrinsic sizes.
+            self.layout_prepass_children(may_remeasure, &mut child_margin_context, float_context, definite_for_children);
             // Then apply flex layout algorithm. See the sibling call in
             // `layout_with_definite_height` for why no containing block goes
             // over from here. A percentage height resolved above is the
@@ -429,11 +424,7 @@ impl LayoutBox {
             }
         } else if self.style.display.is_grid() {
             // For grid containers, layout children normally first
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            self.layout_prepass_children(may_remeasure, &mut child_margin_context, float_context, definite_for_children);
             // Then apply grid layout algorithm, at the height a percentage
             // resolved to above (or none: it behaves as `auto`).
             grid::layout_grid_container_at_percent_height(
@@ -449,11 +440,7 @@ impl LayoutBox {
             // balance over the columns (see multicol).
             let full_width = self.dimensions.content.width;
             self.dimensions.content.width = cols.width;
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            self.layout_prepass_children(may_remeasure, &mut child_margin_context, float_context, definite_for_children);
             self.dimensions.content.width = full_width;
             multicol::balance_columns(self, &cols);
         } else {
@@ -522,8 +509,25 @@ impl LayoutBox {
     /// before that `clear`, in this box or earlier in the formatting context
     /// (`floats_before`). Neither collapses through here. A `clear` with no
     /// float before it, an empty clearfix, still does.
+    /// Block pre-pass for a flex, grid, or multicol container: skips snapshotting the container
+    /// itself when `!may_remeasure` while still memoising its items for the container pass.
+    #[inline]
+    fn layout_prepass_children(
+        &mut self,
+        may_remeasure: bool,
+        margin_context: &mut MarginCollapseContext,
+        float_context: &mut FloatContext,
+        definite_height: Option<f32>,
+    ) {
+        if may_remeasure {
+            self.layout_block_children_with_collapse(margin_context, float_context, definite_height);
+        } else {
+            self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
+        }
+    }
+
     pub(crate) fn collapses_through(&self, width: f32, floats_before: FloatSides) -> bool {
-        self.collapses_through_in(width, floats_before, &mut CollapseMemo::new())
+        self.collapses_through_in(width, floats_before, &mut CollapseMemo::default())
     }
 
     /// `collapses_through`, with what was decided about the boxes below in `memo` (one walk of one tree:
@@ -677,7 +681,7 @@ impl LayoutBox {
         let mut chain = Vec::new();
         let mut node = self;
         let mut float_before = floats_before;
-        let mut memo = CollapseMemo::new();
+        let mut memo = CollapseMemo::default();
         loop {
             let border_top = node.length_to_px(&node.style.border_top_width, width);
             let padding_top = node.length_to_px(&node.style.padding_top, width);

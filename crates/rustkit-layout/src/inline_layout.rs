@@ -398,7 +398,7 @@ impl LayoutBox {
             // Lines fit with their spacing (LETTER-SPACING-BREAK).
             let shaper = TextShaper::new().with_spacing(letter_spacing, word_spacing);
             let chain = FontFamilyChain::from_css_value(&self.style.font_family);
-            if let Ok(lines) = shaper.wrap_text_white_space(
+            if let Ok(lines) = shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -406,8 +406,10 @@ impl LayoutBox {
                 self.style.font_stretch,
                 font_size,
                 wrap_width,
+                wrap_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                false,
                 self.style.white_space,
             ) {
                 // A single-segment run with a trailing newline ("abc\n") is
@@ -705,7 +707,7 @@ impl LayoutBox {
         // path did — an unbreakable first word overflows its line instead
         // of leaving an empty line box above itself.
         let wrapped = if first_line_offset > 0.0 {
-            shaper.wrap_text_mid_line_white_space(
+            shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -716,10 +718,11 @@ impl LayoutBox {
                 container_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                true,
                 self.style.white_space,
             )
         } else {
-            shaper.wrap_text_white_space(
+            shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -727,8 +730,10 @@ impl LayoutBox {
                 self.style.font_stretch,
                 font_size,
                 container_width,
+                container_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                false,
                 self.style.white_space,
             )
         };
@@ -745,7 +750,7 @@ impl LayoutBox {
         // so the line height matches what `render_text` derives from
         // measuring the same text.
         let mut run_metrics = TextMetrics::default();
-        for line in &lines {
+        for line in lines.iter() {
             run_metrics.ascent = run_metrics.ascent.max(line.ascent());
             run_metrics.descent = run_metrics.descent.max(line.descent());
             for run in &line.runs {
@@ -873,34 +878,20 @@ impl LayoutBox {
     ) -> Option<Vec<(String, f32, f32)>> {
         let s = &self.style;
         let wrap = |rest: &str, first: f32, max: f32, mid_line: bool| {
-            if mid_line {
-                shaper.wrap_text_mid_line_white_space(
-                    rest,
-                    chain,
-                    s.font_weight,
-                    s.font_style,
-                    s.font_stretch,
-                    font_size,
-                    first,
-                    max,
-                    effective_word_break(s),
-                    s.overflow_wrap,
-                    s.white_space,
-                )
-            } else {
-                shaper.wrap_text_white_space(
-                    rest,
-                    chain,
-                    s.font_weight,
-                    s.font_style,
-                    s.font_stretch,
-                    font_size,
-                    max,
-                    effective_word_break(s),
-                    s.overflow_wrap,
-                    s.white_space,
-                )
-            }
+            shaper.wrap_text_lines_shared(
+                rest,
+                chain,
+                s.font_weight,
+                s.font_style,
+                s.font_stretch,
+                font_size,
+                if mid_line { first } else { max },
+                max,
+                effective_word_break(s),
+                s.overflow_wrap,
+                mid_line,
+                s.white_space,
+            )
         };
         let clear_y = floats.clear_all();
         let mut out: Vec<(String, f32, f32)> = Vec::new();

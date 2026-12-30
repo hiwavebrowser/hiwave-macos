@@ -1323,9 +1323,11 @@ pub(crate) fn element_classes(attributes: &rustkit_dom::AttrMap) -> Vec<String> 
         .get("class")
         .map(|c| c.split_whitespace().map(|s| s.to_string()).collect())
         .unwrap_or_default();
-    for mark in STATE_MARKS {
-        if attributes.contains_key(mark) {
-            classes.push(mark.to_string());
+    if attributes.has_state_marks() {
+        for mark in STATE_MARKS {
+            if attributes.contains_key(mark) {
+                classes.push(mark.to_string());
+            }
         }
     }
     classes

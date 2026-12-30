@@ -45,10 +45,13 @@ pub(crate) struct StyleMemoKey {
 /// A fingerprint of a view's measured container sizes: a build that answers
 /// its `@container` queries with other sizes is another cascade.
 pub(crate) fn containers_fingerprint(sizes: &container_query::MeasuredContainers) -> u64 {
+    if sizes.is_empty() {
+        return 0;
+    }
     use std::hash::{Hash, Hasher};
     let mut entries: Vec<_> = sizes.iter().map(|(n, (i, b))| (*n, i.to_bits(), b.to_bits())).collect();
     entries.sort_unstable();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
     entries.hash(&mut h);
     h.finish()
 }
@@ -120,13 +123,17 @@ pub(crate) const RETAINED_IDLE: u32 = 8;
 /// The script-set control state a cascade reads (`:checked`, `:placeholder-shown`): retained
 /// styles cascaded under other control state are not replayed (TREE-REUSE a).
 pub(crate) fn retained_controls_fingerprint(lay: &layout_ctx::ViewLayout) -> u64 {
+    let checked_ref = lay.checked_states.borrow();
+    let edit_ref = lay.edit_states.borrow();
+    if checked_ref.is_empty() && edit_ref.is_empty() {
+        return 0;
+    }
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut checked: Vec<(usize, bool)> = lay.checked_states.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
+    let mut checked: Vec<(usize, bool)> = checked_ref.iter().map(|(k, v)| (*k, *v)).collect();
     checked.sort_unstable();
     checked.hash(&mut h);
-    let mut values: Vec<(usize, String)> =
-        lay.edit_states.borrow().iter().map(|(k, v)| (*k, v.value())).collect();
+    let mut values: Vec<(usize, String)> = edit_ref.iter().map(|(k, v)| (*k, v.value())).collect();
     values.sort_unstable();
     values.hash(&mut h);
     h.finish()
