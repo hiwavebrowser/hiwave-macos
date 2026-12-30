@@ -12,12 +12,25 @@ pub(super) enum JitStep<V> {
 }
 
 impl Loaded {
+    #[inline]
+    pub(super) fn ensure_ic(&self) -> &[Cell<PropIcSlot>] {
+        self.ic.get_or_init(|| (0..self.f.feedback).map(|_| Cell::new(PropIcSlot::default())).collect())
+    }
+
+    #[inline]
+    pub(super) fn ensure_call_ic(&self) -> &[Cell<sg_jit::CallIc>] {
+        self.call_ic.get_or_init(|| (0..self.f.feedback).map(|_| Cell::new(sg_jit::CallIc::empty())).collect())
+    }
+
     #[cold]
     #[inline(never)]
     pub(super) fn clear_ic(&self, epoch: u64) {
-        for slot in &self.ic {
-            slot.set(PropIcSlot::default());
+        if let Some(slots) = self.ic.get() {
+            for slot in slots {
+                slot.set(PropIcSlot::default());
+            }
         }
+        self.ic_populated.set(false);
         self.ic_epoch.set(epoch);
     }
 }
@@ -43,8 +56,17 @@ impl<S: Store> Vm<S> {
             .as_ref()
     }
 
-    /// Invalidates all property/element inline caches across every loaded function whenever a major GC
-    /// has swept shapes (`Store::shape_epoch` advanced).
+    /// Records that `at.ic` now holds at least one populated entry so `clear_all_ics` only
+    /// walks populated functions instead of every function ever loaded into the VM.
+    #[inline(always)]
+    pub(super) fn note_ic_populated(&self, at: &Loaded) {
+        if !at.ic_populated.replace(true) {
+            self.populated_ics.borrow_mut().push(at.id);
+        }
+    }
+
+    /// Invalidates property/element inline caches on every populated function whenever a
+    /// major GC has swept shapes (`Store::shape_epoch` advanced).
     #[inline(always)]
     pub(super) fn sync_all_ics(&self) {
         let epoch = self.store.shape_epoch();
@@ -56,8 +78,9 @@ impl<S: Store> Vm<S> {
     #[cold]
     #[inline(never)]
     fn clear_all_ics(&self, epoch: u64) {
-        for loaded in self.functions.iter() {
-            loaded.clear_ic(epoch);
+        let mut populated = self.populated_ics.borrow_mut();
+        for id in populated.drain(..) {
+            self.functions.get(id).clear_ic(epoch);
         }
         self.ic_epoch.set(epoch);
     }
@@ -72,14 +95,16 @@ impl<S: Store> Vm<S> {
         fb: u16,
     ) -> Result<S::V, Halt> {
         self.sync_all_ics();
-        let bucket = at.ic[usize::from(fb)].get();
-        let obj = r[usize::from(o)].get();
-        for entry in bucket.entries {
-            if entry.kind == 0 {
-                break;
-            }
-            if let Some(v) = self.store.ic_get(obj, entry) {
-                return Ok(v);
+        if let Some(slots) = at.ic.get() {
+            let bucket = slots[usize::from(fb)].get();
+            let obj = r[usize::from(o)].get();
+            for entry in bucket.entries {
+                if entry.kind == 0 {
+                    break;
+                }
+                if let Some(v) = self.store.ic_get(obj, entry) {
+                    return Ok(v);
+                }
             }
         }
         self.get_prop_slow(r, at, o, name, fb)
@@ -98,14 +123,16 @@ impl<S: Store> Vm<S> {
         strict: bool,
     ) -> Result<(), Halt> {
         self.sync_all_ics();
-        let bucket = at.ic[usize::from(fb)].get();
-        let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
-        for entry in bucket.entries {
-            if entry.kind == 0 {
-                break;
-            }
-            if self.store.ic_set(obj, entry, val) {
-                return Ok(());
+        if let Some(slots) = at.ic.get() {
+            let bucket = slots[usize::from(fb)].get();
+            let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
+            for entry in bucket.entries {
+                if entry.kind == 0 {
+                    break;
+                }
+                if self.store.ic_set(obj, entry, val) {
+                    return Ok(());
+                }
             }
         }
         self.set_prop_slow(r, at, o, name, a, fb, strict)
@@ -121,10 +148,11 @@ impl<S: Store> Vm<S> {
             let v = self.get_elem_slow(r, o, k)?;
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-                if let Some(cell) = at.ic.get(usize::from(fb)) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
                     bucket.entries[0] = plan;
                     cell.set(bucket);
+                    self.note_ic_populated(at);
                 }
             }
             return Ok(v);
@@ -153,10 +181,11 @@ impl<S: Store> Vm<S> {
         self.set_elem_slow(r, o, k, a, strict)?;
         self.sync_all_ics();
         if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-            if let Some(cell) = at.ic.get(usize::from(fb)) {
+            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
                 bucket.entries[0] = plan;
                 cell.set(bucket);
+                self.note_ic_populated(at);
             }
         }
         Ok(())
@@ -169,10 +198,11 @@ impl<S: Store> Vm<S> {
         let v = self.get(obj, key)?;
         self.sync_all_ics();
         if let Some(plan) = self.store.ic_plan_get(obj.get(), key) {
-            if let Some(cell) = at.ic.get(usize::from(fb)) {
+            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
                 bucket.insert(plan);
                 cell.set(bucket);
+                self.note_ic_populated(at);
             }
         }
         Ok(v)
@@ -198,10 +228,11 @@ impl<S: Store> Vm<S> {
         self.sync_all_ics();
         if from_shape != 0 && self.store.shape_epoch() == epoch_before {
             if let Some(plan) = self.store.ic_plan_set(obj.get(), from_shape, key) {
-                if let Some(cell) = at.ic.get(usize::from(fb)) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
                     bucket.insert(plan);
                     cell.set(bucket);
+                    self.note_ic_populated(at);
                 }
             }
         }
@@ -259,8 +290,8 @@ impl<S: Store> Vm<S> {
             compiled,
             self,
             val_regs,
-            &at.ic,
-            &at.call_ic,
+            at.ensure_ic(),
+            at.ensure_call_ic(),
             at.id,
             pc as u32,
             base as u32,
@@ -273,6 +304,7 @@ impl<S: Store> Vm<S> {
             &mut jit_rem,
             self.store.nursery_range(),
             depth,
+            self.store.script_function_tag(self.store.active_realm()),
         );
         if bounded {
             *remaining = jit_rem;
@@ -367,5 +399,35 @@ impl<S: Store> Vm<S> {
             _ => unreachable!(),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Model;
+
+    #[test]
+    fn lazy_ics_stay_unallocated_until_populated_and_drain_on_clear() {
+        let vm = Vm::new(Model::new(1024, 0)).expect("vm");
+        let f = sg_bytecode::compile("var a = 1; a + 2;", 1 << 16).expect("compile");
+        let id = vm.load(&f).expect("load");
+        let loaded = vm.loaded(id);
+
+        assert!(loaded.ic.get().is_none());
+        assert!(loaded.call_ic.get().is_none());
+        assert!(!loaded.ic_populated.get());
+        assert!(vm.populated_ics.borrow().is_empty());
+
+        let _ = loaded.ensure_ic();
+        vm.note_ic_populated(loaded);
+        vm.note_ic_populated(loaded);
+        assert_eq!(vm.populated_ics.borrow().as_slice(), &[id]);
+        assert!(loaded.ic_populated.get());
+
+        vm.clear_all_ics(42);
+        assert!(vm.populated_ics.borrow().is_empty());
+        assert!(!loaded.ic_populated.get());
+        assert_eq!(vm.ic_epoch.get(), 42);
     }
 }

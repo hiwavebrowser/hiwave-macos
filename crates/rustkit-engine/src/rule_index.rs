@@ -452,31 +452,28 @@ impl layout_ctx::LayoutCtx {
                     .all(|((selectors, paint), sheet)| same_rules(selectors, paint, sheet))
         };
         let reused = LAST_RULE_INDEX.with(|c| {
-            let mut last = c.borrow_mut();
-            let last = last.as_mut()?;
-            let identical = matches!(
-                (&fingerprint, &last.fingerprint),
-                (Some(now), Some(then)) if now.same_as(then)
-            );
-            if identical {
+            let mut cache = c.borrow_mut();
+            let promote = |cache: &mut Vec<LastRuleIndex>, pos: usize, fp: Option<Option<SheetsFingerprint>>| {
+                let mut hit = cache.remove(pos);
+                if let Some(fp) = fp { hit.fingerprint = fp; }
+                let ix = hit.index.clone();
+                cache.push(hit);
+                ix
+            };
+            if let Some(pos) = cache.iter().rposition(|e| matches!((&fingerprint, &e.fingerprint), (Some(a), Some(b)) if a.same_as(b))) {
                 rule_index_reuse_count(0);
-                return Some(last.index.clone());
+                return Some(promote(&mut cache, pos, None));
             }
-            if !same(&last.selectors, &last.paint) {
-                return None;
-            }
+            let pos = cache.iter().rposition(|e| same(&e.selectors, &e.paint))?;
             // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
             // which follows the declarations, keyframes and container preludes, not the
             // selectors (#1779 R2): the same selectors over other declarations build again.
             let uses = cached_sheets_var_uses(stylesheets);
-            if !Rc::ptr_eq(&uses, &last.index.reads.invalidation.var_uses)
-                && *uses != *last.index.reads.invalidation.var_uses
-            {
+            if !Rc::ptr_eq(&uses, &cache[pos].index.reads.invalidation.var_uses) && *uses != *cache[pos].index.reads.invalidation.var_uses {
                 return None;
             }
             rule_index_reuse_count(1);
-            last.fingerprint = fingerprint.clone();
-            Some(last.index.clone())
+            Some(promote(&mut cache, pos, Some(fingerprint.clone())))
         });
         if let Some(ix) = reused {
             return ix;
@@ -489,12 +486,9 @@ impl layout_ctx::LayoutCtx {
             .collect();
         let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_note).collect()).collect();
         LAST_RULE_INDEX.with(|c| {
-            *c.borrow_mut() = Some(LastRuleIndex {
-                selectors,
-                paint,
-                fingerprint,
-                index: index.clone(),
-            })
+            let mut cache = c.borrow_mut();
+            if cache.len() >= LAST_RULE_INDEX_CAP { cache.remove(0); }
+            cache.push(LastRuleIndex { selectors, paint, fingerprint, index: index.clone() });
         });
         index
     }
@@ -1014,14 +1008,18 @@ impl RuleIndex {
 /// stylesheet slice it is installed for.
 pub(crate) type InstalledRuleIndex = ((usize, usize, usize), Rc<RuleIndex>);
 
+/// Small LRU of recently built `RuleIndex`es so a runner page and its active child
+/// iframe do not thrash a single-slot thread-local cache on alternating layout builds.
+const LAST_RULE_INDEX_CAP: usize = 4;
+
 thread_local! {
     /// The index for the layout build in progress on this thread; set and
     /// cleared by `RuleIndexScope`.
     pub(crate) static RULE_INDEX: std::cell::RefCell<Option<InstalledRuleIndex>> =
         const { std::cell::RefCell::new(None) };
-    /// The last index `shared_rule_index` built on this thread.
-    pub(crate) static LAST_RULE_INDEX: std::cell::RefCell<Option<LastRuleIndex>> =
-        const { std::cell::RefCell::new(None) };
+    /// The last few indexes `shared_rule_index` built on this thread (LRU, newest at back).
+    pub(crate) static LAST_RULE_INDEX: std::cell::RefCell<Vec<LastRuleIndex>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// The per-sheet indexes `rule_index_from_parts` merges.
     pub(crate) static RULE_INDEX_PARTS: std::cell::RefCell<RuleIndexParts> =
         std::cell::RefCell::new(RuleIndexParts::default());

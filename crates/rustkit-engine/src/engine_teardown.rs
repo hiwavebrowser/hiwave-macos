@@ -15,7 +15,7 @@ impl Engine {
         for fid in children {
             self.destroy_frame_subtree(fid);
             if let Some(mut child) = self.views.remove(&fid) {
-                child.doc.bindings = None;
+                let child_bindings = child.doc.bindings.take();
                 child.doc.media = media::MediaElements::default();
                 self.lctx.image_manager.forget_view(fid.0);
                 self.page_commits.remove(&fid);
@@ -27,6 +27,12 @@ impl Engine {
                     .take()
                     .iter()
                     .for_each(|key| drop(svgs.remove(key)));
+                drop(svgs);
+                if let (Some(cb), Some(parent)) =
+                    (child_bindings, self.views.get(&id).and_then(|v| v.doc.live_bindings()))
+                {
+                    parent.drop_child(cb);
+                }
             }
         }
     }
@@ -52,6 +58,6 @@ impl Engine {
         }
         *self.lctx.svg_paint_styles.borrow_mut() = Rc::default();
         *self.lctx.svg_prepass.borrow_mut() = crate::svg_prepass::SvgPrepass::default();
-        crate::rule_index::LAST_RULE_INDEX.with(|c| *c.borrow_mut() = None);
+        crate::rule_index::LAST_RULE_INDEX.with(|c| c.borrow_mut().clear());
     }
 }

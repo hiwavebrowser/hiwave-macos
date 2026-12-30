@@ -28,14 +28,19 @@ const fn class(words: usize) -> usize {
 }
 
 const STARTS_CACHE_LEN: usize = 16384;
+const PAGE_CACHE_LEN: usize = 1024;
+const PAGE_SHIFT: u32 = PAGE_BYTES.trailing_zeros();
 
 pub(crate) struct OldSpace {
-    /// Both by first address, so the block an address is in can be found.
-    pages: BTreeMap<u64, Space>,
+    /// 256 KB pages sorted by starting address for O(1) cached / O(log N) contiguous binary-search lookup.
+    pages: Vec<Space>,
+    /// Large object mappings, keyed by first address.
     large: BTreeMap<u64, Space>,
     /// Exact, positive object starts. Zero is never a mapped object. Old objects do
     /// not move, and only sweep can remove a start or release a mapping.
     starts: [Cell<u64>; STARTS_CACHE_LEN],
+    /// Direct-mapped cache from `(addr >> PAGE_SHIFT)` to index in `pages` (`u32::MAX` = empty).
+    page_cache: [Cell<u32>; PAGE_CACHE_LEN],
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     pub(crate) blocks: Blocks,
@@ -50,9 +55,10 @@ pub(crate) struct OldSpace {
 impl Default for OldSpace {
     fn default() -> Self {
         Self {
-            pages: BTreeMap::new(),
+            pages: Vec::new(),
             large: BTreeMap::new(),
             starts: std::array::from_fn(|_| Cell::new(0)),
+            page_cache: std::array::from_fn(|_| Cell::new(u32::MAX)),
             free: std::array::from_fn(|_| Vec::new()),
             blocks: Blocks::default(),
             cards: Cards::default(),
@@ -94,12 +100,30 @@ impl OldSpace {
                 None => self.map_page()?,
             };
             self.give(addr + words as u64 * 8, found - words);
-            let page = self.pages.range_mut(..=addr).next_back().expect("a free chunk is in a page").1;
-            page.set_start(addr);
+            let idx = self.find_page_index(addr).expect("a free chunk is in a page");
+            self.pages[idx].set_start(addr);
             addr
         };
         self.used += words * 8;
         Ok(addr)
+    }
+
+    #[inline]
+    fn find_page_index(&self, addr: u64) -> Option<usize> {
+        let pslot = &self.page_cache[((addr >> PAGE_SHIFT) as usize) & (PAGE_CACHE_LEN - 1)];
+        let cached = pslot.get() as usize;
+        if let Some(page) = self.pages.get(cached) {
+            if page.contains(addr) {
+                return Some(cached);
+            }
+        }
+        let pos = self.pages.partition_point(|p| p.start() <= addr);
+        let idx = pos.checked_sub(1)?;
+        if self.pages[idx].contains(addr) {
+            pslot.set(idx as u32);
+            return Some(idx);
+        }
+        None
     }
 
     /// Whether an object starts at `addr`, which may be any number. One that is dead and not yet swept counts.
@@ -110,10 +134,8 @@ impl OldSpace {
             return true;
         }
         let found = self
-            .pages
-            .range(..=addr)
-            .next_back()
-            .is_some_and(|(_, block)| block.is_start(addr))
+            .find_page_index(addr)
+            .is_some_and(|i| self.pages[i].is_start(addr))
             || (!self.large.is_empty()
                 && self
                     .large
@@ -151,7 +173,9 @@ impl OldSpace {
     fn map_page(&mut self) -> Result<(u64, usize), OutOfMemory> {
         let page = Space::new(PAGE_WORDS)?;
         let addr = page.start();
-        self.pages.insert(addr, page);
+        let pos = self.pages.partition_point(|p| p.start() < addr);
+        self.pages.insert(pos, page);
+        self.page_cache.fill_with(|| Cell::new(u32::MAX));
         self.mapped += PAGE_BYTES;
         Ok((addr, PAGE_WORDS))
     }
@@ -161,6 +185,7 @@ impl OldSpace {
     pub(crate) fn sweep(&mut self, poison: bool) -> usize {
         // Invalidate before clearing any start bit or releasing any mapping.
         self.starts.fill_with(Cell::default);
+        self.page_cache.fill_with(|| Cell::new(u32::MAX));
         let before = self.used;
         let blocks = self.blocks.sweep();
         self.count_block(-(blocks as isize));
@@ -180,7 +205,7 @@ impl OldSpace {
         });
         self.large = large;
         let mut pages = std::mem::take(&mut self.pages);
-        pages.retain(|_, page| self.sweep_page(page, poison));
+        pages.retain_mut(|page| self.sweep_page(page, poison));
         self.pages = pages;
         before - self.used
     }
@@ -228,7 +253,7 @@ impl OldSpace {
 
     /// Visits the shape word of every live old-space object of `kind`.
     pub(crate) fn for_each_live_shape(&self, kind: u16, visit: &mut impl FnMut(u64)) {
-        for page in self.pages.values() {
+        for page in &self.pages {
             let end = page.start() + PAGE_BYTES as u64;
             let mut at = page.start();
             while at < end {

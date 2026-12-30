@@ -368,6 +368,16 @@ fn define_in_shape(
     Ok(())
 }
 
+/// Converts `object` to dictionary mode in place if it is not already a dictionary,
+/// avoiding chains of transient transition shapes when bulk-defining properties.
+pub fn to_dictionary(scope: &Scope<Value>, shapes: &mut ShapeTable, object: Local) {
+    let id = shape(scope, object);
+    if !shapes.is_dictionary(id) {
+        let own = shapes.to_dictionary(id);
+        set_shape(scope, object, own);
+    }
+}
+
 /// Takes `key` out of the shape, if it is there.
 fn remove_from_shape(scope: &Scope<Value>, shapes: &mut ShapeTable, object: Local, key: PropertyKey) {
     let id = shape(scope, object);
