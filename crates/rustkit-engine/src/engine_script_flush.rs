@@ -22,6 +22,7 @@ impl Engine {
     /// Drop the view's document, as before its first load: the view goes to
     /// another tab, whose page is not here yet.
     pub(crate) fn empty_view(&mut self, id: EngineViewId) {
+        self.cleanup_for_navigation(id);
         let Some(view) = self.views.get_mut(&id) else {
             return;
         };
@@ -997,7 +998,7 @@ impl Engine {
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
-            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| {
+            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_end_of_task_tree().then(|| {
                 let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
                     if lay.container_unsettled.get() != unsettled_before.0 {
                         Some("miss:containers_unsettled")
@@ -1119,6 +1120,14 @@ impl Engine {
             warn!(?id, ?e, "Relayout between lifecycle steps failed");
             return;
         }
+        self.publish_script_layout(id, bindings);
+        bindings.tick_observers();
+        info!(?id, elapsed_ms = started.elapsed().as_millis() as u64, "Relaid out for script");
+    }
+
+    /// During load the script runner owns the bindings outside the view.
+    /// Publish non-DOM relayouts there too, before dispatching image events.
+    pub(crate) fn publish_script_layout(&self, id: EngineViewId, bindings: &DomBindings) {
         if let Some(view) = self.views.get(&id) {
             if let Some(layout) = view.layout.as_ref() {
                 publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
@@ -1126,8 +1135,6 @@ impl Engine {
             bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         }
         bindings.set_forced_layout(self.forced_layout_for(id));
-        bindings.tick_observers();
-        info!(?id, elapsed_ms = started.elapsed().as_millis() as u64, "Relaid out for script");
     }
 }
 

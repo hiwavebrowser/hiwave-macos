@@ -55,16 +55,9 @@
         SVG_PROTOS.radialGradient = iface('SVGRadialGradientElement', Gradient).prototype;
         SVG_PROTOS.pattern = iface('SVGPatternElement', g.SVGElement).prototype;
     })();
-    // SVG elements get the SVG interfaces (the tag table already maps
-    // `svg`); elements in any other non-HTML namespace are plain Element.
-    I.extendElementProto(function (id, base) {
-        var ns = NS(I.gen(), 'of', id);
-        if (ns === null || ns === HTML_NS) return base(id);
-        if (ns !== SVG_NS) return Element.prototype;
-        var p = base(id);
-        if (p === g.SVGSVGElement.prototype) return p;
-        return SVG_PROTOS[I.local(id)] || g.SVGElement.prototype;
-    });
+    // Register SVG element prototypes directly with wrap() so wrapping an element
+    // needs one host call instead of three (wrap + namespace + localName).
+    I.setSvgProtos(SVG_PROTOS, g.SVGElement.prototype);
     var HOOKS = __rk.domHooks;
     Document.prototype.createElementNS = function (ns, qualified) {
         var r = NS(I.gen(), 'create', ns == null ? '' : String(ns), String(qualified));

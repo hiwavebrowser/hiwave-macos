@@ -774,6 +774,7 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         stack_gen: _,
         // A note width measuring keeps, used only within the measuring pass that wrote it.
         table_widths: _,
+        used_grid_tracks: _,
         scrollbar_overflows,
         pseudo_animation_key,
         list_marker,
@@ -1474,7 +1475,7 @@ fn compare_into(
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.len() == y.len()
-                && x.iter().zip(y).all(|(p, q)| {
+                && x.iter().zip(y.iter()).all(|(p, q)| {
                     p.text == q.text
                         && close(p.width, q.width)
                         && close(p.x_offset, q.x_offset)

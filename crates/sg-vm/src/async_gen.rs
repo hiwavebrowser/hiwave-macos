@@ -1,4 +1,5 @@
 //! Async generators (`async function*`): queued `next`/`return`/`throw` requests, `await`, and `yield`.
+use crate::embed::RealmGuard;
 use crate::generator::{Sent, FRAME, HOW, PC, VALUE, WAITING};
 use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::{intrinsic, kept};
@@ -163,9 +164,10 @@ impl<S: Store> Vm<S> {
         }
         self.charge(1)?;
         let frame = store.slot(gen.get(), FRAME);
-        let Some(Callable::Script { code, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
+        let Some(Callable::Script { code, realm, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
             return Err(Halt::Unsupported("an async generator without its function"));
         };
+        let _realm_guard = RealmGuard::enter(store, u32::from(realm));
         let loaded = self.loaded(code);
         let (registers, base, size) = (store.registers(), store.top(), loaded.f.frame_size());
         if base + size + 4 * RESERVE > registers.len() {

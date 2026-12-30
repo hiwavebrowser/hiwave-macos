@@ -220,7 +220,7 @@ impl Engine {
         let idle = self
             .views
             .get(&id)
-            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending());
+            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending() && view.markup_images.is_none());
         if idle {
             self.complete_load_tail(id, nav_id).await;
         }
@@ -628,7 +628,14 @@ impl Engine {
             let requests = parent.take_frame_requests();
             let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
             for fid in stale {
-                self.views.remove(&fid);
+                self.destroy_frame_subtree(fid);
+                if let Some(mut child) = self.views.remove(&fid) {
+                    child.doc.bindings = None;
+                    child.doc.media = media::MediaElements::default();
+                    self.lctx.image_manager.forget_view(fid.0);
+                    self.page_commits.remove(&fid);
+                    forget_load_stop(fid);
+                }
             }
             out
         };
@@ -1207,10 +1214,25 @@ impl Engine {
     }
 
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
-    /// offscreen view goes, and its realm with it.
+    /// offscreen view (and any nested descendant frames) goes, and its realm with it.
     pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
-        let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
+        self.destroy_frame_subtree(frame.view);
+        self.lctx.image_manager.forget_view(frame.view.0);
+        self.page_commits.remove(&frame.view);
+        forget_load_stop(frame.view);
+        let child = self.views.remove(&frame.view).and_then(|mut v| {
+            let mut svgs = self.lctx.svg_cache.borrow_mut();
+            v.lay.svg_transient_keys.take().iter().for_each(|k| drop(svgs.remove(k)));
+            if svgs.len() > 256 {
+                svgs.clear();
+                svgs.shrink_to_fit();
+                if let Ok(mut map) = self.lctx.canvas_svgs.lock() {
+                    map.clear();
+                }
+            }
+            v.doc.bindings.take()
+        });
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }
@@ -1755,7 +1777,12 @@ impl Engine {
             // over waits, in order, for the next turn. Callbacks shelved
             // when the load's script budget ran out are waiting here too.
             let _ = bindings.unshelve_net_requests();
-            let mut answers = script_net::settle_live(live_requests, LIVE_NETWORK_SLICE)
+            let net_slice = if view.doc.media.is_playing_video() {
+                std::time::Duration::ZERO
+            } else {
+                LIVE_NETWORK_SLICE
+            };
+            let mut answers = script_net::settle_live(live_requests, net_slice)
                 .await
                 .into_iter();
             while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
@@ -2193,6 +2220,7 @@ impl Engine {
         }
         if let Some(view) = self.views.get(&id) {
             out.in_flight += view.live_images.len()
+                + view.markup_images.as_ref().map_or(0, |batch| batch.jobs.len())
                 + view.live_sheets.len()
                 + view.live_fonts.len()
                 + view.live_media.len();

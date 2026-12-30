@@ -18,8 +18,74 @@
 //! element with a hundred thousand attributes (a generated page, or a
 //! hostile one) is linear and not a search of the list for each.
 
+/// Fast non-cryptographic multiply-xor hasher for engine-assigned monotonic `NodeId` keys.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct NodeIdBuildHasher;
+
+pub(crate) struct NodeIdHasher(u64);
+
+impl std::hash::BuildHasher for NodeIdBuildHasher {
+    type Hasher = NodeIdHasher;
+    #[inline]
+    fn build_hasher(&self) -> NodeIdHasher {
+        NodeIdHasher(0)
+    }
+}
+
+impl std::hash::Hasher for NodeIdHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+/// Bitmask for the 16 hottest HTML attributes queried during style matching & DOM traversal,
+/// plus bit 16 for internal `\u{1}*` state-mark pseudo attributes (`STATE_MARKS`).
+/// Allows O(1) negative lookups without dereferencing `pairs`.
+const STATE_MARK_BIT: u32 = 1 << 16;
+
+#[inline(always)]
+fn common_attr_bit(name: &str) -> u32 {
+    if name.as_bytes().first() == Some(&1) {
+        return STATE_MARK_BIT;
+    }
+    match name {
+        "id" => 1 << 0,
+        "class" => 1 << 1,
+        "style" => 1 << 2,
+        "dir" => 1 << 3,
+        "hidden" => 1 << 4,
+        "type" => 1 << 5,
+        "href" => 1 << 6,
+        "src" => 1 << 7,
+        "name" => 1 << 8,
+        "value" => 1 << 9,
+        "disabled" => 1 << 10,
+        "checked" => 1 << 11,
+        "selected" => 1 << 12,
+        "controls" => 1 << 13,
+        "popover" => 1 << 14,
+        "open" => 1 << 15,
+        _ => 0,
+    }
+}
+
 /// Attribute names to values, in insertion order.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AttrMap {
     pairs: Vec<(String, String)>,
     /// Every name in `pairs`, from the first time there are more than
@@ -27,6 +93,25 @@ pub struct AttrMap {
     /// every change to `pairs` changes it too.
     // Keep the hash table header out of every node until the threshold is crossed.
     names: Option<Box<std::collections::HashSet<String>>>,
+    /// Presence bitmask for the 16 common attributes + internal state marks.
+    present_mask: u32,
+    /// Direct slot index of `"class"` in `pairs` (`u8::MAX` if absent or `>= 255`).
+    class_idx: u8,
+    /// Direct slot index of `"id"` in `pairs` (`u8::MAX` if absent or `>= 255`).
+    id_idx: u8,
+}
+
+impl Default for AttrMap {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            pairs: Vec::new(),
+            names: None,
+            present_mask: 0,
+            class_idx: u8::MAX,
+            id_idx: u8::MAX,
+        }
+    }
 }
 
 const NAME_SET_FROM: usize = 32;
@@ -48,7 +133,36 @@ impl AttrMap {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { pairs: Vec::with_capacity(capacity), names: None }
+        Self {
+            pairs: Vec::with_capacity(capacity),
+            names: None,
+            present_mask: 0,
+            class_idx: u8::MAX,
+            id_idx: u8::MAX,
+        }
+    }
+
+    /// True if any internal `\u{1}*` state-mark attribute is present.
+    #[inline(always)]
+    pub fn has_state_marks(&self) -> bool {
+        (self.present_mask & STATE_MARK_BIT) != 0
+    }
+
+    #[inline]
+    fn recompute_indices_and_mask(&mut self) {
+        self.present_mask = 0;
+        self.class_idx = u8::MAX;
+        self.id_idx = u8::MAX;
+        for (i, (n, _)) in self.pairs.iter().enumerate() {
+            self.present_mask |= common_attr_bit(n);
+            if i < u8::MAX as usize {
+                if n == "class" {
+                    self.class_idx = i as u8;
+                } else if n == "id" {
+                    self.id_idx = i as u8;
+                }
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -60,25 +174,45 @@ impl AttrMap {
     }
 
     /// False only when the name is known not to be here.
+    #[inline]
     fn may_have(&self, name: &str) -> bool {
         self.names.as_ref().is_none_or(|names| names.contains(name))
     }
 
+    #[inline]
     fn position(&self, name: &str) -> Option<usize> {
+        if self.pairs.is_empty() {
+            return None;
+        }
+        let bit = common_attr_bit(name);
+        if bit != 0 {
+            if (self.present_mask & bit) == 0 {
+                return None;
+            }
+            if bit == (1 << 1) && self.class_idx != u8::MAX {
+                return Some(self.class_idx as usize);
+            }
+            if bit == (1 << 0) && self.id_idx != u8::MAX {
+                return Some(self.id_idx as usize);
+            }
+        }
         if !self.may_have(name) {
             return None;
         }
         self.pairs.iter().position(|(n, _)| n == name)
     }
 
+    #[inline]
     pub fn get(&self, name: &str) -> Option<&String> {
         self.position(name).map(|at| &self.pairs[at].1)
     }
 
+    #[inline]
     pub fn get_mut(&mut self, name: &str) -> Option<&mut String> {
         self.position(name).map(|at| &mut self.pairs[at].1)
     }
 
+    #[inline]
     pub fn contains_key(&self, name: &str) -> bool {
         self.position(name).is_some()
     }
@@ -98,6 +232,16 @@ impl AttrMap {
                         .get_or_insert_with(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()))
                         .insert(name.clone());
                 }
+                let bit = common_attr_bit(&name);
+                self.present_mask |= bit;
+                let idx = self.pairs.len();
+                if idx < u8::MAX as usize {
+                    if bit == (1 << 1) {
+                        self.class_idx = idx as u8;
+                    } else if bit == (1 << 0) {
+                        self.id_idx = idx as u8;
+                    }
+                }
                 self.pairs.push((name, value));
                 None
             }
@@ -110,11 +254,46 @@ impl AttrMap {
         if let Some(names) = &mut self.names {
             names.remove(name);
         }
-        Some(self.pairs.remove(at).1)
+        let removed = self.pairs.remove(at).1;
+        let bit = common_attr_bit(name);
+        if bit == STATE_MARK_BIT {
+            // Multiple distinct state-mark attributes share STATE_MARK_BIT.
+            if !self.pairs.iter().any(|(n, _)| n.as_bytes().first() == Some(&1)) {
+                self.present_mask &= !STATE_MARK_BIT;
+            }
+        } else {
+            self.present_mask &= !bit;
+        }
+        if bit == (1 << 1) {
+            self.class_idx = u8::MAX;
+        } else if self.class_idx != u8::MAX && (self.class_idx as usize) > at {
+            self.class_idx -= 1;
+        } else if self.class_idx == u8::MAX && (self.present_mask & (1 << 1)) != 0 {
+            self.class_idx = self
+                .pairs
+                .iter()
+                .position(|(n, _)| n == "class")
+                .filter(|&i| i < u8::MAX as usize)
+                .map_or(u8::MAX, |i| i as u8);
+        }
+        if bit == (1 << 0) {
+            self.id_idx = u8::MAX;
+        } else if self.id_idx != u8::MAX && (self.id_idx as usize) > at {
+            self.id_idx -= 1;
+        } else if self.id_idx == u8::MAX && (self.present_mask & (1 << 0)) != 0 {
+            self.id_idx = self
+                .pairs
+                .iter()
+                .position(|(n, _)| n == "id")
+                .filter(|&i| i < u8::MAX as usize)
+                .map_or(u8::MAX, |i| i as u8);
+        }
+        Some(removed)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut String) -> bool) {
         self.pairs.retain_mut(|(n, v)| keep(n, v));
+        self.recompute_indices_and_mask();
         if let Some(names) = self.names.as_deref_mut() {
             *names = self.pairs.iter().map(|(n, _)| n.clone()).collect();
         }
@@ -123,6 +302,9 @@ impl AttrMap {
     pub fn clear(&mut self) {
         self.pairs.clear();
         self.names = None;
+        self.present_mask = 0;
+        self.class_idx = u8::MAX;
+        self.id_idx = u8::MAX;
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&String, &String)> + ExactSizeIterator + Clone {
@@ -182,7 +364,15 @@ impl From<std::collections::HashMap<String, String>> for AttrMap {
         let mut pairs: Vec<(String, String)> = map.into_iter().collect();
         pairs.sort();
         let names = (pairs.len() > NAME_SET_FROM).then(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()));
-        Self { pairs, names }
+        let mut out = Self {
+            pairs,
+            names,
+            present_mask: 0,
+            class_idx: u8::MAX,
+            id_idx: u8::MAX,
+        };
+        out.recompute_indices_and_mask();
+        out
     }
 }
 
@@ -206,6 +396,53 @@ mod tests {
     /// R1 LOW: building a long list must not be quadratic. 100,000 distinct
     /// names are a 1.5 MB start tag, which a generated or hostile page can
     /// send; scanning the list for each one was 10^10 comparisons.
+    #[test]
+    fn common_attr_mask_tracks_insert_remove_retain_clear_and_from() {
+        assert_eq!(std::mem::size_of::<AttrMap>(), 40);
+        let mut m = AttrMap::new();
+        assert!(!m.has_state_marks());
+        assert_eq!(m.get("class"), None);
+        assert_eq!(m.get("id"), None);
+        m.insert("data-0".into(), "0".into());
+        m.insert("class".into(), "a b".into());
+        m.insert("id".into(), "hero".into());
+        m.insert("data-x".into(), "1".into());
+        assert_eq!(m.get("class").map(String::as_str), Some("a b"));
+        assert_eq!(m.get("id").map(String::as_str), Some("hero"));
+        assert_eq!(m.get("style"), None);
+        assert_eq!(m.get("data-x").map(String::as_str), Some("1"));
+        // Removing an earlier attr shifts cached class_idx & id_idx cleanly.
+        assert_eq!(m.remove("data-0").as_deref(), Some("0"));
+        assert_eq!(m.get("class").map(String::as_str), Some("a b"));
+        assert_eq!(m.get("id").map(String::as_str), Some("hero"));
+        assert_eq!(m.remove("class").as_deref(), Some("a b"));
+        assert_eq!(m.get("class"), None);
+        assert_eq!(m.get("id").map(String::as_str), Some("hero"));
+        // State-mark bit stays set until the last \u{1}* mark is removed.
+        m.insert("\u{1}hover".into(), String::new());
+        m.insert("\u{1}focus".into(), String::new());
+        assert!(m.has_state_marks());
+        assert!(m.contains_key("\u{1}hover"));
+        assert!(m.remove("\u{1}hover").is_some());
+        assert!(m.has_state_marks());
+        assert!(m.remove("\u{1}focus").is_some());
+        assert!(!m.has_state_marks());
+        m.insert("href".into(), "/x".into());
+        m.retain(|k, _| k != "id");
+        assert_eq!(m.get("id"), None);
+        assert_eq!(m.get("href").map(String::as_str), Some("/x"));
+        m.clear();
+        assert_eq!(m.get("href"), None);
+        let mut hm = std::collections::HashMap::new();
+        hm.insert("style".into(), "color:red".into());
+        hm.insert("open".into(), "".into());
+        hm.insert("class".into(), "c".into());
+        let from_hm = AttrMap::from(hm);
+        assert_eq!(from_hm.get("style").map(String::as_str), Some("color:red"));
+        assert_eq!(from_hm.get("open").map(String::as_str), Some(""));
+        assert_eq!(from_hm.get("class").map(String::as_str), Some("c"));
+    }
+
     #[test]
     fn a_hundred_thousand_attributes_build_in_linear_time() {
         let started = std::time::Instant::now();

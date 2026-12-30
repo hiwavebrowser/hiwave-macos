@@ -43,7 +43,7 @@ fn test_text_wraps_into_line_boxes() {
         "expected multiple lines, got {}",
         lines.len()
     );
-    for line in lines {
+    for line in lines.iter() {
         assert!(
             line.width <= 200.0 + 0.5,
             "line '{}' overflows container: {}px",
@@ -131,7 +131,7 @@ fn justify_leaves_left_lines_and_preserved_newlines_alone() {
         assert!(layout_box.text_lines.as_ref().map_or(0, |l| l.len()) > 1);
         let mut children = vec![layout_box];
         LayoutBox::apply_text_align_offset(&mut children, 200.0, 200.0, align);
-        for line in children[0].text_lines.as_ref().unwrap() {
+        for line in children[0].text_lines.as_ref().unwrap().iter() {
             assert_eq!(
                 line.justify_space, 0.0,
                 "{align:?}/{ws:?}: line '{}' must not be justified",
@@ -205,7 +205,7 @@ fn test_wrapped_lines_center_align() {
     let mut layout_box = LayoutBox::new(BoxType::Text(LONG_TEXT.to_string()), style);
     layout_box.layout_text(LONG_TEXT.to_string(), &containing_200());
 
-    for line in layout_box.text_lines.as_ref().expect("text should wrap") {
+    for line in layout_box.text_lines.as_ref().expect("text should wrap").iter() {
         assert_eq!(
             line.x_offset, 0.0,
             "leaf must not self-align (line '{}')",
@@ -215,7 +215,7 @@ fn test_wrapped_lines_center_align() {
 
     let mut children = vec![layout_box];
     LayoutBox::apply_text_align_offset(&mut children, 200.0, 200.0, TextAlign::Center);
-    for line in children[0].text_lines.as_ref().unwrap() {
+    for line in children[0].text_lines.as_ref().unwrap().iter() {
         let expected = ((200.0 - line.width) / 2.0).max(0.0);
         assert!(
             (line.x_offset - expected).abs() < 0.01,
@@ -1815,7 +1815,7 @@ fn set_wrapped_pitch_gives_the_same_height_on_every_visit() {
     style.line_height = rustkit_css::LineHeight::Px(20.0);
     let mut run = LayoutBox::new(BoxType::Text("aaa bbb".to_string()), style);
     let line = |text: &str| TextLine { text: text.to_string(), width: 30.0, x_offset: 0.0, justify_space: 0.0 };
-    run.text_lines = Some(vec![line("aaa"), line("bbb")]);
+    run.text_lines = Some(std::sync::Arc::new(vec![line("aaa"), line("bbb")]));
     run.dimensions.content.height = 40.0;
     // A strut of 22 above and 8 below the baseline: a 30px line box.
     let strut = (22.0, 8.0);

@@ -28,7 +28,7 @@ impl Engine {
     /// `:empty` input: any element or text child (whitespace included —
     /// Selectors 4 §14.5 counts it); comments do not count.
     pub(crate) fn node_has_children(node: &Rc<Node>) -> bool {
-        node.children().iter().any(|c| {
+        node.borrow_children().iter().any(|c| {
             matches!(
                 c.node_type,
                 NodeType::Element { .. } | NodeType::Text(_)
@@ -86,8 +86,7 @@ impl layout_ctx::LayoutCtx {
                 );
 
                 if is_hidden {
-                    // Return an empty block for hidden elements
-                    return LayoutBox::new(BoxType::Block, ComputedStyle::new());
+                    return LayoutBox::new(BoxType::Block, style_memo::hidden_box_style());
                 }
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
@@ -120,11 +119,8 @@ impl layout_ctx::LayoutCtx {
                     // Transitions: start what this cascade's changes call for
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
-                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                    // TRANS-F: a registered custom property moves. What reads
-                    // it (`var()` in this element's own declarations) is
-                    // cascaded again with the moving values; what the
-                    // animations set over the cascade is carried across.
+                    let may_animate = self.animate_style_layout(node.id.raw(), &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
                         let _override = registered_props::OverrideScope::install(values);
@@ -145,18 +141,14 @@ impl layout_ctx::LayoutCtx {
                             animations::carry_animated(&cascaded, &style, &mut fresh);
                         }
                         fresh.custom_properties = style.custom_properties.clone();
-                        *style = fresh;
+                        style = fresh;
                     }
-                    // Its memo entry is the bare cascade, and transitions and animations are applied
-                    // after it: an element that animates, or may (it names an animation or a
-                    // transition), hands its children values its entry does not show. A retained
-                    // build treats it as changed, so they cascade (#1246 R1 item 1).
                     if may_animate {
                         note_retained_animating(node.id);
                     }
 
-                    self.resolve_computed_values(&mut style, parent_style);
-                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                    self.resolve_computed_values_layout(&mut style, parent_style);
+                    (style, share_id, may_animate)
                 };
 
                 // Check for display: none. The element generates no box,
@@ -178,44 +170,12 @@ impl layout_ctx::LayoutCtx {
                         &styled.style,
                         false,
                     );
-                    // The empty box handed back says `none`, so the parent
-                    // drops it even where an empty block is kept (a flex or
-                    // grid item): CH2.B10, chrome.html's hidden panels were
-                    // flex items and took a `gap` each.
-                    let mut none = ComputedStyle::new();
-                    none.display = rustkit_css::Display::None;
-                    return LayoutBox::new(BoxType::Block, none);
+                    return LayoutBox::new(BoxType::Block, style_memo::display_none_box_style());
                 }
 
-                // CSS Display 3 §2.7 / CSS 2.1 §9.7: flex and grid items,
-                // floats, and absolutely positioned boxes are blockified.
-                // `none` and `contents` generate no box, so `blockified`
-                // leaves them. An absolute box's float computes to none
-                // before that, or a `float: left; position: absolute` span
-                // would be blockified twice and still report a float.
-                let out_of_flow = matches!(
-                    style.position,
-                    rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
-                );
-                if out_of_flow {
-                    style.float = rustkit_css::Float::None;
-                }
-                let is_item = parent_style.is_some_and(ComputedStyle::blockifies_children);
-                let floated = style.float != rustkit_css::Float::None;
-                // The root is blockified where `<html>`'s style is computed
-                // (layout starts at body). A document with no body builds
-                // the html box here, so the same rule applies.
-                if tag_lower == "html" && style.display == rustkit_css::Display::Contents {
-                    style.display = rustkit_css::Display::Block;
-                }
-                // An inline-level abspos box keeps its static position on
-                // the line (CH2.B25), so layout is told what it was.
-                if out_of_flow {
-                    style.abspos_was_inline_level = style.display.is_inline_level();
-                }
-                if is_item || out_of_flow || floated || tag_lower == "html" {
-                    style.display = style.display.blockified();
-                }
+                // CSS Display 3 §2.7 / CSS 2.1 §9.7: blockify flex/grid items, floats, abspos, and root.
+                let (out_of_flow, floated, is_item) =
+                    style_memo::blockify_box_style(&mut style, parent_style, &tag_lower);
 
                 // Handle replaced elements (images)
                 if tag_lower == "img" {
@@ -422,12 +382,12 @@ impl layout_ctx::LayoutCtx {
                     // replaced box while the element has `controls`.
                     if attributes.contains_key("controls") {
                         if let Some(root) = node.shadow_root() {
-                            for child in root.children() {
+                            for child in root.borrow_children().iter() {
                                 if !matches!(child.node_type, NodeType::Element { .. }) {
                                     continue;
                                 }
                                 let child_box = self.build_layout_from_parent_style_and_path(
-                                    &child,
+                                    child,
                                     &[],
                                     css_vars,
                                     &[],
@@ -970,7 +930,7 @@ impl layout_ctx::LayoutCtx {
                 // CH2.E7: a scroll container's (and the root's)
                 // `::-webkit-scrollbar*` parts.
                 if Self::may_show_scrollbars(&layout_box.style) {
-                    layout_box.style.webkit_scrollbar = self.webkit_scrollbar_style(
+                    let sb = self.webkit_scrollbar_style(
                         &tag_lower,
                         attributes,
                         stylesheets,
@@ -979,6 +939,9 @@ impl layout_ctx::LayoutCtx {
                         sib,
                         &layout_box.style,
                     );
+                    if layout_box.style.webkit_scrollbar != sb {
+                        layout_box.style.webkit_scrollbar = sb;
+                    }
                 }
 
                 if layout_box.style.display_modifier == rustkit_css::DisplayModifier::ListItem {
@@ -1100,13 +1063,7 @@ impl layout_ctx::LayoutCtx {
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
                 // selector segments (`:nth-of-type` needs the full count).
-                let mut type_totals: HashMap<Cow<'_, str>, usize> = HashMap::new();
-                for c in child_nodes.iter() {
-                    if let NodeType::Element { tag_name, .. } = &c.node_type {
-                        *type_totals.entry(lower_tag(tag_name)).or_insert(0) += 1;
-                    }
-                }
-                let mut type_seen: HashMap<Cow<'_, str>, usize> = HashMap::new();
+                let mut type_counts = type_counts::TypeCounts::new(&child_nodes, child_element_count);
                 // A <details> renders its first <summary> child first,
                 // wherever it sits, and without `open` nothing else (HTML
                 // §15.3.9: the summary goes in the UA shadow tree's first
@@ -1168,7 +1125,7 @@ impl layout_ctx::LayoutCtx {
                         SKIPPED_SIBLINGS.with(|n| n.set(n.get() + 1));
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
-                            *type_seen.entry(t.clone()).or_insert(0) += 1;
+                            type_counts.bump_seen(&t);
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
@@ -1189,11 +1146,12 @@ impl layout_ctx::LayoutCtx {
                         (_, Some(identity)) => Cow::Borrowed(&identity.selector),
                         (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
+                            let (seen, total) = type_counts.seen_and_total(&t);
                             let segment = Engine::selector_segment(
                                 &t,
                                 attributes,
-                                type_seen.get(&*t).copied().unwrap_or(0) + 1,
-                                type_totals.get(&*t).copied().unwrap_or(1),
+                                seen + 1,
+                                total,
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
                             Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
@@ -1203,12 +1161,12 @@ impl layout_ctx::LayoutCtx {
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
                             let t = lower_tag(tag_name);
-                            let type_index = *type_seen.get(&*t).unwrap_or(&0);
+                            let (type_index, type_count) = type_counts.seen_and_total(&t);
                             SiblingContext {
                                 index: preceding_siblings.len(),
                                 count: child_element_count,
                                 type_index,
-                                type_count: type_totals.get(&*t).copied().unwrap_or(1),
+                                type_count,
                                 has_children: Engine::node_has_children(child),
                             }
                         }
@@ -1246,7 +1204,7 @@ impl layout_ctx::LayoutCtx {
                             });
                         }
                         let t = lower_tag(tag_name);
-                        *type_seen.entry(t.clone()).or_insert(0) += 1;
+                        type_counts.bump_seen(&t);
                         if chain == root_restyle::Chain::Full {
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);

@@ -138,6 +138,44 @@ impl TrackBuffer {
         2.0 * self.longest
     }
 
+    /// Incrementally append `prev_len..self.frames.len()` to `dts_index` in O(K log K)
+    /// when the new frames' `(config, dts)` keys all sort at or after the previous tail,
+    /// falling back to a full rebuild only on out-of-order / mid-stream inserts.
+    fn extend_dts_index(&mut self, prev_len: usize) {
+        if !self.video {
+            return;
+        }
+        let n = self.frames.len();
+        if prev_len == 0 || self.dts_index.len() != prev_len {
+            self.rebuild_dts_index();
+            return;
+        }
+        let frames = &self.frames;
+        let last_idx = self.dts_index[prev_len - 1];
+        let last_key = (frames[last_idx].config, frames[last_idx].dts);
+        let mut new_indices: Vec<usize> = (prev_len..n).collect();
+        new_indices.sort_by(|&a, &b| {
+            frames[a]
+                .config
+                .cmp(&frames[b].config)
+                .then_with(|| frames[a].dts.total_cmp(&frames[b].dts))
+        });
+        let monotonic = new_indices.first().is_none_or(|&first| {
+            let k = (frames[first].config, frames[first].dts);
+            last_key.0 < k.0 || (last_key.0 == k.0 && last_key.1 <= k.1)
+        });
+        if !monotonic {
+            self.rebuild_dts_index();
+            return;
+        }
+        self.pts_to_dts_pos.resize(n, 0);
+        for &frame_idx in &new_indices {
+            let pos = self.dts_index.len();
+            self.dts_index.push(frame_idx);
+            self.pts_to_dts_pos[frame_idx] = pos;
+        }
+    }
+
     fn rebuild_dts_index(&mut self) {
         if !self.video {
             return;
@@ -155,6 +193,12 @@ impl TrackBuffer {
         self.pts_to_dts_pos.resize(n, 0);
         for (pos, &frame_idx) in self.dts_index.iter().enumerate() {
             self.pts_to_dts_pos[frame_idx] = pos;
+        }
+        if self.dts_index.capacity() > n.saturating_mul(2).max(256) {
+            self.dts_index.shrink_to_fit();
+        }
+        if self.pts_to_dts_pos.capacity() > n.saturating_mul(2).max(256) {
+            self.pts_to_dts_pos.shrink_to_fit();
         }
     }
 }
@@ -176,6 +220,9 @@ impl SourceBuffer {
         match self.parse(&pending) {
             Ok((out, used)) => {
                 pending.drain(..used);
+                if pending.is_empty() && pending.capacity() > 256 * 1024 {
+                    pending.shrink_to_fit();
+                }
                 self.pending = pending;
                 Ok(out)
             }
@@ -187,6 +234,9 @@ impl SourceBuffer {
     /// complete are dropped, and each track waits for a random access point again.
     pub fn reset_parser(&mut self) {
         self.pending.clear();
+        if self.pending.capacity() > 256 * 1024 {
+            self.pending.shrink_to_fit();
+        }
         for t in &mut self.tracks {
             t.need_sync = true;
         }
@@ -412,6 +462,7 @@ impl SourceBuffer {
             let before = left(t.frames.iter().filter(|f| f.pts < from).max_by(by_start));
             let after = left(mine.iter().max_by(by_start));
             let mut mine = mine;
+            let prev_len = t.frames.len();
             let append_at_end = t.frames.last().is_none_or(|last| last.pts <= from);
             if append_at_end {
                 mine.sort_by(|a, b| a.pts.total_cmp(&b.pts));
@@ -421,7 +472,11 @@ impl SourceBuffer {
                 t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
             }
             add_span(&mut t.ranges, (group_start.min(from), to), before, after);
-            t.rebuild_dts_index();
+            if append_at_end {
+                t.extend_dts_index(prev_len);
+            } else {
+                t.rebuild_dts_index();
+            }
         }
         Ok(count)
     }
@@ -496,28 +551,28 @@ impl SourceBuffer {
                 continue;
             }
             let need = held + share - limit;
-            // GOP starts in presentation order, then how far to cut.
-            let mut order: Vec<&CodedFrame> = t.frames.iter().collect();
-            order.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            // `t.frames` is maintained in ascending `pts` order; walk GOPs directly
+            // without allocating or re-sorting.
             let mut freed = 0;
             let mut cut = None;
             let mut i = 0;
-            while i < order.len() && freed < need {
+            while i < t.frames.len() && freed < need {
                 let mut j = i + 1;
-                while j < order.len() && !order[j].sync {
+                while j < t.frames.len() && !t.frames[j].sync {
                     j += 1;
                 }
-                let end = order
+                let end = t
+                    .frames
                     .get(j)
-                    .map_or(order[j - 1].pts + order[j - 1].duration, |f| f.pts);
+                    .map_or(t.frames[j - 1].pts + t.frames[j - 1].duration, |f| f.pts);
                 if end > now {
                     break;
                 }
-                freed += order[i..j]
+                freed += t.frames[i..j]
                     .iter()
                     .map(|f| f.data.len() + FRAME_OVERHEAD)
                     .sum::<usize>();
-                cut = Some(order.get(j).map_or(f64::INFINITY, |f| f.pts));
+                cut = Some(t.frames.get(j).map_or(f64::INFINITY, |f| f.pts));
                 i = j;
             }
             if let Some(cut) = cut {
@@ -606,6 +661,14 @@ impl SourceBuffer {
         Some((codec, gop[..=at].to_vec(), pts))
     }
 
+    /// Presentation time of the video frame shown at `t`, with zero allocations.
+    /// Returns `None` when no buffered range covers `t`.
+    pub fn video_pts_at(&self, t: f64) -> Option<f64> {
+        let track = self.tracks.iter().find(|t| t.video)?;
+        let idx = find_video_frame_idx(track, t)?;
+        Some(track.frames[idx].pts)
+    }
+
     /// Full GOP slice containing the video frame at `t`: the decoder configuration, all
     /// frames from the sync frame through the end of that GOP (before the next sync frame)
     /// in decode order, the decode-order index of the shown frame within the slice, and
@@ -613,24 +676,9 @@ impl SourceBuffer {
     /// shrinking the slice on P-frames and lets the decoder feed ahead to flush reordered
     /// reference pictures.
     pub fn video_gop(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, usize, f64)> {
-        const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
-        let range = range_at(&track.ranges, t, track.near())?;
-        // `frames` is sorted by presentation time (`pts`). Find the last frame with
-        // `pts <= t + EPS` whose interval covers `t`, falling back to the first frame
-        // after `t` inside `range`.
-        let hi = frames.partition_point(|f| f.pts <= t + EPS);
-        let shown_idx = frames[..hi]
-            .iter()
-            .rposition(|f| t < f.pts + f.duration.max(EPS) + EPS)
-            .or_else(|| {
-                let lo = frames.partition_point(|f| f.pts <= t);
-                frames[lo..]
-                    .first()
-                    .filter(|f| f.pts < range.1)
-                    .map(|_| lo)
-            })?;
+        let shown_idx = find_video_frame_idx(track, t)?;
         let shown = &frames[shown_idx];
         let dts_pos = *track.pts_to_dts_pos.get(shown_idx)?;
         let dts_index = &track.dts_index;
@@ -661,6 +709,20 @@ impl SourceBuffer {
         let gop: Vec<&CodedFrame> = dts_index[start..end].iter().map(|&idx| &frames[idx]).collect();
         Some((codec, gop, dts_pos - start, shown.pts))
     }
+}
+
+fn find_video_frame_idx(track: &TrackBuffer, t: f64) -> Option<usize> {
+    const EPS: f64 = 1e-6;
+    let frames = &track.frames;
+    let range = range_at(&track.ranges, t, track.near())?;
+    let hi = frames.partition_point(|f| f.pts <= t + EPS);
+    frames[..hi]
+        .iter()
+        .rposition(|f| t < f.pts + f.duration.max(EPS) + EPS)
+        .or_else(|| {
+            let lo = frames.partition_point(|f| f.pts <= t);
+            frames[lo..].first().filter(|f| f.pts < range.1).map(|_| lo)
+        })
 }
 
 /// A MediaSource's `buffered`: the intersection of its buffers' ranges. Once ended,
@@ -759,6 +821,9 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
         .map_or(removal_end, |r| removal_end.min(r.1));
     subtract_span(&mut t.ranges, (kept_end, cut_end));
+    if t.frames.capacity() > t.frames.len().saturating_mul(2).max(256) {
+        t.frames.shrink_to_fit();
+    }
     t.rebuild_dts_index();
 }
 
@@ -1525,5 +1590,44 @@ mod tests {
         assert_eq!(gop_after.len(), 30);
         assert_eq!(idx_after, 15);
         assert!((pts_after - 45.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn remove_and_reset_parser_shrink_excess_capacity() {
+        let mut sb = SourceBuffer::new();
+        sb.pending.reserve(1 << 20);
+        assert!(sb.pending.capacity() >= (1 << 20));
+        sb.reset_parser();
+        assert_eq!(sb.pending.capacity(), 0, "reset_parser must shrink large pending buffer");
+
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![1]),
+            configs: vec![Codec::Avc(vec![1])],
+            config: 0,
+            id: 1,
+            timescale: 1,
+            edit_start: 0,
+            need_sync: false,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            longest: 0.0,
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
+        });
+        let frames: Vec<fmp4::Frame> = (0..1000i64)
+            .map(|i| fmp4::Frame {
+                track: 1,
+                dts: i,
+                pts: i,
+                duration: 1,
+                sync: true,
+                data: 0..1,
+            })
+            .collect();
+        sb.add_group(&[0], frames).unwrap();
+        sb.remove(0.0, 990.0);
+        assert!(sb.tracks[0].frames.capacity() <= 64);
+        assert!(sb.tracks[0].dts_index.capacity() <= 64);
     }
 }

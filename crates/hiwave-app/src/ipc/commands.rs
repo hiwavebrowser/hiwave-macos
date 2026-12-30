@@ -930,9 +930,11 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
                 if let Err(e) = state.save_workspace_state() {
                     warn!("Failed to persist workspace state: {}", e);
                 }
+                let next_tab = state.shell.get_active_tab().map(|t| t.id.0);
                 Some(serde_json::json!({
                     "action": "tab_closed",
-                    "tab_id": tab_id.0.to_string()
+                    "tab_id": tab_id.0.to_string(),
+                    "next_tab": next_tab
                 }))
             } else {
                 None

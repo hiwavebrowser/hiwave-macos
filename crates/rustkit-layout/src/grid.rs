@@ -35,6 +35,13 @@ use track_lengths::with_track_lengths;
 
 // ==================== Grid Container ====================
 
+/// Used track widths and heights, without the intervening gutters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsedTracks {
+    pub columns: Vec<f32>,
+    pub rows: Vec<f32>,
+}
+
 /// A resolved grid track (computed from template).
 #[derive(Debug, Clone)]
 pub struct GridTrack {
@@ -1578,6 +1585,7 @@ pub fn layout_grid_container(
     container_width: f32,
     container_height: f32,
 ) {
+    let _measuring = crate::table::MeasuringPass::enter();
     layout_grid_container_in(container, container_width, container_height, None)
 }
 
@@ -1599,6 +1607,7 @@ pub(crate) fn layout_grid_container_at_percent_height(
     container_height: f32,
     resolved: Option<f32>,
 ) {
+    let _measuring = crate::table::MeasuringPass::enter();
     layout_grid_container_in(container, container_width, container_height, Some(resolved))
 }
 
@@ -4422,6 +4431,20 @@ fn layout_grid_pass(
         child.reanchor_absolute_children();
     }
 
+    // Keep the final sizes after row growth and subgrid corrections. Do not
+    // reconstruct them from child boxes, which can span or leave tracks empty.
+    // Fixed pixel lists already serialize from the template. Avoid a snapshot
+    // for those and for grids with no declared tracks.
+    let needs_sizes = |template: &GridTemplate| {
+        !template.repeats.is_empty() || template.tracks.iter().any(|t| !matches!(t.size, TrackSize::Px(_)))
+    };
+    let columns = needs_sizes(&container.style.grid_template_columns);
+    let rows = needs_sizes(&container.style.grid_template_rows);
+    container.used_grid_tracks = (columns || rows).then(|| std::sync::Arc::new(UsedTracks {
+        columns: if columns { grid.columns.iter().map(|t| t.size).collect() } else { Vec::new() },
+        rows: if rows { grid.rows.iter().map(|t| t.size).collect() } else { Vec::new() },
+    }));
+
     debug!(
         "Grid layout complete: {} columns, {} rows, {} items",
         grid.column_count(),
@@ -4819,6 +4842,25 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
         return form_control_min_content_width(style, control);
     }
 
+    let pass = if !layout_box.children.is_empty() {
+        crate::table::MeasuringPass::current()
+    } else {
+        0
+    };
+    let compressible = COMPRESSIBLE_REPLACED_MIN.with(Cell::get);
+    if pass != 0 {
+        if let Some(cached) = layout_box.table_widths.get_min_content(pass, compressible, false) {
+            return cached;
+        }
+    }
+    let result = min_content_width_container(layout_box, style, padding_border);
+    if pass != 0 {
+        layout_box.table_widths.set_min_content(pass, compressible, false, result);
+    }
+    result
+}
+
+fn min_content_width_container(layout_box: &LayoutBox, style: &ComputedStyle, padding_border: f32) -> f32 {
     // A grid container's width comes from its column tracks.
     if let Some(w) = grid_columns_content_width(layout_box, true) {
         return w + padding_border;

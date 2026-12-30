@@ -771,6 +771,20 @@ pub(crate) enum Plan {
 }
 
 impl GradientCache {
+    /// Drop all baked gradient cache entries and return every texture key to evict from
+    /// the renderer's `TextureCache`.
+    pub fn clear_all(&mut self) -> Vec<String> {
+        let mut gone = Vec::new();
+        for entry in self.entries.values() {
+            for tile in &entry.tiles {
+                gone.push(tile.key.clone());
+            }
+        }
+        gone.extend(self.transient.keys().cloned());
+        *self = Self::default();
+        gone
+    }
+
     /// A new frame: the budget starts over, and what was not drawn lately goes. Returns the
     /// texture keys to drop from the texture cache.
     pub fn begin_frame(&mut self) -> Vec<String> {

@@ -47,6 +47,7 @@ pub const CHUNK: u64 = 1 << 20;
 #[derive(Default)]
 pub struct MediaSource {
     state: Mutex<SourceState>,
+    on_want: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 #[derive(Default)]
@@ -77,6 +78,13 @@ impl SourceState {
 impl MediaSource {
     pub fn new() -> Arc<MediaSource> {
         Arc::new(MediaSource::default())
+    }
+
+    /// Register a wake callback invoked whenever AVFoundation requests a new byte range
+    /// that is not yet cached or in flight, so the content loop starts the Range fetch
+    /// immediately instead of waiting for the next timer tick.
+    pub fn set_on_want(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *self.on_want.lock().unwrap() = Some(wake);
     }
 
     /// The response's `Content-Type` and the resource's length, from the first response
@@ -188,21 +196,27 @@ impl MediaSource {
                     ahead += to - start;
                 }
                 now.push((start, end));
-                // During playback (`sequential_budget > 8 MiB`), pipeline 1 chunk ahead
-                // so sequential reading doesn't stall a full HTTP RTT every 1 MiB.
+                // During playback (`sequential_budget > 8 MiB`), pipeline up to 3 chunks
+                // ahead so sequential reading saturates the link instead of stalling a
+                // full HTTP RTT every 1 MiB.
                 if sequential_budget > 8 * CHUNK {
                     if let Some(total) = s.total {
-                        if to < total
-                            && ahead < sequential_budget
-                            && !s.chunks.contains_key(&to)
-                            && !s.in_flight.contains_key(&to)
-                        {
-                            let next_to = total.min(to.saturating_add(CHUNK));
-                            if to < next_to {
-                                s.in_flight.insert(to, next_to);
-                                ahead += next_to - to;
-                                now.push((to, total));
+                        let mut cursor = to;
+                        for _ in 0..3 {
+                            if cursor >= total || ahead >= sequential_budget {
+                                break;
                             }
+                            if s.chunks.contains_key(&cursor) || s.in_flight.contains_key(&cursor) {
+                                break;
+                            }
+                            let next_to = total.min(cursor.saturating_add(CHUNK));
+                            if cursor >= next_to {
+                                break;
+                            }
+                            s.in_flight.insert(cursor, next_to);
+                            ahead += next_to - cursor;
+                            now.push((cursor, total));
+                            cursor = next_to;
                         }
                     }
                 }
@@ -259,17 +273,27 @@ impl MediaSource {
     }
 
     fn want(&self, start: u64, end: u64) {
-        let mut s = self.state.lock().unwrap();
-        let covered_in_flight = s
-            .in_flight
-            .range(..=start)
-            .next_back()
-            .is_some_and(|(_, inflight_end)| start < *inflight_end);
-        if start < end
-            && !covered_in_flight
-            && !s.wants.iter().any(|w| w.0 == start)
-        {
-            s.wants.push((start, end));
+        let added = {
+            let mut s = self.state.lock().unwrap();
+            let covered_in_flight = s
+                .in_flight
+                .range(..=start)
+                .next_back()
+                .is_some_and(|(_, inflight_end)| start < *inflight_end);
+            if start < end
+                && !covered_in_flight
+                && !s.wants.iter().any(|w| w.0 == start)
+            {
+                s.wants.push((start, end));
+                true
+            } else {
+                false
+            }
+        };
+        if added {
+            if let Some(wake) = self.on_want.lock().unwrap().clone() {
+                wake();
+            }
         }
     }
 
@@ -388,7 +412,9 @@ impl Loader {
                     return false;
                 }
                 match source.read(at, end - at) {
-                    Some(bytes) => data.respondWithData(&NSData::with_bytes(&bytes)),
+                    Some(bytes) => objc2::rc::autoreleasepool(|_| {
+                        data.respondWithData(&NSData::with_bytes(&bytes));
+                    }),
                     None => {
                         source.want(at, end);
                         return true;
@@ -447,8 +473,16 @@ impl Feed {
         let loader = OnQueue(self.loader.clone());
         self.queue.exec_async(move || {
             let loader = loader;
-            loader.0.service();
+            objc2::rc::autoreleasepool(|_| loader.0.service());
         });
+    }
+
+    /// Tear down the feed: mark the source failed and drain/fail any waiting
+    /// `AVAssetResourceLoadingRequest`s on the loader's serial queue so
+    /// AVFoundation releases asset/loader resources immediately.
+    pub fn cancel(&self) {
+        self.loader.ivars().source.fail();
+        self.bytes_changed();
     }
 }
 
@@ -811,16 +845,26 @@ mod tests {
     #[test]
     fn want_deduplicates_in_flight_and_pipelines_one_chunk_during_playback() {
         let source = MediaSource::new();
+        let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wakes_cb = Arc::clone(&wakes);
+        source.set_on_want(Arc::new(move || {
+            wakes_cb.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
         let total = 4 * CHUNK;
         source.set_info(Some("video/mp4".into()), total);
-        // Requesting offset 0 twice while in flight only emits one want (plus 1 playback prefetch).
+        // Requesting offset 0 pipelines up to 3 chunks ahead during playback and fires on_want.
         source.want(0, total);
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 1);
         let first = source.take_wants(32 * CHUNK);
-        assert_eq!(first, vec![(0, total), (CHUNK, total)]);
-        // Re-requesting offset 0 or CHUNK while both are in flight emits nothing.
+        assert_eq!(
+            first,
+            vec![(0, total), (CHUNK, total), (2 * CHUNK, total), (3 * CHUNK, total)]
+        );
+        // Re-requesting any in-flight offset emits nothing and does not wake.
         source.want(0, total);
         source.want(CHUNK, total);
         assert!(source.take_wants(32 * CHUNK).is_empty());
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 1);
         // Metadata budget (<= 8 MiB) does not speculatively prefetch chunk 1.
         let meta = MediaSource::new();
         meta.set_info(Some("video/mp4".into()), total);

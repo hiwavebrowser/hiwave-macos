@@ -1,4 +1,4 @@
-    getter(Node.prototype, 'nodeType', function () { return info(this, 'type'); });
+    getter(Node.prototype, 'nodeType', function () { return slotOf(this).t; });
     // The type of each XML document (DOMParser, responseXML), whose HTML elements keep their name's case.
     var xmlTypes = new WeakMap(), anyXml = false;
     function nodeName(n) {
@@ -47,6 +47,18 @@
         }
         return wrap(r);
     }
+    // Fast path for CharacterData text writes (Text, Comment, ProcessingInstruction):
+    // never replaces children, never changes slots, scripts, or frames.
+    function setCharData(o, v, method) {
+        var s = slotOf(o);
+        if (s.tok) promote(o);
+        var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.data(o, 'setText', v);
+        var r = N.write(gen, 'setText', s.gen === gen ? s.id : -1, v, null);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute '" + method + "'.", r);
+        }
+        if (m) m();
+    }
     // textContent = null writes the empty string (DOM: [LegacyNullToEmptyString]).
     function text(v) { return v === null ? '' : String(v); }
     accessor(Node.prototype, 'textContent', function () { return info(this, 'text'); },
@@ -54,7 +66,12 @@
         // changes its tree, as a tree write does: a tree held weakly goes back to strong first, so
         // the children it detaches are swept as roots of their own (Pollux, #1561 R1). In the
         // setters, not in setData: an attribute or style write must not pay the check.
-        function (v) { promote(this); setData(this, 'setText', text(v), null, 'textContent'); });
+        function (v) {
+            var s = slotOf(this), t = s.t, str = text(v);
+            if (t === 3 || t === 8 || t === 4 || t === 7) { setCharData(this, str, 'textContent'); return; }
+            promote(this);
+            setData(this, 'setText', str, null, 'textContent');
+        });
     getter(Node.prototype, 'parentNode', function () { return related(this, 'parent'); });
     getter(Node.prototype, 'parentElement', function () {
         var p = related(this, 'parent'); return p && p.nodeType === 1 ? p : null;
@@ -268,7 +285,12 @@
         return n;
     };
     Node.prototype.cloneNode = function (deep) {
-        var copy = wrap(setData(this, 'clone', !!deep, null, 'cloneNode'));
+        var s = slotOf(this);
+        var r = N.write(gen, 'clone', s.gen === gen ? s.id : -1, !!deep, null);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute 'cloneNode'.", r);
+        }
+        var copy = wrap(r);
         if (HOOKS.scripts) HOOKS.scripts.cloned(this, copy);
         return copy;
     };
@@ -342,18 +364,16 @@
     // reached it with no promote (Pollux, #1561 delta R1). `nodeValue` is Node's: a CharacterData
     // node's data, null (and a write that does nothing) for the rest. Chrome for Testing
     // 148.0.7778.216 (tools/parity_oracle/node_table_promote_log.mjs).
-    function isCharData(o) { var t = info(o, 'type'); return t === 3 || t === 8 || t === 4 || t === 7; }
+    function isCharData(o) { var t = slotOf(o).t; return t === 3 || t === 8 || t === 4 || t === 7; }
     accessor(CharacterData.prototype, 'data',
         function () { if (!isCharData(this)) throw new TypeError('Illegal invocation'); return info(this, 'text'); },
         function (v) {
             if (!isCharData(this)) throw new TypeError('Illegal invocation');
-            // Every caller of setText promotes first (textContent too), so none detaches children
-            // of a tree held weakly.
-            promote(this); setData(this, 'setText', text(v), null, 'data');
+            setCharData(this, text(v), 'data');
         });
     accessor(Node.prototype, 'nodeValue',
         function () { return isCharData(this) ? info(this, 'text') : null; },
-        function (v) { if (isCharData(this)) { promote(this); setData(this, 'setText', text(v), null, 'nodeValue'); } });
+        function (v) { if (isCharData(this)) setCharData(this, text(v), 'nodeValue'); });
     getter(CharacterData.prototype, 'length', function () { return (info(this, 'text') || '').length; });
 
     getter(Element.prototype, 'tagName', function () { return nodeName(this); });
@@ -384,12 +404,15 @@
         parent.removeChild(self);
     });
     getter(Element.prototype, 'localName', function () {
-        var name = info(this, 'local');
+        var s = slotOf(this);
+        var name = s.tag !== null ? s.tag : info(this, 'local');
         return anyXml && name && xmlTypes.has(this.ownerDocument) ? name.slice(name.indexOf(':') + 1) : name;
     });
     // Only an XML document's names are split: an HTML parser keeps `a:b` whole, and its prefix is null.
     getter(Element.prototype, 'prefix', function () {
-        var name = info(this, 'local'), at = anyXml && name && xmlTypes.has(this.ownerDocument) ? name.indexOf(':') : -1;
+        var s = slotOf(this);
+        var name = s.tag !== null ? s.tag : info(this, 'local');
+        var at = anyXml && name && xmlTypes.has(this.ownerDocument) ? name.indexOf(':') : -1;
         return at > 0 ? name.slice(0, at) : null;
     });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
@@ -432,41 +455,27 @@
     getter(Element.prototype, 'children', function () { return cachedKids(this, true).list; });
 
     // ParentNode / NonDocumentTypeChildNode element traversal (DOM §4.2.6,
-    // §4.2.7), over the same tree reads as childNodes and the siblings.
-    function elementChildren(o) { return cachedKids(o, true); }
-    function elementSibling(o, field) {
-        var n = o[field];
-        while (n && n.nodeType !== 1) n = n[field];
-        return n;
-    }
+    // §4.2.7), answered in one host read without serializing all children or
+    // wrapping intervening text/comment nodes.
     [Element, Document, DocumentFragment].forEach(function (C) {
-        getter(C.prototype, 'firstElementChild', function () { var c = elementChildren(this); return c.n ? c.items[0] : null; });
-        getter(C.prototype, 'lastElementChild', function () {
-            var c = elementChildren(this); return c.n ? c.items[c.n - 1] : null;
+        getter(C.prototype, 'firstElementChild', function () { return related(this, 'firstEl'); });
+        getter(C.prototype, 'lastElementChild', function () { return related(this, 'lastEl'); });
+        getter(C.prototype, 'childElementCount', function () {
+            var c = info(this, 'childElCount');
+            return typeof c === 'number' ? c : 0;
         });
-        getter(C.prototype, 'childElementCount', function () { return elementChildren(this).n; });
     });
     [Document, DocumentFragment].forEach(function (C) {
         getter(C.prototype, 'children', function () { return cachedKids(this, true).list; });
     });
     [Element, CharacterData].forEach(function (C) {
-        getter(C.prototype, 'nextElementSibling', function () { return elementSibling(this, 'nextSibling'); });
-        getter(C.prototype, 'previousElementSibling', function () {
-            return elementSibling(this, 'previousSibling');
-        });
+        getter(C.prototype, 'nextElementSibling', function () { return related(this, 'nextEl'); });
+        getter(C.prototype, 'previousElementSibling', function () { return related(this, 'prevEl'); });
     });
-    // A node is connected when its root is a document (the current one,
-    // or a DOMParser one); an old document's wrappers have no parent and
-    // are never connected.
+    // A node is connected when its shadow-including root is a document of the
+    // current generation; answered in one host walk instead of O(depth) calls.
     getter(Node.prototype, 'isConnected', function () {
-        var n = this;
-        while (n.parentNode) n = n.parentNode;
-        // A node in a shadow tree is connected when its host is.
-        for (var host; HOOKS.hostOf && (host = HOOKS.hostOf(n));) {
-            n = host;
-            while (n.parentNode) n = n.parentNode;
-        }
-        return n.nodeType === 9 && slotOf(n).gen === gen;
+        return info(this, 'connected') === true;
     });
 
     // HTML §4.12.3 template.content: the fragment its parsed children

@@ -7,28 +7,30 @@
     <!-- Chart.js is injected by Rust before page load -->
     <style>
         :root {
-            --bg-primary: #0f172a;
-            --bg-secondary: #1e293b;
-            --bg-tertiary: #334155;
-            --bg-elevated: #475569;
-            --accent: #06b6d4;
+            color-scheme: dark;
+            --bg-primary: #020611;
+            --bg-deep: #060e20;
+            --bg-secondary: #0b162e;
+            --bg-tertiary: #112040;
+            --bg-elevated: #172b54;
+            --accent: #38bdf8;
             --accent-hover: #22d3ee;
-            --accent-dark: #0891b2;
-            --accent-subtle: rgba(6, 182, 212, 0.08);
-            --accent-medium: rgba(6, 182, 212, 0.15);
-            --text-primary: #f1f5f9;
+            --accent-dark: #0284c7;
+            --accent-subtle: rgba(56, 189, 248, 0.10);
+            --accent-medium: rgba(56, 189, 248, 0.18);
+            --text-primary: #f8fafc;
             --text-secondary: #cbd5e1;
             --text-muted: #94a3b8;
             --text-disabled: #64748b;
-            --border: #1f2937;
-            --border-subtle: #16213e;
-            --success: #10b981;
-            --success-subtle: rgba(16, 185, 129, 0.15);
-            --error: #ef4444;
-            --error-subtle: rgba(239, 68, 68, 0.15);
-            --warning: #f59e0b;
-            --warning-subtle: rgba(245, 158, 11, 0.15);
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            --border: rgba(148, 163, 184, 0.18);
+            --border-subtle: rgba(148, 163, 184, 0.11);
+            --success: #34d399;
+            --success-subtle: rgba(52, 211, 153, 0.14);
+            --error: #fb7185;
+            --error-subtle: rgba(251, 113, 133, 0.14);
+            --warning: #fbbf24;
+            --warning-subtle: rgba(251, 191, 36, 0.14);
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
         }
 
         * { box-sizing: border-box; }
@@ -36,7 +38,10 @@
         body {
             margin: 0;
             min-height: 100vh;
-            background: radial-gradient(circle at top right, rgba(6, 182, 212, 0.3), transparent 40%) var(--bg-primary);
+            background-color: var(--bg-primary);
+            background-image:
+                radial-gradient(ellipse 75% 40% at 50% 0%, rgba(14, 165, 233, 0.16), transparent 68%),
+                radial-gradient(ellipse 40% 30% at 90% 10%, rgba(245, 158, 11, 0.08), transparent 65%);
             color: var(--text-primary);
             padding: 2rem;
             overflow-y: auto;
@@ -48,13 +53,29 @@
         }
 
         .header {
-            margin-bottom: 2rem;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 1.75rem;
+        }
+
+        .report-mark {
+            width: 44px;
+            height: 44px;
+            border-radius: 13px;
+            background: linear-gradient(145deg, rgba(14, 42, 76, 0.85), rgba(6, 14, 32, 0.96));
+            border: 1px solid rgba(56, 189, 248, 0.34);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
         }
 
         h1 {
-            margin: 0 0 0.5rem;
-            font-size: 2rem;
-            background: linear-gradient(135deg, #06b6d4 0%, #22d3ee 100%);
+            margin: 0 0 0.25rem;
+            font-size: 1.85rem;
+            letter-spacing: -0.025em;
+            background: linear-gradient(110deg, #e0f2fe 0%, #38bdf8 55%, #22d3ee 100%);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
             background-clip: text;
@@ -62,6 +83,7 @@
 
         .subtitle {
             color: var(--text-muted);
+            margin: 0;
             font-size: 0.9rem;
         }
 
@@ -73,26 +95,29 @@
         }
 
         .period-btn {
-            padding: 0.5rem 1rem;
-            background: var(--bg-secondary);
+            padding: 0.5rem 1.05rem;
+            background: rgba(11, 22, 46, 0.85);
             border: 1px solid var(--border);
-            border-radius: 6px;
+            border-radius: 9999px;
             color: var(--text-secondary);
             cursor: pointer;
-            transition: all 0.2s;
-            font-size: 0.875rem;
+            transition: all 0.16s ease;
+            font-size: 0.85rem;
             font-weight: 500;
+            white-space: nowrap;
         }
 
         .period-btn:hover {
             background: var(--bg-tertiary);
-            border-color: var(--accent);
+            border-color: rgba(56, 189, 248, 0.45);
+            color: var(--text-primary);
         }
 
         .period-btn.active {
-            background: var(--accent);
-            color: var(--bg-primary);
-            border-color: var(--accent);
+            background: linear-gradient(135deg, #7dd3fc 0%, #22d3ee 55%, #38bdf8 100%);
+            color: #020611;
+            font-weight: 700;
+            border-color: transparent;
         }
 
         .stats-grid {
@@ -103,30 +128,35 @@
         }
 
         .stat-card {
-            background: var(--bg-secondary);
-            border-radius: 12px;
+            background: linear-gradient(145deg, rgba(13, 25, 50, 0.92), rgba(6, 14, 32, 0.96));
+            border-radius: 16px;
             padding: 1.25rem;
             border: 1px solid var(--border);
+            box-shadow:
+                0 14px 34px -20px rgba(0, 0, 0, 0.7),
+                inset 0 1px 0 rgba(255, 255, 255, 0.06);
         }
 
         .stat-label {
-            font-size: 0.75rem;
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 0.7rem;
             text-transform: uppercase;
-            letter-spacing: 0.1em;
+            letter-spacing: 0.12em;
             color: var(--text-muted);
-            margin-bottom: 0.5rem;
+            margin-bottom: 0.55rem;
             font-weight: 600;
         }
 
         .stat-value {
             font-size: 2rem;
             font-weight: 700;
+            letter-spacing: -0.02em;
             color: var(--text-primary);
             line-height: 1;
         }
 
         .stat-card.accent .stat-value {
-            color: var(--accent);
+            color: var(--accent-hover);
         }
 
         .stat-card.success .stat-value {
@@ -134,29 +164,33 @@
         }
 
         .stat-card.danger .stat-value {
-            color: #ef4444;
+            color: var(--error);
         }
 
         .stat-card.warning .stat-value {
-            color: #f59e0b;
+            color: var(--warning);
         }
 
         .stat-card.info .stat-value {
-            color: #3b82f6;
+            color: var(--accent);
         }
 
         .chart-section {
-            background: var(--bg-secondary);
-            border-radius: 12px;
+            background: linear-gradient(145deg, rgba(13, 25, 50, 0.92), rgba(6, 14, 32, 0.96));
+            border-radius: 16px;
             padding: 1.5rem;
             margin-bottom: 1rem;
             border: 1px solid var(--border);
+            box-shadow:
+                0 14px 34px -20px rgba(0, 0, 0, 0.7),
+                inset 0 1px 0 rgba(255, 255, 255, 0.06);
         }
 
         .section-title {
-            font-size: 0.9rem;
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 0.75rem;
             text-transform: uppercase;
-            letter-spacing: 0.15em;
+            letter-spacing: 0.16em;
             color: var(--accent);
             margin-bottom: 1rem;
             font-weight: 600;
@@ -232,19 +266,22 @@
         }
 
         .export-btn {
-            padding: 0.5rem 1rem;
-            background: var(--accent);
-            border: none;
-            border-radius: 6px;
-            color: var(--bg-primary);
+            padding: 0.55rem 1.05rem;
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.36);
+            border-radius: 9px;
+            color: #bae6fd;
             cursor: pointer;
             font-weight: 600;
-            font-size: 0.875rem;
-            transition: all 0.2s;
+            font-size: 0.85rem;
+            white-space: nowrap;
+            transition: all 0.16s ease;
         }
 
         .export-btn:hover {
-            background: var(--accent-hover);
+            background: rgba(56, 189, 248, 0.22);
+            border-color: var(--accent-hover);
+            color: var(--text-primary);
             transform: translateY(-1px);
         }
 
@@ -393,8 +430,27 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1>HiWave Report</h1>
-            <p class="subtitle">Your browsing insights and productivity metrics</p>
+            <div class="report-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="28" height="28" fill="none">
+                    <defs>
+                        <linearGradient id="rp-crest" x1="4" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#e0f2fe"/>
+                            <stop offset="45%" stop-color="#38bdf8"/>
+                            <stop offset="100%" stop-color="#0284c7"/>
+                        </linearGradient>
+                        <linearGradient id="rp-swell" x1="6" y1="24" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#22d3ee"/>
+                            <stop offset="100%" stop-color="#0369a1"/>
+                        </linearGradient>
+                    </defs>
+                    <path d="M6 31C8.5 17 17.5 8 28.5 8C34.8 8 39.2 11.2 40.5 15.8C36.8 14.2 32.8 14.8 29.8 17.4C26.5 20.2 26.2 24.4 28.6 27.2C23.2 26.2 19.6 22.2 20.4 16.6C15.5 19.2 12.2 24.6 11.8 31.8C18.2 36.2 28.6 37.8 42 32.4C37.2 39.4 27.6 42.5 18.2 40.2C11.4 38.6 7.4 35.2 6 31Z" fill="url(#rp-crest)"/>
+                    <path d="M8 36.5C15.4 40.8 26.8 41.2 39.5 35.6C35.2 41.6 25.8 44.5 16.4 42.2C12 41.1 9.4 39 8 36.5Z" fill="url(#rp-swell)" opacity="0.85"/>
+                </svg>
+            </div>
+            <div>
+                <h1>HiWave Report</h1>
+                <p class="subtitle">Local-only browsing insights and Shield protection metrics</p>
+            </div>
         </div>
 
         <div class="period-selector">
@@ -432,13 +488,13 @@
                     </div>
                 </div>
                 <div class="stat-card warning">
-                    <div class="stat-label">⏱️ Time Saved</div>
+                    <div class="stat-label">Time Saved</div>
                     <div class="stat-value" id="stat-time-saved">
                         0<span class="time-format">m</span>
                     </div>
                 </div>
                 <div class="stat-card info">
-                    <div class="stat-label">📦 Bandwidth Saved</div>
+                    <div class="stat-label">Bandwidth Saved</div>
                     <div class="stat-value" id="stat-bandwidth-saved">
                         0<span class="time-format">MB</span>
                     </div>
@@ -481,8 +537,8 @@
             <div class="export-section">
                 <button class="export-btn" onclick="exportData('json')">Export as JSON</button>
                 <button class="export-btn" onclick="exportData('csv')">Export as CSV</button>
-                <button class="export-btn" onclick="shareToSocial()" style="background: linear-gradient(135deg, #1da1f2, #0891b2);">📱 Share to Social</button>
-                <button class="export-btn" onclick="resetAnalytics()" style="background: #ef4444;">🔄 Reset & Archive Data</button>
+                <button class="export-btn" onclick="shareToSocial()" style="background: linear-gradient(135deg, #38bdf8, #22d3ee); color: #020611; border-color: transparent;">Share Summary</button>
+                <button class="export-btn" onclick="resetAnalytics()" style="background: rgba(251, 113, 133, 0.14); border-color: rgba(251, 113, 133, 0.42); color: #fb7185;">Reset &amp; Archive Data</button>
             </div>
         </div>
     </div>
@@ -499,7 +555,7 @@
             </div>
             <div class="modal-footer">
                 <button class="modal-btn modal-btn-secondary" onclick="closeShareModal()">Cancel</button>
-                <button class="modal-btn modal-btn-primary" onclick="copyShareText()">📋 Copy to Clipboard</button>
+                <button class="modal-btn modal-btn-primary" onclick="copyShareText()">Copy to Clipboard</button>
             </div>
         </div>
     </div>
@@ -632,16 +688,16 @@
                         {
                             label: 'Pages Visited',
                             data: pagesData,
-                            borderColor: '#06b6d4',
-                            backgroundColor: 'rgba(6, 182, 212, 0.1)',
+                            borderColor: '#38bdf8',
+                            backgroundColor: 'rgba(56, 189, 248, 0.14)',
                             tension: 0.4,
                             fill: true
                         },
                         {
                             label: 'Tabs Opened',
                             data: tabsData,
-                            borderColor: '#10b981',
-                            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                            borderColor: '#34d399',
+                            backgroundColor: 'rgba(52, 211, 153, 0.12)',
                             tension: 0.4,
                             fill: true
                         }
@@ -659,11 +715,11 @@
                         y: {
                             beginAtZero: true,
                             ticks: { color: '#94a3b8' },
-                            grid: { color: '#1f2937' }
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' }
                         },
                         x: {
                             ticks: { color: '#94a3b8' },
-                            grid: { color: '#1f2937' }
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' }
                         }
                     }
                 }
@@ -690,17 +746,17 @@
                         {
                             label: 'Trackers',
                             data: trackersData,
-                            backgroundColor: '#06b6d4'
+                            backgroundColor: '#22d3ee'
                         },
                         {
                             label: 'Ads',
                             data: adsData,
-                            backgroundColor: '#10b981'
+                            backgroundColor: '#34d399'
                         },
                         {
                             label: 'Popups',
                             data: popupsData,
-                            backgroundColor: '#f59e0b'
+                            backgroundColor: '#fbbf24'
                         }
                     ]
                 },
@@ -717,12 +773,12 @@
                             beginAtZero: true,
                             stacked: true,
                             ticks: { color: '#94a3b8' },
-                            grid: { color: '#1f2937' }
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' }
                         },
                         x: {
                             stacked: true,
                             ticks: { color: '#94a3b8' },
-                            grid: { color: '#1f2937' }
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' }
                         }
                     }
                 }

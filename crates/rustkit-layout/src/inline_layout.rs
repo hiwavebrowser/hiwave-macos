@@ -398,7 +398,7 @@ impl LayoutBox {
             // Lines fit with their spacing (LETTER-SPACING-BREAK).
             let shaper = TextShaper::new().with_spacing(letter_spacing, word_spacing);
             let chain = FontFamilyChain::from_css_value(&self.style.font_family);
-            if let Ok(lines) = shaper.wrap_text_white_space(
+            if let Ok(lines) = shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -406,8 +406,10 @@ impl LayoutBox {
                 self.style.font_stretch,
                 font_size,
                 wrap_width,
+                wrap_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                false,
                 self.style.white_space,
             ) {
                 // A single-segment run with a trailing newline ("abc\n") is
@@ -433,7 +435,7 @@ impl LayoutBox {
                         .collect();
                     let max_line_width = text_lines.iter().map(|l| l.width).fold(0.0f32, f32::max);
                     let line_count = text_lines.len();
-                    self.text_lines = Some(text_lines);
+                    self.text_lines = Some(std::sync::Arc::new(text_lines));
                     self.dimensions.content.x = containing_block.content.x;
                     self.dimensions.content.y =
                         containing_block.content.y + containing_block.content.height;
@@ -467,7 +469,7 @@ impl LayoutBox {
         };
         // The line is not the run's whole text here: paint and selection read it from the line.
         if self.starts_wrapped_line {
-            self.text_lines = Some(vec![TextLine { text, width: text_width, x_offset: 0.0, justify_space: 0.0 }]);
+            self.text_lines = Some(std::sync::Arc::new(vec![TextLine { text, width: text_width, x_offset: 0.0, justify_space: 0.0 }]));
         }
         self.dimensions.content.height = run_line_height(&self.style, font_size, &metrics);
     }
@@ -705,7 +707,7 @@ impl LayoutBox {
         // path did — an unbreakable first word overflows its line instead
         // of leaving an empty line box above itself.
         let wrapped = if first_line_offset > 0.0 {
-            shaper.wrap_text_mid_line_white_space(
+            shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -716,10 +718,11 @@ impl LayoutBox {
                 container_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                true,
                 self.style.white_space,
             )
         } else {
-            shaper.wrap_text_white_space(
+            shaper.wrap_text_lines_shared(
                 &text,
                 &chain,
                 self.style.font_weight,
@@ -727,8 +730,10 @@ impl LayoutBox {
                 self.style.font_stretch,
                 font_size,
                 container_width,
+                container_width,
                 effective_word_break(&self.style),
                 self.style.overflow_wrap,
+                false,
                 self.style.white_space,
             )
         };
@@ -745,7 +750,7 @@ impl LayoutBox {
         // so the line height matches what `render_text` derives from
         // measuring the same text.
         let mut run_metrics = TextMetrics::default();
-        for line in &lines {
+        for line in lines.iter() {
             run_metrics.ascent = run_metrics.ascent.max(line.ascent());
             run_metrics.descent = run_metrics.descent.max(line.descent());
             for run in &line.runs {
@@ -803,7 +808,7 @@ impl LayoutBox {
         };
         let line_count = text_lines.len();
         let last_width = text_lines.last().map(|l| l.width).unwrap_or(0.0);
-        self.text_lines = Some(text_lines);
+        self.text_lines = Some(std::sync::Arc::new(text_lines));
         self.text_line_pitch = None;
         self.text_flow_first_offset = Some(first_line_offset);
         self.dimensions.content.x = containing_block.content.x;
@@ -873,34 +878,20 @@ impl LayoutBox {
     ) -> Option<Vec<(String, f32, f32)>> {
         let s = &self.style;
         let wrap = |rest: &str, first: f32, max: f32, mid_line: bool| {
-            if mid_line {
-                shaper.wrap_text_mid_line_white_space(
-                    rest,
-                    chain,
-                    s.font_weight,
-                    s.font_style,
-                    s.font_stretch,
-                    font_size,
-                    first,
-                    max,
-                    effective_word_break(s),
-                    s.overflow_wrap,
-                    s.white_space,
-                )
-            } else {
-                shaper.wrap_text_white_space(
-                    rest,
-                    chain,
-                    s.font_weight,
-                    s.font_style,
-                    s.font_stretch,
-                    font_size,
-                    max,
-                    effective_word_break(s),
-                    s.overflow_wrap,
-                    s.white_space,
-                )
-            }
+            shaper.wrap_text_lines_shared(
+                rest,
+                chain,
+                s.font_weight,
+                s.font_style,
+                s.font_stretch,
+                font_size,
+                if mid_line { first } else { max },
+                max,
+                effective_word_break(s),
+                s.overflow_wrap,
+                mid_line,
+                s.white_space,
+            )
         };
         let clear_y = floats.clear_all();
         let mut out: Vec<(String, f32, f32)> = Vec::new();
@@ -1202,7 +1193,7 @@ impl LayoutBox {
                     _ => 16.0,
                 };
                 let style = child.style.clone();
-                let Some(text_lines) = child.text_lines.as_mut() else {
+                let Some(text_lines) = child.text_lines.as_mut().map(std::sync::Arc::make_mut) else {
                     continue;
                 };
                 let n = text_lines.len();
@@ -1231,7 +1222,7 @@ impl LayoutBox {
             // phase-5 mid-line split (first line starts at the old cursor),
             // which alignment must not clobber.
             if matches!(text_align, TextAlign::Right | TextAlign::Center) {
-                if let Some(text_lines) = child.text_lines.as_mut() {
+                if let Some(text_lines) = child.text_lines.as_mut().map(std::sync::Arc::make_mut) {
                     if child.text_flow_first_offset.is_some() {
                         // IFC Slice B2: a mid-line split box reaches a
                         // recorded line only via its LAST visual line (the
@@ -1358,7 +1349,7 @@ impl LayoutBox {
             let last = *group.last().expect("the group holds record r");
             let last_end = records[last].1;
             let text = path.iter().fold(&children[i], |b, &j| &b.children[j]);
-            let n = text.text_lines.as_ref().map_or(0, Vec::len);
+            let n = text.text_lines.as_ref().map_or(0, |l| l.len());
             let alone_before = group[..group.len() - 1]
                 .iter()
                 .all(|&k| (i + 1..records[k].1).all(|j| !in_flow(&children[j])));
@@ -1388,7 +1379,7 @@ impl LayoutBox {
                 .collect();
             crate::flex::translate_subtree(&mut children[i], o0, 0.0);
             let text = path.iter().fold(&mut children[i], |b, &j| &mut b.children[j]);
-            if let Some(lines) = text.text_lines.as_mut() {
+            if let Some(lines) = text.text_lines.as_mut().map(std::sync::Arc::make_mut) {
                 for (tl, x) in lines.iter_mut().skip(1).zip(xs) {
                     tl.x_offset = x;
                 }
@@ -1486,7 +1477,7 @@ impl LayoutBox {
                 // shifting the whole box would drag its earlier lines
                 // along.
                 if sib.text_flow_first_offset.is_some() {
-                    if let Some(tls) = sib.text_lines.as_mut() {
+                    if let Some(tls) = sib.text_lines.as_mut().map(std::sync::Arc::make_mut) {
                         if let Some(last) = tls.last_mut() {
                             last.x_offset += o0;
                         }
@@ -1495,12 +1486,12 @@ impl LayoutBox {
                 }
                 crate::flex::translate_subtree(sib, o0, 0.0);
             }
-            if let Some(tls) = rest[0].text_lines.as_mut() {
+            if let Some(tls) = rest[0].text_lines.as_mut().map(std::sync::Arc::make_mut) {
                 tls[0].x_offset = flow0 + o0;
             }
         }
         // Middle lines (0 and last excluded): pure per-line alignment.
-        if let Some(tls) = children[text_index].text_lines.as_mut() {
+        if let Some(tls) = children[text_index].text_lines.as_mut().map(std::sync::Arc::make_mut) {
             for (tl, x) in tls[1..n - 1].iter_mut().zip(middle) {
                 tl.x_offset = x;
             }

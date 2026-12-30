@@ -4,16 +4,81 @@ use crate::{
 };
 use rustkit_css::{device_scale as device, BorderStyle, ComputedStyle, Float, Length};
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct NormalLineHeightNums(u32, u16, u8, u32);
+
+#[derive(PartialEq, Eq)]
+struct NormalLineHeightKey {
+    family: String,
+    nums: NormalLineHeightNums,
+}
+
+trait NormalLineHeightKeyLike {
+    fn parts(&self) -> (&str, NormalLineHeightNums);
+}
+
+impl NormalLineHeightKeyLike for NormalLineHeightKey {
+    fn parts(&self) -> (&str, NormalLineHeightNums) {
+        (&self.family, self.nums)
+    }
+}
+
+impl NormalLineHeightKeyLike for (&str, NormalLineHeightNums) {
+    fn parts(&self) -> (&str, NormalLineHeightNums) {
+        *self
+    }
+}
+
+impl std::hash::Hash for NormalLineHeightKey {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h);
+    }
+}
+
+impl std::hash::Hash for dyn NormalLineHeightKeyLike + '_ {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h);
+    }
+}
+
+impl PartialEq for dyn NormalLineHeightKeyLike + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn NormalLineHeightKeyLike + '_ {}
+
+impl<'a> std::borrow::Borrow<dyn NormalLineHeightKeyLike + 'a> for Box<NormalLineHeightKey> {
+    fn borrow(&self) -> &(dyn NormalLineHeightKeyLike + 'a) {
+        &**self
+    }
+}
+
+struct NormalLineHeightCache {
+    generation: u64,
+    last: Option<(String, NormalLineHeightNums, f32)>,
+    map: crate::hashers::SeededMap<Box<NormalLineHeightKey>, f32>,
+}
+
+impl NormalLineHeightCache {
+    fn new() -> Self {
+        Self {
+            generation: 0,
+            last: None,
+            map: crate::hashers::SeededMap::default(),
+        }
+    }
+}
+
 thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
     /// HASHER-SWAP: keyed by a font family string, so seeded.
     /// With the web-font generation it was filled at: a family name is another font once its
     /// `@font-face` arrives, or in another document.
-    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<(
-        u64,
-        crate::hashers::SeededMap<(String, u32, u16, u8, u32), f32>,
-    )> = std::cell::RefCell::new((0, crate::hashers::SeededMap::default()));
+    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<NormalLineHeightCache> =
+        std::cell::RefCell::new(NormalLineHeightCache::new());
 }
 
 /// The font's own `line-height: normal`, in px, matching Blink's model:
@@ -47,20 +112,37 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
     if font_size <= 0.0 {
         return 0.0;
     }
-    let key = (
-        style.font_family.clone(),
+    let nums = NormalLineHeightNums(
         font_size.to_bits(),
         style.font_weight.0,
         style.font_style as u8,
         device::key(),
     );
     let generation = rustkit_text::webfonts::generation();
+    let probe = (style.font_family.as_str(), nums);
     let known = NORMAL_LINE_HEIGHT_CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        if c.0 != generation {
-            *c = (generation, Default::default());
+        if c.generation != generation {
+            c.generation = generation;
+            c.last = None;
+            c.map.clear();
+            return None;
         }
-        c.1.get(&key).copied()
+        if let Some((ref fam, last_nums, px)) = c.last {
+            if last_nums == nums && fam == &style.font_family {
+                return Some(px);
+            }
+        }
+        let px = c.map.get(&probe as &dyn NormalLineHeightKeyLike).copied()?;
+        match c.last.as_mut() {
+            Some((fam, last_nums, last_px)) => {
+                fam.clone_from(&style.font_family);
+                *last_nums = nums;
+                *last_px = px;
+            }
+            None => c.last = Some((style.font_family.clone(), nums, px)),
+        }
+        Some(px)
     });
     if let Some(px) = known {
         return px;
@@ -81,7 +163,19 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         font_size * rustkit_css::NORMAL_LINE_HEIGHT_FALLBACK_RATIO
     };
 
-    NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow_mut().1.insert(key, px));
+    NORMAL_LINE_HEIGHT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.generation == generation {
+            c.map.insert(
+                Box::new(NormalLineHeightKey {
+                    family: style.font_family.clone(),
+                    nums,
+                }),
+                px,
+            );
+            c.last = Some((style.font_family.clone(), nums, px));
+        }
+    });
     px
 }
 

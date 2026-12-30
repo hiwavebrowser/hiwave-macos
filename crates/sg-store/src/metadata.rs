@@ -1,12 +1,95 @@
 //! Safe-point metadata sweeping for [`HeapStore`]: reclaims dead [`ShapeId`]s, unreferenced dynamic atoms,
 //! and collected dynamic symbols so unique-property, symbol, and navigation churn hits a flat memory plateau.
 
-use crate::{handle, oom, HeapStore, DESCRIPTION, NUMBER, SYMBOL_KIND, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS};
-use sg_object::{object, ShapeId};
+use crate::{
+    attributes, handle, oom, pack_tag, property_key, HeapStore, A, B, C, DESCRIPTION, ENV_KIND, EXTRA, FIXED, INLINE,
+    NUMBER, PROTO, SCRIPT, SCRIPT_WITH_THIS, SYMBOL_KIND, TAG, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS,
+};
+use sg_object::{object, Root, ShapeId};
 use sg_value::Value;
-use sg_vm::{names, Key, OutOfMemory, Store, Word};
+use sg_vm::{names, Attrs, Class, Key, OutOfMemory, Store, Word};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// Cached root and freshly-furnished shape words on [`HeapStore`] (`0` = uncached, cleared on shape sweep).
+#[derive(Default)]
+pub(crate) struct CachedShapes {
+    pub(crate) ordinary_root: Cell<u64>,
+    pub(crate) array_root: Cell<u64>,
+    pub(crate) function_root: Cell<u64>,
+    pub(crate) fn_arrow: Cell<u64>,
+    pub(crate) fn_ctor: Cell<u64>,
+    pub(crate) fn_proto: Cell<u64>,
+    pub(crate) arguments_mapped: Cell<u64>,
+    pub(crate) arguments_unmapped: Cell<u64>,
+}
+
+impl CachedShapes {
+    pub(crate) fn clear(&self) {
+        self.ordinary_root.set(0);
+        self.array_root.set(0);
+        self.function_root.set(0);
+        self.fn_arrow.set(0);
+        self.fn_ctor.set(0);
+        self.fn_proto.set(0);
+        self.arguments_mapped.set(0);
+        self.arguments_unmapped.set(0);
+    }
+}
+
+/// Fast non-cryptographic multiply-xor hasher for internal atom and global lookup tables.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FxBuildHasher;
+
+pub(crate) struct FxHasher(u64);
+
+impl std::hash::BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher(0)
+    }
+}
+
+impl std::hash::Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        while bytes.len() >= 8 {
+            let w = u64::from_ne_bytes(bytes[..8].try_into().expect("8 bytes"));
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let w = u64::from(u32::from_ne_bytes(bytes[..4].try_into().expect("4 bytes")));
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+            bytes = &bytes[4..];
+        }
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+}
+
+pub(crate) type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
 
 /// Minimum metadata growth before `end_of_turn` triggers an automatic major GC + metadata sweep.
 const AUTO_SWEEP_MIN: usize = 2048;
@@ -23,6 +106,11 @@ pub(crate) struct MetadataState {
     pub(crate) last_swept_shapes: Cell<usize>,
     pub(crate) last_swept_atoms: Cell<usize>,
     pub(crate) last_swept_symbols: Cell<usize>,
+    /// Bumped whenever `ShapeTable::sweep` frees any dead `ShapeId`s.
+    pub(crate) shape_epoch: Cell<u64>,
+    /// 30-bit epoch bumped whenever `sweep_metadata_pass` frees any dead atoms, invalidating
+    /// cached atom IDs stamped into `STRING_KIND` shape words.
+    pub(crate) atom_epoch: Cell<u64>,
 }
 
 impl HeapStore {
@@ -110,13 +198,70 @@ impl HeapStore {
         };
         self.atom_numbers.borrow_mut().insert(units.into(), atom);
         drop(atoms);
+        if sg_vm::index_of(units).is_none() {
+            let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+            self.heap.set_shape_of(string, tag);
+        }
         self.note_young_atom(atom, string);
         Ok(atom)
+    }
+
+    #[inline]
+    pub(crate) fn string_key_impl(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> {
+        let s = string.get();
+        let word = self.heap.shape_of(s).unwrap_or(0);
+        let tag = (word >> 32) & 3;
+        if tag == 2 {
+            return Ok(Key::Index(word as u32));
+        }
+        if tag == 1 && (word >> 34) == self.meta.atom_epoch.get() {
+            return Ok(Key::Name(word as u32));
+        }
+        self.string_key_slow(string)
+    }
+
+    #[inline(never)]
+    fn string_key_slow(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> {
+        let s = string.get();
+        enum Found {
+            Index(u32),
+            Atom(u32),
+            Miss(Vec<u16>),
+        }
+        let found = self.with_string(s, |units| {
+            if let Some(i) = sg_vm::index_of(units) {
+                Found::Index(i)
+            } else if let Some(&atom) = self.atom_numbers.borrow().get(units) {
+                Found::Atom(atom)
+            } else {
+                Found::Miss(units.to_vec())
+            }
+        });
+        match found {
+            Found::Index(i) => {
+                self.heap.set_shape_of(s, (2u64 << 32) | u64::from(i));
+                Ok(Key::Index(i))
+            }
+            Found::Atom(atom) => {
+                let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+                self.heap.set_shape_of(s, tag);
+                Ok(Key::Name(atom))
+            }
+            Found::Miss(units) => {
+                let atom = self.intern(&units)?;
+                let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+                self.heap.set_shape_of(string.get(), tag);
+                Ok(Key::Name(atom))
+            }
+        }
     }
 
     pub(crate) fn concat_strings_impl(&self, a: &Cell<Value>, b: &Cell<Value>) -> Result<Value, OutOfMemory> {
         let len_a = self.heap.read_data(a.get(), 0).expect("string a length") as u32;
         let len_b = self.heap.read_data(b.get(), 0).expect("string b length") as u32;
+        if let Some(dst) = self.heap.concat_nursery_units_fast(crate::STRING_KIND, a.get(), len_a, b.get(), len_b) {
+            return Ok(dst);
+        }
         let total = len_a.checked_add(len_b).ok_or(OutOfMemory)?;
         let scope = self.heap.scope();
         let dst = scope.alloc_data(crate::STRING_KIND, 1 + total.div_ceil(4)).map_err(crate::oom)?;
@@ -125,6 +270,254 @@ impl HeapStore {
         assert!(self.heap.copy_units(dst_val, 1, 0, a.get(), 1, len_a), "copy string a");
         assert!(self.heap.copy_units(dst_val, 1, len_a as usize, b.get(), 1, len_b), "copy string b");
         Ok(dst_val)
+    }
+
+    pub(crate) fn new_env_impl(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
+        let outer_val = outer.get();
+        let resolved_outer = if outer_val.kind() == sg_value::Kind::Null {
+            Some(outer_val)
+        } else if self.heap.kind_of(outer_val) == Some(ENV_KIND) {
+            Some(outer_val)
+        } else if self.heap.kind_of(outer_val) == Some(object::OBJECT_KIND) {
+            self.heap.read_slot(outer_val, EXTRA + B)
+        } else {
+            None
+        };
+        if let Some(env_outer) = resolved_outer {
+            if let Some(env) = self.heap.alloc_nursery_env_fast(ENV_KIND, 1 + u32::from(slots), env_outer, Value::hole()) {
+                return Ok(env);
+            }
+        }
+        let scope = self.heap.scope();
+        let outer = self.env_of(&scope, handle(&scope, outer.get()));
+        self.allocate_env(&scope, outer, slots.into())
+    }
+
+    pub(crate) fn new_function_impl(
+        &self,
+        code: u32,
+        env: &Cell<Value>,
+        this: Option<&Cell<Value>>,
+        proto: &Cell<Value>,
+    ) -> Result<Value, OutOfMemory> {
+        let env_val = env.get();
+        let resolved_env = if env_val.kind() == sg_value::Kind::Null || self.heap.kind_of(env_val) == Some(ENV_KIND) {
+            Some(env_val)
+        } else if self.heap.kind_of(env_val) == Some(object::OBJECT_KIND) {
+            self.heap.read_slot(env_val, EXTRA + B)
+        } else {
+            None
+        };
+        if let Some(fn_env) = resolved_env {
+            let mut word = self.cached_shapes.function_root.get();
+            if word == 0 {
+                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: Class::Function as u8, inline_slots: INLINE });
+                word = u64::from(shape.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                self.cached_shapes.function_root.set(word);
+            }
+            let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
+            let mut inits = [
+                (EXTRA + TAG, Value::int32(tag)),
+                (EXTRA + A, Value::int32(code as i32)),
+                (EXTRA + B, fn_env),
+                (EXTRA + C, Value::undefined()),
+            ];
+            let slice = if let Some(t) = this {
+                inits[3].1 = t.get();
+                &inits[..4]
+            } else {
+                &inits[..3]
+            };
+            if let Some(obj) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                word,
+                EXTRA + PROTO,
+                proto.get(),
+                slice,
+            ) {
+                return Ok(obj);
+            }
+        }
+        let scope = self.heap.scope();
+        let env = self.env_of(&scope, handle(&scope, env.get()));
+        let this = this.map(|this| handle(&scope, this.get()));
+        let proto = handle(&scope, proto.get());
+        let function = self.object(&scope, proto, Class::Function, 0)?;
+        let shapes = self.shapes.borrow();
+        let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(tag)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(code as i32)));
+        object::set_extra(&scope, &shapes, function, B, env);
+        if let Some(this) = this {
+            object::set_extra(&scope, &shapes, function, C, this);
+        }
+        Ok(scope.get(function))
+    }
+
+    pub(crate) fn new_object_impl(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
+            let cache = if class == Class::Ordinary { &self.cached_shapes.ordinary_root } else { &self.cached_shapes.array_root };
+            let mut word = cache.get();
+            if word == 0 {
+                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
+                word = u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT);
+                cache.set(word);
+            }
+            let arr_init = [(EXTRA + A, Value::int32(0))];
+            let extra: &[(u32, Value)] = if class == Class::Array { &arr_init } else { &[] };
+            if let Some(obj) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                word,
+                EXTRA + PROTO,
+                proto.get(),
+                extra,
+            ) {
+                return Ok(obj);
+            }
+        }
+        let scope = self.heap.scope();
+        let proto = handle(&scope, proto.get());
+        let object = self.object(&scope, proto, class, slots)?;
+        Ok(scope.get(object))
+    }
+
+    /// Fast-path furnishing of a freshly allocated `Class::Function` (`length`, `name`, optional `.prototype`)
+    /// using pre-cached shape transitions from `ShapeTable::add` — avoids 2–4 `define_data` / `heap.scope()` calls.
+    pub(crate) fn furnish_function_impl(
+        &self,
+        function: &Cell<Value>,
+        length: u16,
+        name: u32,
+        obj_proto: Option<&Cell<Value>>,
+    ) -> Result<bool, OutOfMemory> {
+        let fn_root_word = self.cached_shapes.function_root.get();
+        if fn_root_word == 0 || self.heap.shape_of(function.get()) != Some(fn_root_word) {
+            return Ok(false);
+        }
+        if let Some(obj_proto) = obj_proto {
+            let mut ctor_word = self.cached_shapes.fn_ctor.get();
+            let mut proto_word = self.cached_shapes.fn_proto.get();
+            if ctor_word == 0 || proto_word == 0 {
+                let mut shapes = self.shapes.borrow_mut();
+                let fn_root = ShapeId::from_bits(fn_root_word as u32).expect("function root shape");
+                let Some(s1) = shapes.add(fn_root, property_key(names::LENGTH), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s2) = shapes.add(s1.to, property_key(names::NAME), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s3) = shapes.add(s2.to, property_key(names::PROTOTYPE), attributes(Attrs::WRITABLE)) else { return Ok(false) };
+                debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline(), s3.slot.as_inline()), (Some(0), Some(1), Some(2)));
+                let ord_root = shapes.root(Root { proto: None, class: Class::Ordinary as u8, inline_slots: INLINE });
+                let Some(p1) = shapes.add(ord_root, property_key(names::CONSTRUCTOR), attributes(Attrs::HIDDEN)) else { return Ok(false) };
+                debug_assert_eq!(p1.slot.as_inline(), Some(0));
+                ctor_word = u64::from(s3.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                proto_word = u64::from(p1.to.to_bits()) | (u64::from(Class::Ordinary as u8) << object::CLASS_AT);
+                self.cached_shapes.fn_arrow.set(u64::from(s2.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT));
+                self.cached_shapes.fn_ctor.set(ctor_word);
+                self.cached_shapes.fn_proto.set(proto_word);
+            }
+            let f = function.get();
+            let Some(proto) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                proto_word,
+                EXTRA + PROTO,
+                obj_proto.get(),
+                &[(0, f)],
+            ) else {
+                return Ok(false);
+            };
+            self.heap.write_slot(f, 0, Value::int32(i32::from(length)));
+            self.heap.write_slot(f, 1, self.atom_impl(name));
+            self.heap.write_slot(f, 2, proto);
+            self.heap.set_shape_of(f, ctor_word);
+            Ok(true)
+        } else {
+            let mut arrow_word = self.cached_shapes.fn_arrow.get();
+            if arrow_word == 0 {
+                let mut shapes = self.shapes.borrow_mut();
+                let fn_root = ShapeId::from_bits(fn_root_word as u32).expect("function root shape");
+                let Some(s1) = shapes.add(fn_root, property_key(names::LENGTH), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s2) = shapes.add(s1.to, property_key(names::NAME), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline()), (Some(0), Some(1)));
+                arrow_word = u64::from(s2.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                self.cached_shapes.fn_arrow.set(arrow_word);
+            }
+            let f = function.get();
+            self.heap.write_slot(f, 0, Value::int32(i32::from(length)));
+            self.heap.write_slot(f, 1, self.atom_impl(name));
+            self.heap.set_shape_of(f, arrow_word);
+            Ok(true)
+        }
+    }
+
+    /// Fast-path allocation of a `Class::Arguments` object with pre-cached shape (`length`, `callee`,
+    /// `[Symbol.iterator]`) and dense elements array copied directly from `args`.
+    pub(crate) fn new_arguments_impl(
+        &self,
+        proto: &Cell<Value>,
+        callee_or_thrower: &Cell<Value>,
+        array_values: &Cell<Value>,
+        mapped: bool,
+        args: &[Cell<Value>],
+    ) -> Result<Option<Value>, OutOfMemory> {
+        let Ok(argc_i32) = i32::try_from(args.len()) else {
+            return Ok(None);
+        };
+        let cache = if mapped { &self.cached_shapes.arguments_mapped } else { &self.cached_shapes.arguments_unmapped };
+        let mut word = cache.get();
+        if word == 0 {
+            let mut shapes = self.shapes.borrow_mut();
+            let root = shapes.root(Root { proto: None, class: Class::Arguments as u8, inline_slots: INLINE });
+            let Some(s1) = shapes.add(root, property_key(names::LENGTH), attributes(Attrs::HIDDEN)) else {
+                return Ok(None);
+            };
+            let callee_attrs = if mapped {
+                attributes(Attrs::HIDDEN)
+            } else {
+                sg_object::Attributes::ACCESSOR
+            };
+            let Some(s2) = shapes.add(s1.to, property_key(names::CALLEE), callee_attrs) else {
+                return Ok(None);
+            };
+            let Some(s3) = shapes.add(s2.to, property_key(Key::ITERATOR), attributes(Attrs::HIDDEN)) else {
+                return Ok(None);
+            };
+            debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline(), s3.slot.as_inline()), (Some(0), Some(1), Some(2)));
+            word = u64::from(s3.to.to_bits()) | (u64::from(Class::Arguments as u8) << object::CLASS_AT);
+            cache.set(word);
+        }
+        let len_val = Value::int32(argc_i32);
+        let elems_val = if args.is_empty() {
+            Value::undefined()
+        } else {
+            let Some(elems) = self.heap.alloc_nursery_dense_elements_fast(object::SLOTS_KIND, args, len_val) else {
+                return Ok(None);
+            };
+            elems
+        };
+        let callee_val = if mapped {
+            callee_or_thrower.get()
+        } else {
+            let t = callee_or_thrower.get();
+            let Some(pair) = self.heap.alloc_nursery_env_fast(object::PAIR_KIND, 2, t, t) else {
+                return Ok(None);
+            };
+            pair
+        };
+        let inits = [
+            (0, len_val),
+            (1, callee_val),
+            (2, array_values.get()),
+            (u32::from(INLINE) + 1, elems_val),
+        ];
+        Ok(self.heap.alloc_nursery_object_fast(
+            object::OBJECT_KIND,
+            EXTRA + FIXED + 2,
+            word,
+            EXTRA + PROTO,
+            proto.get(),
+            &inits,
+        ))
     }
 
     pub(crate) fn atom_impl(&self, atom: u32) -> Value {
@@ -233,7 +626,12 @@ impl HeapStore {
                 live_shapes.insert(id);
             }
         });
+        let shapes_before = self.shapes.borrow().len();
         self.shapes.borrow_mut().sweep(|id| live_shapes.contains(&id));
+        if self.shapes.borrow().len() != shapes_before {
+            self.cached_shapes.clear();
+            self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
+        }
 
         let atom_len = self.roots.atoms.borrow().len();
         let mut live_atoms = vec![false; atom_len];
@@ -279,6 +677,7 @@ impl HeapStore {
         }
         if freed_atoms > 0 {
             self.atom_numbers.borrow_mut().retain(|_, &mut atom| live_atoms[atom as usize]);
+            self.meta.atom_epoch.set(self.meta.atom_epoch.get().wrapping_add(1) & ((1u64 << 30) - 1));
         }
 
         let mut freed_shape_symbols = false;

@@ -7,14 +7,8 @@ impl Engine {
         // Script's `matches(':focus')` reads the view's focus as the
         // cascade does (CH2.E22).
         let lay = self.views.get(&id).map(|view| view.lay.clone());
-        bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
-            // Only a selector that names a focus pseudo-class reads it:
-            // a `querySelectorAll` of anything else clones nothing.
-            let _focus = lay
-                .as_ref()
-                .filter(|_| selector.contains(":focus"))
-                .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-            SelectorMatcher.node_matches(node, selector, checked)
+        bindings.set_standard_selector_matcher(Rc::new(move |node, selector, checked| {
+            SelectorMatcher.node_matches_with_focus(node, selector, checked, lay.as_ref())
         }));
     }
 
@@ -600,15 +594,14 @@ impl Engine {
             .map(|_| ())
     }
 
-    /// Load `url` through `DOMContentLoaded`, then return while an inserted
-    /// script is still arriving.
+    /// Load `url` through `DOMContentLoaded`, then return while inserted
+    /// scripts or eager markup images are still arriving.
     ///
     /// [`LoadYield::Complete`] is [`Engine::load_url`]: `window` `load` has
-    /// fired and `PageLoaded` was sent. A page that inserted no external
-    /// script during the parse or `DOMContentLoaded` always completes here.
+    /// fired and `PageLoaded` was sent.
     /// [`LoadYield::Yielded`] means `readyState` is `interactive` and the
-    /// chain is still queued. Each later [`Engine::pump_live`] runs at most
-    /// one arrived script. When the chain is idle that turn fires
+    /// load is pending. Each later [`Engine::pump_live`] runs at most
+    /// one arrived script. Once scripts settle and images settle or time out, the engine fires
     /// `readystatechange` / `complete` and `window` `load`, runs the timer
     /// horizon and any script the load handler inserted, then sends
     /// `PageLoaded`. A newer navigation abandons the chain and does not
@@ -1190,6 +1183,7 @@ impl Engine {
         // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
         let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
+        self.cleanup_for_navigation(id);
         self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
@@ -1739,6 +1733,7 @@ impl Engine {
         console_log::doc("navigation-commit", "url=about:blank status=-");
         view.inspector.emit(InspectorEvent::NavigationCommit { url: None, status: None });
         let inspector = view.inspector.clone();
+        self.cleanup_for_navigation(id);
         self.settle_page_images(id);
 
         // Initialize JavaScript if enabled

@@ -54,7 +54,11 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !cx.is_callable(f) {
         return Err(not_applicable(cx, f));
     }
-    let list = list_from(cx, args.get(2), "CreateListFromArrayLike called on non-object")?;
+    let list_val = args.get(2);
+    if let Some(res) = cx.try_call_dense_array(f, args.get(1), list_val) {
+        return res;
+    }
+    let list = list_from(cx, list_val, "CreateListFromArrayLike called on non-object")?;
     cx.call(f, args.get(1), &list)
 }
 

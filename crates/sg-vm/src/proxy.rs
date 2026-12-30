@@ -74,8 +74,7 @@ impl<S: Store> Vm<S> {
         Ok((self.store.slot(proxy, TARGET), handler))
     }
 
-    fn proxy_trap<'s>(&self, cx: &'s Scope<'_, S>, handler: Local<'s>, trap: &str) -> R<Option<Local<'s>>> {
-        let key = cx.key(trap)?;
+    fn proxy_trap<'s>(&self, cx: &'s Scope<'_, S>, handler: Local<'s>, key: Key, trap: &str) -> R<Option<Local<'s>>> {
         let f = cx.get(handler, key)?;
         if cx.is_nullish(f) {
             return Ok(None);
@@ -102,7 +101,7 @@ impl<S: Store> Vm<S> {
             let (raw_target, raw_handler) = self.proxy_parts(o, "getPrototypeOf")?;
             let cx = Scope::open(self);
             let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-            let Some(trap) = self.proxy_trap(&cx, handler, "getPrototypeOf")? else {
+            let Some(trap) = self.proxy_trap(&cx, handler, names::GET_PROTOTYPE_OF, "getPrototypeOf")? else {
                 o = cx.peek(target);
                 continue;
             };
@@ -162,7 +161,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "setPrototypeOf")?;
         let cx = Scope::open(self);
         let (target, handler, p) = (cx.root(raw_target)?, cx.root(raw_handler)?, cx.root(proto.get())?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "setPrototypeOf")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::SET_PROTOTYPE_OF, "setPrototypeOf")? else {
             return self.set_proto_obj(cx.cell(target)?, cx.cell(p)?);
         };
         let res = cx.call(trap, handler, &[target, p])?;
@@ -191,7 +190,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(object.get(), "isExtensible")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "isExtensible")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::IS_EXTENSIBLE, "isExtensible")? else {
             return self.is_extensible_obj(cx.cell(target)?);
         };
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target])?));
@@ -225,7 +224,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "preventExtensions")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "preventExtensions")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::PREVENT_EXTENSIONS, "preventExtensions")? else {
             return self.prevent_extensions_obj(cx.cell(target)?);
         };
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target])?));
@@ -276,7 +275,7 @@ impl<S: Store> Vm<S> {
             let (raw_target, raw_handler) = self.proxy_parts(o, "get")?;
             let cx = Scope::open(self);
             let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-            let Some(trap) = self.proxy_trap(&cx, handler, "get")? else {
+            let Some(trap) = self.proxy_trap(&cx, handler, names::GET, "get")? else {
                 let t = cx.peek(target);
                 if self.store.class(t) == Class::Proxy {
                     o = t;
@@ -287,7 +286,13 @@ impl<S: Store> Vm<S> {
             let key_val = cx.key_value(key)?;
             let recv = cx.root(receiver.get())?;
             let res = cx.call(trap, handler, &[target, key_val, recv])?;
-            if let Some(own) = self.own_property(cx.cell(target)?, key)? {
+            let t = cx.peek(target);
+            let target_own = if self.store.class(t) == Class::Ordinary {
+                self.store.own(t, key)
+            } else {
+                self.own_property(cx.cell(target)?, key)?
+            };
+            if let Some(own) = target_own {
                 if !own.attrs.configurable() {
                     if !own.attrs.accessor() && !own.attrs.writable() && !self.same_value(cx.peek(res), own.value)? {
                         let k = self.proxy_key_text(key);
@@ -315,7 +320,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "set")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "set")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::SET, "set")? else {
             return self.set(cx.cell(target)?, key, value, receiver);
         };
         let key_val = cx.key_value(key)?;
@@ -325,7 +330,13 @@ impl<S: Store> Vm<S> {
             self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "set", key: Some(key) }));
             return Ok(false);
         }
-        if let Some(own) = self.own_property(cx.cell(target)?, key)? {
+        let t = cx.peek(target);
+        let target_own = if self.store.class(t) == Class::Ordinary {
+            self.store.own(t, key)
+        } else {
+            self.own_property(cx.cell(target)?, key)?
+        };
+        if let Some(own) = target_own {
             if !own.attrs.configurable() {
                 let k = self.proxy_key_text(key);
                 if !own.attrs.accessor() && !own.attrs.writable() && !self.same_value(cx.peek(val), own.value)? {
@@ -355,7 +366,7 @@ impl<S: Store> Vm<S> {
             let (raw_target, raw_handler) = self.proxy_parts(o, "has")?;
             let cx = Scope::open(self);
             let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-            let Some(trap) = self.proxy_trap(&cx, handler, "has")? else {
+            let Some(trap) = self.proxy_trap(&cx, handler, names::HAS, "has")? else {
                 let t = cx.peek(target);
                 if self.store.class(t) == Class::Proxy {
                     o = t;
@@ -391,7 +402,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "deleteProperty")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "deleteProperty")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::DELETE_PROPERTY, "deleteProperty")? else {
             return self.delete(cx.cell(target)?, key);
         };
         let key_val = cx.key_value(key)?;
@@ -423,7 +434,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "getOwnPropertyDescriptor")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "getOwnPropertyDescriptor")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::GET_OWN_PROPERTY_DESCRIPTOR, "getOwnPropertyDescriptor")? else {
             return self.own_property(cx.cell(target)?, key);
         };
         let key_val = cx.key_value(key)?;
@@ -489,7 +500,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "defineProperty")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "defineProperty")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::DEFINE_PROPERTY, "defineProperty")? else {
             return self.define_own(cx.cell(target)?, key, desc);
         };
         let key_val = cx.key_value(key)?;
@@ -543,7 +554,7 @@ impl<S: Store> Vm<S> {
         let (raw_target, raw_handler) = self.proxy_parts(proxy.get(), "ownKeys")?;
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
-        let Some(trap) = self.proxy_trap(&cx, handler, "ownKeys")? else {
+        let Some(trap) = self.proxy_trap(&cx, handler, names::OWN_KEYS, "ownKeys")? else {
             if self.store.class(cx.peek(target)) == Class::Global && !self.allow_global_names() {
                 return Err(Halt::Unsupported("the names of the global object"));
             }
@@ -714,19 +725,43 @@ impl<S: Store> Vm<S> {
             return Ok(S::V::undefined());
         }
         let cx = Scope::open(self);
-        let object = self.to_object(value)?;
-        let object = cx.root(object)?;
+        let object = cx.root(self.to_object(value)?)?;
         let holder = cx.root(cx.peek(object))?;
-        let list = cx.array()?;
-        let met = cx.object_with(cx.null(), Class::Ordinary, 0)?;
-        let (mut n, mut first, mut has_proxy, mut steps) = (0, true, false, 0usize);
+        let (mut out_keys, mut pairs, mut prev_keys): (Vec<Key>, Vec<(Key, bool)>, Vec<Vec<Key>>) = Default::default();
+        let mut seen: Option<HashSet<Key>> = None;
+        let (mut first, mut has_proxy, mut steps) = (true, false, 0usize);
         loop {
             steps += 1;
             if steps > MAX_CHAIN {
                 return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
             }
-            let is_proxy = self.store.class(cx.peek(holder)) == Class::Proxy;
+            let cur = cx.peek(holder);
+            let is_proxy = self.store.class(cur) == Class::Proxy;
             has_proxy |= is_proxy;
+            pairs.clear();
+            if !is_proxy && self.store.own_for_in_keys(cur, &mut pairs) {
+                let next_proto = cx.root(self.proto_of(cur)?)?;
+                let last = !cx.is_object(next_proto);
+                if !pairs.is_empty() {
+                    self.charge(pairs.len() as u32)?;
+                }
+                for &(key, enumerable) in &pairs {
+                    if enumerable && (first || !materialize_seen(&mut seen, &mut prev_keys).contains(&key)) {
+                        out_keys.push(key);
+                    }
+                }
+                if last {
+                    break;
+                }
+                if let Some(set) = seen.as_mut() {
+                    set.extend(pairs.iter().map(|&(k, _)| k));
+                } else {
+                    prev_keys.push(pairs.iter().map(|&(k, _)| k).collect());
+                }
+                cx.assign(holder, next_proto);
+                first = false;
+                continue;
+            }
             let keys = self.own_keys(cx.cell(holder)?)?;
             let next_proto = cx.root(self.proto_of(cx.peek(holder))?)?;
             let last = !cx.is_object(next_proto);
@@ -734,26 +769,23 @@ impl<S: Store> Vm<S> {
                 if matches!(key, Key::Symbol(_)) {
                     continue;
                 }
-                let each = cx.child();
-                each.charge(1)?;
-                if !first && self.store.own(cx.peek(met), key).is_some() {
+                self.charge(1)?;
+                if !first && materialize_seen(&mut seen, &mut prev_keys).contains(&key) {
                     continue;
                 }
                 if is_proxy {
                     if !last {
-                        each.define(met, key, each.boolean(true), Attrs::DATA)?;
+                        materialize_seen(&mut seen, &mut prev_keys).insert(key);
                     }
-                    each.define(list, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
-                    n += 1;
+                    out_keys.push(key);
                     continue;
                 }
                 let Some(own) = self.own_property(cx.cell(holder)?, key)? else { continue };
                 if !last {
-                    each.define(met, key, each.boolean(true), Attrs::DATA)?;
+                    materialize_seen(&mut seen, &mut prev_keys).insert(key);
                 }
                 if own.attrs.enumerable() {
-                    each.define(list, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
-                    n += 1;
+                    out_keys.push(key);
                 }
             }
             if last {
@@ -761,6 +793,26 @@ impl<S: Store> Vm<S> {
             }
             cx.assign(holder, next_proto);
             first = false;
+        }
+        if out_keys.is_empty() {
+            return Ok(S::V::undefined());
+        }
+        let list = cx.array()?;
+        let (list_cell, val_cell) = (cx.cell(list)?, cx.cell(cx.undefined())?);
+        for (n, key) in out_keys.into_iter().enumerate() {
+            let kv = match key {
+                Key::Name(atom) => self.store.atom(atom),
+                _ => {
+                    let each = cx.child();
+                    each.peek(each.key_value(key)?)
+                }
+            };
+            val_cell.set(kv);
+            if !self.store.put_element(list_cell, n as u32, val_cell).map_err(Failure::halt)? {
+                let each = cx.child();
+                let rooted = each.root(val_cell.get())?;
+                each.define(list, Key::Index(n as u32), rooted, Attrs::DATA)?;
+            }
         }
         let state = cx.object_with(cx.null(), Class::Ordinary, 4)?;
         self.store.set_slot(cx.peek(state), 0, cx.peek(object));
@@ -786,7 +838,11 @@ impl<S: Store> Vm<S> {
             self.store.set_slot(state.get(), 2, S::V::int32(done as i32 + 1));
             let cx = Scope::open(self);
             cx.charge(1)?;
-            let Some(name) = self.store.own(list, Key::Index(done)).map(|p| p.value) else { continue };
+            let name = self
+                .store
+                .ic_get_elem(list, done)
+                .or_else(|| self.store.own(list, Key::Index(done)).map(|p| p.value));
+            let Some(name) = name else { continue };
             let name = cx.root(name)?;
             let key = cx.to_key(name)?;
             if !has_proxy {
@@ -815,6 +871,16 @@ impl<S: Store> Vm<S> {
             }
         }
     }
+}
+
+fn materialize_seen<'a>(seen: &'a mut Option<HashSet<Key>>, prev: &mut Vec<Vec<Key>>) -> &'a mut HashSet<Key> {
+    seen.get_or_insert_with(|| {
+        let mut set = HashSet::with_capacity(prev.iter().map(Vec::len).sum());
+        for keys in prev.drain(..) {
+            set.extend(keys);
+        }
+        set
+    })
 }
 
 fn own_as_descriptor<'a, S: Store>(cx: &'a Scope<'_, S>, attrs: Attrs, value: Local<'a>, setter: Local<'a>) -> R<Descriptor<'a, S::V>> {
@@ -875,7 +941,7 @@ fn proxy_call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> R<Local<'s>
     let passed: Vec<Local> = args.iter().collect();
     if construct {
         let new_target = args.new_target().expect("checked");
-        let Some(trap) = vm.proxy_trap(cx, handler, "construct")? else {
+        let Some(trap) = vm.proxy_trap(cx, handler, names::CONSTRUCT, "construct")? else {
             return cx.construct_as(target, new_target, &passed);
         };
         let list = cx.array()?;
@@ -889,7 +955,7 @@ fn proxy_call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> R<Local<'s>
         }
         Ok(res)
     } else {
-        let Some(trap) = vm.proxy_trap(cx, handler, "apply")? else {
+        let Some(trap) = vm.proxy_trap(cx, handler, names::APPLY, "apply")? else {
             return cx.call(target, args.this(), &passed);
         };
         let list = cx.array()?;

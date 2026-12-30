@@ -984,14 +984,16 @@ impl Renderer {
         }
         // Color glyphs (emoji) drawn on top via the RGBA atlas + blit pipeline.
         if !self.color_glyph_vertices.is_empty() {
-            self.split_draws(
-                &mut draws,
-                DrawKind::ColorGlyph,
-                Some(self.glyph_cache.color_bind_group()),
-                &self.color_glyph_vertices,
-                &self.color_glyph_indices,
-                0..self.color_glyph_indices.len(),
-            );
+            if let Some(bg) = self.glyph_cache.color_bind_group() {
+                self.split_draws(
+                    &mut draws,
+                    DrawKind::ColorGlyph,
+                    Some(bg),
+                    &self.color_glyph_vertices,
+                    &self.color_glyph_indices,
+                    0..self.color_glyph_indices.len(),
+                );
+            }
         }
         draws
     }
@@ -6913,6 +6915,25 @@ impl Renderer {
     pub fn retain_images(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.texture_cache.retain(&mut keep);
         self.forget_canvases(keep);
+    }
+
+    /// Release per-page GPU scratch surfaces and caches when navigating away or emptying a
+    /// view so VRAM does not remain pinned across documents.
+    pub fn on_navigation(&mut self) {
+        self.layer_slots.clear();
+        self.layer_slots.shrink_to_fit();
+        self.canvas_gpu = None;
+        self.intermediate_texture = None;
+        self.intermediate_size = (0, 0);
+        self.backdrop_scratch.clear();
+        self.backdrop_scratch.shrink_to_fit();
+        self.backdrop_scratch_size = (0, 0);
+        self.clip_mask_cache.clear();
+        self.clip_mask_cache.shrink_to_fit();
+        self.shadow_meshes = shadow_blur::MeshCache::default();
+        for key in self.gradient_cache.clear_all() {
+            self.texture_cache.remove(&key);
+        }
     }
 
 

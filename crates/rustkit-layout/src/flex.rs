@@ -516,6 +516,7 @@ fn layout_flex_container_at_run(
     percent_min_inner_main: Option<f32>,
 ) {
     crate::count_flex_layout();
+    let _measuring = crate::table::MeasuringPass::enter();
     let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     // A flex item is a formatting root (css-flexbox-1 §3): it encloses its
     // floats. Marked before anything lays an item out.

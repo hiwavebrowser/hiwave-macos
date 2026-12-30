@@ -276,9 +276,9 @@ fn revert_undeclares_a_buttons_padding_and_border() {
 fn cascade(css: &str, parent: Option<&ComputedStyle>, tag: &str) -> ComputedStyle {
     let engine = Engine::new(EngineConfig::default()).expect("engine");
     let sheet = Stylesheet::parse(css).expect("css");
-    engine.lctx.compute_style_for_element(
+    (*engine.lctx.compute_style_for_element(
         tag, &rustkit_dom::AttrMap::new(), &[sheet], &HashMap::new(), &[], &[], SiblingContext::SOLE, parent,
-    )
+    )).clone()
 }
 
 /// Chrome for Testing 148.0.7778.216. Each invalid declaration leaves pre-line intact.

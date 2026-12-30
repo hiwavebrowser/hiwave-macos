@@ -1059,10 +1059,7 @@
         wrap: wrap, slotOf: slotOf, gen: function () { return gen; },
         local: function (id) { return N.info(gen, id, 'local'); },
         setFragmentProto: function (f) { fragmentProto = f; },
-        extendElementProto: function (f) {
-            var base = elementProto;
-            elementProto = function (id) { return f(id, base); };
-        }
+        setSvgProtos: function (protos, baseSvg) { svgProtos = protos; svgElemProto = baseSvg; }
     };
 
     __rk.domReset = function (newGen) {

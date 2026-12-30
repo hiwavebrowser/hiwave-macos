@@ -88,43 +88,38 @@ impl<S: Store> Vm<S> {
         self.store.with_string(self.store.slot(object, 0), |s| s.get(i as usize).copied())
     }
 
-    /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add, and so are
-    /// a typed array's elements. Reading an export that has no value yet throws.
-    fn own_stored(&self, object: S::V, key: Key) -> R<Option<Own<S::V>>> {
-        let class = self.store.class(object);
-        if class == Class::Namespace {
-            return self.namespace_own(object, key);
-        }
+    #[inline]
+    fn own_stored(&self, object: S::V, key: Key) -> R<Option<Own<S::V>>> { self.own_stored_with_class(object, self.store.class(object), key) }
+
+    #[inline]
+    fn own_stored_with_class(&self, object: S::V, class: Class, key: Key) -> R<Option<Own<S::V>>> {
+        if class == Class::Namespace { return self.namespace_own(object, key); }
         if class == Class::String && key == names::LENGTH {
             let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
             return Ok(Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() }));
         }
         let Some(mut own) = self.store.own(object, key) else { return Ok(None) };
-        if !own.attrs.accessor() {
-            if let Some((env, slot)) = self.shared(object, key) {
-                own.value = self.store.env_get(env, 0, slot);
-            }
+        if class == Class::Arguments && !own.attrs.accessor() {
+            if let Some((env, slot)) = self.shared_with_class(object, class, key) { own.value = self.store.env_get(env, 0, slot); }
         }
         Ok(Some(own))
     }
 
     /// The parameter an arguments object's element is: its environment and slot there. From when the function
     /// starts until the element is deleted, made an accessor or made read-only.
+    #[inline]
     fn shared(&self, object: S::V, key: Key) -> Option<(S::V, u16)> {
-        let Key::Index(i) = key else {
-            return None;
-        };
-        if self.store.class(object) != Class::Arguments {
-            return None;
-        }
+        matches!(key, Key::Index(_)).then(|| self.shared_with_class(object, self.store.class(object), key)).flatten()
+    }
+
+    #[inline]
+    fn shared_with_class(&self, object: S::V, class: Class, key: Key) -> Option<(S::V, u16)> {
+        let Key::Index(i) = key else { return None };
+        if class != Class::Arguments { return None; }
         let map = self.store.slot(object, 1);
-        if map.is_undefined() {
-            return None;
-        }
+        if map.is_undefined() { return None; }
         let len = self.store.env_get(map, 0, 0).as_int32()? as u32;
-        if i >= len {
-            return None;
-        }
+        if i >= len { return None; }
         let slot = self.store.env_get(map, 0, (1 + i) as u16).as_int32()?;
         Some((self.store.slot(object, 0), slot as u16))
     }
@@ -132,20 +127,21 @@ impl<S: Store> Vm<S> {
     /// The element is its own from now on.
     fn unshare(&self, object: S::V, key: Key) {
         if let Key::Index(i) = key {
-            if self.shared(object, key).is_some() {
-                self.store.env_set(self.store.slot(object, 1), 0, (1 + i) as u16, S::V::undefined());
-            }
+            if self.shared(object, key).is_some() { self.store.env_set(self.store.slot(object, 1), 0, (1 + i) as u16, S::V::undefined()); }
         }
     }
 
-    pub(crate) fn is_string_index(&self, object: S::V, key: Key) -> bool {
-        self.store.class(object) == Class::String && self.string_unit(object, key).is_some()
-    }
+    #[inline]
+    pub(crate) fn is_string_index(&self, object: S::V, key: Key) -> bool { self.is_string_index_with_class(object, self.store.class(object), key) }
+
+    #[inline]
+    fn is_string_index_with_class(&self, object: S::V, class: Class, key: Key) -> bool { class == Class::String && self.string_unit(object, key).is_some() }
 
     /// `[[GetOwnProperty]]`. May allocate (a string wrapper's character), so the object is a register.
     pub(crate) fn own_property(&self, object: &Cell<S::V>, key: Key) -> R<Option<Own<S::V>>> {
         let o = object.get();
-        match self.store.class(o) {
+        let class = self.store.class(o);
+        match class {
             Class::Proxy => return self.proxy_own_property(object, key),
             Class::String => {
                 if let Some(unit) = self.string_unit(o, key) {
@@ -153,12 +149,12 @@ impl<S: Store> Vm<S> {
                     return Ok(Some(Own { attrs: Attrs::ENUMERABLE, value, setter: S::V::undefined() }));
                 }
             }
-            class if self.is_element_key(class, key) => {
+            c if self.is_element_key(c, key) => {
                 return Ok(self.element_at(o, key)?.map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
             }
             _ => {}
         }
-        self.own_stored(o, key)
+        self.own_stored_with_class(o, class, key)
     }
 
     /// `[[OwnPropertyKeys]]`.
@@ -189,7 +185,8 @@ impl<S: Store> Vm<S> {
     pub(crate) fn get_from(&self, object: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
         let mut o = object;
         loop {
-            match self.store.class(o) {
+            let class = self.store.class(o);
+            match class {
                 Class::Proxy => return self.proxy_get(o, key, receiver),
                 Class::String => {
                     if let Some(unit) = self.string_unit(o, key) {
@@ -197,12 +194,12 @@ impl<S: Store> Vm<S> {
                     }
                 }
                 Class::Namespace => return self.namespace_get(o, key),
-                class if self.is_element_key(class, key) => {
+                c if self.is_element_key(c, key) => {
                     return Ok(self.element_at(o, key)?.unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
-            match self.own_stored(o, key)? {
+            match self.own_stored_with_class(o, class, key)? {
                 Some(p) if !p.attrs.accessor() => return Ok(p.value),
                 Some(p) if p.value.is_undefined() => return Ok(S::V::undefined()),
                 Some(p) => return self.call(p.value, receiver, &[]),
@@ -269,13 +266,14 @@ impl<S: Store> Vm<S> {
     pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
         let mut o = object;
         loop {
-            match self.store.class(o) {
+            let class = self.store.class(o);
+            match class {
                 Class::Proxy => return self.proxy_has(o, key),
-                class if self.is_element_key(class, key) => return Ok(self.has_element_at(o, key)),
+                c if self.is_element_key(c, key) => return Ok(self.has_element_at(o, key)),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
-            if self.is_fixed(o, key) || self.own_stored(o, key)?.is_some() {
+            if self.is_fixed(o, key) || self.own_stored_with_class(o, class, key)?.is_some() {
                 return Ok(true);
             }
             o = self.store.proto(o);
@@ -297,8 +295,13 @@ impl<S: Store> Vm<S> {
         }
         let mut o = object.get();
         let mut first = true;
+        let mut first_class = None;
         loop {
-            match self.store.class(o) {
+            let class = self.store.class(o);
+            if first {
+                first_class = Some(class);
+            }
+            match class {
                 Class::Proxy if matches!(key, Key::Private(_)) => break,
                 Class::Proxy => {
                     let cx = Scope::open(self);
@@ -307,7 +310,7 @@ impl<S: Store> Vm<S> {
                 }
                 Class::Namespace => return Ok(false),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(false),
-                class if self.is_element_key(class, key) => {
+                c if self.is_element_key(c, key) => {
                     if self.set_element_on_way(o, receiver, key, value)? {
                         return Ok(true);
                     }
@@ -315,7 +318,7 @@ impl<S: Store> Vm<S> {
                 }
                 _ => {}
             }
-            match self.own_stored(o, key)? {
+            match self.own_stored_with_class(o, class, key)? {
                 Some(p) if p.attrs.accessor() => {
                     if p.setter.is_undefined() {
                         return Ok(false);
@@ -324,7 +327,7 @@ impl<S: Store> Vm<S> {
                     return Ok(true);
                 }
                 Some(p) if !p.attrs.writable() => return Ok(false),
-                Some(_) if own && first => return self.put_own(receiver, key, value),
+                Some(_) if own && first => return self.put_own_with_class(receiver, class, key, value),
                 Some(_) => break,
                 None => {
                     o = self.store.proto(o);
@@ -340,7 +343,8 @@ impl<S: Store> Vm<S> {
         if !r.is_object() {
             return Ok(false);
         }
-        if self.store.class(r) == Class::Proxy {
+        let r_class = if own { first_class.unwrap_or_else(|| self.store.class(r)) } else { self.store.class(r) };
+        if r_class == Class::Proxy {
             let desc = match self.own_property(receiver, key)? {
                 Some(p) if p.attrs.accessor() || !p.attrs.writable() => return Ok(false),
                 Some(_) => Descriptor { value: Some(value), getter: None, setter: None, writable: None, enumerable: None, configurable: None },
@@ -348,29 +352,26 @@ impl<S: Store> Vm<S> {
             };
             return self.define_own(receiver, key, &desc);
         }
-        if self.is_string_index(r, key) || self.is_element_key(self.store.class(r), key) {
-            return self.create_data(receiver, key, value);
+        if self.is_string_index_with_class(r, r_class, key) || self.is_element_key(r_class, key) {
+            return self.create_data_with_class(receiver, r_class, key, value);
         }
-        match self.own_stored(r, key)? {
+        match self.own_stored_with_class(r, r_class, key)? {
             Some(p) if p.attrs.accessor() || !p.attrs.writable() => Ok(false),
-            Some(_) => self.put_own(receiver, key, value),
-            None => self.create_data(receiver, key, value),
+            Some(_) => self.put_own_with_class(receiver, r_class, key, value),
+            None => self.create_data_with_class(receiver, r_class, key, value),
         }
     }
 
-    /// Stores into a writable data property the object has.
-    fn put_own(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> R<bool> {
+    #[inline]
+    fn put_own_with_class(&self, object: &Cell<S::V>, class: Class, key: Key, value: &Cell<S::V>) -> R<bool> {
         let o = object.get();
-        if self.store.class(o) == Class::Array && key == names::LENGTH {
-            return self.set_array_length(object, value);
-        }
-        // Only as the receiver of a `Reflect.set` on another object.
-        if self.store.class(o) == Class::Namespace {
+        if class == Class::Array && key == names::LENGTH { return self.set_array_length(object, value); }
+        if class == Class::Namespace {
             let desc = Descriptor { value: Some(value), getter: None, setter: None, writable: None, enumerable: None, configurable: None };
             return self.namespace_define(o, key, &desc);
         }
-        if let Some((env, slot)) = self.shared(o, key) {
-            self.store.env_set(env, 0, slot, value.get());
+        if class == Class::Arguments {
+            if let Some((env, slot)) = self.shared_with_class(o, class, key) { self.store.env_set(env, 0, slot, value.get()); }
         }
         self.store.put(o, key, value.get());
         Ok(true)
@@ -378,36 +379,32 @@ impl<S: Store> Vm<S> {
 
     /// `CreateDataProperty`: a new own property as an assignment makes it.
     pub(crate) fn create_data(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> R<bool> {
+        self.create_data_with_class(object, self.store.class(object.get()), key, value)
+    }
+
+    fn create_data_with_class(&self, object: &Cell<S::V>, class: Class, key: Key, value: &Cell<S::V>) -> R<bool> {
         let o = object.get();
-        if self.store.class(o) == Class::Proxy {
+        if class == Class::Proxy {
             let desc = Descriptor { value: Some(value), getter: None, setter: None, writable: Some(true), enumerable: Some(true), configurable: Some(true) };
             return self.define_own(object, key, &desc);
         }
-        if self.is_string_index(o, key) {
-            return Ok(false);
-        }
-        if self.is_element_key(self.store.class(o), key) {
-            return self.create_element(object, key, value);
-        }
-        match self.own_stored(o, key)? {
+        if self.is_string_index_with_class(o, class, key) { return Ok(false); }
+        if self.is_element_key(class, key) { return self.create_element(object, key, value); }
+        match self.own_stored_with_class(o, class, key)? {
             Some(p) if !p.attrs.configurable() => return Ok(false),
             Some(_) => {}
             None if !self.store.extensible(o) => return Ok(false),
             None => {}
         }
-        if self.store.class(o) == Class::Array {
-            if key == names::LENGTH {
-                return Ok(false);
-            }
+        if class == Class::Array {
+            if key == names::LENGTH { return Ok(false); }
             if let Key::Index(i) = key {
-                if i >= self.store.length(o) && !self.store.length_writable(o) {
-                    return Ok(false);
-                }
+                if i >= self.store.length(o) && !self.store.length_writable(o) { return Ok(false); }
             }
         }
         self.store.define_data(object, key, Attrs::DATA, value).map_err(OutOfMemory::halt)?;
-        if let Some((env, slot)) = self.shared(object.get(), key) {
-            self.store.env_set(env, 0, slot, value.get());
+        if class == Class::Arguments {
+            if let Some((env, slot)) = self.shared_with_class(object.get(), class, key) { self.store.env_set(env, 0, slot, value.get()); }
         }
         Ok(true)
     }
@@ -937,7 +934,7 @@ impl<S: Store> Vm<S> {
             }
         }
         let units = match v.kind() {
-            Kind::String => self.store.with_string(v, <[u16]>::to_vec),
+            Kind::String => return self.store.string_key(value).map_err(OutOfMemory::halt),
             Kind::Symbol => return Ok(self.store.symbol_key(v)),
             Kind::Object => {
                 // `ToPrimitive` may answer with a symbol.

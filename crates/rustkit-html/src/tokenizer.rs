@@ -285,8 +285,14 @@ impl Tokenizer {
     /// The next token, or `None` when the input ends inside one and more may
     /// come. `foreign`: `<![CDATA[` opens a CDATA section here.
     pub fn next_token(&mut self, foreign: bool) -> Option<Token> {
+        self.next_from(foreign, None)
+    }
+
+    /// Whole-document callers can supply one fixed, normalized input for the entire parse.
+    pub(crate) fn next_from(&mut self, foreign: bool, borrowed: Option<&str>) -> Option<Token> {
+        let input = borrowed.unwrap_or(&self.input);
         loop {
-            let rest = &self.input[self.pos..];
+            let rest = &input[self.pos..];
             if rest.is_empty() {
                 return self.ended.then_some(Token::Eof);
             }
@@ -300,12 +306,12 @@ impl Tokenizer {
                 Read::Partial if !self.ended => return None,
                 // The end of the file inside a tag drops the tag; text and
                 // comments never answer this once the input has ended.
-                Read::Partial => self.pos = self.input.len(),
+                Read::Partial => self.pos = input.len(),
                 Read::Nothing => {
                     self.pos += used;
                     if self.state == TextState::CData {
                         self.state = TextState::Data;
-                    } else if self.input[..self.pos].ends_with("<![CDATA[") {
+                    } else if input[..self.pos].ends_with("<![CDATA[") {
                         self.state = TextState::CData;
                     }
                 }

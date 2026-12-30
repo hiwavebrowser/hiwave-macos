@@ -1,0 +1,101 @@
+//! Cross-realm loaded VM program caching for `SgRuntime`: reuses `Vm::load` program IDs
+//! across realms for shared `install` scripts and repeated page scripts so iframe churn
+//! does not duplicate `Loaded` functions, IC tables, or ARM64 JIT machine code.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use sg_vm::ScriptOrigin;
+
+const PAGE_LOADED_CAP: usize = 512;
+const PAGE_LOADED_MIN_LEN: usize = 128;
+
+#[derive(Default)]
+pub(super) struct ProgramCache {
+    shared: HashMap<(Box<str>, Rc<str>, Option<bool>), u32>,
+    page: HashMap<(u64, usize, Rc<str>, Option<bool>), (Box<str>, u32)>,
+}
+
+impl ProgramCache {
+    pub(super) fn get(&self, source: &str, origin: &ScriptOrigin, install: bool) -> Option<u32> {
+        if install { self.get_shared(source, origin) } else { self.get_page(source, origin) }
+    }
+
+    pub(super) fn insert(&mut self, source: &str, origin: &ScriptOrigin, install: bool, prog: u32) {
+        if install { self.insert_shared(source, origin, prog); } else { self.insert_page(source, origin, prog); }
+    }
+
+    pub(super) fn get_shared(&self, source: &str, origin: &ScriptOrigin) -> Option<u32> {
+        let key = (Box::<str>::from(source), origin.name.clone(), origin.withheld);
+        self.shared.get(&key).copied()
+    }
+
+    pub(super) fn insert_shared(&mut self, source: &str, origin: &ScriptOrigin, prog: u32) {
+        let key = (Box::<str>::from(source), origin.name.clone(), origin.withheld);
+        self.shared.insert(key, prog);
+    }
+
+    pub(super) fn get_page(&self, source: &str, origin: &ScriptOrigin) -> Option<u32> {
+        if source.len() < PAGE_LOADED_MIN_LEN {
+            return None;
+        }
+        let key = page_key(source, origin);
+        self.page
+            .get(&key)
+            .filter(|(s, _)| s.as_ref() == source)
+            .map(|(_, p)| *p)
+    }
+
+    pub(super) fn insert_page(&mut self, source: &str, origin: &ScriptOrigin, prog: u32) {
+        if source.len() < PAGE_LOADED_MIN_LEN {
+            return;
+        }
+        if self.page.len() >= PAGE_LOADED_CAP {
+            self.page.clear();
+        }
+        let key = page_key(source, origin);
+        self.page.insert(key, (Box::from(source), prog));
+    }
+}
+
+fn page_key(source: &str, origin: &ScriptOrigin) -> (u64, usize, Rc<str>, Option<bool>) {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut h);
+    (h.finish(), source.len(), origin.name.clone(), origin.withheld)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_and_page_cache_reuse_and_bound_entries() {
+        let mut cache = ProgramCache::default();
+        let origin = ScriptOrigin { name: Rc::from("test.js"), withheld: None };
+
+        // Shared scripts cache regardless of length.
+        cache.insert_shared("1+1", &origin, 7);
+        assert_eq!(cache.get_shared("1+1", &origin), Some(7));
+
+        // Short page scripts stay uncached; >= PAGE_LOADED_MIN_LEN scripts are cached.
+        cache.insert_page("short()", &origin, 8);
+        assert_eq!(cache.get_page("short()", &origin), None);
+
+        let long_src = "var x = 0; ".repeat(20);
+        assert!(long_src.len() >= PAGE_LOADED_MIN_LEN);
+        cache.insert_page(&long_src, &origin, 9);
+        assert_eq!(cache.get_page(&long_src, &origin), Some(9));
+
+        // Different origin name misses cleanly.
+        let other_origin = ScriptOrigin { name: Rc::from("other.js"), withheld: None };
+        assert_eq!(cache.get_page(&long_src, &other_origin), None);
+
+        // Exceeding PAGE_LOADED_CAP bounds memory by clearing before insert.
+        for i in 0..=PAGE_LOADED_CAP {
+            let s = format!("/* {i:04} */ {}", "a();".repeat(40));
+            cache.insert_page(&s, &origin, i as u32);
+        }
+        assert!(cache.page.len() <= PAGE_LOADED_CAP);
+    }
+}

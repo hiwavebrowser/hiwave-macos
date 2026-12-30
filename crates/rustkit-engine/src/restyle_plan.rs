@@ -732,11 +732,11 @@ impl RetainedStyles {
 
 pub(crate) fn retained_styles_from(value: Option<&str>) -> RetainedStyles {
     match value {
+        Some("off") | Some("0") => RetainedStyles::Off,
         Some("on") | Some("1") => RetainedStyles::On,
         Some("verify") => RetainedStyles::Verify,
-        Some("boxes") => RetainedStyles::Boxes,
         Some("boxes-verify") => RetainedStyles::BoxesVerify,
-        _ => RetainedStyles::Off,
+        _ => RetainedStyles::Boxes,
     }
 }
 
