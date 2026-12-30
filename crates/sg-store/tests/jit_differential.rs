@@ -427,3 +427,92 @@ fn jit_differential_deep_proto_ic_getters_and_invalidation() {
         "#,
     );
 }
+
+#[test]
+fn jit_differential_define_prop_setter_ic_and_call_apply_fast_paths() {
+    assert_jit_matches_interp(
+        "DefineProp IC (inline+overflow+proto-setter immunity), IC_PROTO_SETTER (deep+strict+sloppy), NewObject/NewArray, call/apply",
+        r#"
+        // 1. Op::DefineProp IC must ignore Object.prototype setters and handle inline + overflow + duplicate keys.
+        var protoSetterHits = 0;
+        Object.defineProperty(Object.prototype, "litTrap", {
+            set: function() { protoSetterHits++; },
+            configurable: true
+        });
+        function makeLit(i) {
+            return { a: i, b: i + 1, c: i + 2, d: i + 3, e: i + 4, litTrap: i + 5, a: i * 2 };
+        }
+        var litSum = 0;
+        for (var i = 0; i < 60; i++) {
+            var o = makeLit(i);
+            litSum += o.a + o.e + o.litTrap;
+        }
+        delete Object.prototype.litTrap;
+
+        // 2. IC_PROTO_SETTER across 6-hop chain, own accessor, getter-only sloppy/strict, and invalidation.
+        var p6 = {};
+        Object.defineProperty(p6, "val", {
+            get: function() { return this._v || 0; },
+            set: function(x) { this._v = x * 2; },
+            configurable: true
+        });
+        Object.defineProperty(p6, "ro", {
+            get: function() { return 9; },
+            configurable: true
+        });
+        var p5 = Object.create(p6);
+        var p4 = Object.create(p5);
+        var p3 = Object.create(p4);
+        var p2 = Object.create(p3);
+        var p1 = Object.create(p2);
+
+        function writeSloppy(o, x) { o.val = x; o.ro = x; }
+        function writeStrict(o, x) { "use strict"; o.ro = x; }
+
+        var setSum = 0;
+        var strictErrs = 0;
+        for (var i = 0; i < 60; i++) {
+            var leaf = Object.create(p1);
+            writeSloppy(leaf, i);
+            setSum += leaf.val;
+            try { writeStrict(leaf, i); } catch (e) { strictErrs++; }
+            if (i === 25) {
+                Object.defineProperty(p3, "val", {
+                    get: function() { return this._v || 0; },
+                    set: function(x) { this._v = x * 3 + 1; },
+                    configurable: true
+                });
+            }
+            if (i === 40) {
+                Object.defineProperty(p6, "ro", {
+                    get: function() { return 9; },
+                    set: function(x) { this._ro = x; },
+                    configurable: true
+                });
+            }
+        }
+
+        // 3. NewObject/NewArray + Function.prototype.call + apply + Reflect.apply (dense, empty, holey).
+        function combine(a, b, c) {
+            return (this ? this.k : 0) + (a || 0) + (b || 0) * 2 + (c || 0) * 3;
+        }
+        var callSum = 0;
+        var ctx = { k: 7 };
+        for (var i = 0; i < 60; i++) {
+            var empty = [];
+            var dense = [i, i + 1, i + 2];
+            var holey = [i, , i + 2];
+            var obj = {};
+            obj.k = i;
+            callSum += combine.call(ctx, i, i + 1, i + 2);
+            callSum += combine.call(obj);
+            callSum += combine.apply(ctx, dense);
+            callSum += combine.apply(ctx, empty);
+            callSum += combine.apply(ctx, holey);
+            callSum += Reflect.apply(combine, ctx, dense);
+            callSum += Reflect.apply(combine, ctx, empty);
+        }
+        print(protoSetterHits, litSum, setSum, strictErrs, callSum);
+        "#,
+    );
+}

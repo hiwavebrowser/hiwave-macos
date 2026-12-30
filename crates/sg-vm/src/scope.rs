@@ -895,6 +895,96 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.ordinary_has_instance(self.cell(constructor)?, self.cell(value)?)
     }
 
+    /// Records the native function ID of `Function.prototype.call` so `dispatch_window` can invoke it in-place.
+    pub fn register_function_call(&self, f: Local) {
+        if let Some(Callable::Native(n)) = self.store().callable(self.peek(f)) {
+            self.vm.fn_call.set(n);
+        }
+    }
+
+    /// `Call(function, this, args)` forwarding arguments `args[start..]` directly from the caller's register window.
+    pub fn call_args_tail(&self, function: Local, this: Local, args: &Args, start: usize) -> R<Local<'_>> {
+        assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
+        let count = args.len().saturating_sub(start);
+        let registers = self.store().registers();
+        let base = self.store().top();
+        if base + 2 + count + 4 * RESERVE > registers.len() {
+            return Err(self.vm.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        registers[base].set(self.peek(function));
+        registers[base + 1].set(self.peek(this));
+        let src = args.window as usize + 2 + start;
+        for i in 0..count {
+            registers[base + 2 + i].set(registers[src + i].get());
+        }
+        self.store().set_top(base + 2 + count);
+        match self.vm.call_window_from(base, count, false, None) {
+            Ok(v) => {
+                registers[base].set(v);
+                self.store().set_top(base + 1);
+                Ok(Local::new(Repr::Slot(base as u32)))
+            }
+            Err(halt) => {
+                self.store().set_top(base);
+                Err(halt)
+            }
+        }
+    }
+
+    /// Fast `Call(function, this, array)` when `array` is a hole-free dense `Class::Array` within argument limits.
+    /// Returns `None` if `array` is not a dense packed `Class::Array` (caller falls back to `CreateListFromArrayLike`).
+    pub fn try_call_dense_array(&self, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
+        let arr_val = self.peek(array);
+        if !arr_val.is_object() || self.store().class(arr_val) != Class::Array {
+            return None;
+        }
+        let len = self.store().length(arr_val) as usize;
+        if len > 65_535 {
+            return None;
+        }
+        if len == 0 {
+            return Some(self.call(function, this, &[]));
+        }
+        assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
+        let registers = self.store().registers();
+        let base = self.store().top();
+        if base + 2 + len + 4 * RESERVE > registers.len() {
+            return Some(Err(self.vm.error(ErrorKind::Range, "Maximum call stack size exceeded")));
+        }
+        let copied = self.store().with_elements(arr_val, |elems| {
+            if elems.len() < len {
+                return false;
+            }
+            for (i, &v) in elems[..len].iter().enumerate() {
+                if v.kind() == Kind::Hole {
+                    return false;
+                }
+                registers[base + 2 + i].set(v);
+            }
+            true
+        });
+        if copied != Some(true) {
+            return None;
+        }
+        if let Err(halt) = self.vm.charge(len as u32) {
+            return Some(Err(halt));
+        }
+        registers[base].set(self.peek(function));
+        registers[base + 1].set(self.peek(this));
+        self.store().set_top(base + 2 + len);
+        Some(match self.vm.call_window_from(base, len, false, None) {
+            Ok(v) => {
+                registers[base].set(v);
+                self.store().set_top(base + 1);
+                Ok(Local::new(Repr::Slot(base as u32)))
+            }
+            Err(halt) => {
+                self.store().set_top(base);
+                Err(halt)
+            }
+        })
+    }
+
     /// `Call(function, this, args)`.
     pub fn call(&self, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
         self.invoke(function, this, args, false)

@@ -286,6 +286,56 @@ impl<W: Word> Heap<W> {
         self.old.borrow().for_each_live_shape(kind, &mut visit);
     }
 
+    /// Fast-path nursery allocation for plain JS objects/arrays when no collection or stress GC is due.
+    /// Returns `None` if nursery lacks room, stress GC is active, or the old-space threshold is exceeded,
+    /// so callers fall back to the full `Scope::alloc` path.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn alloc_nursery_object_fast(
+        &self,
+        kind: u16,
+        slots: u32,
+        shape_word: u64,
+        proto_slot: u32,
+        proto: W,
+        extra_init: Option<(u32, W)>,
+    ) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let words = HEADER_WORDS + slots as usize;
+        if words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words at `addr` inside the active nursery semispace.
+        // Because the new object is young, storing `proto`/`extra_init` needs no generational write barrier.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, shape_word);
+            let empty = W::EMPTY.bits();
+            for i in HEADER_WORDS..words {
+                space::write(addr + i as u64 * 8, empty);
+            }
+            debug_assert!((proto_slot as usize) < slots as usize);
+            space::write(addr + (HEADER_WORDS + proto_slot as usize) as u64 * 8, proto.bits());
+            if let Some((slot, val)) = extra_init {
+                debug_assert!((slot as usize) < slots as usize);
+                space::write(addr + (HEADER_WORDS + slot as usize) as u64 * 8, val.bits());
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
     /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`
     /// and not 0. An `old` one starts in the old space and so never moves. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32, sort: u64, old: bool) -> Result<u64, OutOfMemory> {

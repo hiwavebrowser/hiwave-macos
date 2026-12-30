@@ -198,6 +198,71 @@ extern "C" fn h_call_getter<H: JitHost>(
     rc
 }
 
+extern "C" fn h_call_setter<H: JitHost>(
+    ctx: *mut JitCtx,
+    pc: u32,
+    o: u32,
+    a: u32,
+    setter_bits: u64,
+) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_call_setter(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, o as u8, a as u8, setter_bits);
+    sync_after_gc(ctx, host);
+    if rc != 0 {
+        ctx.exit_kind = rc;
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
+extern "C" fn h_define_prop_slow<H: JitHost>(
+    ctx: *mut JitCtx,
+    pc: u32,
+    o: u32,
+    name: u32,
+    a: u32,
+    fb: u32,
+) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_define_prop_slow(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, o as u8, name as u16, a as u8, fb as u16);
+    sync_after_gc(ctx, host);
+    if rc != 0 {
+        ctx.exit_kind = rc;
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
+extern "C" fn h_new_object<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_new_object(ctx.frame_base, ctx.frame_top, d as u8);
+    sync_after_gc(ctx, host);
+    if rc != 0 {
+        ctx.exit_kind = rc;
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
+extern "C" fn h_new_array<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_new_array(ctx.frame_base, ctx.frame_top, d as u8);
+    sync_after_gc(ctx, host);
+    if rc != 0 {
+        ctx.exit_kind = rc;
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
 extern "C" fn h_load_const_atom<H: JitHost>(ctx: *mut JitCtx, k: u32) -> u64 {
     // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
     let ctx = unsafe { &*ctx };
@@ -246,6 +311,10 @@ pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
         store_env: h_store_env::<H>,
         call_op: h_call_op::<H>,
         call_getter: h_call_getter::<H>,
+        call_setter: h_call_setter::<H>,
+        define_prop_slow: h_define_prop_slow::<H>,
+        new_object: h_new_object::<H>,
+        new_array: h_new_array::<H>,
         load_const_atom: h_load_const_atom::<H>,
         write_barrier: h_write_barrier::<H>,
         truthy: h_truthy::<H>,

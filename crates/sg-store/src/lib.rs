@@ -175,6 +175,10 @@ pub struct HeapStore {
     identity_wrapped: Cell<bool>,
     /// The most places a table may have.
     table_most: u32,
+    /// Cached initial shape word for plain `Class::Ordinary` objects (`0` = uncached, cleared on shape sweep).
+    ordinary_root_word: Cell<u64>,
+    /// Cached initial shape word for `Class::Array` objects (`0` = uncached, cleared on shape sweep).
+    array_root_word: Cell<u64>,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -269,6 +273,8 @@ impl HeapStore {
             identity: Cell::new(0),
             identity_wrapped: Cell::new(false),
             table_most: Room::MOST,
+            ordinary_root_word: Cell::new(0),
+            array_root_word: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -705,6 +711,26 @@ impl Store for HeapStore {
     }
 
     fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
+            let cache = if class == Class::Ordinary { &self.ordinary_root_word } else { &self.array_root_word };
+            let mut word = cache.get();
+            if word == 0 {
+                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
+                word = u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT);
+                cache.set(word);
+            }
+            let extra_init = (class == Class::Array).then_some((EXTRA + A, Value::int32(0)));
+            if let Some(obj) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                word,
+                EXTRA + PROTO,
+                proto.get(),
+                extra_init,
+            ) {
+                return Ok(obj);
+            }
+        }
         let scope = self.heap.scope();
         let proto = handle(&scope, proto.get());
         let object = self.object(&scope, proto, class, slots)?;
@@ -1142,8 +1168,11 @@ impl Store for HeapStore {
     fn ic_get(&self, object: Value, ic: PropIc) -> Option<Value> { self.ic_get_impl(object, ic) }
     #[inline]
     fn ic_set(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_set_impl(object, ic, value) }
+    #[inline]
+    fn ic_define(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_define_impl(object, ic, value) }
     fn ic_plan_get(&self, object: Value, key: Key) -> Option<PropIc> { self.ic_plan_get_impl(object, key) }
     fn ic_plan_set(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_set_impl(object, from_shape, key) }
+    fn ic_plan_define(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_define_impl(object, from_shape, key) }
     #[inline]
     fn ic_get_elem(&self, object: Value, index: u32) -> Option<Value> { self.ic_get_elem_impl(object, index) }
     #[inline]

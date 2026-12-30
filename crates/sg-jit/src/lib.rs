@@ -32,6 +32,7 @@ pub const IC_ARRAY_LENGTH: u8 = 5;
 pub const IC_ELEM_DENSE: u8 = 6;
 pub const IC_TRANSITION_OVERFLOW: u8 = 7;
 pub const IC_PROTO_GETTER: u8 = 8;
+pub const IC_PROTO_SETTER: u8 = 9;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -280,6 +281,10 @@ pub struct JitHelpers {
     pub store_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
     pub call_op: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
     pub call_getter: extern "C" fn(*mut JitCtx, u32, u32, u32, u64) -> u32,
+    pub call_setter: extern "C" fn(*mut JitCtx, u32, u32, u32, u64) -> u32,
+    pub define_prop_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
+    pub new_object: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
+    pub new_array: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
     pub load_const_atom: extern "C" fn(*mut JitCtx, u32) -> u64,
     pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
     pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
@@ -341,6 +346,16 @@ pub trait JitHost {
     /// Fast path for `IC_PROTO_GETTER`: invokes cached accessor `getter_bits` with `this = r[o]`, storing into `r[d]`.
     #[allow(clippy::too_many_arguments)]
     fn jit_call_getter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, getter_bits: u64) -> u32;
+    /// Fast path for `IC_PROTO_SETTER`: invokes cached accessor `setter_bits` with `this = r[o]`, arg `r[a]`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_call_setter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, a: u8, setter_bits: u64) -> u32;
+    /// Slow path for `DefineProp`: defines own data property and populates `Loaded.ic[fb]`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_define_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, name: u16, a: u8, fb: u16) -> u32;
+    /// Fast path for `Op::NewObject`: allocates a plain `{}` in the active realm and stores into `r[d]`.
+    fn jit_new_object(&self, base: u32, top: u32, d: u8) -> u32;
+    /// Fast path for `Op::NewArray`: allocates an empty `[]` in the active realm and stores into `r[d]`.
+    fn jit_new_array(&self, base: u32, top: u32, d: u8) -> u32;
     /// Returns raw bits of interned constant `k` (String or BigInt atom) in `loaded_id`.
     fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64;
     /// Runs the generational GC write barrier for an old-to-young store performed by JIT code.

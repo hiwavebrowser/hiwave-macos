@@ -524,7 +524,7 @@ impl Room {
 pub use sg_jit::{
     CallIc, CallIcSlot, PropIc, PropIcSlot, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH, IC_ELEM_DENSE,
     IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
-    IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
@@ -871,14 +871,24 @@ pub trait Store {
         false
     }
 
+    /// Fast inline-cached `DefineProp` (`Attrs::DATA`) using `ic`. Returns `false` on IC miss.
+    fn ic_define(&self, _object: Self::V, _ic: PropIc, _value: Self::V) -> bool {
+        false
+    }
+
     /// Computes a cacheable [`PropIc`] for reading `key` from `object`, if eligible.
     fn ic_plan_get(&self, _object: Self::V, _key: Key) -> Option<PropIc> {
         None
     }
 
-    /// Computes a cacheable [`PropIc`] for writing `key` to `object` (either existing writable own property
-    /// or inline shape transition from `from_shape`), if eligible.
+    /// Computes a cacheable [`PropIc`] for writing `key` to `object` (either existing writable own property,
+    /// inline/overflow shape transition from `from_shape`, or own/prototype setter), if eligible.
     fn ic_plan_set(&self, _object: Self::V, _from_shape: u32, _key: Key) -> Option<PropIc> {
+        None
+    }
+
+    /// Computes a cacheable [`PropIc`] for `Op::DefineProp` (`Attrs::DATA`) on `object` from `from_shape`.
+    fn ic_plan_define(&self, _object: Self::V, _from_shape: u32, _key: Key) -> Option<PropIc> {
         None
     }
 
