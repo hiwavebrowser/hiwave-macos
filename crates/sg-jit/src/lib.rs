@@ -30,6 +30,7 @@ pub const IC_PROTO_DATA: u8 = 3;
 pub const IC_TRANSITION_INLINE: u8 = 4;
 pub const IC_ARRAY_LENGTH: u8 = 5;
 pub const IC_ELEM_DENSE: u8 = 6;
+pub const IC_TRANSITION_OVERFLOW: u8 = 7;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -107,45 +108,83 @@ pub fn jit_enabled_by_env() -> bool {
     })
 }
 
-/// Information for a direct JIT-to-JIT monomorphic call site.
+/// Flag bits for [`CallIc::flags`].
+pub const CALL_IC_LEXICAL: u8 = 1;
+pub const CALL_IC_NEEDS_THIS_OBJ: u8 = 2;
+
+/// Number of polymorphic ways per direct-call inline-cache slot.
+pub const CALL_IC_WAYS: usize = 4;
+
+/// Information for one entry of a direct JIT-to-JIT polymorphic call site (`#[repr(C)]`, 32 bytes).
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct CallIc {
     /// Expected script function code ID (`u32::MAX` = empty / uncached).
     pub code_id: u32,
-    /// Callee `Function::params` count.
-    pub params: u16,
     /// Callee `Function::frame_size()` (number of near registers; always <= 256 for fast calls).
     pub frame_size: u16,
-    /// Expected packed `TAG` int32 value (`(realm << 2) | SCRIPT`).
-    pub expected_tag: u32,
-    /// Non-zero when callee is sloppy and reads `this` (requires `r[w + 1]` to already be `T_OBJECT`).
-    pub needs_this_obj: u8,
-    /// Tag delta from SCRIPT to SCRIPT_WITH_THIS. Read the receiver from the closure.
-    pub lexical: u8,
-    pub _pad: [u8; 2],
+    /// Callee `Function::params` count (`Function::params` is `u8`).
+    pub params: u8,
+    /// Bit 0 (`CALL_IC_LEXICAL`): read receiver from closure; bit 1 (`CALL_IC_NEEDS_THIS_OBJ`): sloppy `this` must be object.
+    pub flags: u8,
     /// Compiled native entry pointer for `pc = 0`.
     pub entry: *const u8,
     /// Pointer to callee's `PropIcSlot` slice (`Loaded.ic.as_ptr()`).
     pub ic_ptr: *const PropIcSlot,
-    /// Pointer to callee's `CallIc` slice (`Loaded.call_ic.as_ptr()`).
-    pub call_ic_ptr: *const CallIc,
+    /// Pointer to callee's `CallIcSlot` slice (`Loaded.call_ic.as_ptr()`).
+    pub call_ic_ptr: *const CallIcSlot,
 }
+
+const _: () = assert!(std::mem::size_of::<CallIc>() == 32);
 
 impl CallIc {
     pub const fn empty() -> Self {
         Self {
             code_id: u32::MAX,
-            params: 0,
             frame_size: 0,
-            expected_tag: 0,
-            needs_this_obj: 0,
-            lexical: 0,
-            _pad: [0; 2],
+            params: 0,
+            flags: 0,
             entry: std::ptr::null(),
             ic_ptr: std::ptr::null(),
             call_ic_ptr: std::ptr::null(),
         }
+    }
+}
+
+/// 4-way polymorphic direct-call inline-cache bucket per feedback slot (`#[repr(C)]`, 128 bytes = 1 cache line).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct CallIcSlot {
+    pub entries: [CallIc; CALL_IC_WAYS],
+}
+
+const _: () = assert!(std::mem::size_of::<CallIcSlot>() == 128);
+
+impl Default for CallIcSlot {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl CallIcSlot {
+    pub const fn empty() -> Self {
+        Self { entries: [CallIc::empty(); CALL_IC_WAYS] }
+    }
+
+    /// Inserts or updates `entry` in this 4-way bucket (updates matching `code_id`, fills first empty,
+    /// or rotates 0..3 so polymorphic call sites stabilize without thrashing).
+    #[inline]
+    pub fn insert(&mut self, entry: CallIc) {
+        for e in &mut self.entries {
+            if e.entry.is_null() || e.code_id == entry.code_id {
+                *e = entry;
+                return;
+            }
+        }
+        self.entries[3] = self.entries[2];
+        self.entries[2] = self.entries[1];
+        self.entries[1] = self.entries[0];
+        self.entries[0] = entry;
     }
 }
 
@@ -199,7 +238,7 @@ pub struct JitCtx {
     pub host: *const c_void,
     pub helpers: *const JitHelpers,
     pub ic_ptr: *const PropIcSlot,
-    pub call_ic_ptr: *const CallIc,
+    pub call_ic_ptr: *const CallIcSlot,
     pub loaded_id: u32,
     pub fuel: u32,
     pub bounded: u32,
@@ -321,7 +360,7 @@ pub fn execute<H: JitHost>(
     host: &H,
     registers: &[Cell<Value>],
     ic: &[Cell<PropIcSlot>],
-    call_ic: &[Cell<CallIc>],
+    call_ic: &[Cell<CallIcSlot>],
     loaded_id: u32,
     entry_pc: u32,
     base: u32,
@@ -344,7 +383,7 @@ pub fn execute<H: JitHost>(
     }
     const { assert!(std::mem::size_of::<Cell<Value>>() == 8) };
     const { assert!(std::mem::size_of::<Cell<PropIcSlot>>() == std::mem::size_of::<PropIcSlot>()) };
-    const { assert!(std::mem::size_of::<Cell<CallIc>>() == std::mem::size_of::<CallIc>()) };
+    const { assert!(std::mem::size_of::<Cell<CallIcSlot>>() == std::mem::size_of::<CallIcSlot>()) };
 
     let helpers = trampolines::make_helpers::<H>();
     let mut ctx = JitCtx {
@@ -353,7 +392,7 @@ pub fn execute<H: JitHost>(
         host: (host as *const H).cast::<c_void>(),
         helpers: &helpers,
         ic_ptr: ic.as_ptr().cast::<PropIcSlot>(),
-        call_ic_ptr: call_ic.as_ptr().cast::<CallIc>(),
+        call_ic_ptr: call_ic.as_ptr().cast::<CallIcSlot>(),
         loaded_id,
         fuel: *fuel,
         bounded: u32::from(bounded),

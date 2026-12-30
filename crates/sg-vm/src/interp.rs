@@ -14,7 +14,7 @@ use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
-use crate::store::{names, Attrs, CallIc, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, PropIcSlot, Store, Word};
+use crate::store::{names, Attrs, CallIcSlot, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, PropIcSlot, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -84,9 +84,9 @@ pub(crate) struct Loaded {
     /// 4-way polymorphic inline-cache buckets indexed by feedback slot (`0..f.feedback`),
     /// allocated lazily on first property/element IC write or JIT compilation.
     pub(crate) ic: OnceCell<Box<[Cell<PropIcSlot>]>>,
-    /// Monomorphic direct-call inline-cache entries indexed by feedback slot (`0..f.feedback`),
+    /// 4-way polymorphic direct-call inline-cache buckets indexed by feedback slot (`0..f.feedback`),
     /// allocated lazily on first direct-call IC write or JIT compilation.
-    pub(crate) call_ic: OnceCell<Box<[Cell<CallIc>]>>,
+    pub(crate) call_ic: OnceCell<Box<[Cell<CallIcSlot>]>>,
     /// Compiled ARM64 machine code (lazily populated once `hotness >= JIT_TIER_THRESHOLD`).
     pub(crate) compiled: OnceCell<Option<sg_jit::CompiledFn>>,
     /// Whether this function is currently tracked in `Vm::populated_ics`.

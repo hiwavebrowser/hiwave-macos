@@ -8,7 +8,7 @@ use super::{
 use crate::arm64::*;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_WAYS,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -220,9 +220,15 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.b(done);
 
     a.bind(check_trans);
+    let check_trans_protos = a.label();
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_INLINE));
+    a.b_cond(Cond::Eq, check_trans_protos);
+    a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
     a.b_cond(Cond::Ne, slow);
+
+    a.bind(check_trans_protos);
     let do_trans = a.label();
+    let do_trans_ov = a.label();
     let check_p1_obj = a.label();
     let check_p2_obj = a.label();
     a.ldr_x(X11, X9, OFF_PROTO);
@@ -261,8 +267,26 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.b_cond(Cond::Eq, slow);
 
     a.bind(do_trans);
+    a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
+    a.b_cond(Cond::Eq, do_trans_ov);
     a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);
     a.str_w(W12, X9, OFF_SHAPE_ID);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    a.b(done);
+
+    a.bind(do_trans_ov);
+    // Verify overflow array exists and has capacity > W14 before updating shape.
+    a.ldr_x(X11, X9, OFF_OVERFLOW);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W15, X12, 4);
+    a.cmp_w(W14, W15);
+    a.b_cond(Cond::Hs, slow);
+    a.ldr_w(W15, X10, offset_of!(PropIc, to_shape) as u32);
+    a.str_w(W15, X9, OFF_SHAPE_ID);
+    a.mov_x(X0, X11);
+    a.mov_x(X9, X12);
     emit_store_slot_with_wb(a, X0, X9, W14, X1);
     a.b(done);
 

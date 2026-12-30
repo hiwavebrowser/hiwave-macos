@@ -1,19 +1,26 @@
 //! Inline-cache fast paths and planning helpers for [`HeapStore`].
 #![forbid(unsafe_code)]
 
-use crate::{pack_tag, property_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
+use crate::{attrs, pack_tag, property_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
+use sg_heap::{PropRead, PropReadResult, PropWrite};
 use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
-    names, Class, Key, PropIc, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE,
+    names, Attrs, Class, Key, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
+    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 pub(crate) const OVERFLOW_SLOT: u32 = INLINE as u32;
 pub(crate) const ELEMENTS_SLOT: u32 = INLINE as u32 + 1;
 pub(crate) const PROTO_SLOT: u32 = INLINE as u32 + 2 + PROTO;
 pub(crate) const ARRAY_LENGTH_SLOT: u32 = INLINE as u32 + 2 + A;
+pub(crate) const ARRAY_LENGTH_WRITABLE_SLOT: u32 = INLINE as u32 + 2 + B;
 pub(crate) const FN_ENV_SLOT: u32 = INLINE as u32 + 2 + B;
+
+#[inline(always)]
+fn class_of_word(word: u64) -> Option<Class> {
+    Class::from_u8(((word >> object::CLASS_AT) & object::CLASS_MASK) as u8)
+}
 
 #[inline(always)]
 fn is_ic_class(c: Class) -> bool {
@@ -25,19 +32,156 @@ fn elem_len_of(v: Value) -> Option<u32> {
     v.as_int32().and_then(|n| u32::try_from(n).ok())
 }
 
+enum OwnMeta {
+    ArrayLength,
+    Prop(Attrs),
+}
+
 impl HeapStore {
-    pub(crate) fn with_elements_impl<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+    #[inline]
+    pub(crate) fn own_impl(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        let dense_index = match key {
+            Key::Index(i) => Some(i),
+            _ => None,
+        };
+        let mut is_global_name = false;
+        let res = self.heap.read_object_prop(
+            object,
+            OVERFLOW_SLOT,
+            ELEMENTS_SLOT,
+            dense_index,
+            Value::hole(),
+            elem_len_of,
+            |shape_word| {
+                let class = class_of_word(shape_word);
+                if class == Some(Class::Global) && matches!(key, Key::Name(_)) {
+                    is_global_name = true;
+                    return PropRead::None;
+                }
+                if class == Some(Class::Array) && key == names::LENGTH {
+                    return PropRead::Pair(OwnMeta::ArrayLength, ARRAY_LENGTH_SLOT, ARRAY_LENGTH_WRITABLE_SLOT);
+                }
+                let Some(id) = sg_object::ShapeId::from_bits(shape_word as u32) else {
+                    return PropRead::None;
+                };
+                let shapes = self.shapes.borrow();
+                let Some(prop) = shapes.lookup(id, property_key(key)) else {
+                    return PropRead::None;
+                };
+                let meta = OwnMeta::Prop(attrs(prop.attributes));
+                if prop.attributes.contains(Attributes::ACCESSOR) {
+                    match prop.slot.as_inline() {
+                        Some(s) => PropRead::AccessorInline(meta, u32::from(s)),
+                        None => match prop.slot.as_overflow() {
+                            Some(s) => PropRead::AccessorOverflow(meta, s),
+                            None => PropRead::None,
+                        },
+                    }
+                } else {
+                    match prop.slot.as_inline() {
+                        Some(s) => PropRead::Inline(meta, u32::from(s)),
+                        None => match prop.slot.as_overflow() {
+                            Some(s) => PropRead::Overflow(meta, s),
+                            None => PropRead::None,
+                        },
+                    }
+                }
+            },
+        );
+        match res {
+            Some(PropReadResult::Dense(value)) => {
+                Some(Own { attrs: Attrs::DATA, value, setter: Value::undefined() })
+            }
+            Some(PropReadResult::Prop(OwnMeta::ArrayLength, value, writable)) => {
+                let attrs = if writable.as_bool() != Some(false) { Attrs::WRITABLE } else { Attrs::NONE };
+                Some(Own { attrs, value, setter: Value::undefined() })
+            }
+            Some(PropReadResult::Prop(OwnMeta::Prop(attrs), value, setter)) => Some(Own { attrs, value, setter }),
+            None if is_global_name => {
+                let Key::Name(atom) = key else { return None };
+                let realm = self.global_realm(object);
+                if self.is_live_realm(realm) {
+                    let number = *self.global_numbers.borrow().get(&atom)?;
+                    return self.with_realm_globals(realm, |globals| {
+                        let g = globals.get(number as usize)?;
+                        g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter })
+                    })?;
+                }
+                let shapes = self.shapes.borrow();
+                let own = self.with(object, |scope, object| object::get(scope, &shapes, object, property_key(key)))?;
+                Some(Own { attrs: attrs(own.attributes), value: own.value, setter: own.setter })
+            }
+            None => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn put_impl(&self, object: Value, key: Key, value: Value) {
+        let dense_index = match key {
+            Key::Index(i) => Some(i),
+            _ => None,
+        };
+        let mut is_global_name = false;
+        let wrote = self.heap.write_object_prop(
+            object,
+            OVERFLOW_SLOT,
+            ELEMENTS_SLOT,
+            dense_index,
+            Value::hole(),
+            value,
+            elem_len_of,
+            |shape_word| {
+                if class_of_word(shape_word) == Some(Class::Global) && matches!(key, Key::Name(_)) {
+                    is_global_name = true;
+                    return PropWrite::None;
+                }
+                let id = sg_object::ShapeId::from_bits(shape_word as u32).expect("an object with a shape");
+                let shapes = self.shapes.borrow();
+                let prop = shapes.lookup(id, property_key(key)).expect("the object has the property");
+                assert!(!prop.attributes.contains(Attributes::ACCESSOR), "a data property");
+                match prop.slot.as_inline() {
+                    Some(s) => PropWrite::Inline(u32::from(s)),
+                    None => PropWrite::Overflow(prop.slot.as_overflow().expect("inline or overflow")),
+                }
+            },
+        );
+        if wrote {
+            return;
+        }
+        if is_global_name {
+            if let Key::Name(atom) = key {
+                let realm = self.global_realm(object);
+                if self.is_live_realm(realm) {
+                    let number = self.global(atom) as usize;
+                    let updated = self.with_realm_globals_mut(realm, |globals| {
+                        if let Some(g) = globals.get_mut(number) {
+                            g.value = value;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if updated == Some(true) {
+                        self.note_young_global(realm, number as u32, value);
+                    }
+                    return;
+                }
+            }
+        }
         let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| {
+            let value = crate::handle(scope, value);
+            object::put(scope, &shapes, object, property_key(key), value);
+        });
+    }
+
+    pub(crate) fn with_elements_impl<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
         self.heap.lend_dense_elements(
             object,
             object::OBJECT_KIND,
             ELEMENTS_SLOT,
             elem_len_of,
-            |raw| {
-                sg_object::ShapeId::from_bits(raw)
-                    .and_then(|id| Class::from_u8(shapes.class(id)))
-                    .is_some_and(Class::stores_its_indices)
-            },
+            |raw| class_of_word(raw).is_some_and(Class::stores_its_indices),
             f,
         )
     }
@@ -98,6 +242,17 @@ impl HeapStore {
             IC_TRANSITION_INLINE => self.heap.transition_inline_if_shape(
                 object,
                 ic.shape,
+                PROTO_SLOT,
+                ic.p1_shape,
+                ic.p2_shape,
+                ic.to_shape,
+                ic.slot,
+                value,
+            ),
+            IC_TRANSITION_OVERFLOW => self.heap.transition_overflow_if_shape(
+                object,
+                ic.shape,
+                OVERFLOW_SLOT,
                 PROTO_SLOT,
                 ic.p1_shape,
                 ic.p2_shape,
@@ -274,12 +429,16 @@ impl HeapStore {
                 },
             });
         }
-        let slot = prop.slot.as_inline()?;
+        let (slot, kind) = match prop.slot.as_inline() {
+            Some(s) => (u32::from(s), IC_TRANSITION_INLINE),
+            None => (prop.slot.as_overflow()?, IC_TRANSITION_OVERFLOW),
+        };
         let from_id = sg_object::ShapeId::from_bits(from_shape)?;
         if shapes.is_dictionary(from_id)
             || !shapes.is_extensible(from_id)
             || !Class::from_u8(shapes.class(from_id)).is_some_and(is_ic_class)
             || shapes.lookup(from_id, pkey).is_some()
+            || shapes.property_count(to_id) != shapes.property_count(from_id) + 1
         {
             return None;
         }
@@ -289,8 +448,8 @@ impl HeapStore {
             p1_shape: p1_bits,
             p2_shape: p2_bits,
             to_shape: to_bits,
-            slot: u32::from(slot),
-            kind: IC_TRANSITION_INLINE,
+            slot,
+            kind,
             flags: IC_FLAG_WRITABLE,
             _pad: 0,
         })
@@ -335,7 +494,6 @@ impl HeapStore {
 
     #[inline]
     pub(crate) fn ic_get_elem_impl(&self, object: Value, index: u32) -> Option<Value> {
-        let shapes = self.shapes.borrow();
         self.heap.read_dense_element(
             object,
             object::OBJECT_KIND,
@@ -343,17 +501,12 @@ impl HeapStore {
             index,
             Value::hole(),
             elem_len_of,
-            |raw| {
-                sg_object::ShapeId::from_bits(raw)
-                    .and_then(|id| Class::from_u8(shapes.class(id)))
-                    .is_some_and(|c| matches!(c, Class::Array | Class::Ordinary))
-            },
+            |raw| matches!(class_of_word(raw), Some(Class::Array | Class::Ordinary)),
         )
     }
 
     #[inline]
     pub(crate) fn ic_set_elem_impl(&self, object: Value, index: u32, value: Value) -> bool {
-        let shapes = self.shapes.borrow();
         self.heap.write_dense_element(
             object,
             object::OBJECT_KIND,
@@ -362,11 +515,7 @@ impl HeapStore {
             value,
             Value::hole(),
             elem_len_of,
-            |raw| {
-                sg_object::ShapeId::from_bits(raw)
-                    .and_then(|id| Class::from_u8(shapes.class(id)))
-                    .is_some_and(|c| matches!(c, Class::Array | Class::Ordinary))
-            },
+            |raw| matches!(class_of_word(raw), Some(Class::Array | Class::Ordinary)),
         )
     }
 
@@ -374,15 +523,13 @@ impl HeapStore {
         if object.kind() != sg_value::Kind::Object {
             return None;
         }
-        let shape_bits = self.heap.shape_of(object)? as u32;
-        let shape_id = sg_object::ShapeId::from_bits(shape_bits)?;
-        let shapes = self.shapes.borrow();
-        let class = Class::from_u8(shapes.class(shape_id))?;
+        let shape_word = self.heap.shape_of(object)?;
+        let class = class_of_word(shape_word)?;
         if !matches!(class, Class::Array | Class::Ordinary) {
             return None;
         }
         Some(PropIc {
-            shape: shape_bits,
+            shape: shape_word as u32,
             p1_shape: 0,
             p2_shape: 0,
             to_shape: 0,

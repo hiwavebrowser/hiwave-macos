@@ -67,6 +67,29 @@ pub trait RootSource<W: Word> {
     }
 }
 
+/// Plan returned by a caller's shape resolver for [`Heap::read_object_prop`].
+pub enum PropRead<M> {
+    Inline(M, u32),
+    Overflow(M, u32),
+    AccessorInline(M, u32),
+    AccessorOverflow(M, u32),
+    Pair(M, u32, u32),
+    None,
+}
+
+/// Outcome of [`Heap::read_object_prop`].
+pub enum PropReadResult<M, W> {
+    Dense(W),
+    Prop(M, W, W),
+}
+
+/// Plan returned by a caller's shape resolver for [`Heap::write_object_prop`].
+pub enum PropWrite {
+    Inline(u32),
+    Overflow(u32),
+    None,
+}
+
 impl<W: Word> Heap<W> {
     /// Makes `source` part of the roots from now on, in place of any before it.
     pub fn set_root_source(&self, source: Rc<dyn RootSource<W>>) {
@@ -80,12 +103,11 @@ impl<W: Word> Heap<W> {
     }
 
     /// The address and header of the object `value` points at, if it points at one.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn object_at(&self, value: W) -> Option<(u64, u64)> {
         assert!(!self.collecting.get(), "the heap read during a collection");
         let addr = value.addr()?;
-        let idx = (((addr >> 4) ^ (addr >> 14)) as usize) & (crate::HEAP_STARTS_CACHE_LEN - 1);
-        let slot = &self.starts_cache[idx];
+        let slot = &self.starts_cache[crate::starts_cache_idx(addr)];
         if addr == 0 || slot.get() != addr {
             if !self.is_valid_start_slow(addr) {
                 return None;
@@ -108,16 +130,19 @@ impl<W: Word> Heap<W> {
     }
 
     /// The kind `object` was allocated with.
+    #[inline]
     pub fn kind_of(&self, object: W) -> Option<u16> {
         self.object_at(object).map(|(_, header)| header_kind(header))
     }
 
     /// How many slots, or words of a data object, `object` has.
+    #[inline]
     pub fn slots_of(&self, object: W) -> Option<u32> {
         self.object_at(object).map(|(_, header)| header_slots(header) as u32)
     }
 
     /// The value in a slot; a pointer read this way is stale after the next allocation.
+    #[inline]
     pub fn read_slot(&self, object: W, index: u32) -> Option<W> {
         let (addr, header) = self.object_at(object)?;
         ((index as usize) < value_slots(header)).then(|| self.load_raw(addr, index))
@@ -136,6 +161,7 @@ impl<W: Word> Heap<W> {
     }
 
     /// Stores a value in a slot; `false`, and nothing is stored, if either is not what it should be.
+    #[inline]
     pub fn write_slot(&self, object: W, index: u32, value: W) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
         if index as usize >= value_slots(header) || (value.addr().is_some() && self.object_at(value).is_none()) {
@@ -248,6 +274,7 @@ impl<W: Word> Heap<W> {
         true
     }
 
+    #[inline]
     pub fn shape_of(&self, object: W) -> Option<u64> {
         // SAFETY: the second word of an object is its shape word.
         self.object_at(object).map(|(addr, _)| unsafe { space::read(addr + 8) })
@@ -435,7 +462,217 @@ impl<W: Word> Heap<W> {
         true
     }
 
-    /// Reads dense element `index` from `object`'s elements array at `elements_slot` if `allow_shape(shape_id)` holds
+    /// Transitions `object` from `from_shape` to `to_shape` and stores `value` into overflow `slot`
+    /// when an overflow array already exists with capacity > `slot`, after verifying up to two prototype shapes.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn transition_overflow_if_shape(
+        &self,
+        object: W,
+        from_shape: u32,
+        overflow_slot: u32,
+        proto_slot: u32,
+        p1_shape: u32,
+        p2_shape: u32,
+        to_shape: u32,
+        slot: u32,
+        value: W,
+    ) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        let shape_word = self.shape_raw(addr);
+        let obj_slots = value_slots(header);
+        if shape_word as u32 != from_shape
+            || (overflow_slot as usize) >= obj_slots
+            || (proto_slot as usize) >= obj_slots
+        {
+            return false;
+        }
+        let ov = self.load_raw(addr, overflow_slot);
+        let Some(ov_addr) = ov.addr() else { return false };
+        if (slot as usize) >= value_slots(self.header_of(ov_addr)) {
+            return false;
+        }
+        let p1 = self.load_raw(addr, proto_slot);
+        if p1_shape == 0 {
+            if p1.addr().is_some() {
+                return false;
+            }
+        } else {
+            let Some(p1_addr) = p1.addr() else { return false };
+            if self.shape_raw(p1_addr) as u32 != p1_shape {
+                return false;
+            }
+            let p1_header = self.header_of(p1_addr);
+            if (proto_slot as usize) >= value_slots(p1_header) {
+                return false;
+            }
+            let p2 = self.load_raw(p1_addr, proto_slot);
+            if p2_shape == 0 {
+                if p2.addr().is_some() {
+                    return false;
+                }
+            } else {
+                let Some(p2_addr) = p2.addr() else { return false };
+                if self.shape_raw(p2_addr) as u32 != p2_shape {
+                    return false;
+                }
+                let p2_header = self.header_of(p2_addr);
+                if (proto_slot as usize) >= value_slots(p2_header) {
+                    return false;
+                }
+                if self.load_raw(p2_addr, proto_slot).addr().is_some() {
+                    return false;
+                }
+            }
+        }
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        let new_word = (shape_word & !u64::from(u32::MAX)) | u64::from(to_shape);
+        self.set_shape_raw(addr, new_word);
+        self.store_raw(ov_addr, slot, value);
+        true
+    }
+
+    /// Reads an own dense element or shape-resolved property from `object` with a single `object_at` check
+    /// and zero `Scope` allocation.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_object_prop<M>(
+        &self,
+        object: W,
+        overflow_slot: u32,
+        elements_slot: u32,
+        dense_index: Option<u32>,
+        hole: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        resolve: impl FnOnce(u64) -> PropRead<M>,
+    ) -> Option<PropReadResult<M, W>> {
+        let (addr, header) = self.object_at(object)?;
+        let slots = value_slots(header);
+        if let Some(index) = dense_index {
+            if (elements_slot as usize) < slots {
+                if let Some(elems_addr) = self.load_raw(addr, elements_slot).addr() {
+                    let elems_slots = value_slots(self.header_of(elems_addr));
+                    if elems_slots >= 2 {
+                        if let Some(len) = len_of(self.load_raw(elems_addr, 0)) {
+                            if index < len {
+                                let eslot = 2usize.checked_add(index as usize)?;
+                                if eslot < elems_slots {
+                                    let v = self.load_raw(elems_addr, eslot as u32);
+                                    if v.bits() != hole.bits() {
+                                        return Some(PropReadResult::Dense(v));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let shape_word = self.shape_raw(addr);
+        let plan = {
+            let _lent = Lent::to_reader(&self.lent);
+            resolve(shape_word)
+        };
+        let read_pair_pair = |held: W| -> Option<(W, W)> {
+            let paddr = held.addr()?;
+            if value_slots(self.header_of(paddr)) < 2 {
+                return None;
+            }
+            Some((self.load_raw(paddr, 0), self.load_raw(paddr, 1)))
+        };
+        match plan {
+            PropRead::Inline(m, s) if (s as usize) < slots => {
+                Some(PropReadResult::Prop(m, self.load_raw(addr, s), W::EMPTY))
+            }
+            PropRead::Overflow(m, s) if (overflow_slot as usize) < slots => {
+                let ov_addr = self.load_raw(addr, overflow_slot).addr()?;
+                ((s as usize) < value_slots(self.header_of(ov_addr)))
+                    .then(|| PropReadResult::Prop(m, self.load_raw(ov_addr, s), W::EMPTY))
+            }
+            PropRead::AccessorInline(m, s) if (s as usize) < slots => {
+                let (g, set) = read_pair_pair(self.load_raw(addr, s))?;
+                Some(PropReadResult::Prop(m, g, set))
+            }
+            PropRead::AccessorOverflow(m, s) if (overflow_slot as usize) < slots => {
+                let ov_addr = self.load_raw(addr, overflow_slot).addr()?;
+                if (s as usize) >= value_slots(self.header_of(ov_addr)) {
+                    return None;
+                }
+                let (g, set) = read_pair_pair(self.load_raw(ov_addr, s))?;
+                Some(PropReadResult::Prop(m, g, set))
+            }
+            PropRead::Pair(m, a, b) if (a as usize) < slots && (b as usize) < slots => {
+                Some(PropReadResult::Prop(m, self.load_raw(addr, a), self.load_raw(addr, b)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Writes an existing own dense element or shape-resolved data property on `object` with a single
+    /// `object_at(object)` check and zero `Scope` allocation.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_object_prop(
+        &self,
+        object: W,
+        overflow_slot: u32,
+        elements_slot: u32,
+        dense_index: Option<u32>,
+        hole: W,
+        value: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        resolve: impl FnOnce(u64) -> PropWrite,
+    ) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        let slots = value_slots(header);
+        if let Some(index) = dense_index {
+            if (elements_slot as usize) < slots {
+                if let Some(elems_addr) = self.load_raw(addr, elements_slot).addr() {
+                    let elems_slots = value_slots(self.header_of(elems_addr));
+                    if elems_slots >= 2 {
+                        if let Some(len) = len_of(self.load_raw(elems_addr, 0)) {
+                            if index < len {
+                                if let Some(eslot) = 2usize.checked_add(index as usize) {
+                                    if eslot < elems_slots && self.load_raw(elems_addr, eslot as u32).bits() != hole.bits()
+                                    {
+                                        self.store_raw(elems_addr, eslot as u32, value);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let shape_word = self.shape_raw(addr);
+        let plan = {
+            let _lent = Lent::to_reader(&self.lent);
+            resolve(shape_word)
+        };
+        match plan {
+            PropWrite::Inline(s) if (s as usize) < slots => {
+                self.store_raw(addr, s, value);
+                true
+            }
+            PropWrite::Overflow(s) if (overflow_slot as usize) < slots => {
+                let Some(ov_addr) = self.load_raw(addr, overflow_slot).addr() else { return false };
+                if (s as usize) >= value_slots(self.header_of(ov_addr)) {
+                    return false;
+                }
+                self.store_raw(ov_addr, s, value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reads dense element `index` from `object`'s elements array at `elements_slot` if `allow_shape(shape_word)` holds
     /// and the stored value is not `hole`.
     #[inline]
     pub fn read_dense_element(
@@ -446,13 +683,13 @@ impl<W: Word> Heap<W> {
         index: u32,
         hole: W,
         len_of: impl FnOnce(W) -> Option<u32>,
-        allow_shape: impl FnOnce(u32) -> bool,
+        allow_shape: impl FnOnce(u64) -> bool,
     ) -> Option<W> {
         let (addr, header) = self.object_at(object)?;
         if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
             return None;
         }
-        if !allow_shape(self.shape_raw(addr) as u32) {
+        if !allow_shape(self.shape_raw(addr)) {
             return None;
         }
         let elems = self.load_raw(addr, elements_slot);
@@ -483,13 +720,13 @@ impl<W: Word> Heap<W> {
         value: W,
         hole: W,
         len_of: impl FnOnce(W) -> Option<u32>,
-        allow_shape: impl FnOnce(u32) -> bool,
+        allow_shape: impl FnOnce(u64) -> bool,
     ) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
         if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
             return false;
         }
-        if !allow_shape(self.shape_raw(addr) as u32) {
+        if !allow_shape(self.shape_raw(addr)) {
             return false;
         }
         let elems = self.load_raw(addr, elements_slot);
@@ -522,14 +759,14 @@ impl<W: Word> Heap<W> {
         expected_kind: u16,
         elements_slot: u32,
         len_of: impl FnOnce(W) -> Option<u32>,
-        allow_shape: impl FnOnce(u32) -> bool,
+        allow_shape: impl FnOnce(u64) -> bool,
         f: impl FnOnce(&[W]) -> R,
     ) -> Option<R> {
         let (addr, header) = self.object_at(object)?;
         if header_kind(header) != expected_kind || (elements_slot as usize) >= value_slots(header) {
             return None;
         }
-        if !allow_shape(self.shape_raw(addr) as u32) {
+        if !allow_shape(self.shape_raw(addr)) {
             return None;
         }
         let elems = self.load_raw(addr, elements_slot);

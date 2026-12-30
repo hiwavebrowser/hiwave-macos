@@ -290,3 +290,58 @@ fn shared_loaded_program_call_ic_and_templates_stay_realm_isolated() {
     vm.run(check_r0).unwrap();
     assert_eq!(vm.output(), vec!["r1 r0 true true", "r0 true"]);
 }
+
+#[test]
+fn jit_differential_overflow_transitions_and_polymorphic_call_ic() {
+    assert_jit_matches_interp(
+        "overflow transitions and 4-way polymorphic call IC",
+        r#"
+        function makeWide(i, proto) {
+            var o = proto ? Object.create(proto) : {};
+            o.p0 = i;
+            o.p1 = i + 1;
+            o.p2 = i + 2;
+            o.p3 = i + 3;
+            // Overflow slots 0..7 exercise both overflow allocation/growth and IC_TRANSITION_OVERFLOW.
+            o.p4 = { v: i + 4 };
+            o.p5 = { v: i + 5 };
+            o.p6 = { v: i + 6 };
+            o.p7 = { v: i + 7 };
+            o.p8 = i + 8;
+            o.p9 = i + 9;
+            o.p10 = i + 10;
+            return o;
+        }
+        var sum = 0;
+        var kept = [];
+        for (var i = 0; i < 120; i++) {
+            var o = makeWide(i, null);
+            if (i % 10 === 0) kept.push(o);
+            sum += o.p0 + o.p4.v + o.p7.v + o.p10;
+        }
+        // Prototype setter on an overflow property must trap instead of taking IC_TRANSITION_OVERFLOW.
+        var trapped = 0;
+        var proto = {};
+        Object.defineProperty(proto, "p6", {
+            set: function(v) { trapped += v.v; },
+            get: function() { return { v: 1 }; }
+        });
+        var w = makeWide(5, proto);
+        sum += w.p5.v + w.p6.v + w.p9;
+
+        // 4-way polymorphic CallIcSlot mixing regular functions and arrow functions.
+        function f0(x) { return x + 1; }
+        function f1(x) { return x * 2; }
+        var ctx = { base: 10 };
+        var f2 = (function() { return (x) => this.base + x; }).call(ctx);
+        function f3(x) { return x - 3; }
+        var fns = [f0, f1, f2, f3];
+        function dispatch(fn, x) { return fn(x); }
+        var callSum = 0;
+        for (var j = 0; j < 400; j++) {
+            callSum += dispatch(fns[j & 3], j);
+        }
+        print(sum, trapped, callSum, kept.length);
+        "#,
+    );
+}

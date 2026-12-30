@@ -18,8 +18,8 @@ impl Loaded {
     }
 
     #[inline]
-    pub(super) fn ensure_call_ic(&self) -> &[Cell<sg_jit::CallIc>] {
-        self.call_ic.get_or_init(|| (0..self.f.feedback).map(|_| Cell::new(sg_jit::CallIc::empty())).collect())
+    pub(super) fn ensure_call_ic(&self) -> &[Cell<sg_jit::CallIcSlot>] {
+        self.call_ic.get_or_init(|| (0..self.f.feedback).map(|_| Cell::new(sg_jit::CallIcSlot::empty())).collect())
     }
 
     #[cold]
