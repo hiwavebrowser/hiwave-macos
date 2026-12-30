@@ -129,12 +129,17 @@ pub(crate) fn set_mode_for_test(mode: Option<Mode>) {
     TEST_MODE.with(|m| m.set(mode));
 }
 
-/// Whether forced layouts keep their tree at all: reuse on or checked, and
-/// no other path that keeps trees of its own.
+/// Whether forced layouts keep their laid-out tree for end-of-task reuse.
+/// Safe alongside `RetainedStyles::Boxes` (the forced build already saved its
+/// unlaid tree, and `ForcedTree::reuse_outcome` checks every build input).
+pub(crate) fn keeps_end_of_task_tree() -> bool {
+    mode() != Mode::Off && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
+}
+
+/// Whether forced layouts keep their tree for forced-splice seeding/root restyle
+/// (used when `RUSTKIT_RETAINED_STYLES=off`; `Boxes` runs its own `spliced_build`).
 pub(crate) fn keeps_trees() -> bool {
-    mode() != Mode::Off
-        && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
-        && crate::retained_styles_off()
+    keeps_end_of_task_tree() && crate::retained_styles_off()
 }
 
 /// Whether a relayout that may reuse builds in full beside it and compares.

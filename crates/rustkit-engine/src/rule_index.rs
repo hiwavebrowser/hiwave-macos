@@ -519,16 +519,17 @@ impl Engine {
     /// element: `KeyedElement::of` looks the element's `id` and `class` up
     /// once, instead of once per key of every candidate rule (11% of
     /// wikipedia's cascade went to those repeated attribute lookups).
+    #[inline]
     pub(crate) fn keys_may_match_keyed(keys: &[SubjectKey], element: &KeyedElement) -> bool {
         keys.iter().any(|k| {
-            k.id.as_deref().is_none_or(|id| element.id == Some(id))
-                && k.tag
-                    .as_deref()
-                    .is_none_or(|t| t.eq_ignore_ascii_case(element.tag_name))
+            k.tag
+                .as_deref()
+                .is_none_or(|t| t.eq_ignore_ascii_case(element.tag_name))
+                && k.id.as_deref().is_none_or(|id| element.id == Some(id))
                 && k.class.as_deref().is_none_or(|c| {
                     element
                         .class
-                        .is_some_and(|cl| cl.split_whitespace().any(|x| x == c))
+                        .is_some_and(|cl| cl.split_ascii_whitespace().any(|x| x == c))
                 })
                 && k.attr
                     .as_deref()

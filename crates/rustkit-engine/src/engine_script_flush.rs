@@ -998,7 +998,7 @@ impl Engine {
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
-            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| {
+            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_end_of_task_tree().then(|| {
                 let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
                     if lay.container_unsettled.get() != unsettled_before.0 {
                         Some("miss:containers_unsettled")
