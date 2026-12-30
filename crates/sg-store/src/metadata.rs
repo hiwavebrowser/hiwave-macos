@@ -20,6 +20,8 @@ pub(crate) struct CachedShapes {
     pub(crate) fn_arrow: Cell<u64>,
     pub(crate) fn_ctor: Cell<u64>,
     pub(crate) fn_proto: Cell<u64>,
+    pub(crate) arguments_mapped: Cell<u64>,
+    pub(crate) arguments_unmapped: Cell<u64>,
 }
 
 impl CachedShapes {
@@ -30,6 +32,8 @@ impl CachedShapes {
         self.fn_arrow.set(0);
         self.fn_ctor.set(0);
         self.fn_proto.set(0);
+        self.arguments_mapped.set(0);
+        self.arguments_unmapped.set(0);
     }
 }
 
@@ -444,6 +448,76 @@ impl HeapStore {
             self.heap.set_shape_of(f, arrow_word);
             Ok(true)
         }
+    }
+
+    /// Fast-path allocation of a `Class::Arguments` object with pre-cached shape (`length`, `callee`,
+    /// `[Symbol.iterator]`) and dense elements array copied directly from `args`.
+    pub(crate) fn new_arguments_impl(
+        &self,
+        proto: &Cell<Value>,
+        callee_or_thrower: &Cell<Value>,
+        array_values: &Cell<Value>,
+        mapped: bool,
+        args: &[Cell<Value>],
+    ) -> Result<Option<Value>, OutOfMemory> {
+        let Ok(argc_i32) = i32::try_from(args.len()) else {
+            return Ok(None);
+        };
+        let cache = if mapped { &self.cached_shapes.arguments_mapped } else { &self.cached_shapes.arguments_unmapped };
+        let mut word = cache.get();
+        if word == 0 {
+            let mut shapes = self.shapes.borrow_mut();
+            let root = shapes.root(Root { proto: None, class: Class::Arguments as u8, inline_slots: INLINE });
+            let Some(s1) = shapes.add(root, property_key(names::LENGTH), attributes(Attrs::HIDDEN)) else {
+                return Ok(None);
+            };
+            let callee_attrs = if mapped {
+                attributes(Attrs::HIDDEN)
+            } else {
+                sg_object::Attributes::ACCESSOR
+            };
+            let Some(s2) = shapes.add(s1.to, property_key(names::CALLEE), callee_attrs) else {
+                return Ok(None);
+            };
+            let Some(s3) = shapes.add(s2.to, property_key(Key::ITERATOR), attributes(Attrs::HIDDEN)) else {
+                return Ok(None);
+            };
+            debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline(), s3.slot.as_inline()), (Some(0), Some(1), Some(2)));
+            word = u64::from(s3.to.to_bits()) | (u64::from(Class::Arguments as u8) << object::CLASS_AT);
+            cache.set(word);
+        }
+        let len_val = Value::int32(argc_i32);
+        let elems_val = if args.is_empty() {
+            Value::undefined()
+        } else {
+            let Some(elems) = self.heap.alloc_nursery_dense_elements_fast(object::SLOTS_KIND, args, len_val) else {
+                return Ok(None);
+            };
+            elems
+        };
+        let callee_val = if mapped {
+            callee_or_thrower.get()
+        } else {
+            let t = callee_or_thrower.get();
+            let Some(pair) = self.heap.alloc_nursery_env_fast(object::PAIR_KIND, 2, t, t) else {
+                return Ok(None);
+            };
+            pair
+        };
+        let inits = [
+            (0, len_val),
+            (1, callee_val),
+            (2, array_values.get()),
+            (u32::from(INLINE) + 1, elems_val),
+        ];
+        Ok(self.heap.alloc_nursery_object_fast(
+            object::OBJECT_KIND,
+            EXTRA + FIXED + 2,
+            word,
+            EXTRA + PROTO,
+            proto.get(),
+            &inits,
+        ))
     }
 
     pub(crate) fn atom_impl(&self, atom: u32) -> Value {

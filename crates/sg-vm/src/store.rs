@@ -957,6 +957,25 @@ pub trait Store {
         Ok(false)
     }
 
+    /// Fast-path allocation of a `Class::Arguments` object with pre-cached shape (`length`, `callee`,
+    /// `[Symbol.iterator]`) and dense elements copied from `args`. Returns `Ok(None)` to fall back.
+    fn new_arguments(
+        &self,
+        _proto: &Cell<Self::V>,
+        _callee_or_thrower: &Cell<Self::V>,
+        _array_values: &Cell<Self::V>,
+        _mapped: bool,
+        _args: &[Cell<Self::V>],
+    ) -> Result<Option<Self::V>, OutOfMemory> {
+        Ok(None)
+    }
+
+    /// Borrows the dense elements slice of an unmapped `Class::Arguments` object (`slot(1)` undefined),
+    /// returning `None` if it is mapped, sparse/dictionary, or not `Class::Arguments`.
+    fn with_dense_arguments<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
+        None
+    }
+
     /// Converts a string value to a property [`Key`] (`Key::Index` or interned `Key::Name`), allowing
     /// stores to cache the resolved key directly on the string object without copying or hashing.
     fn string_key(&self, string: &Cell<Self::V>) -> Result<Key, OutOfMemory> {

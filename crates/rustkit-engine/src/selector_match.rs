@@ -8,42 +8,15 @@ use super::*;
 pub(crate) struct SelectorMatcher;
 
 impl SelectorMatcher {
-    /// Does the element `node` match `selector`, read from the live DOM?
-    /// `None` when the selector list is invalid (script throws
-    /// `SyntaxError`). This is the DOM bindings' `querySelector`/`matches`
-    /// matcher: it builds the same ancestor, sibling and position context
-    /// the cascade threads down, from the node's current place in the tree,
-    /// so a script query and the style that paints agree on what matches.
-    /// `checked` is the checkedness script holds for the controls that no
-    /// longer follow their `checked` attribute, by raw NodeId.
-    pub(crate) fn node_matches(
-        &self,
-        node: &Rc<Node>,
-        selector: &str,
-        checked: &HashMap<usize, bool>,
-    ) -> Option<bool> {
-        let selector = selector.trim();
-        let (valid, prepared) = Self::query_selector_prepared(selector);
-        if selector.is_empty() || !valid {
-            return None;
-        }
-        let form_state = mentions_form_state(selector);
-        let carry = selector.contains(['[', ':']);
-        let reads_siblings = selector.contains(['+', '~', '\\'])
-            || selector.contains("child")
-            || selector.contains("of-type")
-            || selector.contains(":has");
-        self.node_matches_prepared(node, &prepared, form_state, carry, reads_siblings, checked)
-    }
-
-    /// `node_matches` for a selector already validated and prepared once (`svg_paint_rules`).
-    pub(crate) fn node_matches_prepared(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn node_matches_prepared_inner(
         &self,
         node: &Rc<Node>,
         prepared: &PreparedSelector,
         form_state: bool,
         carry: bool,
         reads_siblings: bool,
+        has_relational: bool,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
         #[cfg(test)]
@@ -54,7 +27,9 @@ impl SelectorMatcher {
         // The name lowercased; borrowed when it is lowercase already (an HTML document's always
         // are), so a query does not copy every element's name (ALLOC-SOURCES).
         let tag: std::borrow::Cow<'_, str> =
-            if tag_name.chars().all(|c| c.to_lowercase().eq(std::iter::once(c))) {
+            if tag_name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+                || (!tag_name.is_ascii() && tag_name.chars().all(|c| c.to_lowercase().eq(std::iter::once(c))))
+            {
                 std::borrow::Cow::Borrowed(tag_name.as_str())
             } else {
                 #[cfg(test)]
@@ -65,7 +40,11 @@ impl SelectorMatcher {
         // has left its attribute is matched with the attribute as it would
         // be (the cascade does the same, `Engine::live_attributes`).
         let attr = checkedness_attribute(&tag);
-        let mut live_own = query_live_attributes(node.id.raw(), attributes, attr, checked);
+        let mut live_own = if checked.is_empty() {
+            None
+        } else {
+            query_live_attributes(node.id.raw(), attributes, attr, checked)
+        };
         // The element state of the scope (CH2.E19: the inline svg paint
         // pass), as the build marks it (`live_attributes`).
         let own_marks = walk_marks(node.id.raw());
@@ -76,23 +55,26 @@ impl SelectorMatcher {
             }
         }
         // `:indeterminate` and `:default` on the element itself, for a query whose selector names them.
-        let _form_state = FormStateScope::enter(FORM_STATE_ON.with(|f| f.get()) || form_state);
-        let query_checked = |other: &Node, own: &rustkit_dom::AttrMap| {
-            checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
-        };
-        let scripted = checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
-        let (indeterminate, default) = form_state_marks(node, &tag, attributes, &query_checked, scripted);
-        if indeterminate || default {
-            let marked = live_own.get_or_insert_with(|| attributes.clone());
-            if indeterminate {
-                marked.insert(INDETERMINATE_MARK.to_string(), String::new());
-            }
-            if default {
-                marked.insert(DEFAULT_MARK.to_string(), String::new());
+        let need_form_state = form_state || FORM_STATE_ON.with(|f| f.get());
+        let _form_state = need_form_state.then(|| FormStateScope::enter(true));
+        if need_form_state {
+            let query_checked = |other: &Node, own: &rustkit_dom::AttrMap| {
+                checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+            };
+            let scripted = checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
+            let (indeterminate, default) = form_state_marks(node, &tag, attributes, &query_checked, scripted);
+            if indeterminate || default {
+                let marked = live_own.get_or_insert_with(|| attributes.clone());
+                if indeterminate {
+                    marked.insert(INDETERMINATE_MARK.to_string(), String::new());
+                }
+                if default {
+                    marked.insert(DEFAULT_MARK.to_string(), String::new());
+                }
             }
         }
         let attributes = live_own.as_ref().unwrap_or(attributes);
-        let _relational = RelationalNodeScope::enter(Some(node.clone()));
+        let _relational = has_relational.then(|| RelationalNodeScope::enter(Some(node.clone())));
         // A selector that reads neither the ancestors nor the siblings (`.a`,
         // `div`, `#id`, `[data-x]`, `div.a.b`, and lists of those) needs
         // neither: building them walked every ancestor and every sibling of
@@ -137,28 +119,6 @@ impl SelectorMatcher {
         let siblings_before = siblings.as_ref().map_or(&[][..], |list| &list.keys[..sib.index.min(list.keys.len())]);
         let ancestors = ancestors.as_deref().unwrap_or(&[]);
         Some(self.selector_matches_prepared(prepared, &tag, attributes, ancestors, siblings_before, sib))
-    }
-
-    /// Whether `selector` is a valid selector list, with its prepared form,
-    /// for the one selector a query keeps asking about. The last answer is
-    /// kept: a query visits every node with the same string.
-    pub(crate) fn query_selector_prepared(selector: &str) -> (bool, Rc<PreparedSelector>) {
-        thread_local! {
-            static LAST: std::cell::RefCell<Option<(String, bool, Rc<PreparedSelector>)>> =
-                const { std::cell::RefCell::new(None) };
-        }
-        if let Some(hit) = LAST.with(|l| {
-            l.borrow()
-                .as_ref()
-                .filter(|(s, _, _)| s == selector)
-                .map(|(_, valid, prepared)| (*valid, prepared.clone()))
-        }) {
-            return hit;
-        }
-        let valid = !selector.is_empty() && Self::selector_list_is_valid(selector);
-        let prepared = SelectorMatcher.prepared_selector(selector);
-        LAST.with(|l| *l.borrow_mut() = Some((selector.to_string(), valid, prepared.clone())));
-        (valid, prepared)
     }
 
     pub(crate) fn selector_matches(

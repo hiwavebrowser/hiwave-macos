@@ -741,3 +741,42 @@ fn jit_matches_interpreter_put_element_loops_furnish_and_define_property() {
         "#,
     );
 }
+
+#[test]
+fn jit_matches_interpreter_arguments_fast_path_and_apply() {
+    assert_jit_matches_interp(
+        "arguments_fast_path_and_apply",
+        r#"
+        function target(a, b, c) {
+            return (this ? this.base : 0) + (a || 0) + (b || 0) * 10 + (c || 0) * 100;
+        }
+        function forwardStrict() {
+            "use strict";
+            var err = 0;
+            try { void arguments.callee; } catch (e) { err = 1; }
+            var spread = [...arguments];
+            return target.apply(this, arguments) + Reflect.apply(target, this, arguments)
+                + spread.length + err * 1000;
+        }
+        function forwardSloppy(a, b) {
+            a = a + 5;
+            var mappedCheck = (arguments[0] === a && arguments.callee === forwardSloppy) ? 1 : 0;
+            return target.apply(this, arguments) + mappedCheck * 1000;
+        }
+        function forwardAccessor() {
+            "use strict";
+            Object.defineProperty(arguments, 0, { get: function() { return 77; }, configurable: true });
+            return target.apply(this, arguments);
+        }
+        var sum = 0;
+        var ctx = { base: 3 };
+        for (var i = 0; i < 60; i++) {
+            sum += forwardStrict.call(ctx, i, i + 1, i + 2);
+            sum += forwardStrict.call(ctx);
+            sum += forwardSloppy.call(ctx, i, i + 1);
+            sum += forwardAccessor.call(ctx, i, i + 1, i + 2);
+        }
+        print(sum);
+        "#,
+    );
+}

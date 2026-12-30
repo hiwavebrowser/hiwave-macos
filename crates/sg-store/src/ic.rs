@@ -260,6 +260,20 @@ impl HeapStore {
         )
     }
 
+    pub(crate) fn with_dense_arguments_impl<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+        if self.slot(object, 1).kind() != sg_value::Kind::Undefined {
+            return None;
+        }
+        self.heap.lend_dense_elements(
+            object,
+            object::OBJECT_KIND,
+            ELEMENTS_SLOT,
+            elem_len_of,
+            |raw| class_of_word(raw) == Some(Class::Arguments),
+            f,
+        )
+    }
+
     #[inline]
     pub(crate) fn object_shape_impl(&self, object: Value) -> u32 {
         if object.kind() != sg_value::Kind::Object {

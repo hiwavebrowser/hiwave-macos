@@ -47,12 +47,50 @@ fn is_simple_ident(s: &str) -> bool {
         && bytes[1..].iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Fast-path parsed simple selector (`tag`, `.class`, `tag.class`, or `#id`) for non-quirks documents.
+/// Fast-path parsed simple selector (`tag`, `.class`, `tag.class`, `#id`, `[attr]`, `[attr=val]`,
+/// `tag[attr]`, `tag[attr=val]`) for non-quirks documents.
 pub(super) enum SimpleSelector<'a> {
     Tag(&'a str),
     Class(&'a str),
     TagClass(&'a str, &'a str),
     Id(&'a str),
+    HasAttr(&'a str),
+    AttrEq(&'a str, &'a str),
+    TagHasAttr(&'a str, &'a str),
+    TagAttrEq(&'a str, &'a str, &'a str),
+}
+
+#[inline]
+fn is_simple_lower_attr(s: &str) -> bool {
+    is_simple_ident(s) && !s.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+fn parse_simple_attr_bracket(bracketed: &str) -> Option<(&str, Option<&str>)> {
+    let inner = bracketed.strip_prefix('[')?.strip_suffix(']')?.trim();
+    if let Some((attr, raw_val)) = inner.split_once('=') {
+        let attr = attr.trim();
+        if !is_simple_lower_attr(attr) {
+            return None;
+        }
+        let raw_val = raw_val.trim();
+        let val = if let Some(v) = raw_val.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            if v.contains(['"', '\\', ']']) {
+                return None;
+            }
+            v
+        } else if let Some(v) = raw_val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            if v.contains(['\'', '\\', ']']) {
+                return None;
+            }
+            v
+        } else if is_simple_ident(raw_val) {
+            raw_val
+        } else {
+            return None;
+        };
+        return Some((attr, Some(val)));
+    }
+    is_simple_lower_attr(inner).then_some((inner, None))
 }
 
 pub(super) fn parse_simple_selector(selector: &str) -> Option<SimpleSelector<'_>> {
@@ -62,6 +100,22 @@ pub(super) fn parse_simple_selector(selector: &str) -> Option<SimpleSelector<'_>
     }
     if let Some(cls) = s.strip_prefix('.') {
         return is_simple_ident(cls).then_some(SimpleSelector::Class(cls));
+    }
+    if s.starts_with('[') && s.ends_with(']') {
+        let (attr, val) = parse_simple_attr_bracket(s)?;
+        return Some(match val {
+            Some(v) => SimpleSelector::AttrEq(attr, v),
+            None => SimpleSelector::HasAttr(attr),
+        });
+    }
+    if let Some((tag, rest)) = s.split_once('[') {
+        if !tag.is_empty() && is_simple_ident(tag) && rest.ends_with(']') {
+            let (attr, val) = parse_simple_attr_bracket(&s[tag.len()..])?;
+            return Some(match val {
+                Some(v) => SimpleSelector::TagAttrEq(tag, attr, v),
+                None => SimpleSelector::TagHasAttr(tag, attr),
+            });
+        }
     }
     if let Some((tag, cls)) = s.split_once('.') {
         return (is_simple_ident(tag) && is_simple_ident(cls)).then_some(SimpleSelector::TagClass(tag, cls));
@@ -103,6 +157,10 @@ fn query_simple_walk(
                 SimpleSelector::Class(c) => has_class_exact(child, c),
                 SimpleSelector::TagClass(t, c) => matches_tag(child, t) && has_class_exact(child, c),
                 SimpleSelector::Id(id) => child.get_attribute("id") == Some(*id),
+                SimpleSelector::HasAttr(a) => child.get_attribute(a).is_some(),
+                SimpleSelector::AttrEq(a, v) => child.get_attribute(a) == Some(*v),
+                SimpleSelector::TagHasAttr(t, a) => matches_tag(child, t) && child.get_attribute(a).is_some(),
+                SimpleSelector::TagAttrEq(t, a, v) => matches_tag(child, t) && child.get_attribute(a) == Some(*v),
             };
             if hit {
                 out.push(child.clone());

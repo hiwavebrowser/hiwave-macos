@@ -820,6 +820,20 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     fn arguments(&self, f: &Function, from: usize, argc: usize) -> Result<S::V, Halt> {
         let registers = self.store.registers();
+        let callee_or_thrower = if f.flags.mapped { &registers[from] } else { &registers[intrinsic::THROW_TYPE_ERROR] };
+        if let Some(obj) = self
+            .store
+            .new_arguments(
+                &registers[intrinsic::OBJECT_PROTO],
+                callee_or_thrower,
+                &registers[intrinsic::ARRAY_VALUES],
+                f.flags.mapped,
+                &registers[from + 2..from + 2 + argc],
+            )
+            .map_err(OutOfMemory::halt)?
+        {
+            return Ok(obj);
+        }
         let cx = Scope::open(self);
         let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
         let cell = cx.cell(object)?;

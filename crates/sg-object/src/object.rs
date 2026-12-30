@@ -16,8 +16,8 @@ use std::cell::Cell;
 
 /// The layouts this crate allocates. A caller's own kinds start at `FIRST_FREE_KIND`.
 pub const OBJECT_KIND: u16 = OBJECT | 1;
-const SLOTS_KIND: u16 = OBJECT | 2;
-const PAIR_KIND: u16 = OBJECT | 3;
+pub const SLOTS_KIND: u16 = OBJECT | 2;
+pub const PAIR_KIND: u16 = OBJECT | 3;
 /// The first of four, for `table.rs`.
 pub(crate) const TABLE_KIND: u16 = OBJECT | 4;
 pub(crate) const BUCKETS_KIND: u16 = OBJECT | 8;

@@ -1376,6 +1376,7 @@ mod computed_snapshot;
 use computed_snapshot::*;
 mod export_json;
 use export_json::*;
+mod query_match;
 mod selector_match;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;

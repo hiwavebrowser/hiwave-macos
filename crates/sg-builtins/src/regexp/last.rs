@@ -85,7 +85,8 @@ fn part<'s, S: Store, const WHAT: u8>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<
     let text = cx.at(kept::REGEXP_SUBJECT);
     let len = length(cx, text);
     let map = programs(cx)?.last.borrow();
-    let Some(last) = map.get(&cx.active_realm_id()) else {
+    let realm = cx.active_realm_id();
+    let Some((_, last)) = map.iter().find(|(r, _)| *r == realm) else {
         return cx.key_value(names::EMPTY);
     };
     let range = match WHAT {

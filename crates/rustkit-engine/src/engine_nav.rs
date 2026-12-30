@@ -8,13 +8,7 @@ impl Engine {
         // cascade does (CH2.E22).
         let lay = self.views.get(&id).map(|view| view.lay.clone());
         bindings.set_standard_selector_matcher(Rc::new(move |node, selector, checked| {
-            // Only a selector that names a focus pseudo-class reads it:
-            // a `querySelectorAll` of anything else clones nothing.
-            let _focus = lay
-                .as_ref()
-                .filter(|_| selector.contains(":focus"))
-                .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-            SelectorMatcher.node_matches(node, selector, checked)
+            SelectorMatcher.node_matches_with_focus(node, selector, checked, lay.as_ref())
         }));
     }
 
