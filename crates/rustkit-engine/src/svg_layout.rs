@@ -260,8 +260,29 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn svg_paint_transitions(&self, lay: &layout_ctx::ViewLayout, document: &Rc<Document>) {
         let base = self.svg_paint_styles.borrow().clone();
         let mut anims = lay.animations.borrow_mut();
-        let named = base.values().any(|s| !s.transitions.is_empty());
-        if !named && anims.svg_lane_empty() {
+        let lane_empty = anims.svg_lane_empty();
+        // Fast path: parse distinct transition declaration lists once and check whether
+        // any rule actually targets `fill` or `stroke` before walking any `<svg>` DOM.
+        let mut lists: HashMap<&[(String, String)], Option<Rc<Vec<rustkit_css::TransitionItem>>>> = HashMap::new();
+        let mut any_paint_spec = false;
+        for s in base.values() {
+            if s.transitions.is_empty() {
+                continue;
+            }
+            let entry = lists.entry(s.transitions.as_slice()).or_insert_with(|| {
+                let mut scratch = ComputedStyle::default();
+                for (property, value) in &s.transitions {
+                    self.apply_style_property(&mut scratch, property, value);
+                }
+                let has_paint = animations::svg_spec_for(&scratch.transitions, "fill").is_some()
+                    || animations::svg_spec_for(&scratch.transitions, "stroke").is_some();
+                has_paint.then(|| Rc::new(scratch.transitions))
+            });
+            if entry.is_some() {
+                any_paint_spec = true;
+            }
+        }
+        if !any_paint_spec && lane_empty {
             anims.svg_last = None;
             return;
         }
@@ -271,26 +292,40 @@ impl layout_ctx::LayoutCtx {
             .as_ref()
             .is_some_and(|(map, at)| *at == gen && std::ptr::eq(map.as_ptr(), Rc::as_ptr(&base)));
         if anims.svg_moving() || !unchanged {
-            // One parse per distinct declaration list.
-            let mut lists: HashMap<&[(String, String)], Rc<Vec<rustkit_css::TransitionItem>>> = HashMap::new();
+            // Only resolve the outermost `<svg>` trees that actually contain a node with a
+            // `fill`/`stroke` transition spec or an active/held svg lane entry.
+            let mut target_svgs: Vec<Rc<Node>> = Vec::new();
+            let mut seen_svgs: Vec<usize> = Vec::new();
+            let mut add_svg_for = |raw: usize| {
+                let Some(node) = document.get_node(NodeId::new(raw)) else { return };
+                let Some(svg) = svg_computed::outermost_svg(&node) else { return };
+                let svg_raw = svg.id.raw();
+                if !seen_svgs.contains(&svg_raw) {
+                    seen_svgs.push(svg_raw);
+                    target_svgs.push(svg);
+                }
+            };
+            for (&raw, s) in base.iter() {
+                if !s.transitions.is_empty()
+                    && lists.get(s.transitions.as_slice()).is_some_and(Option::is_some)
+                {
+                    add_svg_for(raw);
+                }
+            }
+            if !lane_empty {
+                for raw in anims.svg_held_nodes() {
+                    add_svg_for(raw);
+                }
+            }
             let mut paints = Vec::new();
-            for svg in svg_computed::outermost_svgs(document) {
+            for svg in target_svgs {
                 for (node, (fill, stroke)) in svg_computed::resolve_paints(&svg, &base, svg_computed::BLACK) {
-                    let declared = base.get(&node).map(|s| s.transitions.as_slice()).unwrap_or(&[]);
-                    let items = (!declared.is_empty()).then(|| {
-                        lists
-                            .entry(declared)
-                            .or_insert_with(|| {
-                                let mut scratch = ComputedStyle::default();
-                                for (property, value) in declared {
-                                    self.apply_style_property(&mut scratch, property, value);
-                                }
-                                Rc::new(scratch.transitions)
-                            })
-                            .clone()
-                    });
+                    let items = base
+                        .get(&node)
+                        .filter(|s| !s.transitions.is_empty())
+                        .and_then(|s| lists.get(s.transitions.as_slice()).and_then(|v| v.as_ref()));
                     for (prop, paint) in [("fill", fill), ("stroke", stroke)] {
-                        let spec = items.as_ref().and_then(|i| animations::svg_spec_for(i, prop).cloned());
+                        let spec = items.and_then(|i| animations::svg_spec_for(i, prop).cloned());
                         if spec.is_some() || anims.svg_holds(node, prop) {
                             paints.push((node, prop, paint, spec));
                         }

@@ -4286,7 +4286,17 @@ impl DomBindings {
     /// cascade's), and this crate can't depend on the engine; without one
     /// they fall back to rustkit-dom's single tag/`#id`/`.class` matcher.
     pub fn set_selector_matcher(&self, matcher: SelectorMatchFn) {
-        self.dom_host.borrow_mut().matcher = Some(matcher);
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = false;
+    }
+
+    /// Install the standard CSS selector matcher, enabling the simple-selector fast path
+    /// for bare tag, `.class`, `tag.class`, and `#id` queries in non-quirks documents.
+    pub fn set_standard_selector_matcher(&self, matcher: SelectorMatchFn) {
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = true;
     }
 
     /// Publish where the layout put each element (by raw NodeId), for

@@ -139,14 +139,19 @@ impl SvgPaintSnapshot {
 /// Every outermost inline `<svg>` of `document`, in no particular order:
 /// an `<svg>` met outside svg content (a `<foreignObject>`'s children are
 /// HTML again, as `outermost_svg` climbs). The walk keeps its own stack.
+#[cfg(test)]
 pub(crate) fn outermost_svgs(document: &Document) -> Vec<Rc<Node>> {
     let mut out = Vec::new();
+    if !document.has_svg() {
+        return out;
+    }
     // (node, inside svg content)
     let mut stack: Vec<(Rc<Node>, bool)> = document
         .root()
-        .children()
-        .into_iter()
-        .map(|c| (c, false))
+        .borrow_children()
+        .iter()
+        .filter(|c| c.holds_svg())
+        .map(|c| (c.clone(), false))
         .collect();
     while let Some((node, in_svg)) = stack.pop() {
         if !matches!(node.node_type, NodeType::Element { .. }) {
@@ -157,8 +162,10 @@ pub(crate) fn outermost_svgs(document: &Document) -> Vec<Rc<Node>> {
             out.push(node.clone());
         }
         let inside = (in_svg || svg) && !is_tag(&node, "foreignObject");
-        for child in node.children() {
-            stack.push((child, inside));
+        for child in node.borrow_children().iter() {
+            if child.holds_svg() {
+                stack.push((child.clone(), inside));
+            }
         }
     }
     out
@@ -171,7 +178,7 @@ fn is_tag(node: &Node, tag: &str) -> bool {
 /// The outermost `<svg>` at or above `node` whose content `node` is: the
 /// climb stops at a `<foreignObject>` above `node` (its HTML children are
 /// not svg content). `None` for anything else.
-fn outermost_svg(node: &Rc<Node>) -> Option<Rc<Node>> {
+pub(crate) fn outermost_svg(node: &Rc<Node>) -> Option<Rc<Node>> {
     if !matches!(node.node_type, NodeType::Element { .. }) {
         return None;
     }
@@ -295,18 +302,34 @@ pub(crate) fn parse_paint(value: &str, current: Color) -> Option<Paint> {
     Some(Paint::Url(url.to_string(), Some(Box::new(fallback))))
 }
 
-/// The last `property` declaration of `text` (`name:value;` pairs, as
-/// `SvgPaintStyle` keeps them, or a `style` attribute), with whether it is
-/// `!important` (only a `style` attribute carries the flag in its text).
-fn declared<'a>(text: &'a str, property: &str) -> Vec<(&'a str, bool)> {
-    text.split(';')
-        .filter_map(|decl| {
-            let (name, value) = decl.split_once(':')?;
-            name.trim()
-                .eq_ignore_ascii_case(property)
-                .then(|| crate::split_important(value))
-        })
-        .collect()
+/// Zero-alloc reverse scan of `text` (`name:value;` pairs) for the last valid `property`
+/// declaration matching `important_filter` (`Some(true)` = only `!important`, `Some(false)` =
+/// only non-important, `None` = any).
+fn last_declared_paint(
+    text: &str,
+    property: &str,
+    important_filter: Option<bool>,
+    read: &impl Fn(&str) -> Option<Paint>,
+) -> Option<Paint> {
+    if text.is_empty() {
+        return None;
+    }
+    for decl in text.rsplit(';') {
+        let Some((name, value)) = decl.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case(property) {
+            continue;
+        }
+        let (val, is_imp) = crate::split_important(value);
+        if important_filter.is_some_and(|want| want != is_imp) {
+            continue;
+        }
+        if let Some(paint) = read(val) {
+            return Some(paint);
+        }
+    }
+    None
 }
 
 /// `property` of an element: `inherited` is its parent's value.
@@ -318,37 +341,31 @@ fn resolve(
     current: Color,
 ) -> Paint {
     let own = node.get_attribute("style").unwrap_or("");
-    let own = declared(own, property);
+    let attr_val = node.get_attribute(property);
+    if style.is_none() && own.is_empty() && attr_val.is_none() {
+        return inherited.clone();
+    }
     let read = |value: &str| -> Option<Paint> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "inherit" | "unset" => Some(inherited.clone()),
-            "initial" => Some(match property {
+        let v = value.trim();
+        if v.eq_ignore_ascii_case("inherit") || v.eq_ignore_ascii_case("unset") {
+            Some(inherited.clone())
+        } else if v.eq_ignore_ascii_case("initial") {
+            Some(match property {
                 "fill" => Paint::Color(BLACK),
                 _ => Paint::None,
-            }),
-            _ => parse_paint(value, current),
+            })
+        } else {
+            parse_paint(v, current)
         }
-    };
-    let last = |list: &[(&str, bool)], important: bool| {
-        list.iter()
-            .rev()
-            .filter(|(_, i)| *i == important)
-            .find_map(|(v, _)| read(v))
-    };
-    let author = |text: &str| {
-        declared(text, property)
-            .iter()
-            .rev()
-            .find_map(|(v, _)| read(v))
     };
     // A2.2: a running transition's value beats every declaration
     // (css-cascade-4 §6.1: the transition origin is the highest).
     style
-        .and_then(|s| author(&s.animated))
-        .or_else(|| last(&own, true))
-        .or_else(|| style.and_then(|s| author(&s.important)))
-        .or_else(|| last(&own, false))
-        .or_else(|| style.and_then(|s| author(&s.normal)))
+        .and_then(|s| last_declared_paint(&s.animated, property, None, &read))
+        .or_else(|| last_declared_paint(own, property, Some(true), &read))
+        .or_else(|| style.and_then(|s| last_declared_paint(&s.important, property, None, &read)))
+        .or_else(|| last_declared_paint(own, property, Some(false), &read))
+        .or_else(|| style.and_then(|s| last_declared_paint(&s.normal, property, None, &read)))
         .or_else(|| {
             style
                 .is_some_and(|s| s.inherit.iter().any(|p| p == property))
@@ -358,7 +375,7 @@ fn resolve(
             // SVG-ATTR-VAR: the attribute after `var()` substitution.
             style
                 .and_then(|s| s.attr(property))
-                .unwrap_or_else(|| node.get_attribute(property))
+                .unwrap_or(attr_val)
                 .and_then(|v| parse_paint(v, current))
         })
         .unwrap_or_else(|| inherited.clone())
@@ -402,11 +419,16 @@ pub(crate) fn resolve_paints(
             out.insert(node.id.raw(), (fill, stroke));
             continue;
         }
-        let values = Rc::new((fill.clone(), stroke.clone()));
-        out.insert(node.id.raw(), (fill, stroke));
-        for child in node.children() {
-            stack.push((child, values.clone()));
+        let children = node.borrow_children();
+        if !children.is_empty() {
+            let values = Rc::new((fill.clone(), stroke.clone()));
+            for child in children.iter() {
+                if matches!(child.node_type, NodeType::Element { .. }) {
+                    stack.push((child.clone(), values.clone()));
+                }
+            }
         }
+        out.insert(node.id.raw(), (fill, stroke));
     }
     out
 }

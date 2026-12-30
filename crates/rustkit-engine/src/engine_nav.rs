@@ -7,7 +7,7 @@ impl Engine {
         // Script's `matches(':focus')` reads the view's focus as the
         // cascade does (CH2.E22).
         let lay = self.views.get(&id).map(|view| view.lay.clone());
-        bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
+        bindings.set_standard_selector_matcher(Rc::new(move |node, selector, checked| {
             // Only a selector that names a focus pseudo-class reads it:
             // a `querySelectorAll` of anything else clones nothing.
             let _focus = lay

@@ -34,13 +34,115 @@ pub(super) fn query_walk(
 /// A bare `#id` selector with no combinators, escapes, classes, attributes, or pseudo-classes.
 pub(super) fn exact_id_selector(selector: &str) -> Option<&str> {
     let rest = selector.trim().strip_prefix('#')?;
-    if rest.is_empty()
-        || rest.starts_with(|c: char| c.is_ascii_digit())
-        || !rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
+    is_simple_ident(rest).then_some(rest)
+}
+
+#[inline]
+fn is_simple_ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes[1..].iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Fast-path parsed simple selector (`tag`, `.class`, `tag.class`, or `#id`) for non-quirks documents.
+pub(super) enum SimpleSelector<'a> {
+    Tag(&'a str),
+    Class(&'a str),
+    TagClass(&'a str, &'a str),
+    Id(&'a str),
+}
+
+pub(super) fn parse_simple_selector(selector: &str) -> Option<SimpleSelector<'_>> {
+    let s = selector.trim();
+    if let Some(id) = s.strip_prefix('#') {
+        return is_simple_ident(id).then_some(SimpleSelector::Id(id));
+    }
+    if let Some(cls) = s.strip_prefix('.') {
+        return is_simple_ident(cls).then_some(SimpleSelector::Class(cls));
+    }
+    if let Some((tag, cls)) = s.split_once('.') {
+        return (is_simple_ident(tag) && is_simple_ident(cls)).then_some(SimpleSelector::TagClass(tag, cls));
+    }
+    is_simple_ident(s).then_some(SimpleSelector::Tag(s))
+}
+
+#[inline]
+fn has_class_exact(node: &Node, wanted: &str) -> bool {
+    node.get_attribute("class").is_some_and(|classes| {
+        classes.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')).any(|tok| tok == wanted)
+    })
+}
+
+#[inline]
+fn matches_tag(node: &Node, wanted: &str) -> bool {
+    match &node.node_type {
+        rustkit_dom::NodeType::Element { tag_name, namespace, .. } => {
+            if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml" {
+                tag_name.eq_ignore_ascii_case(wanted)
+            } else {
+                tag_name == wanted
+            }
+        }
+        _ => false,
+    }
+}
+
+fn query_simple_walk(
+    scope: &Rc<Node>,
+    simple: &SimpleSelector<'_>,
+    first: bool,
+    out: &mut Vec<Rc<Node>>,
+) -> bool {
+    for child in scope.borrow_children().iter() {
+        if child.is_element() {
+            let hit = match simple {
+                SimpleSelector::Tag(t) => matches_tag(child, t),
+                SimpleSelector::Class(c) => has_class_exact(child, c),
+                SimpleSelector::TagClass(t, c) => matches_tag(child, t) && has_class_exact(child, c),
+                SimpleSelector::Id(id) => child.get_attribute("id") == Some(*id),
+            };
+            if hit {
+                out.push(child.clone());
+                if first {
+                    return true;
+                }
+            }
+        }
+        if query_simple_walk(child, simple, first, out) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Fast-path `querySelector` / `querySelectorAll` for bare ASCII `tag`, `.class`, `tag.class`,
+/// and `#id` selectors in non-quirks documents. Returns `None` if the selector requires full CSS
+/// matching.
+pub(super) fn try_simple_selector_collect(
+    document: &Document,
+    scope: &Rc<Node>,
+    selector: &str,
+    first: bool,
+) -> Option<Vec<Rc<Node>>> {
+    if document.quirks_mode() == rustkit_dom::QuirksMode::Quirks {
         return None;
     }
-    Some(rest)
+    let simple = parse_simple_selector(selector)?;
+    if first {
+        if let SimpleSelector::Id(id) = simple {
+            if let Some(hit) = document.get_element_by_id(id) {
+                if hit.get_attribute("id") == Some(id) && super::serialize::is_descendant(&hit, scope) {
+                    return Some(vec![hit]);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    query_simple_walk(scope, &simple, first, &mut found);
+    Some(found)
 }
 
 /// Walk only `scope`'s descendants (without cloning per-node child `Vec`s) for `getElementsByTagName`

@@ -653,6 +653,9 @@ struct MeasuredInPass {
     widths: AtomicU64,
 }
 
+/// Sentinel bit pattern for an unpopulated half of a non-table min-content entry.
+const UNSET_WIDTH_BITS: u32 = u32::MAX;
+
 impl MeasuredWidths {
     fn get(&self, pass: u64, compressible: bool) -> Option<(f32, f32)> {
         let kept = &self.0[usize::from(compressible)];
@@ -666,6 +669,40 @@ impl MeasuredWidths {
     fn set(&self, pass: u64, compressible: bool, (min, max): (f32, f32)) {
         let kept = &self.0[usize::from(compressible)];
         kept.widths.store(u64::from(min.to_bits()) << 32 | u64::from(max.to_bits()), Relaxed);
+        kept.pass.store(pass, Relaxed);
+    }
+
+    /// Reuses the otherwise-unused `MeasuredWidths` slots on non-table boxes to cache
+    /// `min_content_width_impl(box, use_own_width)` within a `MeasuringPass`.
+    #[inline]
+    pub(crate) fn get_min_content(&self, pass: u64, compressible: bool, use_own_width: bool) -> Option<f32> {
+        let kept = &self.0[usize::from(compressible)];
+        if kept.pass.load(Relaxed) != pass {
+            return None;
+        }
+        let bits = kept.widths.load(Relaxed);
+        let half = if use_own_width { (bits >> 32) as u32 } else { bits as u32 };
+        (half != UNSET_WIDTH_BITS).then(|| f32::from_bits(half))
+    }
+
+    #[inline]
+    pub(crate) fn set_min_content(&self, pass: u64, compressible: bool, use_own_width: bool, value: f32) {
+        let val_bits = value.to_bits();
+        if val_bits == UNSET_WIDTH_BITS {
+            return;
+        }
+        let kept = &self.0[usize::from(compressible)];
+        let prev = if kept.pass.load(Relaxed) == pass {
+            kept.widths.load(Relaxed)
+        } else {
+            (u64::from(UNSET_WIDTH_BITS) << 32) | u64::from(UNSET_WIDTH_BITS)
+        };
+        let next = if use_own_width {
+            (u64::from(val_bits) << 32) | (prev & 0xffff_ffff)
+        } else {
+            (prev & !0xffff_ffff) | u64::from(val_bits)
+        };
+        kept.widths.store(next, Relaxed);
         kept.pass.store(pass, Relaxed);
     }
 }
@@ -708,8 +745,12 @@ impl MeasuringPass {
         Self(())
     }
 
-    fn current() -> u64 {
-        PASS.with(|p| p.get().1)
+    #[inline]
+    pub(crate) fn current() -> u64 {
+        PASS.with(|p| {
+            let (running, pass) = p.get();
+            if running > 0 { pass } else { 0 }
+        })
     }
 
     /// A table's boxes are about to change: nothing measured so far in a running pass is used
@@ -728,7 +769,8 @@ impl Drop for MeasuringPass {
     fn drop(&mut self) {
         PASS.with(|p| {
             let (running, pass) = p.get();
-            p.set((running - 1, pass));
+            let next = running - 1;
+            p.set((next, if next == 0 { 0 } else { pass }));
         });
     }
 }
