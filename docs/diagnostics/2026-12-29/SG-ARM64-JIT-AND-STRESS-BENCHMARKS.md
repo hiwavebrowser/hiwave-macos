@@ -148,3 +148,53 @@ Every one of the 19 working subtests improved under the ARM64 JIT:
   - `cargo test -p sg-store --test cross_realm_async`: **1/1 passed** (`async`/`await`, `async function*`, and `function*` across child realms)
   - `cargo test -p sg-store --test jit_differential`: **4/4 passed**
   - `cargo test -p rustkit-js --lib`: **121/121 passed**
+
+---
+
+## 6. Addendum: `WeakMap` / `WeakSet` / `WeakRef` GC Reclamation Fix (Eliminates 3.5× Speedometer Cross-Iteration Slowdown)
+
+### Root Cause
+`sg-heap` clears collected weak cells and ephemerons to `W::EMPTY` (`Value::undefined()`, `Kind::Undefined`), whereas `crates/sg-store/src/weak.rs` only checked for `Kind::Hole` (`rehash_weak_table`, `weak_map_set_impl`, `weak_set_add_impl`, `weak_ref_deref_impl`). Consequently:
+- Every GC-cleared `WeakMap`/`WeakSet` entry was treated as **live forever**, hashed to **bucket `0`** (`_ => 0`) on rehash, packed table slots `1..N` solid with dead ephemerons, and grew tables monotonically without shrinking.
+- Every lookup in frame-tree-shared `WeakMap`/`WeakSet` tables (events, DOM nodes, Vue/React internals) linearly scanned tens of thousands of dead old-space ephemerons while calling `Heap::read_slot` → `OldSpace::is_start` → `BTreeMap::range` on every probe step (>80% of total CPU samples).
+
+### Fix (`crates/sg-store/src/weak.rs`)
+- Recognize both `Kind::Undefined` (GC-cleared `W::EMPTY`) and `Kind::Hole` (deleted) via `is_dead_weak_key`.
+- Eliminate `Heap::read_slot` (`OldSpace::is_start` / `BTreeMap::range`) from all weak-table probe loops using `scope.load_into` + `scope.peek`.
+- Use zero-allocation Knuth Algorithm R backward-shift deletion (`remove_weak_slot`) on `delete()`, trailing dead-slot pruning on `get()`/`has()`, tombstone compaction (`WEAK_REHASH_TOMBSTONES = 8`) on `set()`/`add()`, and capacity shrinking in `rehash_weak_table`.
+- Added regression test `crates/sg-store/tests/weak_table_reclaim.rs`.
+
+### Impact on Full 20/20 Speedometer 3.1 (3 iterations, zero skips, `load_valid=true`, 0 errors, M2 Max)
+
+| Run | Score (↑) | Geomean (↓) | Iter 1 → 2 → 3 Score | Wall Time | Gap vs Chrome 148 (`42.34`) |
+| --- | ---: | ---: | --- | ---: | ---: |
+| V1.8.0 baseline (19/20) | 0.198 | 6,281 ms | `0.333 → 0.155 → 0.107` | 591.2s | 213.7× |
+| `develop` + SG JIT + async fix (20/20) | 0.234 | 5,756 ms | `0.430 → 0.151 → 0.120` | 635.2s | 181.2× |
+| **+ Weak-table GC reclamation fix (20/20)** | **0.738** | **1,364 ms** | **`0.694 → 0.697 → 0.824`** | **122.4s** | **57.4×** (Iter 3: **51.4×**) |
+
+- **3.16× higher full 20/20 Speedometer 3.1 score** (`0.234 → 0.738`), **5.19× faster wall time** (`635.2s → 122.4s`), **3.74× over V1.8.0 baseline**, and **zero cross-iteration degradation** (Iter 3 is actually faster than Iter 1; isolated 5-iter `TodoMVC-Vue` went from `628.6 → 1,859.6 ms` to a flat `556.1 ± 9.1 ms`).
+
+### Per-Subtest Speedometer 3.1 Breakdown (mean ms, ↓ lower is better)
+
+| Subtest | Chrome 148 | Before Weak Fix (20/20) | **After Weak Fix (20/20)** | Speedup | Gap vs Chrome |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `TodoMVC-Vue` | 14.58 | 11,206.6 | **670.7** | **16.71×** | 46.0× |
+| `TodoMVC-Preact-Complex-DOM` | 8.16 | 9,810.8 | **656.4** | **14.95×** | 80.4× |
+| `TodoMVC-Lit-Complex-DOM` | 10.93 | 16,760.5 | **1,155.0** | **14.51×** | 105.7× |
+| `TodoMVC-Svelte-Complex-DOM` | 7.88 | 10,080.6 | **740.1** | **13.62×** | 93.9× |
+| `TodoMVC-Angular-Complex-DOM` | 19.68 | 16,225.1 | **1,311.2** | **12.37×** | 66.6× |
+| `NewsSite-Next` | 49.29 | 30,961.7 | **3,215.2** | **9.63×** | 65.2× |
+| `TodoMVC-WebComponents` | 10.44 | 6,869.1 | **720.1** | **9.54×** | 69.0× |
+| `NewsSite-Nuxt` | 41.08 | 33,958.9 | **3,747.6** | **9.06×** | 91.2× |
+| `TodoMVC-Backbone` | 17.08 | 5,129.2 | **603.2** | **8.50×** | 35.3× |
+| `TodoMVC-ES6-Webpack-Complex-DOM` | 28.68 | 7,479.1 | **1,433.4** | **5.22×** | 50.0× |
+| `TodoMVC-JavaScript-ES5` | 30.19 | 5,484.8 | **1,093.9** | **5.01×** | 36.2× |
+| `TodoMVC-React-Complex-DOM` | 22.85 | 9,271.8 | **1,927.4** | **4.81×** | 84.4× |
+| `TodoMVC-React-Redux` | 23.53 | 8,308.1 | **1,851.2** | **4.49×** | 78.7× |
+| `TodoMVC-jQuery` | 72.10 | 8,750.3 | **3,513.7** | **2.49×** | 48.7× |
+| `React-Stockcharts-SVG` | 55.62 | 3,175.9 | **2,342.3** | **1.36×** | 42.1× |
+| `Charts-chartjs` | 30.47 | 1,695.2 | **1,511.5** | **1.12×** | 49.6× |
+| `Perf-Dashboard` | 29.77 | 1,580.5 | **1,480.9** | **1.07×** | 49.7× |
+| `Editor-TipTap` | 48.85 | 1,322.1 | **1,299.7** | **1.02×** | 26.6× |
+| `Charts-observable-plot` | 33.51 | 1,524.8 | **1,577.6** | 0.97× | 47.1× |
+| `Editor-CodeMirror` | 16.56 | 923.5 | **977.4** | 0.94× | 59.0× |
