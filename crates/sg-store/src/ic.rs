@@ -7,8 +7,11 @@ use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
     names, Attrs, Class, Key, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
-    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
+
+/// Maximum prototype chain depth cached by `IC_PROTO_DATA`, `IC_PROTO_GETTER`, and `IC_TRANSITION_*`.
+const MAX_PROTO_HOPS: u8 = 15;
 
 pub(crate) const OVERFLOW_SLOT: u32 = INLINE as u32;
 pub(crate) const ELEMENTS_SLOT: u32 = INLINE as u32 + 1;
@@ -38,6 +41,74 @@ enum OwnMeta {
 }
 
 impl HeapStore {
+    /// Ensures `proto_obj` has a verified `ProtoId` encoded in its `Shape` and `PROTO_HOLDER` set
+    /// in its header, returning its (possibly updated) `ShapeId` bits.
+    /// Leaf instances keep `Root::proto = None` so all DOM element types share one monomorphic own shape,
+    /// while verified prototypes encode `ProtoId(1)` for `null` or `ProtoId(ident + 2)` for an object
+    /// prototype (so all 30+ HTML tag prototypes inheriting `HTMLElement.prototype` share ONE `p1_shape`).
+    fn ensure_proto_shape(&self, proto_obj: Value, shapes: &mut sg_object::ShapeTable) -> Option<u32> {
+        let word = self.heap.shape_of(proto_obj)?;
+        let id = sg_object::ShapeId::from_bits(word as u32)?;
+        if shapes.is_dictionary(id) || !class_of_word(word).is_some_and(is_ic_class) {
+            return None;
+        }
+        self.heap.mark_proto_holder(proto_obj);
+        if let Some(existing) = shapes.proto(id) {
+            return (existing.0 != 0).then_some(id.to_bits());
+        }
+        let next = self.heap.read_slot(proto_obj, PROTO_SLOT)?;
+        let pid = if next.kind() != sg_value::Kind::Object {
+            sg_object::ProtoId(1)
+        } else {
+            let next_word = self.heap.shape_of(next)?;
+            let ident = (next_word >> 40) as u32;
+            let ident = if ident != 0 {
+                if self.identity_wrapped.get() {
+                    return None;
+                }
+                ident
+            } else {
+                if self.identity_wrapped.get() || self.identity.get() >= 0xFF_FFF0 {
+                    self.identity_wrapped.set(true);
+                    return None;
+                }
+                let next_ident = self.identity.get() + 1;
+                self.identity.set(next_ident);
+                self.heap.set_shape_of(next, next_word | (u64::from(next_ident) << 40));
+                next_ident
+            };
+            sg_object::ProtoId(ident + 2)
+        };
+        let next_id = shapes.set_proto(id, Some(pid));
+        let new_word = (word & !u64::from(u32::MAX)) | u64::from(next_id.to_bits());
+        self.heap.set_shape_of(proto_obj, new_word);
+        Some(next_id.to_bits())
+    }
+
+    #[inline]
+    pub(crate) fn bump_shape_epoch_if_proto(&self, object: Value) {
+        if self.heap.is_proto_holder(object) {
+            self.meta.shape_epoch.set(self.meta.shape_epoch.get() + 1);
+        }
+    }
+
+    pub(crate) fn set_proto_impl(&self, object: Value, proto: Value) {
+        self.set_fixed(object, PROTO, proto);
+        if self.heap.is_proto_holder(object) {
+            if let Some(word) = self.heap.shape_of(object) {
+                if let Some(id) = sg_object::ShapeId::from_bits(word as u32) {
+                    let mut shapes = self.shapes.borrow_mut();
+                    if shapes.proto(id).is_some() {
+                        let next = shapes.set_proto(id, None);
+                        let new_word = (word & !u64::from(u32::MAX)) | u64::from(next.to_bits());
+                        self.heap.set_shape_of(object, new_word);
+                    }
+                }
+            }
+            self.meta.shape_epoch.set(self.meta.shape_epoch.get() + 1);
+        }
+    }
+
     #[inline]
     pub(crate) fn own_impl(&self, object: Value, key: Key) -> Option<Own<Value>> {
         let dense_index = match key {
@@ -224,7 +295,11 @@ impl HeapStore {
             IC_ARRAY_LENGTH => self.heap.read_slot_if_shape(object, ic.shape, ARRAY_LENGTH_SLOT),
             IC_PROTO_DATA => {
                 let ov = (ic.flags & IC_FLAG_OVERFLOW != 0).then_some(OVERFLOW_SLOT);
-                self.heap.read_proto_if_shape(object, ic.shape, PROTO_SLOT, ic.p1_shape, ic.p2_shape, ic.slot, ov)
+                self.heap.read_proto_if_shape(object, ic.shape, PROTO_SLOT, ic.p1_shape, ic.hops, ic.slot, ov, false)
+            }
+            IC_PROTO_GETTER => {
+                let ov = (ic.flags & IC_FLAG_OVERFLOW != 0).then_some(OVERFLOW_SLOT);
+                self.heap.read_proto_if_shape(object, ic.shape, PROTO_SLOT, ic.p1_shape, ic.hops, ic.slot, ov, true)
             }
             _ => None,
         }
@@ -244,7 +319,6 @@ impl HeapStore {
                 ic.shape,
                 PROTO_SLOT,
                 ic.p1_shape,
-                ic.p2_shape,
                 ic.to_shape,
                 ic.slot,
                 value,
@@ -255,7 +329,6 @@ impl HeapStore {
                 OVERFLOW_SLOT,
                 PROTO_SLOT,
                 ic.p1_shape,
-                ic.p2_shape,
                 ic.to_shape,
                 ic.slot,
                 value,
@@ -268,13 +341,14 @@ impl HeapStore {
         if object.kind() != sg_value::Kind::Object || matches!(key, Key::Index(_) | Key::Private(_)) {
             return None;
         }
-        let shape_bits = self.heap.shape_of(object)? as u32;
+        let shape_word = self.heap.shape_of(object)?;
+        let shape_bits = shape_word as u32;
         let shape_id = sg_object::ShapeId::from_bits(shape_bits)?;
-        let shapes = self.shapes.borrow();
+        let mut shapes = self.shapes.borrow_mut();
         if shapes.is_dictionary(shape_id) {
             return None;
         }
-        let class = Class::from_u8(shapes.class(shape_id))?;
+        let class = class_of_word(shape_word)?;
         if !is_ic_class(class) {
             return None;
         }
@@ -282,121 +356,116 @@ impl HeapStore {
             return Some(PropIc {
                 shape: shape_bits,
                 p1_shape: 0,
-                p2_shape: 0,
                 to_shape: 0,
                 slot: ARRAY_LENGTH_SLOT,
                 kind: IC_ARRAY_LENGTH,
                 flags: 0,
+                hops: 0,
                 _pad: 0,
             });
         }
         let pkey = property_key(key);
         if let Some(prop) = shapes.lookup(shape_id, pkey) {
             if prop.attributes.contains(Attributes::ACCESSOR) {
-                return None;
+                let (slot, flags) = match prop.slot.as_inline() {
+                    Some(s) => (u32::from(s), 0),
+                    None => (prop.slot.as_overflow()?, IC_FLAG_OVERFLOW),
+                };
+                return Some(PropIc {
+                    shape: shape_bits,
+                    p1_shape: 0,
+                    to_shape: 0,
+                    slot,
+                    kind: IC_PROTO_GETTER,
+                    flags,
+                    hops: 0,
+                    _pad: 0,
+                });
             }
             let flags = if prop.attributes.contains(Attributes::WRITABLE) { IC_FLAG_WRITABLE } else { 0 };
             return Some(match prop.slot.as_inline() {
                 Some(slot) => PropIc {
                     shape: shape_bits,
                     p1_shape: 0,
-                    p2_shape: 0,
                     to_shape: 0,
                     slot: u32::from(slot),
                     kind: IC_OWN_INLINE,
                     flags,
+                    hops: 0,
                     _pad: 0,
                 },
                 None => PropIc {
                     shape: shape_bits,
                     p1_shape: 0,
-                    p2_shape: 0,
                     to_shape: 0,
                     slot: prop.slot.as_overflow()?,
                     kind: IC_OWN_OVERFLOW,
                     flags,
+                    hops: 0,
                     _pad: 0,
                 },
             });
         }
-        self.plan_proto_get(object, shape_bits, &shapes, pkey)
+        self.plan_proto_get(object, shape_bits, &mut shapes, pkey)
     }
 
     fn plan_proto_get(
         &self,
         object: Value,
         shape_bits: u32,
-        shapes: &sg_object::ShapeTable,
+        shapes: &mut sg_object::ShapeTable,
         pkey: sg_object::PropertyKey,
     ) -> Option<PropIc> {
-        let p1 = self.heap.read_slot(object, PROTO_SLOT)?;
-        if p1.kind() != sg_value::Kind::Object {
-            return None;
-        }
-        let p1_bits = self.heap.shape_of(p1)? as u32;
-        let p1_id = sg_object::ShapeId::from_bits(p1_bits)?;
-        if shapes.is_dictionary(p1_id) || !Class::from_u8(shapes.class(p1_id)).is_some_and(is_ic_class) {
-            return None;
-        }
-        if let Some(prop) = shapes.lookup(p1_id, pkey) {
-            if prop.attributes.contains(Attributes::ACCESSOR) {
+        let mut cur = object;
+        let mut p1_shape = 0u32;
+        for hops in 1..=MAX_PROTO_HOPS {
+            let next = self.heap.read_slot(cur, PROTO_SLOT)?;
+            if next.kind() != sg_value::Kind::Object {
                 return None;
             }
-            let (slot, flags) = match prop.slot.as_inline() {
-                Some(s) => (u32::from(s), 0),
-                None => (prop.slot.as_overflow()?, IC_FLAG_OVERFLOW),
-            };
-            return Some(PropIc {
-                shape: shape_bits,
-                p1_shape: p1_bits,
-                p2_shape: 0,
-                to_shape: 0,
-                slot,
-                kind: IC_PROTO_DATA,
-                flags,
-                _pad: 0,
-            });
+            let next_bits = self.ensure_proto_shape(next, shapes)?;
+            if hops == 1 {
+                p1_shape = next_bits;
+            }
+            let next_id = sg_object::ShapeId::from_bits(next_bits)?;
+            if let Some(prop) = shapes.lookup(next_id, pkey) {
+                let (slot, flags) = match prop.slot.as_inline() {
+                    Some(s) => (u32::from(s), 0),
+                    None => (prop.slot.as_overflow()?, IC_FLAG_OVERFLOW),
+                };
+                let kind = if prop.attributes.contains(Attributes::ACCESSOR) {
+                    IC_PROTO_GETTER
+                } else {
+                    IC_PROTO_DATA
+                };
+                return Some(PropIc {
+                    shape: shape_bits,
+                    p1_shape,
+                    to_shape: 0,
+                    slot,
+                    kind,
+                    flags,
+                    hops,
+                    _pad: 0,
+                });
+            }
+            cur = next;
         }
-        let p2 = self.heap.read_slot(p1, PROTO_SLOT)?;
-        if p2.kind() != sg_value::Kind::Object {
-            return None;
-        }
-        let p2_bits = self.heap.shape_of(p2)? as u32;
-        let p2_id = sg_object::ShapeId::from_bits(p2_bits)?;
-        if shapes.is_dictionary(p2_id) || !Class::from_u8(shapes.class(p2_id)).is_some_and(is_ic_class) {
-            return None;
-        }
-        let prop = shapes.lookup(p2_id, pkey)?;
-        if prop.attributes.contains(Attributes::ACCESSOR) {
-            return None;
-        }
-        let (slot, flags) = match prop.slot.as_inline() {
-            Some(s) => (u32::from(s), 0),
-            None => (prop.slot.as_overflow()?, IC_FLAG_OVERFLOW),
-        };
-        Some(PropIc {
-            shape: shape_bits,
-            p1_shape: p1_bits,
-            p2_shape: p2_bits,
-            to_shape: 0,
-            slot,
-            kind: IC_PROTO_DATA,
-            flags,
-            _pad: 0,
-        })
+        None
     }
 
     pub(crate) fn ic_plan_set_impl(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> {
         if object.kind() != sg_value::Kind::Object || matches!(key, Key::Index(_) | Key::Private(_)) {
             return None;
         }
-        let to_bits = self.heap.shape_of(object)? as u32;
+        let to_word = self.heap.shape_of(object)?;
+        let to_bits = to_word as u32;
         let to_id = sg_object::ShapeId::from_bits(to_bits)?;
-        let shapes = self.shapes.borrow();
+        let mut shapes = self.shapes.borrow_mut();
         if shapes.is_dictionary(to_id) {
             return None;
         }
-        let class = Class::from_u8(shapes.class(to_id))?;
+        let class = class_of_word(to_word)?;
         if !is_ic_class(class) || (class == Class::Array && key == names::LENGTH) {
             return None;
         }
@@ -410,24 +479,27 @@ impl HeapStore {
                 Some(slot) => PropIc {
                     shape: to_bits,
                     p1_shape: 0,
-                    p2_shape: 0,
                     to_shape: 0,
                     slot: u32::from(slot),
                     kind: IC_OWN_INLINE,
                     flags: IC_FLAG_WRITABLE,
+                    hops: 0,
                     _pad: 0,
                 },
                 None => PropIc {
                     shape: to_bits,
                     p1_shape: 0,
-                    p2_shape: 0,
                     to_shape: 0,
                     slot: prop.slot.as_overflow()?,
                     kind: IC_OWN_OVERFLOW,
                     flags: IC_FLAG_WRITABLE,
+                    hops: 0,
                     _pad: 0,
                 },
             });
+        }
+        if self.heap.is_proto_holder(object) {
+            return None;
         }
         let (slot, kind) = match prop.slot.as_inline() {
             Some(s) => (u32::from(s), IC_TRANSITION_INLINE),
@@ -442,15 +514,15 @@ impl HeapStore {
         {
             return None;
         }
-        let (p1_bits, p2_bits) = self.plan_transition_protos(object, &shapes, pkey)?;
+        let p1_shape = self.plan_transition_protos(object, &mut shapes, pkey)?;
         Some(PropIc {
             shape: from_shape,
-            p1_shape: p1_bits,
-            p2_shape: p2_bits,
+            p1_shape,
             to_shape: to_bits,
             slot,
             kind,
             flags: IC_FLAG_WRITABLE,
+            hops: 0,
             _pad: 0,
         })
     }
@@ -458,38 +530,28 @@ impl HeapStore {
     fn plan_transition_protos(
         &self,
         object: Value,
-        shapes: &sg_object::ShapeTable,
+        shapes: &mut sg_object::ShapeTable,
         pkey: sg_object::PropertyKey,
-    ) -> Option<(u32, u32)> {
-        let p1 = self.heap.read_slot(object, PROTO_SLOT)?;
-        if p1.kind() != sg_value::Kind::Object {
-            return Some((0, 0));
+    ) -> Option<u32> {
+        let mut cur = object;
+        let mut p1_shape = 0u32;
+        for hops in 1..=MAX_PROTO_HOPS {
+            let next = self.heap.read_slot(cur, PROTO_SLOT)?;
+            if next.kind() != sg_value::Kind::Object {
+                return Some(p1_shape);
+            }
+            let next_bits = self.ensure_proto_shape(next, shapes)?;
+            if hops == 1 {
+                p1_shape = next_bits;
+            }
+            let next_id = sg_object::ShapeId::from_bits(next_bits)?;
+            if shapes.lookup(next_id, pkey).is_some() {
+                return None;
+            }
+            cur = next;
         }
-        let p1_bits = self.heap.shape_of(p1)? as u32;
-        let p1_id = sg_object::ShapeId::from_bits(p1_bits)?;
-        if shapes.is_dictionary(p1_id)
-            || !Class::from_u8(shapes.class(p1_id)).is_some_and(is_ic_class)
-            || shapes.lookup(p1_id, pkey).is_some()
-        {
-            return None;
-        }
-        let p2 = self.heap.read_slot(p1, PROTO_SLOT)?;
-        if p2.kind() != sg_value::Kind::Object {
-            return Some((p1_bits, 0));
-        }
-        let p2_bits = self.heap.shape_of(p2)? as u32;
-        let p2_id = sg_object::ShapeId::from_bits(p2_bits)?;
-        if shapes.is_dictionary(p2_id)
-            || !Class::from_u8(shapes.class(p2_id)).is_some_and(is_ic_class)
-            || shapes.lookup(p2_id, pkey).is_some()
-        {
-            return None;
-        }
-        let p3 = self.heap.read_slot(p2, PROTO_SLOT)?;
-        if p3.kind() == sg_value::Kind::Object {
-            return None;
-        }
-        Some((p1_bits, p2_bits))
+        let tail = self.heap.read_slot(cur, PROTO_SLOT)?;
+        (tail.kind() != sg_value::Kind::Object).then_some(p1_shape)
     }
 
     #[inline]
@@ -531,11 +593,11 @@ impl HeapStore {
         Some(PropIc {
             shape: shape_word as u32,
             p1_shape: 0,
-            p2_shape: 0,
             to_shape: 0,
             slot: 0,
             kind: IC_ELEM_DENSE,
             flags: 0,
+            hops: 0,
             _pad: 0,
         })
     }

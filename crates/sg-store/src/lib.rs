@@ -171,6 +171,8 @@ pub struct HeapStore {
     seed: Seed,
     /// The last `object::identity` given.
     identity: Cell<u32>,
+    /// True if `identity` has ever approached its 24-bit wrap ceiling (disables `ProtoId` caching).
+    identity_wrapped: Cell<bool>,
     /// The most places a table may have.
     table_most: u32,
 }
@@ -265,6 +267,7 @@ impl HeapStore {
             walked: Rc::default(),
             seed: Seed::new(seed),
             identity: Cell::new(0),
+            identity_wrapped: Cell::new(false),
             table_most: Room::MOST,
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
@@ -513,7 +516,12 @@ impl table::Keys for TableKeys<'_> {
                 hash
             }
             sg_value::Kind::Symbol => seed.word(scope.peek(key, NUMBER).bits()),
-            sg_value::Kind::Object => seed.word(object::identity(scope, key, identity).into()),
+            sg_value::Kind::Object => {
+                if self.0.identity.get() >= 0xFF_FFF0 {
+                    self.0.identity_wrapped.set(true);
+                }
+                seed.word(object::identity(scope, key, identity).into())
+            }
             _ => seed.word(value.bits()),
         }
     }
@@ -723,7 +731,7 @@ impl Store for HeapStore {
     }
 
     fn set_proto(&self, object: Value, proto: Value) {
-        self.set_fixed(object, PROTO, proto);
+        self.set_proto_impl(object, proto);
     }
 
     fn extensible(&self, object: Value) -> bool {
@@ -738,6 +746,8 @@ impl Store for HeapStore {
             let next = shapes.prevent_extensions(object::shape(scope, object));
             object::set_shape(scope, object, next);
         });
+        drop(shapes);
+        self.bump_shape_epoch_if_proto(object);
     }
 
     #[inline]
@@ -768,6 +778,7 @@ impl Store for HeapStore {
             object::define_data(&scope, &mut shapes, target, property_key(key), attributes(attrs), value)
                 .map_err(oom)?;
         }
+        self.bump_shape_epoch_if_proto(object.get());
         self.cover_index(object, key);
         Ok(())
     }
@@ -797,6 +808,7 @@ impl Store for HeapStore {
             object::define_accessor(&scope, &mut shapes, target, property_key(key), attributes(attrs), getter, setter)
                 .map_err(oom)?;
         }
+        self.bump_shape_epoch_if_proto(object.get());
         self.cover_index(object, key);
         Ok(())
     }
@@ -818,6 +830,8 @@ impl Store for HeapStore {
         }
         let mut shapes = self.shapes.borrow_mut();
         self.with(object, |scope, object| object::remove(scope, &mut shapes, object, property_key(key)));
+        drop(shapes);
+        self.bump_shape_epoch_if_proto(object);
     }
 
     fn own_keys(&self, object: Value, out: &mut Vec<Key>) {

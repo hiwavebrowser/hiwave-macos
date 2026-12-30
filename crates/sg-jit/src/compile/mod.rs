@@ -58,6 +58,7 @@ pub(super) const OFF_FN_ENV: u32 = (2 + 9) * 8; // 0x58
 pub(super) const OFF_ARRAY_LEN: u32 = (2 + 8) * 8; // 0x50
 pub(super) const OFF_ELEMS_LEN: u32 = 2 * 8; // 0x10 (slot 0 of elements array)
 pub(super) const OFF_ENV_OUTER: u32 = 2 * 8; // 0x10 (slot 0 of Env)
+pub(super) const OFF_PAIR_GETTER: u32 = 2 * 8; // 0x10 (slot 0 of PAIR_KIND accessor pair)
 pub(super) const OBJECT_KIND: u16 = 1;
 pub(super) const ENV_KIND: u16 = 9;
 

@@ -2,13 +2,13 @@
 
 use super::{
     emit_ic_addr, emit_store_slot_with_wb, emit_sync_fuel_and_call, ENV_KIND, OBJECT_KIND, OFF_ARRAY_LEN,
-    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PROTO, OFF_SHAPE_ID,
-    OFF_STRING_LEN, T_HOLE, T_STRING_HI16,
+    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PAIR_GETTER, OFF_PROTO, OFF_SHAPE_ID,
+    OFF_STRING_LEN, T_HOLE, T_STRING_HI16, T_UNDEFINED,
 };
 use crate::arm64::*;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -58,6 +58,8 @@ pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue
 
 fn emit_probe_prop_ic(a: &mut Asm, fb: u16, matched: Label, slow: Label) {
     let probe = a.label();
+    let next_way = a.label();
+    let check_p1 = a.label();
     emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
     a.ldr_w(W12, X9, OFF_SHAPE_ID);
     a.mov_imm32(W8, IC_WAYS as u32);
@@ -66,7 +68,23 @@ fn emit_probe_prop_ic(a: &mut Asm, fb: u16, matched: Label, slow: Label) {
     a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
     a.cbz_w(W11, slow);
     a.cmp_w(W12, W11);
+    a.b_cond(Cond::Ne, next_way);
+    // When `p1_shape != 0`, verify `object[OFF_PROTO].shape == p1_shape` so multiple prototypes
+    // sharing one leaf shape (e.g. HTML vs SVG elements) can coexist in the same 4-way bucket.
+    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cbnz_w(W15, check_p1);
+    a.b(matched);
+
+    a.bind(check_p1);
+    a.ldr_x(X11, X9, OFF_PROTO);
+    a.eor_x(X11, X11, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, next_way);
+    a.ldr_w(W11, X11, OFF_SHAPE_ID);
+    a.cmp_w(W11, W15);
     a.b_cond(Cond::Eq, matched);
+
+    a.bind(next_way);
     a.subs_w_imm(W8, W8, 1);
     a.b_cond(Cond::Eq, slow);
     a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
@@ -136,25 +154,24 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     a.b(done);
 
     a.bind(check_proto);
+    let walk_proto = a.label();
     a.cmp_w_imm(W13, u16::from(IC_PROTO_DATA));
+    a.b_cond(Cond::Eq, walk_proto);
+    a.cmp_w_imm(W13, u16::from(IC_PROTO_GETTER));
     a.b_cond(Cond::Ne, slow);
-    a.ldr_x(X11, X9, OFF_PROTO);
-    a.eor_x(X11, X11, X24);
-    a.tst_x_hi16(X11);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_w(W12, X11, OFF_SHAPE_ID);
-    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
-    a.cmp_w(W12, W15);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_w(W15, X10, offset_of!(PropIc, p2_shape) as u32);
-    a.cbz_w(W15, proto_holder_ready);
+
+    a.bind(walk_proto);
+    let proto_loop = a.label();
+    a.mov_x(X11, X9);
+    a.ldrb(W12, X10, offset_of!(PropIc, hops) as u32);
+    a.cbz_w(W12, proto_holder_ready);
+    a.bind(proto_loop);
     a.ldr_x(X11, X11, OFF_PROTO);
     a.eor_x(X11, X11, X24);
     a.tst_x_hi16(X11);
     a.b_cond(Cond::Ne, slow);
-    a.ldr_w(W12, X11, OFF_SHAPE_ID);
-    a.cmp_w(W12, W15);
-    a.b_cond(Cond::Ne, slow);
+    a.subs_w_imm(W12, W12, 1);
+    a.b_cond(Cond::Ne, proto_loop);
 
     a.bind(proto_holder_ready);
     a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
@@ -165,7 +182,30 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     a.bind(proto_inline);
     a.add_w_imm(W14, W14, 2);
     a.ldr_x_reg_lsl3(X0, X11, X14);
+    let is_getter = a.label();
+    a.cmp_w_imm(W13, u16::from(IC_PROTO_GETTER));
+    a.b_cond(Cond::Eq, is_getter);
     a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(is_getter);
+    // `X0` holds the `PAIR_KIND` accessor pair; slot 0 (`OFF_PAIR_GETTER`) is the getter function.
+    a.eor_x(X11, X0, X24);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X4, X11, OFF_PAIR_GETTER);
+    a.mov_imm64(X12, T_UNDEFINED);
+    let call_getter = a.label();
+    a.cmp_x(X4, X12);
+    a.b_cond(Cond::Ne, call_getter);
+    a.str_x(X12, X19, u32::from(d) * 8);
+    a.b(done);
+    a.bind(call_getter);
+    a.mov_x(X0, X20);
+    a.mov_imm32(W1, pc as u32);
+    a.mov_imm32(W2, u32::from(d));
+    a.mov_imm32(W3, u32::from(o));
+    emit_sync_fuel_and_call(a, offset_of!(JitHelpers, call_getter), true, epilogue);
     a.b(done);
 
     a.bind(slow);
@@ -220,53 +260,28 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.b(done);
 
     a.bind(check_trans);
-    let check_trans_protos = a.label();
+    let do_trans = a.label();
+    let do_trans_ov = a.label();
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_INLINE));
-    a.b_cond(Cond::Eq, check_trans_protos);
+    a.b_cond(Cond::Eq, do_trans);
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
     a.b_cond(Cond::Ne, slow);
 
-    a.bind(check_trans_protos);
-    let do_trans = a.label();
-    let do_trans_ov = a.label();
-    let check_p1_obj = a.label();
-    let check_p2_obj = a.label();
-    a.ldr_x(X11, X9, OFF_PROTO);
-    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
-    a.cbnz_w(W15, check_p1_obj);
-    a.eor_x(X12, X11, X24);
-    a.tst_x_hi16(X12);
-    a.b_cond(Cond::Eq, slow);
-    a.b(do_trans);
-
-    a.bind(check_p1_obj);
-    a.eor_x(X11, X11, X24);
-    a.tst_x_hi16(X11);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_w(W12, X11, OFF_SHAPE_ID);
-    a.cmp_w(W12, W15);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_x(X11, X11, OFF_PROTO);
-    a.ldr_w(W15, X10, offset_of!(PropIc, p2_shape) as u32);
-    a.cbnz_w(W15, check_p2_obj);
-    a.eor_x(X12, X11, X24);
-    a.tst_x_hi16(X12);
-    a.b_cond(Cond::Eq, slow);
-    a.b(do_trans);
-
-    a.bind(check_p2_obj);
-    a.eor_x(X11, X11, X24);
-    a.tst_x_hi16(X11);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_w(W12, X11, OFF_SHAPE_ID);
-    a.cmp_w(W12, W15);
-    a.b_cond(Cond::Ne, slow);
-    a.ldr_x(X11, X11, OFF_PROTO);
-    a.eor_x(X12, X11, X24);
-    a.tst_x_hi16(X12);
-    a.b_cond(Cond::Eq, slow);
-
     a.bind(do_trans);
+    // Prototype objects (`PROTO_HOLDER`, header bit 15) must take the slow path to bump `shape_epoch`.
+    a.ldrh(W12, X9, 0);
+    a.lsr_x_imm(X12, X12, 15);
+    a.cbnz_w(W12, slow);
+    // If `p1_shape == 0`, verify `object[OFF_PROTO]` is non-object (`null`); non-zero `p1_shape` was
+    // already verified by `emit_probe_prop_ic`.
+    let proto_ok = a.label();
+    a.ldr_w(W15, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cbnz_w(W15, proto_ok);
+    a.ldr_x(X11, X9, OFF_PROTO);
+    a.eor_x(X12, X11, X24);
+    a.tst_x_hi16(X12);
+    a.b_cond(Cond::Eq, slow);
+    a.bind(proto_ok);
     a.cmp_w_imm(W13, u16::from(IC_TRANSITION_OVERFLOW));
     a.b_cond(Cond::Eq, do_trans_ov);
     a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);

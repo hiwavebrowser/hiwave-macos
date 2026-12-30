@@ -680,6 +680,7 @@ impl HeapStore {
             .collect();
         let mut shapes = self.shapes.borrow_mut();
         object::to_dictionary(&scope, &mut shapes, target);
+        self.bump_shape_epoch_if_proto(global);
         for (atom, attrs, value, setter) in entries {
             let key = property_key(Key::Name(atom));
             let prop_attrs = attributes(attrs);

@@ -42,7 +42,7 @@ pub use store::{
     index_of, names, Attrs, BytesInfo, CallIc, CallIcSlot, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory,
     Own, PropIc, PropIcSlot, Put, Room, Store, Word, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH,
     IC_ELEM_DENSE, IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA,
-    IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, MOST_BYTES,
+    IC_PROTO_GETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, MOST_BYTES,
 };
 pub use sg_bytecode::DynamicFunctionKind;
 pub use typed::View;

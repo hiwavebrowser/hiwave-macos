@@ -31,34 +31,37 @@ pub const IC_TRANSITION_INLINE: u8 = 4;
 pub const IC_ARRAY_LENGTH: u8 = 5;
 pub const IC_ELEM_DENSE: u8 = 6;
 pub const IC_TRANSITION_OVERFLOW: u8 = 7;
+pub const IC_PROTO_GETTER: u8 = 8;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
 pub const IC_FLAG_WRITABLE: u8 = 2;
 
-/// Fixed-size inline-cache entry stored per feedback slot on a loaded function.
+/// Fixed-size inline-cache entry stored per feedback slot on a loaded function (`#[repr(C)]`, 20 bytes).
 ///
-/// Layout is `#[repr(C)]` so ARM64 JIT code can inspect `shape`, `p1_shape`, `p2_shape`,
-/// `to_shape`, `slot`, `kind`, and `flags` directly. Contains no heap pointers.
+/// Layout is `#[repr(C)]` so ARM64 JIT code can inspect `shape`, `p1_shape`, `to_shape`, `slot`,
+/// `kind`, `flags`, and `hops` directly. Contains no heap pointers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct PropIc {
     pub shape: u32,
+    /// Expected `ShapeId` of `object[OFF_PROTO]` (with verified `ProtoId`) for `IC_PROTO_*` and `IC_TRANSITION_*`.
     pub p1_shape: u32,
-    pub p2_shape: u32,
     pub to_shape: u32,
     pub slot: u32,
     pub kind: u8,
     pub flags: u8,
-    pub _pad: u16,
+    /// Prototype-chain hop count (`0..=15`) for `IC_PROTO_DATA` and `IC_PROTO_GETTER`.
+    pub hops: u8,
+    pub _pad: u8,
 }
 
-const _: () = assert!(std::mem::size_of::<PropIc>() == 24);
+const _: () = assert!(std::mem::size_of::<PropIc>() == 20);
 
 /// Number of polymorphic inline-cache ways per feedback slot.
 pub const IC_WAYS: usize = 4;
 
-/// 4-way polymorphic inline-cache bucket per feedback slot (`#[repr(C)]`, 96 bytes).
+/// 4-way polymorphic inline-cache bucket per feedback slot (`#[repr(C)]`, 80 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct PropIcSlot {
@@ -66,12 +69,14 @@ pub struct PropIcSlot {
 }
 
 impl PropIcSlot {
-    /// Inserts or updates `entry` in this 4-way bucket (replaces matching shape, fills first empty,
-    /// or rotates slot 0..3 so polymorphic OOP call sites stabilize without thrashing).
+    /// Inserts or updates `entry` in this 4-way bucket (replaces matching `(shape, p1_shape, kind)`,
+    /// fills first empty, or rotates slot 0..3 so polymorphic OOP & DOM call sites stabilize).
     #[inline]
     pub fn insert(&mut self, entry: PropIc) {
         for e in &mut self.entries {
-            if e.kind == IC_EMPTY || (e.shape == entry.shape && e.kind == entry.kind) {
+            if e.kind == IC_EMPTY
+                || (e.shape == entry.shape && e.p1_shape == entry.p1_shape && e.kind == entry.kind)
+            {
                 *e = entry;
                 return;
             }
@@ -83,7 +88,7 @@ impl PropIcSlot {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<PropIcSlot>() == 96);
+const _: () = assert!(std::mem::size_of::<PropIcSlot>() == 80);
 
 /// JIT execution exit codes (returned in `w0` and stored in `JitCtx::exit_kind`).
 pub const EXIT_RETURN: u32 = 0;
@@ -274,6 +279,7 @@ pub struct JitHelpers {
     pub load_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
     pub store_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
     pub call_op: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
+    pub call_getter: extern "C" fn(*mut JitCtx, u32, u32, u32, u64) -> u32,
     pub load_const_atom: extern "C" fn(*mut JitCtx, u32) -> u64,
     pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
     pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
@@ -332,6 +338,9 @@ pub trait JitHost {
     /// Also populates `CallIc[fb]` when the callee is a fast-callable compiled script function.
     #[allow(clippy::too_many_arguments)]
     fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32;
+    /// Fast path for `IC_PROTO_GETTER`: invokes cached accessor `getter_bits` with `this = r[o]`, storing into `r[d]`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_call_getter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, getter_bits: u64) -> u32;
     /// Returns raw bits of interned constant `k` (String or BigInt atom) in `loaded_id`.
     fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64;
     /// Runs the generational GC write barrier for an old-to-young store performed by JIT code.

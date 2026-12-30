@@ -345,3 +345,85 @@ fn jit_differential_overflow_transitions_and_polymorphic_call_ic() {
         "#,
     );
 }
+
+#[test]
+fn jit_differential_deep_proto_ic_getters_and_invalidation() {
+    assert_jit_matches_interp(
+        "deep 6-hop proto IC, accessor getter IC, expando transitions, and proto mutation invalidation",
+        r#"
+        // Build a 6-hop DOM-like prototype chain: p6 -> p5 -> p4 -> p3 -> p2 -> p1 -> leaf
+        var p6 = { baseVal: 100 };
+        Object.defineProperty(p6, "deepGetter", {
+            get: function() { return this.x * 3 + 1; },
+            configurable: true
+        });
+        Object.defineProperty(p6, "setOnly", {
+            set: function(v) { this._set = v; },
+            configurable: true
+        });
+        var p5 = Object.create(p6);
+        p5.method = function(a) { return this.x + a; };
+        var p4 = Object.create(p5);
+        var p3 = Object.create(p4);
+        var p2 = Object.create(p3);
+        var p1 = Object.create(p2);
+
+        function readDeep(o) {
+            return o.baseVal + o.method(2) + o.deepGetter + (o.setOnly === undefined ? 1 : 0);
+        }
+        function addExpandos(o, i) {
+            o.x = i;
+            o.e1 = i + 1;
+            o.e2 = i + 2;
+            o.e3 = i + 3;
+            o.e4 = i + 4;
+            o.e5 = i + 5;
+            return o;
+        }
+        var sum = 0;
+        for (var i = 0; i < 60; i++) {
+            var leaf = addExpandos(Object.create(p1), i);
+            sum += readDeep(leaf);
+            if (i === 20) {
+                // Shadow baseVal mid-chain (hop 3) — must invalidate IC_PROTO_DATA immediately.
+                p3.baseVal = 200;
+            }
+            if (i === 35) {
+                // Redefine deepGetter on hop 6 — must invalidate IC_PROTO_GETTER immediately.
+                Object.defineProperty(p6, "deepGetter", {
+                    get: function() { return this.x * 5 + 2; },
+                    configurable: true
+                });
+            }
+            if (i === 45) {
+                // Re-parent p2 — must invalidate IC_PROTO_DATA and IC_PROTO_GETTER.
+                var alt = Object.create(p6);
+                alt.baseVal = 300;
+                alt.method = function(a) { return this.x + a + 10; };
+                Object.setPrototypeOf(p2, alt);
+            }
+        }
+        // Test PROTO_HOLDER guard on JIT IC_TRANSITION_INLINE when a plain object later becomes a prototype.
+        function setFlag(o, v) { o.flag = v; }
+        for (var j = 0; j < 20; j++) setFlag({}, j);
+        var parent = {};
+        var child = Object.create(parent);
+        function getFlag(o) { return o.flag; }
+        var before = 0;
+        for (var j = 0; j < 20; j++) before += (getFlag(child) === undefined ? 1 : 0);
+        setFlag(parent, 77); // parent has PROTO_HOLDER -> must bump shape_epoch!
+        var after = getFlag(child);
+
+        // Test 0-arg and multi-arg Function.prototype.bind fast paths.
+        function add3(a, b, c) { return this.k + a + b + c; }
+        var b0 = add3.bind({ k: 10 });
+        var b1 = add3.bind({ k: 20 }, 1);
+        var b2 = b1.bind({ k: 99 }, 2);
+        var bindSum = 0;
+        for (var k = 0; k < 40; k++) {
+            bindSum += b0(1, 2, k) + b1(2, k) + b2(k);
+        }
+        print(sum, before, after, bindSum);
+        "#,
+    );
+}

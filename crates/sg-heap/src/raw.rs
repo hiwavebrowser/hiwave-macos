@@ -4,7 +4,7 @@
 //! the one that object's kind gives, and every index is checked against the object. A stale value is therefore
 //! refused, unless another object of the same sort has taken its address since.
 
-use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS};
+use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS, PROTO_HOLDER};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -286,6 +286,23 @@ impl<W: Word> Heap<W> {
         at.inspect(|&(addr, _)| unsafe { space::write(addr + 8, shape) }).is_some()
     }
 
+    /// Marks `object` as a prototype holder (header bit 15, preserved across scavenges).
+    #[inline]
+    pub fn mark_proto_holder(&self, object: W) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if header & PROTO_HOLDER == 0 {
+            // SAFETY: `addr` is a live object start; bit 15 (`PROTO_HOLDER`) does not overlap GC/kind/slot bits.
+            unsafe { space::write(addr, header | PROTO_HOLDER) };
+        }
+        true
+    }
+
+    /// Returns whether `object` is a live object marked with `PROTO_HOLDER`.
+    #[inline]
+    pub fn is_proto_holder(&self, object: W) -> bool {
+        self.object_at(object).is_some_and(|(_, header)| header & PROTO_HOLDER != 0)
+    }
+
     /// Reads slot `slot` of `object` if `object` is a live object whose low 32-bit shape word equals `expected_shape`.
     #[inline]
     pub fn read_slot_if_shape(&self, object: W, expected_shape: u32, slot: u32) -> Option<W> {
@@ -312,8 +329,10 @@ impl<W: Word> Heap<W> {
         Some(self.load_raw(ov_addr, index))
     }
 
-    /// Walks 1 or 2 prototype hops from `object` checking cached shape IDs at each hop, then reads `slot`
-    /// (inline when `overflow_slot` is `None`, or `slot` inside the holder's overflow array at `overflow_slot`).
+    /// Walks `hops` (`0..=15`) prototype links from `object` after checking `expected_shape` on `object`
+    /// and (when `hops >= 1`) `p1_shape` on `object[proto_slot]` (deeper prototype-chain integrity is guarded
+    /// by `ProtoId` in `p1_shape` + `shape_epoch`), then reads `slot` (inline or overflow). When `is_accessor`
+    /// is true, dereferences the accessor pair and returns slot 0 (its getter function).
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn read_proto_if_shape(
@@ -322,45 +341,51 @@ impl<W: Word> Heap<W> {
         expected_shape: u32,
         proto_slot: u32,
         p1_shape: u32,
-        p2_shape: u32,
+        hops: u8,
         slot: u32,
         overflow_slot: Option<u32>,
+        is_accessor: bool,
     ) -> Option<W> {
-        let (addr, header) = self.object_at(object)?;
-        if self.shape_raw(addr) as u32 != expected_shape || (proto_slot as usize) >= value_slots(header) {
+        let (mut addr, mut header) = self.object_at(object)?;
+        if self.shape_raw(addr) as u32 != expected_shape {
             return None;
         }
-        let p1 = self.load_raw(addr, proto_slot);
-        let p1_addr = p1.addr()?;
-        if self.shape_raw(p1_addr) as u32 != p1_shape {
-            return None;
-        }
-        let (holder_addr, holder_header) = if p2_shape == 0 {
-            (p1_addr, self.header_of(p1_addr))
-        } else {
-            let p1_header = self.header_of(p1_addr);
-            if (proto_slot as usize) >= value_slots(p1_header) {
+        if hops >= 1 {
+            if (proto_slot as usize) >= value_slots(header) {
                 return None;
             }
-            let p2 = self.load_raw(p1_addr, proto_slot);
-            let p2_addr = p2.addr()?;
-            if self.shape_raw(p2_addr) as u32 != p2_shape {
+            let p1 = self.load_raw(addr, proto_slot);
+            addr = p1.addr()?;
+            if self.shape_raw(addr) as u32 != p1_shape {
                 return None;
             }
-            (p2_addr, self.header_of(p2_addr))
-        };
-        match overflow_slot {
-            None => ((slot as usize) < value_slots(holder_header)).then(|| self.load_raw(holder_addr, slot)),
-            Some(ov_slot) => {
-                if (ov_slot as usize) >= value_slots(holder_header) {
+            header = self.header_of(addr);
+            for _ in 1..hops {
+                if (proto_slot as usize) >= value_slots(header) {
                     return None;
                 }
-                let ov = self.load_raw(holder_addr, ov_slot);
-                let ov_addr = ov.addr()?;
-                let ov_header = self.header_of(ov_addr);
-                ((slot as usize) < value_slots(ov_header)).then(|| self.load_raw(ov_addr, slot))
+                let next = self.load_raw(addr, proto_slot);
+                addr = next.addr()?;
+                header = self.header_of(addr);
             }
         }
+        let held = match overflow_slot {
+            None => ((slot as usize) < value_slots(header)).then(|| self.load_raw(addr, slot))?,
+            Some(ov_slot) => {
+                if (ov_slot as usize) >= value_slots(header) {
+                    return None;
+                }
+                let ov = self.load_raw(addr, ov_slot);
+                let ov_addr = ov.addr()?;
+                let ov_header = self.header_of(ov_addr);
+                ((slot as usize) < value_slots(ov_header)).then(|| self.load_raw(ov_addr, slot))?
+            }
+        };
+        if !is_accessor {
+            return Some(held);
+        }
+        let pair_addr = held.addr()?;
+        (value_slots(self.header_of(pair_addr)) >= 2).then(|| self.load_raw(pair_addr, 0))
     }
 
     /// Writes `value` into `slot` of `object` if its shape matches `expected_shape`.
@@ -397,8 +422,8 @@ impl<W: Word> Heap<W> {
         true
     }
 
-    /// Transitions `object` from `from_shape` to `to_shape` and stores `value` into inline `slot`, after
-    /// verifying up to two prototype shapes (`p1_shape`, `p2_shape`; 0 means prototype must be non-object/null).
+    /// Transitions a non-prototype `object` from `from_shape` to `to_shape` and stores `value` into inline `slot`,
+    /// after verifying `object[proto_slot]` matches `p1_shape` (0 means prototype must be non-object/null).
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn transition_inline_if_shape(
@@ -407,16 +432,17 @@ impl<W: Word> Heap<W> {
         from_shape: u32,
         proto_slot: u32,
         p1_shape: u32,
-        p2_shape: u32,
         to_shape: u32,
         slot: u32,
         value: W,
     ) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
         let shape_word = self.shape_raw(addr);
-        if shape_word as u32 != from_shape
-            || (slot as usize) >= value_slots(header)
-            || (proto_slot as usize) >= value_slots(header)
+        let obj_slots = value_slots(header);
+        if header & PROTO_HOLDER != 0
+            || shape_word as u32 != from_shape
+            || (slot as usize) >= obj_slots
+            || (proto_slot as usize) >= obj_slots
         {
             return false;
         }
@@ -429,28 +455,6 @@ impl<W: Word> Heap<W> {
             let Some(p1_addr) = p1.addr() else { return false };
             if self.shape_raw(p1_addr) as u32 != p1_shape {
                 return false;
-            }
-            let p1_header = self.header_of(p1_addr);
-            if (proto_slot as usize) >= value_slots(p1_header) {
-                return false;
-            }
-            let p2 = self.load_raw(p1_addr, proto_slot);
-            if p2_shape == 0 {
-                if p2.addr().is_some() {
-                    return false;
-                }
-            } else {
-                let Some(p2_addr) = p2.addr() else { return false };
-                if self.shape_raw(p2_addr) as u32 != p2_shape {
-                    return false;
-                }
-                let p2_header = self.header_of(p2_addr);
-                if (proto_slot as usize) >= value_slots(p2_header) {
-                    return false;
-                }
-                if self.load_raw(p2_addr, proto_slot).addr().is_some() {
-                    return false;
-                }
             }
         }
         if value.addr().is_some() && self.object_at(value).is_none() {
@@ -462,8 +466,8 @@ impl<W: Word> Heap<W> {
         true
     }
 
-    /// Transitions `object` from `from_shape` to `to_shape` and stores `value` into overflow `slot`
-    /// when an overflow array already exists with capacity > `slot`, after verifying up to two prototype shapes.
+    /// Transitions a non-prototype `object` from `from_shape` to `to_shape` and stores `value` into overflow `slot`
+    /// when an overflow array already exists with capacity > `slot`, after verifying `p1_shape`.
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn transition_overflow_if_shape(
@@ -473,7 +477,6 @@ impl<W: Word> Heap<W> {
         overflow_slot: u32,
         proto_slot: u32,
         p1_shape: u32,
-        p2_shape: u32,
         to_shape: u32,
         slot: u32,
         value: W,
@@ -481,15 +484,11 @@ impl<W: Word> Heap<W> {
         let Some((addr, header)) = self.object_at(object) else { return false };
         let shape_word = self.shape_raw(addr);
         let obj_slots = value_slots(header);
-        if shape_word as u32 != from_shape
+        if header & PROTO_HOLDER != 0
+            || shape_word as u32 != from_shape
             || (overflow_slot as usize) >= obj_slots
             || (proto_slot as usize) >= obj_slots
         {
-            return false;
-        }
-        let ov = self.load_raw(addr, overflow_slot);
-        let Some(ov_addr) = ov.addr() else { return false };
-        if (slot as usize) >= value_slots(self.header_of(ov_addr)) {
             return false;
         }
         let p1 = self.load_raw(addr, proto_slot);
@@ -502,28 +501,11 @@ impl<W: Word> Heap<W> {
             if self.shape_raw(p1_addr) as u32 != p1_shape {
                 return false;
             }
-            let p1_header = self.header_of(p1_addr);
-            if (proto_slot as usize) >= value_slots(p1_header) {
-                return false;
-            }
-            let p2 = self.load_raw(p1_addr, proto_slot);
-            if p2_shape == 0 {
-                if p2.addr().is_some() {
-                    return false;
-                }
-            } else {
-                let Some(p2_addr) = p2.addr() else { return false };
-                if self.shape_raw(p2_addr) as u32 != p2_shape {
-                    return false;
-                }
-                let p2_header = self.header_of(p2_addr);
-                if (proto_slot as usize) >= value_slots(p2_header) {
-                    return false;
-                }
-                if self.load_raw(p2_addr, proto_slot).addr().is_some() {
-                    return false;
-                }
-            }
+        }
+        let ov = self.load_raw(addr, overflow_slot);
+        let Some(ov_addr) = ov.addr() else { return false };
+        if (slot as usize) >= value_slots(self.header_of(ov_addr)) {
+            return false;
         }
         if value.addr().is_some() && self.object_at(value).is_none() {
             return false;

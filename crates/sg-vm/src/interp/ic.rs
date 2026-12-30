@@ -1,7 +1,7 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
 use super::{realm::sync_realm, Frame, Halt, Loaded, Vm, JIT_TIER_THRESHOLD};
-use crate::store::{PropIcSlot, Store, Word};
+use crate::store::{PropIcSlot, Store, Word, IC_PROTO_GETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
 
@@ -103,6 +103,13 @@ impl<S: Store> Vm<S> {
                     break;
                 }
                 if let Some(v) = self.store.ic_get(obj, entry) {
+                    if entry.kind == IC_PROTO_GETTER {
+                        return if v.is_undefined() {
+                            Ok(v)
+                        } else {
+                            self.call(v, &r[usize::from(o)], &[])
+                        };
+                    }
                     return Ok(v);
                 }
             }

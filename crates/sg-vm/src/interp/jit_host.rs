@@ -388,6 +388,30 @@ impl<S: Store> JitHost for Vm<S> {
         }
     }
 
+    fn jit_call_getter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, getter_bits: u64) -> u32 {
+        self.store.set_top(top as usize);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
+        let registers = self.store.registers();
+        let dst = top as usize;
+        if dst + 2 + super::RESERVE > registers.len() {
+            return halt_to_exit(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        let getter = Self::from_bits(getter_bits);
+        let receiver = registers[base as usize + usize::from(o)].get();
+        registers[dst].set(getter);
+        registers[dst + 1].set(receiver);
+        self.store.set_top(dst + 2);
+        let result = self.dispatch_window(dst, 0, false, None, None);
+        self.store.set_top(top as usize);
+        match result {
+            Ok(v) => {
+                self.store.registers()[base as usize + usize::from(d)].set(v);
+                0
+            }
+            Err(h) => halt_to_exit(h),
+        }
+    }
+
     fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64 {
         let at = self.loaded(loaded_id);
         self.store.atom(at.consts[usize::from(k)].atom).bits()
