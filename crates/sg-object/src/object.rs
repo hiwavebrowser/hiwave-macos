@@ -81,6 +81,7 @@ pub fn new_host<'s>(
     Ok(object)
 }
 
+#[inline]
 pub fn shape(scope: &Scope<Value>, object: Local) -> ShapeId {
     ShapeId::from_bits(scope.shape(object) as u32).expect("an object with a shape")
 }
@@ -122,6 +123,7 @@ fn overflow_at(scope: &Scope<Value>, shapes: &ShapeTable, object: Local) -> u32 
 }
 
 /// Slot `index` of those `new` was asked for.
+#[inline]
 pub fn extra(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32) -> Value {
     scope.peek(object, overflow_at(scope, shapes, object) + 2 + index)
 }

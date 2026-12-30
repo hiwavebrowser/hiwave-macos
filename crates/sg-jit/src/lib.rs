@@ -121,7 +121,9 @@ pub struct CallIc {
     pub expected_tag: u32,
     /// Non-zero when callee is sloppy and reads `this` (requires `r[w + 1]` to already be `T_OBJECT`).
     pub needs_this_obj: u8,
-    pub _pad: [u8; 3],
+    /// Tag delta from SCRIPT to SCRIPT_WITH_THIS. Read the receiver from the closure.
+    pub lexical: u8,
+    pub _pad: [u8; 2],
     /// Compiled native entry pointer for `pc = 0`.
     pub entry: *const u8,
     /// Pointer to callee's `PropIcSlot` slice (`Loaded.ic.as_ptr()`).
@@ -138,7 +140,8 @@ impl CallIc {
             frame_size: 0,
             expected_tag: 0,
             needs_this_obj: 0,
-            _pad: [0; 3],
+            lexical: 0,
+            _pad: [0; 2],
             entry: std::ptr::null(),
             ic_ptr: std::ptr::null(),
             call_ic_ptr: std::ptr::null(),

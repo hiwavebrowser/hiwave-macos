@@ -128,8 +128,12 @@ fn emit_direct_call_fast(
     a.tst_x_hi32(X12);
     a.b_cond(Cond::Ne, slow_call);
     a.ldr_w(W13, X20, offset_of!(JitCtx, expected_fn_tag) as u32);
-    a.cmp_w(W11, W13);
+    // Compare against the active realm, even when another realm populated this site.
+    a.subs_w(X16.w(), W11, W13);
+    a.ldrb(W13, X10, offset_of!(CallIc, lexical) as u32);
+    a.cmp_w(X16.w(), W13);
     a.b_cond(Cond::Ne, slow_call);
+    a.mov_x(X17, X9);
 
     a.ldr_x(X11, X9, OFF_FN_CODE);
     a.ldr_w(W13, X10, offset_of!(CallIc, code_id) as u32);
@@ -171,6 +175,13 @@ fn emit_direct_call_fast(
     a.ldr_x(X1, X20, offset_of!(JitCtx, regs_len) as u32);
     a.cmp_x(X0, X1);
     a.b_cond(Cond::Hi, slow_call);
+
+    // All guards passed. C is two slots after the code (B is the environment).
+    let ready = a.label();
+    a.cbz_w(X16.w(), ready);
+    a.ldr_x(X0, X17, OFF_FN_CODE + 16);
+    a.str_x(X0, X19, (u32::from(w) + 1) * 8);
+    a.bind(ready);
 
     // Fill undefined into `[min(argc, params) + 2 .. frame_size]`.
     a.add_x_imm(X0, X19, u16::from(w) * 8);

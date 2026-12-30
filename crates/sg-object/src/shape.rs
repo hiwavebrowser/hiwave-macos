@@ -198,8 +198,10 @@ impl Keys {
     }
 
     /// The place of `key` among the first `count` keys.
+    #[inline]
     fn find(&self, key: PropertyKey, count: u32) -> Option<u32> {
-        if self.list.len() > LINEAR {
+        // Descendants can extend the shared list well beyond this shape's prefix.
+        if count as usize > LINEAR {
             return self.places.get(&key).copied().filter(|&place| place < count);
         }
         self.list[..count as usize].iter().position(|entry| entry.0 == key).map(|place| place as u32)

@@ -196,6 +196,29 @@ fn jit_differential_major_gc_shape_sweep_invalidates_transition_ics() {
 }
 
 #[test]
+fn jit_differential_lexical_receivers_and_forwarding() {
+    let source = r#"
+        function make() { return (x, y) => this.n + x + (y === undefined ? 1 : y); }
+        var a = make.call({n: 2}), b = make.call({n: 7});
+        function run(f) { return f(3); }
+        var sum = 0;
+        for (var i = 0; i < 300; ++i) sum += run(i % 2 ? a : b);
+        print(sum);
+        function tail() { return this.n + arguments.length + arguments[8]; }
+        var log = "";
+        var list = {length: 2, get 0() { log += "a"; return 4; },
+                    get 1() { log += "b"; return 6; }};
+        print(Reflect.apply(a, {n: 12}, list), log);
+        print(tail.call({n: 1},1,2,3,4,5,6,7,8,9), tail.apply({n: 2},[1,2,3,4,5,6,7,8,9]));
+        try { new a(); } catch (e) { print(e.name); }
+    "#;
+    let (out, status) = run_mode(source, false, 0);
+    assert_eq!(status, Ok(()));
+    assert_eq!(out[0], "2550");
+    assert_jit_matches_interp("lexical receivers and forwarding", source);
+}
+
+#[test]
 fn shared_loaded_program_call_ic_and_templates_stay_realm_isolated() {
     let source = r#"
         function leaf() { return REALM_TAG; }
