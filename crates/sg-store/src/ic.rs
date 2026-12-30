@@ -7,8 +7,8 @@ use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
     names, Attrs, Class, Key, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
-    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_SETTER, IC_TRANSITION_INLINE,
-    IC_TRANSITION_OVERFLOW,
+    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER,
+    IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 /// Maximum prototype chain depth cached by `IC_PROTO_DATA`, `IC_PROTO_GETTER`, and `IC_TRANSITION_*`.
@@ -306,6 +306,10 @@ impl HeapStore {
                 let ov = (ic.flags & IC_FLAG_OVERFLOW != 0).then_some(OVERFLOW_SLOT);
                 self.heap.read_proto_if_shape(object, ic.shape, PROTO_SLOT, ic.p1_shape, ic.hops, ic.slot, ov, Some(1))
             }
+            IC_PROTO_MISSING => self
+                .heap
+                .check_proto_missing_if_shape(object, ic.shape, PROTO_SLOT, ic.p1_shape)
+                .then_some(Value::undefined()),
             _ => None,
         }
     }
@@ -458,7 +462,16 @@ impl HeapStore {
         for hops in 1..=MAX_PROTO_HOPS {
             let next = self.heap.read_slot(cur, PROTO_SLOT)?;
             if next.kind() != sg_value::Kind::Object {
-                return None;
+                return (p1_shape != 0).then_some(PropIc {
+                    shape: shape_bits,
+                    p1_shape,
+                    to_shape: 0,
+                    slot: 0,
+                    kind: IC_PROTO_MISSING,
+                    flags: 0,
+                    hops: 0,
+                    _pad: 0,
+                });
             }
             let next_bits = self.ensure_proto_shape(next, shapes)?;
             if hops == 1 {
@@ -488,7 +501,17 @@ impl HeapStore {
             }
             cur = next;
         }
-        None
+        let tail = self.heap.read_slot(cur, PROTO_SLOT)?;
+        (p1_shape != 0 && tail.kind() != sg_value::Kind::Object).then_some(PropIc {
+            shape: shape_bits,
+            p1_shape,
+            to_shape: 0,
+            slot: 0,
+            kind: IC_PROTO_MISSING,
+            flags: 0,
+            hops: 0,
+            _pad: 0,
+        })
     }
 
     pub(crate) fn ic_plan_set_impl(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> {

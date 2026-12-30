@@ -516,3 +516,81 @@ fn jit_differential_define_prop_setter_ic_and_call_apply_fast_paths() {
         "#,
     );
 }
+
+#[test]
+fn jit_differential_try_catch_fast_call_and_bound_dispatch() {
+    assert_jit_matches_interp(
+        "try/catch/finally fast_callable direct JIT calls, new.target calls, and chained 0-arg bound dispatch",
+        r#"
+        var finCount = 0;
+        function maybeThrow(x) {
+            try {
+                if (x % 5 === 0) throw x + 100;
+                return x * 2;
+            } finally {
+                finCount++;
+            }
+        }
+        function guarded(x) {
+            try {
+                return maybeThrow(x) + 1;
+            } catch (e) {
+                return e * 3;
+            }
+        }
+        function innerCatch(x) {
+            try {
+                if (x % 7 === 0) return (null).prop;
+                return x + 5;
+            } catch (e) {
+                return e.name === "TypeError" ? 42 : -1;
+            }
+        }
+        function usesNewTarget(x) {
+            return new.target ? x + 1000 : x + 1;
+        }
+        var sum = 0;
+        for (var i = 0; i < 80; i++) {
+            sum += guarded(i) + innerCatch(i) + usesNewTarget(i);
+            if (i === 50) {
+                var inst = new usesNewTarget(i);
+                sum += typeof inst === "object" ? 1 : 0;
+            }
+        }
+
+        // Chained 0-arg .bind(), mixed 0-arg + arg .bind(), and .call() on bound functions.
+        function compute(a, b) { return this.base + a * 3 + b * 5; }
+        var b1 = compute.bind({ base: 10 });
+        var b2 = b1.bind({ base: 999 }); // inner `this` (10) must win!
+        var bArg = compute.bind({ base: 20 }, 4);
+        var bArg2 = bArg.bind({ base: 888 });
+        var boundSum = 0;
+        for (var j = 0; j < 60; j++) {
+            boundSum += b1(j, j + 1) + b2(j, j + 1) + b2.call({ base: 777 }, j, j + 1);
+            boundSum += bArg(j) + bArg2(j) + bArg2.call({ base: 666 }, j);
+        }
+
+        // IC_PROTO_MISSING on deep chain + invalidation when property is later defined on mid-chain prototype.
+        var m4 = {};
+        var m3 = Object.create(m4);
+        var m2 = Object.create(m3);
+        var m1 = Object.create(m2);
+        function readMissing(o) { return o.nonExistent === undefined ? 1 : o.nonExistent; }
+        var missSum = 0;
+        for (var k = 0; k < 50; k++) {
+            var leaf = Object.create(m1);
+            missSum += readMissing(leaf);
+            if (k === 25) m3.nonExistent = 7;
+        }
+
+        // Dynamic string-keyed lookups exercising STRING_KIND cached atom & index keys.
+        var dict = { alpha: 11, beta: 22, 0: 33, 12: 44 };
+        var keys = ["al" + "pha", "be" + "ta", "" + 0, "1" + "2"];
+        var keySum = 0;
+        for (var k = 0; k < 50; k++) {
+            keySum += dict[keys[k & 3]];
+        }
+        print(sum, finCount, boundSum, missSum, keySum);
+        "#,
+    );
+}

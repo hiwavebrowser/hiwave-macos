@@ -159,13 +159,15 @@ impl RootSource<Value> for Roots {
     }
 }
 
+use metadata::FxHashMap;
+
 pub struct HeapStore {
     heap: Rc<Heap<Value>>,
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
-    atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
+    atom_numbers: RefCell<FxHashMap<Box<[u16]>, u32>>,
     meta: metadata::MetadataState,
-    global_numbers: RefCell<HashMap<u32, u32>>,
+    global_numbers: RefCell<FxHashMap<u32, u32>>,
     stamp: Cell<u64>,
     walked: Rc<Cell<u64>>,
     seed: Seed,
@@ -1178,6 +1180,8 @@ impl Store for HeapStore {
     #[inline]
     fn ic_set_elem(&self, object: Value, index: u32, value: Value) -> bool { self.ic_set_elem_impl(object, index, value) }
     fn ic_plan_elem(&self, object: Value) -> Option<PropIc> { self.ic_plan_elem_impl(object) }
+    #[inline]
+    fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
     #[inline(always)]
     fn script_function_tag(&self, realm: u32) -> u32 { self.script_function_tag_impl(realm) }
 }

@@ -8,8 +8,8 @@ use super::{
 use crate::arm64::*;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
-    IC_WAYS,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE,
+    IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -196,10 +196,19 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
 
     a.bind(check_proto);
     let walk_proto = a.label();
+    let is_missing = a.label();
     a.cmp_w_imm(W13, u16::from(IC_PROTO_DATA));
     a.b_cond(Cond::Eq, walk_proto);
     a.cmp_w_imm(W13, u16::from(IC_PROTO_GETTER));
+    a.b_cond(Cond::Eq, walk_proto);
+    a.cmp_w_imm(W13, u16::from(IC_PROTO_MISSING));
     a.b_cond(Cond::Ne, slow);
+
+    a.bind(is_missing);
+    // `IC_PROTO_MISSING` always has `p1_shape != 0`, already verified by `emit_probe_prop_ic`.
+    a.mov_imm64(X0, T_UNDEFINED);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
 
     a.bind(walk_proto);
     emit_proto_walk_and_load(a, slow);

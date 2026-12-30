@@ -33,6 +33,7 @@ pub const IC_ELEM_DENSE: u8 = 6;
 pub const IC_TRANSITION_OVERFLOW: u8 = 7;
 pub const IC_PROTO_GETTER: u8 = 8;
 pub const IC_PROTO_SETTER: u8 = 9;
+pub const IC_PROTO_MISSING: u8 = 10;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -221,6 +222,12 @@ impl CompiledFn {
     pub fn has_pc_entry(&self, pc: usize) -> bool {
         self.pc_offsets.get(pc).is_some_and(|&off| off != u32::MAX)
     }
+
+    /// Byte offset from `pc = 0` for bytecode `pc`, if compiled.
+    #[inline]
+    pub fn pc_offset(&self, pc: usize) -> Option<u32> {
+        self.pc_offsets.get(pc).copied().filter(|&off| off != u32::MAX)
+    }
 }
 
 /// Outcome of executing a [`CompiledFn`].
@@ -285,6 +292,7 @@ pub struct JitHelpers {
     pub define_prop_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
     pub new_object: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
     pub new_array: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
+    pub catch_throw: extern "C" fn(*mut JitCtx) -> u64,
     pub load_const_atom: extern "C" fn(*mut JitCtx, u32) -> u64,
     pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
     pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
@@ -356,6 +364,9 @@ pub trait JitHost {
     fn jit_new_object(&self, base: u32, top: u32, d: u8) -> u32;
     /// Fast path for `Op::NewArray`: allocates an empty `[]` in the active realm and stores into `r[d]`.
     fn jit_new_array(&self, base: u32, top: u32, d: u8) -> u32;
+    /// Checks `loaded_id`'s exception handlers for `exit_pc`. If caught, stores the pending thrown value
+    /// into the handler's register and returns `pc_offset(handler.target) + 1`; otherwise returns `0`.
+    fn jit_catch_throw(&self, loaded_id: u32, exit_pc: u32, base: u32, top: u32) -> u64;
     /// Returns raw bits of interned constant `k` (String or BigInt atom) in `loaded_id`.
     fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64;
     /// Runs the generational GC write barrier for an old-to-young store performed by JIT code.

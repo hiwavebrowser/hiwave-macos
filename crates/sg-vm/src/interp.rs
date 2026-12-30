@@ -270,6 +270,9 @@ pub struct Vm<S: Store> {
     pub(crate) has_instance: Cell<u32>,
     /// The native number of `Function.prototype.call`, dispatched in-place from `dispatch_window` without native frame overhead.
     pub(crate) fn_call: Cell<u32>,
+    /// Native numbers of `Function.prototype.bind` bound functions (constructor and non-constructor) for zero-copy dispatch.
+    pub(crate) fn_bound_ctor: Cell<u32>,
+    pub(crate) fn_bound_plain: Cell<u32>,
     pub(crate) proxy_apply: OnceCell<u32>,
     pub(crate) proxy_construct: OnceCell<u32>,
     pub(crate) around: Around,
@@ -324,6 +327,8 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             fn_call: Cell::new(u32::MAX),
+            fn_bound_ctor: Cell::new(u32::MAX),
+            fn_bound_plain: Cell::new(u32::MAX),
             proxy_apply: OnceCell::new(),
             proxy_construct: OnceCell::new(),
             around: Around::default(),
@@ -529,32 +534,50 @@ impl<S: Store> Vm<S> {
         self.dispatch_window(base, argc, construct, bridge, None)
     }
 
-    fn dispatch_window(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>, site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
-        if self.too_deep() {
-            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-        }
-        // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
-        // of its own, so work made only of such calls would never come to the interrupt word.
-        self.charge(1)?;
-        let callee = self.store.registers()[base].get();
-        match self.store.callable(callee) {
-            Some(Callable::Script { code, this, realm }) => {
-                if let Some((at, fb)) = site {
-                    self.try_populate_call_ic(at, fb, code, realm, this.is_some());
-                }
-                let _guard = RealmGuard::enter(&self.store, u32::from(realm));
-                self.execute_from(self.loaded(code), this, base, argc, construct, bridge)
+    fn dispatch_window(&self, mut base: usize, mut argc: usize, construct: bool, bridge: Bridge<'_>, mut site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
+        loop {
+            if self.too_deep() {
+                return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
             }
-            Some(Callable::Native(n)) => {
-                if !construct && n == self.fn_call.get() && argc >= 1 {
-                    let target = self.store.registers()[base + 1].get();
-                    if self.store.callable(target).is_some() {
-                        return self.dispatch_window(base + 1, argc - 1, false, bridge, None);
+            // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
+            // of its own, so work made only of such calls would never come to the interrupt word.
+            self.charge(1)?;
+            let callee = self.store.registers()[base].get();
+            match self.store.callable(callee) {
+                Some(Callable::Script { code, this, realm }) => {
+                    if let Some((at, fb)) = site {
+                        self.try_populate_call_ic(at, fb, code, realm, this.is_some());
                     }
+                    let _guard = RealmGuard::enter(&self.store, u32::from(realm));
+                    return self.call_script_window(self.loaded(code), this, base, argc, construct, bridge);
                 }
-                self.call_native(n, base, argc, construct)
+                Some(Callable::Native(n)) => {
+                    if !construct {
+                        if n == self.fn_call.get() && argc >= 1 {
+                            let target = self.store.registers()[base + 1].get();
+                            if self.store.callable(target).is_some() {
+                                base += 1;
+                                argc -= 1;
+                                site = None;
+                                continue;
+                            }
+                        } else if n == self.fn_bound_ctor.get() || n == self.fn_bound_plain.get() {
+                            let first_args = self.store.slot(callee, 2);
+                            if first_args.is_undefined() {
+                                let target = self.store.slot(callee, 0);
+                                let bound_this = self.store.slot(callee, 1);
+                                let registers = self.store.registers();
+                                registers[base].set(target);
+                                registers[base + 1].set(bound_this);
+                                site = None;
+                                continue;
+                            }
+                        }
+                    }
+                    return self.call_native(n, base, argc, construct);
+                }
+                None => return Err(self.unworded(ErrorKind::Type, "not a function")),
             }
-            None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
     }
 
@@ -628,6 +651,13 @@ impl<S: Store> Vm<S> {
             natives.push(Native { function, name: name.into(), constructor, stands_for });
             natives.len() - 1
         });
+        if stands_for {
+            if constructor {
+                self.fn_bound_ctor.set(at as u32);
+            } else {
+                self.fn_bound_plain.set(at as u32);
+            }
+        }
         at as u32
     }
 

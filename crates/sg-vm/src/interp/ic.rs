@@ -1,6 +1,6 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
-use super::{realm::sync_realm, Failure, Frame, Halt, Loaded, Vm, JIT_TIER_THRESHOLD};
+use super::{realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, RESERVE};
 use crate::store::{Attrs, PropIcSlot, Store, Word, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
@@ -389,6 +389,129 @@ impl<S: Store> Vm<S> {
         self.store.set_top(top);
         self.sync_all_ics();
         Some(exit)
+    }
+
+    /// Direct JIT execution fast path from `dispatch_window` for hot `fast_callable` script functions,
+    /// bypassing `execute_from` / `interpret` / `Vec<Frame>` setup.
+    #[inline]
+    pub(super) fn call_script_window(
+        &self,
+        at: &Loaded,
+        this: Option<S::V>,
+        base: usize,
+        argc: usize,
+        construct: bool,
+        bridge: Bridge<'_>,
+    ) -> Result<S::V, Halt> {
+        if !construct
+            && !self.counting.get()
+            && self.loop_limit == u64::MAX
+            && self.jit_enabled.get()
+            && self.resuming.get().is_none()
+        {
+            if let Some(val_regs) = self.store.value_registers() {
+                let hot = at.hotness.get().saturating_add(1);
+                at.hotness.set(hot);
+                if hot >= JIT_TIER_THRESHOLD {
+                    if let Some(compiled) = self.ensure_compiled(at) {
+                        if compiled.fast_callable && this.is_some() == at.f.flags.arrow {
+                            let registers = self.store.registers();
+                            let this_ok = !compiled.needs_this_obj || registers[base + 1].get().is_object();
+                            let end = base + usize::from(compiled.frame_size);
+                            if this_ok && end.max(base + NEAR) + RESERVE <= registers.len() {
+                                return self.run_compiled_window(at, compiled, val_regs, this, base, argc, end, bridge);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.execute_from(at, this, base, argc, construct, bridge)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_compiled_window(
+        &self,
+        at: &Loaded,
+        compiled: &sg_jit::CompiledFn,
+        val_regs: &[Cell<sg_value::Value>],
+        this: Option<S::V>,
+        base: usize,
+        argc: usize,
+        end: usize,
+        bridge: Bridge<'_>,
+    ) -> Result<S::V, Halt> {
+        let registers = self.store.registers();
+        if let Some(t) = this {
+            registers[base + 1].set(t);
+        }
+        let given = argc.min(usize::from(compiled.params));
+        for cell in &registers[base + given + 2..end] {
+            cell.set(S::V::undefined());
+        }
+        let prev_top = self.store.top();
+        let top = prev_top.max(end);
+        self.store.set_top(top);
+        self.sync_all_ics();
+        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, bridge.is_some());
+        let mut fuel = FUEL;
+        let mut refuels = 0u64;
+        let mut calls = 0u64;
+        let mut remaining = u64::MAX;
+        let exit = sg_jit::execute(
+            compiled,
+            self,
+            val_regs,
+            at.ensure_ic(),
+            at.ensure_call_ic(),
+            at.id,
+            0,
+            base as u32,
+            top as u32,
+            false,
+            &mut fuel,
+            &mut refuels,
+            &mut calls,
+            false,
+            &mut remaining,
+            self.store.nursery_range(),
+            0,
+            self.store.script_function_tag(self.store.active_realm()),
+        );
+        self.units.set(self.units.get() + refuels * u64::from(FUEL) + u64::from(FUEL - fuel));
+        self.calls.set(self.calls.get() + calls);
+        self.sync_all_ics();
+        match exit {
+            sg_jit::JitExit::Return(bits) => {
+                self.store.set_top(prev_top);
+                Ok(S::V::from_value_bits(bits).expect("Value bits"))
+            }
+            sg_jit::JitExit::Throw { pc } => {
+                self.origin.record_throw_in(self, at, pc, &[]);
+                if self.pending_needs_stack() {
+                    self.capture_pending_stack(None);
+                }
+                self.store.set_top(prev_top);
+                Err(Halt::Throw)
+            }
+            sg_jit::JitExit::Interrupted { pc } => {
+                if let Some(h) = at.f.finally_handler(pc as usize) {
+                    registers[base + usize::from(h.value)].set(S::V::hole());
+                    self.resuming.set(Some(h.target));
+                    let res = self.execute_from(at, this, base, argc, false, bridge);
+                    self.store.set_top(prev_top);
+                    return res;
+                }
+                self.store.set_top(prev_top);
+                Err(Halt::Interrupted)
+            }
+            sg_jit::JitExit::Bailout { pc } => {
+                self.resuming.set(Some(pc));
+                let res = self.execute_from(at, this, base, argc, false, bridge);
+                self.store.set_top(prev_top);
+                res
+            }
+        }
     }
 
     /// Runs one JIT invocation if `at` is hot and compiled, updating interpreter frame state on exit.

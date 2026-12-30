@@ -388,6 +388,28 @@ impl<W: Word> Heap<W> {
         ((p_slot as usize) < value_slots(self.header_of(pair_addr))).then(|| self.load_raw(pair_addr, p_slot))
     }
 
+    /// Returns `true` when `object` matches `expected_shape` and its `proto_slot` points to a heap object
+    /// matching `p1_shape` (used by `IC_PROTO_MISSING` to return `undefined` without walking prototypes).
+    #[inline]
+    pub fn check_proto_missing_if_shape(
+        &self,
+        object: W,
+        expected_shape: u32,
+        proto_slot: u32,
+        p1_shape: u32,
+    ) -> bool {
+        if p1_shape == 0 {
+            return false;
+        }
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if self.shape_raw(addr) as u32 != expected_shape || (proto_slot as usize) >= value_slots(header) {
+            return false;
+        }
+        let p1 = self.load_raw(addr, proto_slot);
+        let Some(p1_addr) = p1.addr() else { return false };
+        self.shape_raw(p1_addr) as u32 == p1_shape
+    }
+
     /// Writes `value` into `slot` of `object` if its shape matches `expected_shape`.
     #[inline]
     pub fn write_slot_if_shape(&self, object: W, expected_shape: u32, slot: u32, value: W) -> bool {

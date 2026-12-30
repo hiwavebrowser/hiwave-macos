@@ -263,6 +263,18 @@ extern "C" fn h_new_array<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32) -> u32 
     rc
 }
 
+extern "C" fn h_catch_throw<H: JitHost>(ctx: *mut JitCtx) -> u64 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let target_plus_one = host.jit_catch_throw(ctx.loaded_id, ctx.exit_pc, ctx.frame_base, ctx.frame_top);
+    sync_after_gc(ctx, host);
+    if target_plus_one != 0 {
+        ctx.exit_kind = 0;
+    }
+    target_plus_one
+}
+
 extern "C" fn h_load_const_atom<H: JitHost>(ctx: *mut JitCtx, k: u32) -> u64 {
     // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
     let ctx = unsafe { &*ctx };
@@ -315,6 +327,7 @@ pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
         define_prop_slow: h_define_prop_slow::<H>,
         new_object: h_new_object::<H>,
         new_array: h_new_array::<H>,
+        catch_throw: h_catch_throw::<H>,
         load_const_atom: h_load_const_atom::<H>,
         write_barrier: h_write_barrier::<H>,
         truthy: h_truthy::<H>,

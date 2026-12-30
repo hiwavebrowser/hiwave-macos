@@ -18,7 +18,7 @@ mod control;
 mod prop;
 
 use crate::arm64::*;
-use crate::{CompiledFn, JitArena, JitCtx, JitHelpers, EXIT_BAILOUT};
+use crate::{CompiledFn, JitArena, JitCtx, JitHelpers, EXIT_BAILOUT, EXIT_THROW};
 use sg_bytecode::{Function, Op};
 use std::mem::offset_of;
 
@@ -87,12 +87,10 @@ pub fn is_fast_callable(func: &Function) -> bool {
         && !f.derived
         && !f.arguments
         && !f.rest
-        && !f.new_target
         && !f.generator
         && !f.async_fn
         && func.far == 0
         && func.frame_size() <= 256
-        && func.handlers.is_empty()
         && func.eval_sites.is_empty()
         && !func.code.iter().any(|op| {
             matches!(
@@ -144,6 +142,8 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     a.ldr_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
 
     // OSR dispatch: X1 is byte offset relative to `pc_labels[0]`.
+    let osr_dispatch = a.label();
+    a.bind(osr_dispatch);
     a.cbz_x(X1, pc_labels[0]);
     a.emit(0x1000_0069); // ADR X9, .+12 (points right at pc_labels[0])
     a.add_x(X9, X9, X1);
@@ -160,6 +160,26 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
 
     // ---- Shared Epilogue (W0 = exit_kind) ----
     a.bind(epilogue);
+    if !func.handlers.is_empty() {
+        let real_epilogue = a.label();
+        let uncaught = a.label();
+        a.ldr_w(W0, X20, offset_of!(JitCtx, exit_kind) as u32);
+        a.cmp_w_imm(W0, EXIT_THROW as u16);
+        a.b_cond(Cond::Ne, real_epilogue);
+        a.str_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
+        a.str_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
+        a.mov_x(X0, X20);
+        a.ldr_x(X16, X26, offset_of!(JitHelpers, catch_throw) as u32);
+        a.blr(X16);
+        a.ldr_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
+        a.ldr_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
+        a.cbz_x(X0, uncaught);
+        a.sub_x_imm(X1, X0, 1);
+        a.b(osr_dispatch);
+        a.bind(uncaught);
+        a.mov_imm32(W0, EXIT_THROW);
+        a.bind(real_epilogue);
+    }
     a.str_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
     a.str_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
     a.ldp_off(X27, X28, 80);
