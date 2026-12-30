@@ -930,7 +930,7 @@ impl layout_ctx::LayoutCtx {
                 // CH2.E7: a scroll container's (and the root's)
                 // `::-webkit-scrollbar*` parts.
                 if Self::may_show_scrollbars(&layout_box.style) {
-                    layout_box.style.webkit_scrollbar = self.webkit_scrollbar_style(
+                    let sb = self.webkit_scrollbar_style(
                         &tag_lower,
                         attributes,
                         stylesheets,
@@ -939,6 +939,9 @@ impl layout_ctx::LayoutCtx {
                         sib,
                         &layout_box.style,
                     );
+                    if layout_box.style.webkit_scrollbar != sb {
+                        layout_box.style.webkit_scrollbar = sb;
+                    }
                 }
 
                 if layout_box.style.display_modifier == rustkit_css::DisplayModifier::ListItem {

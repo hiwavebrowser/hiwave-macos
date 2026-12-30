@@ -374,14 +374,17 @@ impl<T> std::fmt::Debug for SameList<T> {
 /// Control state a build reads: `:checked`, values (`:placeholder-shown`,
 /// the text drawn) and selections.
 fn controls_fingerprint(lay: &ViewLayout) -> u64 {
+    let checked_ref = lay.checked_states.borrow();
+    let edit_ref = lay.edit_states.borrow();
+    if checked_ref.is_empty() && edit_ref.is_empty() {
+        return 0;
+    }
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut checked: Vec<(usize, bool)> = lay.checked_states.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
+    let mut checked: Vec<(usize, bool)> = checked_ref.iter().map(|(k, v)| (*k, *v)).collect();
     checked.sort_unstable();
     checked.hash(&mut h);
-    let mut values: Vec<(usize, String, usize, usize)> = lay
-        .edit_states
-        .borrow()
+    let mut values: Vec<(usize, String, usize, usize)> = edit_ref
         .iter()
         .map(|(k, v)| {
             let selection = v.selection();

@@ -1608,12 +1608,12 @@ enum WordFace {
 
 /// `word_safe` for family lists that resolve to system faces, every thread's (keyed by the
 /// process face epoch).
-static WORD_SAFE_SYSTEM: std::sync::LazyLock<std::sync::Mutex<(u64, HashMap<ShapedKey, WordFace>)>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, HashMap::new())));
+static WORD_SAFE_SYSTEM: std::sync::LazyLock<std::sync::Mutex<(u64, crate::hashers::SeededMap<ShapedKey, WordFace>)>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, Default::default())));
 
 /// One face's words (WORD-SHAPE-CACHE): each word (and space, and boundary pair) shaped alone.
 pub(crate) struct FontWords {
-    words: HashMap<Box<str>, std::sync::Arc<ShapedRun>>,
+    words: crate::hashers::SeededMap<Box<str>, std::sync::Arc<ShapedRun>>,
     bytes: usize,
 }
 
@@ -1638,8 +1638,8 @@ pub fn word_store_bytes() -> usize {
 
 /// Words of faces that resolve to system fonts: the same on every thread, so every thread (each
 /// tab's page) shares them, keyed by the process face epoch.
-static SYSTEM_WORDS: std::sync::LazyLock<std::sync::RwLock<(u64, HashMap<ShapedKey, FontWordsRef>)>> =
-    std::sync::LazyLock::new(|| std::sync::RwLock::new((u64::MAX, HashMap::new())));
+static SYSTEM_WORDS: std::sync::LazyLock<std::sync::RwLock<(u64, crate::hashers::SeededMap<ShapedKey, FontWordsRef>)>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new((u64::MAX, Default::default())));
 
 fn word_entry_bytes(word: &str, run: &ShapedRun) -> usize {
     use std::mem::size_of;
@@ -1650,12 +1650,12 @@ fn word_entry_bytes(word: &str, run: &ShapedRun) -> usize {
 
 thread_local! {
     /// Words of faces that resolve to this thread's web fonts, keyed by its web-font generation.
-    static WEB_WORDS: std::cell::RefCell<(u64, HashMap<ShapedKey, FontWordsRef>)> =
-        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    static WEB_WORDS: std::cell::RefCell<(u64, crate::hashers::SeededMap<ShapedKey, FontWordsRef>)> =
+        std::cell::RefCell::new((u64::MAX, crate::hashers::SeededMap::default()));
     /// Per font (the shaped key without its text) and web-font generation: whether it shapes word
     /// by word, i.e. kerns no pair with a space (`word_safe`).
-    static WORD_SAFE: std::cell::RefCell<(u64, HashMap<ShapedKey, WordFace>)> =
-        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    static WORD_SAFE: std::cell::RefCell<(u64, crate::hashers::SeededMap<ShapedKey, WordFace>)> =
+        std::cell::RefCell::new((u64::MAX, crate::hashers::SeededMap::default()));
     /// Runs the word shaper declined, by reason (no space, another script, the font, parts
     /// unlike), and runs it composed, on this thread.
     static WORD_OUTCOMES: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
@@ -1839,7 +1839,7 @@ pub(crate) struct PassWrapKey {
 }
 
 thread_local! {
-    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, Vec<WrappedLine>>> =
+    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, std::sync::Arc<Vec<WrappedLine>>>> =
         std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
 }
 
@@ -2606,7 +2606,7 @@ impl TextShaper {
         size: f32,
     ) -> FontWordsRef {
         let key = shaped_key("", font_chain, weight, style, stretch, size);
-        let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: HashMap::new(), bytes: 0 }));
+        let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: Default::default(), bytes: 0 }));
         if Self::system_faces_only(font_chain) {
             let epoch = rustkit_text::webfonts::epoch();
             {
@@ -2619,7 +2619,7 @@ impl TextShaper {
             }
             let mut w = SYSTEM_WORDS.write().unwrap_or_else(|e| e.into_inner());
             if w.0 != epoch {
-                *w = (epoch, HashMap::new());
+                *w = (epoch, Default::default());
             }
             w.1.entry(key).or_insert_with(fresh).clone()
         } else {
@@ -2627,7 +2627,7 @@ impl TextShaper {
             WEB_WORDS.with(|w| {
                 let mut w = w.borrow_mut();
                 if w.0 != generation {
-                    *w = (generation, HashMap::new());
+                    *w = (generation, Default::default());
                 }
                 w.1.entry(key).or_insert_with(fresh).clone()
             })
@@ -2706,14 +2706,14 @@ impl TextShaper {
             if system {
                 let mut w = WORD_SAFE_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
                 if w.0 != epoch {
-                    *w = (epoch, HashMap::new());
+                    *w = (epoch, Default::default());
                 }
                 f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
             } else {
                 WORD_SAFE.with(|w| {
                     let mut w = w.borrow_mut();
                     if w.0 != generation {
-                        *w = (generation, HashMap::new());
+                        *w = (generation, Default::default());
                     }
                     f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
                 })
@@ -3790,18 +3790,8 @@ impl TextShaper {
     ) -> Result<Vec<WrappedLine>, TextError> {
         // Legacy proxy: a narrower first line IS the mid-line signal here.
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            first_line_max_width < max_width,
-            WhiteSpace::Normal,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, first_line_max_width < max_width, WhiteSpace::Normal,
         )
     }
 
@@ -3828,18 +3818,8 @@ impl TextShaper {
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            false,
-            white_space,
+            text, font_chain, weight, style, stretch, size, max_width, max_width,
+            word_break, overflow_wrap, false, white_space,
         )
     }
 
@@ -3861,18 +3841,8 @@ impl TextShaper {
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            true,
-            white_space,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, true, white_space,
         )
     }
 
@@ -3899,18 +3869,8 @@ impl TextShaper {
         overflow_wrap: CssOverflowWrap,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            true,
-            WhiteSpace::Normal,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, true, WhiteSpace::Normal,
         )
     }
 
@@ -3934,14 +3894,41 @@ impl TextShaper {
         starts_mid_line: bool,
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
+        self.wrap_text_lines_shared(
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, starts_mid_line, white_space,
+        )
+        .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn wrap_text_lines_shared(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        first_line_max_width: f32,
+        max_width: f32,
+        word_break: CssWordBreak,
+        overflow_wrap: CssOverflowWrap,
+        starts_mid_line: bool,
+        white_space: WhiteSpace,
+    ) -> Result<std::sync::Arc<Vec<WrappedLine>>, TextError> {
         if text.is_empty() || !pass_memo_on() {
-            return self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
-                first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space);
+            return self
+                .wrap_text_lines_uncached(
+                    text, font_chain, weight, style, stretch, size, first_line_max_width,
+                    max_width, word_break, overflow_wrap, starts_mid_line, white_space,
+                )
+                .map(std::sync::Arc::new);
         }
         use std::hash::{Hash, Hasher};
         let generation = rustkit_text::webfonts::generation();
         let (letter_spacing, word_spacing) = (self.spacing.0.to_bits(), self.spacing.1.to_bits());
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = crate::hashers::fingerprint_hasher();
         text.hash(&mut h);
         font_chain.primary.hash(&mut h);
         font_chain.fallbacks.hash(&mut h);
@@ -3985,7 +3972,7 @@ impl TextShaper {
                     size, first_line_max_width, max_width, word_break, overflow_wrap,
                     starts_mid_line, white_space)
                 {
-                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &lines, &fresh),
+                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &*lines, &fresh),
                     // A mismatch like any other: the memo answered where the wrap fails.
                     Err(e) => panic!(
                         "PASS-MEMO verify: the wrap memo answered {text:?} but the uncached wrap \
@@ -3995,32 +3982,23 @@ impl TextShaper {
             }
             return Ok(lines);
         }
-        let lines = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
-            first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space)?;
+        let lines = std::sync::Arc::new(self.wrap_text_lines_uncached(
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, starts_mid_line, white_space,
+        )?);
         // A wrap whose fonts changed under it is not kept under the generation it started with.
         if rustkit_text::webfonts::generation() == generation {
             let bytes = wrapped_lines_bytes(text, &lines);
             let key = PassWrapKey {
-                text: text.to_owned(),
-                primary: font_chain.primary.clone(),
-                fallbacks: font_chain.fallbacks.clone(),
-                stand_ins: font_chain.stand_ins,
-                weight: weight.0,
-                style,
-                stretch,
-                size: size.to_bits(),
-                first_line_max_width: first_line_max_width.to_bits(),
-                max_width: max_width.to_bits(),
-                word_break,
-                overflow_wrap,
-                starts_mid_line,
-                white_space,
-                letter_spacing,
-                word_spacing,
-                generation,
+                text: text.to_owned(), primary: font_chain.primary.clone(),
+                fallbacks: font_chain.fallbacks.clone(), stand_ins: font_chain.stand_ins,
+                weight: weight.0, style, stretch, size: size.to_bits(),
+                first_line_max_width: first_line_max_width.to_bits(), max_width: max_width.to_bits(),
+                word_break, overflow_wrap, starts_mid_line, white_space,
+                letter_spacing, word_spacing, generation,
             };
             if pass_memo_room(bytes) {
-                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, lines.clone(), bytes));
+                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, std::sync::Arc::clone(&lines), bytes));
             }
         }
         Ok(lines)
