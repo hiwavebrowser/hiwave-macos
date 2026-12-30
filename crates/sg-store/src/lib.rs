@@ -177,12 +177,8 @@ pub struct HeapStore {
     identity_wrapped: Cell<bool>,
     /// The most places a table may have.
     table_most: u32,
-    /// Cached initial shape word for plain `Class::Ordinary` objects (`0` = uncached, cleared on shape sweep).
-    ordinary_root_word: Cell<u64>,
-    /// Cached initial shape word for `Class::Array` objects (`0` = uncached, cleared on shape sweep).
-    array_root_word: Cell<u64>,
-    /// Cached initial shape word for `Class::Function` objects (`0` = uncached, cleared on shape sweep).
-    function_root_word: Cell<u64>,
+    /// Cached root and freshly-furnished shape words (`0` = uncached, cleared on shape sweep).
+    cached_shapes: metadata::CachedShapes,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -277,9 +273,7 @@ impl HeapStore {
             identity: Cell::new(0),
             identity_wrapped: Cell::new(false),
             table_most: Room::MOST,
-            ordinary_root_word: Cell::new(0),
-            array_root_word: Cell::new(0),
-            function_root_word: Cell::new(0),
+            cached_shapes: metadata::CachedShapes::default(),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -811,6 +805,11 @@ impl Store for HeapStore {
         self.put_impl(object, key, value);
     }
 
+    #[inline]
+    fn put_element(&self, object: &Cell<Value>, index: u32, value: &Cell<Value>) -> Result<bool, OutOfMemory> {
+        self.put_element_impl(object, index, value)
+    }
+
     fn remove(&self, object: Value, key: Key) {
         if let Some((realm, atom)) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
@@ -1152,6 +1151,7 @@ impl Store for HeapStore {
     fn ic_plan_keyed_get(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_get_impl(object, key) }
     fn ic_plan_keyed_set(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_set_impl(object, key) }
     fn own_for_in_keys(&self, object: Value, out: &mut Vec<(Key, bool)>) -> bool { self.own_for_in_keys_impl(object, out) }
+    fn furnish_function(&self, function: &Cell<Value>, length: u16, name: u32, obj_proto: Option<&Cell<Value>>) -> Result<bool, OutOfMemory> { self.furnish_function_impl(function, length, name, obj_proto) }
     #[inline]
     fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
     #[inline(always)]

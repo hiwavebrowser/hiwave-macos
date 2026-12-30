@@ -302,6 +302,8 @@ pub struct JitHelpers {
     pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
     pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
     pub cmp_slow: extern "C" fn(*mut JitCtx, u32) -> u32,
+    pub for_in_next: extern "C" fn(*mut JitCtx, u32, u32, u32) -> u32,
+    pub iterator_step: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
 }
 
 /// Safe trait implemented by `sg-vm::Vm<S>` to service JIT slow paths with zero `unsafe` in `sg-vm`.
@@ -380,6 +382,10 @@ pub trait JitHost {
     fn jit_truthy(&self, val_bits: u64) -> bool;
     /// Slow path for comparison/equality ops: returns `0` = false, `1` = true, `2` = throw/halt.
     fn jit_cmp_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32;
+    /// Advances a `for-in` iterator; writes next key to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
+    fn jit_for_in_next(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, a: u8) -> u32;
+    /// Advances a `for-of` iterator; writes next value to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
+    fn jit_iterator_step(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, i: u8, n: u8) -> u32;
     /// Returns current active nursery `[start, end)` after any helper that may have triggered GC,
     /// and synchronizes any VM-wide inline-cache epochs if shapes were swept.
     fn jit_nursery_range(&self) -> (u64, u64);

@@ -1660,21 +1660,21 @@ impl<S: Store> Vm<S> {
     /// A new function's own properties: `length`, `name` and, if it can construct, `prototype`.
     #[inline(never)]
     fn furnish(&self, function: &Cell<S::V>, loaded: &Loaded) -> Result<(), Halt> {
+        let f = &loaded.f.flags;
+        let has_proto = !f.arrow && !f.method && !f.class;
+        if !f.generator && !f.async_fn && self.store.furnish_function(function, loaded.f.length, loaded.name, has_proto.then(|| &self.store.registers()[intrinsic::OBJECT_PROTO])).map_err(OutOfMemory::halt)? {
+            return Ok(());
+        }
         let cx = Scope::open(self);
         let val = cx.cell(cx.int(loaded.f.length.into()))?;
         self.store.define_data(function, names::LENGTH, Attrs::CONFIGURABLE, val).map_err(OutOfMemory::halt)?;
         val.set(self.store.atom(loaded.name));
         self.store.define_data(function, names::NAME, Attrs::CONFIGURABLE, val).map_err(OutOfMemory::halt)?;
-        if loaded.f.flags.generator {
-            let f = cx.root(function.get())?;
-            return if loaded.f.flags.async_fn { self.furnish_async_generator(&cx, f) } else { self.furnish_generator(&cx, f) };
+        if f.generator || f.async_fn {
+            let f_loc = cx.root(function.get())?;
+            return if f.generator && f.async_fn { self.furnish_async_generator(&cx, f_loc) } else if f.generator { self.furnish_generator(&cx, f_loc) } else { self.furnish_async(&cx, f_loc) };
         }
-        if loaded.f.flags.async_fn {
-            let f = cx.root(function.get())?;
-            return self.furnish_async(&cx, f);
-        }
-        // A class's constructor gets the class's prototype object ([`Op::Class`]).
-        if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
+        if has_proto {
             let proto = cx.cell(cx.object()?)?;
             self.store.define_data(proto, names::CONSTRUCTOR, Attrs::HIDDEN, function).map_err(OutOfMemory::halt)?;
             self.store.define_data(function, names::PROTOTYPE, Attrs::WRITABLE, proto).map_err(OutOfMemory::halt)?;

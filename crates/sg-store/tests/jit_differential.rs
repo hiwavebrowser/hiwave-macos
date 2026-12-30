@@ -671,3 +671,73 @@ fn jit_matches_interpreter_keyed_elem_ic_brand_classes_and_for_in() {
         "#,
     );
 }
+
+#[test]
+fn jit_matches_interpreter_put_element_loops_furnish_and_define_property() {
+    assert_jit_matches_interp(
+        "put_element_loops_furnish_and_define_property",
+        r#"
+        // 1. Hot fast_callable functions containing for..in and for..of loops (no JIT bailout).
+        function sumForIn(o) {
+            var s = 0;
+            for (var k in o) s += o[k];
+            return s;
+        }
+        function sumForOf(arr) {
+            var s = 0;
+            for (var v of arr) s += v;
+            return s;
+        }
+        var obj = { a: 3, b: 5, c: 7, d: 11 };
+        var nums = [];
+        for (var i = 0; i < 64; i++) {
+            nums.push(i + 1);
+            if (i % 5 === 0) nums[nums.length] = i * 2;
+        }
+        var loopSum = 0;
+        for (var i = 0; i < 50; i++) {
+            loopSum += sumForIn(obj) + sumForOf(nums);
+        }
+
+        // 2. put_element edge cases: non-writable length + prototype index setter.
+        var fixed = [1, 2];
+        Object.defineProperty(fixed, "length", { writable: false });
+        var fixedCaught = 0;
+        try { fixed.push(3); } catch (e) { fixedCaught++; }
+        var protoHits = 0;
+        var arrWithProto = [10];
+        var customProto = Object.create(Array.prototype);
+        Object.defineProperty(customProto, "1", {
+            set: function(v) { protoHits += v; },
+            configurable: true
+        });
+        Object.setPrototypeOf(arrWithProto, customProto);
+        arrWithProto[1] = 42;
+
+        // 3. furnish_function fast path: arrow + regular functions, prototype.constructor, length, name.
+        function makePair(n) {
+            var arrow = (x, y) => x + y + n;
+            function named(a, b, c) { return a + b + c + n; }
+            return arrow.length * 100 + named.length * 10
+                + (named.name === "named" ? 1 : 0)
+                + (named.prototype.constructor === named ? 2 : 0)
+                + arrow(1, 2) + named(1, 2, 3);
+        }
+        var fSum = 0;
+        for (var i = 0; i < 50; i++) fSum += makePair(i);
+
+        // 4. Object.defineProperty fast path (ordinary + inherited descriptor + accessor).
+        var target = {};
+        var descProto = { writable: false };
+        var inhDesc = Object.create(descProto);
+        inhDesc.value = 77;
+        inhDesc.enumerable = true;
+        Object.defineProperty(target, "a", { value: 12, writable: true, configurable: true, enumerable: true });
+        Object.defineProperty(target, "b", inhDesc);
+        Object.defineProperty(target, "c", { get: function() { return this.a + this.b; }, enumerable: true });
+        target.b = 999; // non-writable inherited from descProto!
+
+        print(nums.length, loopSum, fixed.length, fixedCaught, protoHits, fSum, target.a, target.b, target.c);
+        "#,
+    );
+}

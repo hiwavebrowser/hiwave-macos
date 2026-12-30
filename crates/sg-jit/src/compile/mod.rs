@@ -96,8 +96,6 @@ pub fn is_fast_callable(func: &Function) -> bool {
             matches!(
                 op,
                 Op::ReturnDerived { .. }
-                    | Op::ForInNext { .. }
-                    | Op::IteratorStep { .. }
                     | Op::DirectEval { .. }
                     | Op::DirectEvalList { .. }
                     | Op::Generator { .. }
@@ -229,8 +227,6 @@ fn emit_op(a: &mut Asm, func: &Function, pc: usize, op: Op, pc_labels: &[Label],
             a.bind(ok);
         }
         Op::ReturnDerived { .. }
-        | Op::ForInNext { .. }
-        | Op::IteratorStep { .. }
         | Op::DirectEval { .. }
         | Op::DirectEvalList { .. }
         | Op::Generator { .. }

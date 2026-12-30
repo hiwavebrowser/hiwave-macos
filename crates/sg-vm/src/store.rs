@@ -945,6 +945,18 @@ pub trait Store {
         false
     }
 
+    /// Fast-path furnishing of a newly allocated `Class::Function` (`length`, `name`, and optional `prototype`
+    /// with `constructor`) using pre-cached shapes. Returns `Ok(false)` to fall back to `define_data`.
+    fn furnish_function(
+        &self,
+        _function: &Cell<Self::V>,
+        _length: u16,
+        _name: u32,
+        _obj_proto: Option<&Cell<Self::V>>,
+    ) -> Result<bool, OutOfMemory> {
+        Ok(false)
+    }
+
     /// Converts a string value to a property [`Key`] (`Key::Index` or interned `Key::Name`), allowing
     /// stores to cache the resolved key directly on the string object without copying or hashing.
     fn string_key(&self, string: &Cell<Self::V>) -> Result<Key, OutOfMemory> {
