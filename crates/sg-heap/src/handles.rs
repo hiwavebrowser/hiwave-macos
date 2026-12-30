@@ -65,10 +65,12 @@ impl<'h, W: Word> Scope<'h, W> {
         Escapable { scope: self.child(), slot }
     }
 
+    #[inline]
     pub(crate) fn assert_innermost(&self) {
         assert_eq!(self.heap.depth.get(), self.depth, "a child of this scope is still open");
     }
 
+    #[inline]
     pub(crate) fn root(&self, value: W) -> Local<'_> {
         self.assert_innermost();
         let mut roots = self.heap.roots.borrow_mut();
@@ -130,56 +132,67 @@ impl<'h, W: Word> Scope<'h, W> {
     }
 
     /// The value in the handle. A pointer read this way is stale after the next allocation.
+    #[inline]
     pub fn get(&self, local: Local) -> W {
         self.heap.roots.borrow()[local.index]
     }
 
     /// Whether two handles hold the same bits: for objects, whether they are one object. Not `===`: two NaNs are
     /// the same, and the integer 1 is not the double 1.0.
+    #[inline]
     pub fn is_same(&self, a: Local, b: Local) -> bool {
         self.get(a).bits() == self.get(b).bits()
     }
 
     /// Makes `to` hold what `from` holds.
+    #[inline]
     pub fn assign(&self, to: Local, from: Local) {
         let value = self.get(from);
         self.heap.roots.borrow_mut()[to.index] = value;
     }
 
     /// The object's address; panics if the handle holds an immediate.
+    #[inline]
     fn object(&self, local: Local) -> u64 {
         self.get(local).addr().expect("the handle does not hold an object")
     }
 
+    #[inline]
     pub fn kind(&self, object: Local) -> u16 {
         header_kind(self.heap.header_of(self.object(object)))
     }
 
+    #[inline]
     pub fn slots(&self, object: Local) -> u32 {
         header_slots(self.heap.header_of(self.object(object))) as u32
     }
 
     /// The raw value in a slot; see [`Scope::get`] for how long a pointer lasts.
+    #[inline]
     pub fn peek(&self, object: Local, index: u32) -> W {
         self.heap.load_raw(self.object(object), index)
     }
 
     /// A new handle on the value in a slot.
+    #[inline]
     pub fn load(&self, object: Local, index: u32) -> Local<'_> {
         self.root(self.peek(object, index))
     }
 
     /// Makes `to` hold the value in a slot, without a new handle.
+    #[inline]
     pub fn load_into(&self, to: Local, object: Local, index: u32) {
         let value = self.peek(object, index);
         self.heap.roots.borrow_mut()[to.index] = value;
     }
 
+    #[inline]
     pub fn store(&self, object: Local, index: u32, value: Local) {
         self.heap.store_raw(self.object(object), index, self.get(value));
     }
 
     /// Stores a value that is not a pointer; panics if it is one.
+    #[inline]
     pub fn store_immediate(&self, object: Local, index: u32, value: W) {
         assert!(value.addr().is_none(), "a raw pointer cannot be stored");
         self.heap.store_raw(self.object(object), index, value);

@@ -2,19 +2,26 @@
 
 use super::{
     emit_ic_addr, emit_store_slot_with_wb, emit_sync_fuel_and_call, ENV_KIND, OBJECT_KIND, OFF_ARRAY_LEN,
-    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PROTO, OFF_SHAPE_ID, T_HOLE,
+    OFF_ELEMENTS, OFF_ELEMS_LEN, OFF_ENV_OUTER, OFF_FN_ENV, OFF_OVERFLOW, OFF_PROTO, OFF_SHAPE_ID,
+    OFF_STRING_LEN, T_HOLE, T_STRING_HI16,
 };
 use crate::arm64::*;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
     IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, IC_WAYS,
 };
-use sg_bytecode::{Function, Op};
+use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
+
+const LENGTH_UTF16: &[u16] = &[b'l' as u16, b'e' as u16, b'n' as u16, b'g' as u16, b't' as u16, b'h' as u16];
 
 pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue: Label) -> bool {
     match op {
-        Op::GetProp { d, o, name, fb } => emit_get_prop(a, pc, d, o, name, fb, epilogue),
+        Op::GetProp { d, o, name, fb } => {
+            let is_length =
+                matches!(func.consts.get(usize::from(name)), Some(Const::Str(s)) if s.as_ref() == LENGTH_UTF16);
+            emit_get_prop(a, pc, d, o, name, fb, is_length, epilogue);
+        }
         Op::SetProp { o, name, a: ra, fb } | Op::SetPropStrict { o, name, a: ra, fb } => {
             let strict = func.flags.strict || matches!(op, Op::SetPropStrict { .. });
             emit_set_prop(a, pc, o, name, ra, fb, strict, epilogue);
@@ -66,7 +73,8 @@ fn emit_probe_prop_ic(a: &mut Asm, fb: u16, matched: Label, slow: Label) {
     a.b(probe);
 }
 
-fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, epilogue: Label) {
+#[allow(clippy::too_many_arguments)]
+fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_length: bool, epilogue: Label) {
     let slow = a.label();
     let matched = a.label();
     let check_other = a.label();
@@ -79,7 +87,23 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, epilo
     a.ldr_x(X0, X19, u32::from(o) * 8);
     a.eor_x(X9, X0, X24);
     a.tst_x_hi16(X9);
-    a.b_cond(Cond::Ne, slow);
+    if is_length {
+        let check_str = a.label();
+        let is_obj = a.label();
+        a.b_cond(Cond::Eq, is_obj);
+        a.bind(check_str);
+        a.movz_x(X10, T_STRING_HI16, 48);
+        a.eor_x(X9, X0, X10);
+        a.tst_x_hi16(X9);
+        a.b_cond(Cond::Ne, slow);
+        a.ldr_w(W0, X9, OFF_STRING_LEN);
+        a.orr_x(X0, X23, X0);
+        a.str_x(X0, X19, u32::from(d) * 8);
+        a.b(done);
+        a.bind(is_obj);
+    } else {
+        a.b_cond(Cond::Ne, slow);
+    }
 
     emit_probe_prop_ic(a, fb, matched, slow);
 
