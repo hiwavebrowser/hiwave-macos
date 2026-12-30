@@ -964,7 +964,7 @@ pub struct Document {
     /// DOM-NODE-TABLE: held weakly. A node lives while the tree, the engine or a script wrapper
     /// (through its native handle) holds it; a node nothing holds is freed, and its id answers
     /// `None` from then on. Ids are never reused (`next_id` only grows).
-    nodes: RefCell<HashMap<NodeId, Weak<Node>>>,
+    nodes: RefCell<HashMap<NodeId, Weak<Node>, attr_map::NodeIdBuildHasher>>,
     /// Inserts since the table last dropped its dead entries.
     nodes_since_prune: Cell<usize>,
     /// Small resource queries repeated by the live pump, including empty results.
@@ -1257,7 +1257,7 @@ impl Document {
     /// Create a new empty document.
     pub fn new() -> Self {
         let root = Node::new(NodeId::new(0), NodeType::Document);
-        let mut nodes = HashMap::new();
+        let mut nodes = HashMap::with_hasher(attr_map::NodeIdBuildHasher);
         nodes.insert(NodeId::new(0), Rc::downgrade(&root));
 
         Self {

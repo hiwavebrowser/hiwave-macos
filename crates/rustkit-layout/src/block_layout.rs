@@ -1001,7 +1001,7 @@ impl LayoutBox {
                 continue;
             }
             if sib.text_flow_first_offset.is_some() {
-                if let Some(last) = sib.text_lines.as_mut().and_then(|t| t.last_mut()) {
+                if let Some(last) = sib.text_lines.as_mut().and_then(|t| std::sync::Arc::make_mut(t).last_mut()) {
                     last.x_offset += dx;
                     continue;
                 }

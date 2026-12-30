@@ -1475,7 +1475,7 @@ fn compare_into(
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.len() == y.len()
-                && x.iter().zip(y).all(|(p, q)| {
+                && x.iter().zip(y.iter()).all(|(p, q)| {
                     p.text == q.text
                         && close(p.width, q.width)
                         && close(p.x_offset, q.x_offset)
