@@ -3,7 +3,7 @@
 use super::{as_number, power, seen, truthy, window, Failure, Halt, Loaded, Relation, Seen, Vm};
 use crate::convert::to_int32;
 use crate::numeric::Operator;
-use crate::store::{Callable, ErrorKind, Kind, Store, Word};
+use crate::store::{ErrorKind, Kind, Store, Word};
 use sg_bytecode::{Op, NEAR};
 use sg_jit::{CallIc, JitHost, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
 use std::cell::Cell;
@@ -22,35 +22,33 @@ impl<S: Store> Vm<S> {
         S::V::from_value_bits(bits).expect("JIT runs only on sg_value::Value stores")
     }
 
-    /// Populates `at.call_ic[fb]` if `callee` is a fast-callable compiled script function in the active realm.
-    fn try_populate_call_ic(&self, at: &Loaded, fb: u16, callee: S::V) {
-        let Some(slot) = at.ensure_call_ic().get(usize::from(fb)) else {
+    /// Only near ordinary calls emit a direct-call probe. Reuse dispatch's resolution.
+    pub(super) fn try_populate_call_ic(&self, at: &Loaded, fb: u16, code: u32, realm: u16, lexical: bool) {
+        if u32::from(realm) != self.store.active_realm() {
             return;
-        };
-        if let Some(Callable::Script { code, realm, this: None }) = self.store.callable(callee) {
-            if u32::from(realm) != self.store.active_realm() {
-                return;
-            }
-            let target = self.loaded(code);
-            if let Some(compiled) = self.ensure_compiled(target) {
-                if compiled.fast_callable {
-                    let expected_tag = self.store.script_function_tag(u32::from(realm));
-                    if expected_tag != 0 {
-                        slot.set(CallIc {
-                            code_id: code,
-                            params: compiled.params,
-                            frame_size: compiled.frame_size,
-                            expected_tag,
-                            needs_this_obj: u8::from(compiled.needs_this_obj),
-                            _pad: [0; 3],
-                            entry: compiled.entry_ptr(),
-                            ic_ptr: target.ensure_ic().as_ptr().cast(),
-                            call_ic_ptr: target.ensure_call_ic().as_ptr().cast(),
-                        });
-                    }
-                }
-            }
         }
+        let target = self.loaded(code);
+        let Some(compiled) = self.ensure_compiled(target) else { return };
+        if !compiled.fast_callable || lexical != target.f.flags.arrow {
+            return;
+        }
+        let expected_tag = self.store.script_function_tag(u32::from(realm));
+        if expected_tag == 0 {
+            return;
+        }
+        let Some(slot) = at.ensure_call_ic().get(usize::from(fb)) else { return };
+        slot.set(CallIc {
+            code_id: code,
+            params: compiled.params,
+            frame_size: compiled.frame_size,
+            expected_tag,
+            needs_this_obj: u8::from(compiled.needs_this_obj),
+            lexical: u8::from(lexical),
+            _pad: [0; 2],
+            entry: compiled.entry_ptr(),
+            ic_ptr: target.ensure_ic().as_ptr().cast(),
+            call_ic_ptr: target.ensure_call_ic().as_ptr().cast(),
+        });
     }
 
     fn jit_exec_arith_op(&self, op: &Op, r: &[Cell<S::V>; NEAR], feedback: &[Cell<u8>]) -> Option<Result<(), Halt>> {
@@ -361,12 +359,9 @@ impl<S: Store> JitHost for Vm<S> {
         if kind == 1 {
             registers[from + 1].set(registers[from].get());
         }
-        let callee_val = registers[from].get();
-        if kind == 0 {
-            self.try_populate_call_ic(at, fb, callee_val);
-        }
         let result = if at.f.far == 0 {
-            self.call_window(from, usize::from(argc), construct)
+            let site = (!construct).then_some((at, fb));
+            self.dispatch_window(from, usize::from(argc), construct, None, site)
         } else {
             let n = 2 + usize::from(argc);
             let dst = top as usize;

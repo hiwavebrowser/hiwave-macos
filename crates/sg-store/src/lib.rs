@@ -66,6 +66,9 @@ const B: u32 = 3;
 /// An arrow function's `this`.
 const C: u32 = 4;
 const FIXED: u32 = 5;
+// Both normal and host objects have INLINE properties, then overflow and elements.
+const EXTRA: u32 = INLINE as u32 + 2;
+const _: () = assert!(A == TAG + 1 && SCRIPT_WITH_THIS == SCRIPT + 1);
 
 const SCRIPT: i32 = 1;
 const SCRIPT_WITH_THIS: i32 = 2;
@@ -284,8 +287,7 @@ impl HeapStore {
 
     /// The store's own slot `index` of an object.
     fn fixed(&self, object: Value, index: u32) -> Value {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| object::extra(scope, &shapes, object, index))
+        self.heap.read_slot(object, EXTRA + index).expect("a live object with this internal slot")
     }
 
     fn set_fixed(&self, object: Value, index: u32, value: Value) {
@@ -689,22 +691,16 @@ impl Store for HeapStore {
     }
 
     fn callable(&self, object: Value) -> Option<Callable<Value>> {
-        if Word::kind(object) != Kind::Object || self.heap.kind_of(object) != Some(object::OBJECT_KIND) {
+        if Word::kind(object) != Kind::Object {
             return None;
         }
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let raw = object::extra(scope, &shapes, object, TAG).as_int32()?;
-            let code = object::extra(scope, &shapes, object, A).as_int32().expect("a function's code") as u32;
-            Some(match raw & TAG_MASK {
-                NATIVE => Callable::Native(code),
-                SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
-                _ => Callable::Script {
-                    code,
-                    realm: (raw >> 2) as u16,
-                    this: Some(object::extra(scope, &shapes, object, C)),
-                },
-            })
+        let (tag, id) = self.heap.read_pair(object, object::OBJECT_KIND, EXTRA + TAG)?;
+        let raw = tag.as_int32()?;
+        let code = id.as_int32().expect("a function's code") as u32;
+        Some(match raw & TAG_MASK {
+            NATIVE => Callable::Native(code),
+            SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
+            _ => Callable::Script { code, realm: (raw >> 2) as u16, this: Some(self.fixed(object, C)) },
         })
     }
 
@@ -716,7 +712,9 @@ impl Store for HeapStore {
     }
 
     fn class(&self, object: Value) -> Class {
-        self.with(object, |scope, object| self.class_of(scope, object))
+        let bits = self.heap.shape_of(object).expect("a live object");
+        let id = sg_object::ShapeId::from_bits(bits as u32).expect("an object with a shape");
+        Class::from_u8(self.shapes.borrow().class(id)).expect("a class the store was given")
     }
 
     fn slot(&self, object: Value, slot: u8) -> Value {

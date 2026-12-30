@@ -75,7 +75,6 @@ pub fn is_fast_callable(func: &Function) -> bool {
     let f = func.flags;
     !f.class
         && !f.derived
-        && !f.arrow
         && !f.arguments
         && !f.rest
         && !f.new_target
@@ -167,7 +166,7 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
         entry,
         pc_offsets: pc_offsets.into_boxed_slice(),
         fast_callable: is_fast_callable(func),
-        needs_this_obj: func.flags.this && !func.flags.strict,
+        needs_this_obj: func.flags.this && !func.flags.strict && !func.flags.arrow,
         params: u16::from(func.params),
         frame_size: func.frame_size() as u16,
     })

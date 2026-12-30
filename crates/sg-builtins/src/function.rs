@@ -145,7 +145,7 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "call")?;
-    let rest: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
+    let rest = crate::ArgumentList::gather(args.len().saturating_sub(1), |i| Ok(args.get(i + 1)))?;
     cx.call(f, args.get(0), &rest)
 }
 

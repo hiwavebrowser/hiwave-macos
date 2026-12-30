@@ -523,6 +523,10 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+        self.dispatch_window(base, argc, construct, bridge, None)
+    }
+
+    fn dispatch_window(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>, site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
@@ -532,6 +536,9 @@ impl<S: Store> Vm<S> {
         let callee = self.store.registers()[base].get();
         match self.store.callable(callee) {
             Some(Callable::Script { code, this, realm }) => {
+                if let Some((at, fb)) = site {
+                    self.try_populate_call_ic(at, fb, code, realm, this.is_some());
+                }
                 let _guard = RealmGuard::enter(&self.store, u32::from(realm));
                 self.execute_from(self.loaded(code), this, base, argc, construct, bridge)
             }

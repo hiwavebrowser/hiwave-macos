@@ -108,6 +108,18 @@ impl<W: Word> Heap<W> {
         ((index as usize) < value_slots(header)).then(|| self.load_raw(addr, index))
     }
 
+    /// Read two neighboring slots of the requested kind with one pointer check.
+    /// As with read_slot, neither value is rooted across allocation.
+    #[inline]
+    pub fn read_pair(&self, object: W, kind: u16, first: u32) -> Option<(W, W)> {
+        let (addr, header) = self.object_at(object)?;
+        let second = first.checked_add(1)?;
+        if header_kind(header) != kind || second as usize >= value_slots(header) {
+            return None;
+        }
+        Some((self.load_raw(addr, first), self.load_raw(addr, second)))
+    }
+
     /// Stores a value in a slot; `false`, and nothing is stored, if either is not what it should be.
     pub fn write_slot(&self, object: W, index: u32, value: W) -> bool {
         let Some((addr, header)) = self.object_at(object) else { return false };
