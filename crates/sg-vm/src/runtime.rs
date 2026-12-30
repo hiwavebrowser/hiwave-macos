@@ -937,7 +937,7 @@ impl<S: Store> Vm<S> {
             }
         }
         let units = match v.kind() {
-            Kind::String => self.store.with_string(v, <[u16]>::to_vec),
+            Kind::String => return self.store.string_key(value).map_err(OutOfMemory::halt),
             Kind::Symbol => return Ok(self.store.symbol_key(v)),
             Kind::Object => {
                 // `ToPrimitive` may answer with a symbol.

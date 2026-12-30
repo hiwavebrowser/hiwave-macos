@@ -524,7 +524,7 @@ impl Room {
 pub use sg_jit::{
     CallIc, CallIcSlot, PropIc, PropIcSlot, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH, IC_ELEM_DENSE,
     IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
-    IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
@@ -905,6 +905,16 @@ pub trait Store {
     /// Computes a dense-element [`PropIc`] for `object` (`Class::Array` or `Class::Ordinary`) for JIT fast paths.
     fn ic_plan_elem(&self, _object: Self::V) -> Option<PropIc> {
         None
+    }
+
+    /// Converts a string value to a property [`Key`] (`Key::Index` or interned `Key::Name`), allowing
+    /// stores to cache the resolved key directly on the string object without copying or hashing.
+    fn string_key(&self, string: &Cell<Self::V>) -> Result<Key, OutOfMemory> {
+        let units = self.with_string(string.get(), <[u16]>::to_vec);
+        match index_of(&units) {
+            Some(i) => Ok(Key::Index(i)),
+            None => self.intern(&units).map(Key::Name),
+        }
     }
 
     /// Packed `TAG` int32 for a non-arrow script function belonging to `realm`, used by JIT direct call ICs.

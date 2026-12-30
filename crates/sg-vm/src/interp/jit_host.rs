@@ -470,6 +470,28 @@ impl<S: Store> JitHost for Vm<S> {
         }
     }
 
+    fn jit_catch_throw(&self, loaded_id: u32, exit_pc: u32, base: u32, top: u32) -> u64 {
+        let at = self.loaded(loaded_id);
+        let Some(h) = at.f.handler(exit_pc as usize) else {
+            return 0;
+        };
+        let Some(compiled) = at.compiled.get().and_then(|c| c.as_ref()) else {
+            return 0;
+        };
+        let Some(offset) = compiled.pc_offset(h.target as usize) else {
+            return 0;
+        };
+        if self.pending_needs_stack() {
+            self.capture_pending_stack(None);
+        }
+        self.store.set_top(top as usize);
+        let thrown = self.store.take_pending();
+        let r = window(self.store.registers(), base as usize);
+        r[usize::from(h.value)].set(thrown);
+        self.sync_all_ics();
+        u64::from(offset) + 1
+    }
+
     fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64 {
         let at = self.loaded(loaded_id);
         self.store.atom(at.consts[usize::from(k)].atom).bits()

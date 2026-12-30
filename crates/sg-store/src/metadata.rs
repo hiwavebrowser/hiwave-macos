@@ -6,7 +6,61 @@ use sg_object::{object, ShapeId};
 use sg_value::Value;
 use sg_vm::{names, Key, OutOfMemory, Store, Word};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// Fast non-cryptographic multiply-xor hasher for internal atom and global lookup tables.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FxBuildHasher;
+
+pub(crate) struct FxHasher(u64);
+
+impl std::hash::BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher(0)
+    }
+}
+
+impl std::hash::Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        while bytes.len() >= 8 {
+            let w = u64::from_ne_bytes(bytes[..8].try_into().expect("8 bytes"));
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let w = u64::from(u32::from_ne_bytes(bytes[..4].try_into().expect("4 bytes")));
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+            bytes = &bytes[4..];
+        }
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+}
+
+pub(crate) type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
 
 /// Minimum metadata growth before `end_of_turn` triggers an automatic major GC + metadata sweep.
 const AUTO_SWEEP_MIN: usize = 2048;
@@ -25,6 +79,9 @@ pub(crate) struct MetadataState {
     pub(crate) last_swept_symbols: Cell<usize>,
     /// Bumped whenever `ShapeTable::sweep` frees any dead `ShapeId`s.
     pub(crate) shape_epoch: Cell<u64>,
+    /// 30-bit epoch bumped whenever `sweep_metadata_pass` frees any dead atoms, invalidating
+    /// cached atom IDs stamped into `STRING_KIND` shape words.
+    pub(crate) atom_epoch: Cell<u64>,
 }
 
 impl HeapStore {
@@ -112,8 +169,62 @@ impl HeapStore {
         };
         self.atom_numbers.borrow_mut().insert(units.into(), atom);
         drop(atoms);
+        if sg_vm::index_of(units).is_none() {
+            let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+            self.heap.set_shape_of(string, tag);
+        }
         self.note_young_atom(atom, string);
         Ok(atom)
+    }
+
+    #[inline]
+    pub(crate) fn string_key_impl(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> {
+        let s = string.get();
+        let word = self.heap.shape_of(s).unwrap_or(0);
+        let tag = (word >> 32) & 3;
+        if tag == 2 {
+            return Ok(Key::Index(word as u32));
+        }
+        if tag == 1 && (word >> 34) == self.meta.atom_epoch.get() {
+            return Ok(Key::Name(word as u32));
+        }
+        self.string_key_slow(string)
+    }
+
+    #[inline(never)]
+    fn string_key_slow(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> {
+        let s = string.get();
+        enum Found {
+            Index(u32),
+            Atom(u32),
+            Miss(Vec<u16>),
+        }
+        let found = self.with_string(s, |units| {
+            if let Some(i) = sg_vm::index_of(units) {
+                Found::Index(i)
+            } else if let Some(&atom) = self.atom_numbers.borrow().get(units) {
+                Found::Atom(atom)
+            } else {
+                Found::Miss(units.to_vec())
+            }
+        });
+        match found {
+            Found::Index(i) => {
+                self.heap.set_shape_of(s, (2u64 << 32) | u64::from(i));
+                Ok(Key::Index(i))
+            }
+            Found::Atom(atom) => {
+                let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+                self.heap.set_shape_of(s, tag);
+                Ok(Key::Name(atom))
+            }
+            Found::Miss(units) => {
+                let atom = self.intern(&units)?;
+                let tag = (self.meta.atom_epoch.get() << 34) | (1u64 << 32) | u64::from(atom);
+                self.heap.set_shape_of(string.get(), tag);
+                Ok(Key::Name(atom))
+            }
+        }
     }
 
     pub(crate) fn concat_strings_impl(&self, a: &Cell<Value>, b: &Cell<Value>) -> Result<Value, OutOfMemory> {
@@ -287,6 +398,7 @@ impl HeapStore {
         }
         if freed_atoms > 0 {
             self.atom_numbers.borrow_mut().retain(|_, &mut atom| live_atoms[atom as usize]);
+            self.meta.atom_epoch.set(self.meta.atom_epoch.get().wrapping_add(1) & ((1u64 << 30) - 1));
         }
 
         let mut freed_shape_symbols = false;
