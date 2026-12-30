@@ -5,7 +5,7 @@ use crate::convert::to_int32;
 use crate::numeric::Operator;
 use crate::store::{ErrorKind, Kind, Store, Word};
 use sg_bytecode::{Op, NEAR};
-use sg_jit::{CallIc, JitHost, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
+use sg_jit::{CallIc, JitHost, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
 use std::cell::Cell;
 
 fn halt_to_exit(h: Halt) -> u32 {
@@ -37,18 +37,19 @@ impl<S: Store> Vm<S> {
             return;
         }
         let Some(slot) = at.ensure_call_ic().get(usize::from(fb)) else { return };
-        slot.set(CallIc {
+        let flags = (if lexical { CALL_IC_LEXICAL } else { 0 })
+            | (if compiled.needs_this_obj { CALL_IC_NEEDS_THIS_OBJ } else { 0 });
+        let mut bucket = slot.get();
+        bucket.insert(CallIc {
             code_id: code,
-            params: compiled.params,
             frame_size: compiled.frame_size,
-            expected_tag,
-            needs_this_obj: u8::from(compiled.needs_this_obj),
-            lexical: u8::from(lexical),
-            _pad: [0; 2],
+            params: compiled.params as u8,
+            flags,
             entry: compiled.entry_ptr(),
             ic_ptr: target.ensure_ic().as_ptr().cast(),
             call_ic_ptr: target.ensure_call_ic().as_ptr().cast(),
         });
+        slot.set(bucket);
     }
 
     fn jit_exec_arith_op(&self, op: &Op, r: &[Cell<S::V>; NEAR], feedback: &[Cell<u8>]) -> Option<Result<(), Halt>> {

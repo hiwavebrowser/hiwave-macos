@@ -21,7 +21,7 @@ mod weak;
 
 pub use bytes::{BorrowedGuard, BorrowedSpan, BytesInfo};
 pub use handles::{Escapable, Local, Scope};
-pub use raw::RootSource;
+pub use raw::{PropRead, PropReadResult, PropWrite, RootSource};
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use old::OldSpace;
@@ -160,8 +160,13 @@ const fn value_slots(header: u64) -> usize {
 }
 
 /// Direct-mapped L1-resident cache of verified live object start addresses (nursery + old space).
-/// Cleared on every `scavenge()` and `collect()`. 2048 × 8 B = 16 KiB (fits comfortably in L1d).
-const HEAP_STARTS_CACHE_LEN: usize = 2048;
+/// Cleared on every `scavenge()` and `collect()`. 8192 × 8 B = 64 KiB (fits inside M-series 128 KiB L1d).
+const HEAP_STARTS_CACHE_LEN: usize = 8192;
+
+#[inline(always)]
+pub(crate) const fn starts_cache_idx(addr: u64) -> usize {
+    (((addr >> 4) ^ (addr >> 17)) as usize) & (HEAP_STARTS_CACHE_LEN - 1)
+}
 
 /// One thread's heap. It is neither `Send` nor `Sync`.
 pub struct Heap<W: Word> {
@@ -312,8 +317,7 @@ impl<W: Word> Heap<W> {
 
     #[inline(always)]
     pub(crate) fn record_start(&self, addr: u64) {
-        let idx = (((addr >> 4) ^ (addr >> 14)) as usize) & (HEAP_STARTS_CACHE_LEN - 1);
-        self.starts_cache[idx].set(addr);
+        self.starts_cache[starts_cache_idx(addr)].set(addr);
     }
 
     fn clear_starts_cache(&self) {

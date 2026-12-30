@@ -197,20 +197,24 @@ fn vm_key(key: PropertyKey) -> Key {
     }
 }
 
-const ATTRIBUTES: [(Attrs, Attributes); 4] = [
-    (Attrs::WRITABLE, Attributes::WRITABLE),
-    (Attrs::ENUMERABLE, Attributes::ENUMERABLE),
-    (Attrs::CONFIGURABLE, Attributes::CONFIGURABLE),
-    (Attrs::ACCESSOR, Attributes::ACCESSOR),
-];
-
+#[inline(always)]
 pub(crate) fn attributes(attrs: Attrs) -> Attributes {
-    let none = Attributes::DATA.without(Attributes::DATA);
-    ATTRIBUTES.iter().filter(|(a, _)| attrs.has(*a)).fold(none, |all, (_, b)| all.with(*b))
+    let mut out = Attributes::DATA.without(Attributes::DATA);
+    if attrs.has(Attrs::WRITABLE) { out = out.with(Attributes::WRITABLE); }
+    if attrs.has(Attrs::ENUMERABLE) { out = out.with(Attributes::ENUMERABLE); }
+    if attrs.has(Attrs::CONFIGURABLE) { out = out.with(Attributes::CONFIGURABLE); }
+    if attrs.has(Attrs::ACCESSOR) { out = out.with(Attributes::ACCESSOR); }
+    out
 }
 
-fn attrs(attributes: Attributes) -> Attrs {
-    ATTRIBUTES.iter().filter(|(_, b)| attributes.contains(*b)).fold(Attrs::NONE, |all, (a, _)| all.with(*a))
+#[inline(always)]
+pub(crate) fn attrs(attributes: Attributes) -> Attrs {
+    let mut bits = 0u8;
+    if attributes.contains(Attributes::WRITABLE) { bits |= Attrs::WRITABLE.0; }
+    if attributes.contains(Attributes::ENUMERABLE) { bits |= Attrs::ENUMERABLE.0; }
+    if attributes.contains(Attributes::CONFIGURABLE) { bits |= Attrs::CONFIGURABLE.0; }
+    if attributes.contains(Attributes::ACCESSOR) { bits |= Attrs::ACCESSOR.0; }
+    Attrs(bits)
 }
 
 impl HeapStore {
@@ -292,16 +296,14 @@ impl HeapStore {
     }
 
     /// The store's own slot `index` of an object.
+    #[inline]
     fn fixed(&self, object: Value, index: u32) -> Value {
         self.heap.read_slot(object, EXTRA + index).expect("a live object with this internal slot")
     }
 
+    #[inline]
     fn set_fixed(&self, object: Value, index: u32, value: Value) {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let value = handle(scope, value);
-            object::set_extra(scope, &shapes, object, index, value);
-        });
+        assert!(self.heap.write_slot(object, EXTRA + index, value), "a live object with this internal slot");
     }
 
     /// A new object holding `proto`, with `slots` internal slots after the store's.
@@ -350,19 +352,7 @@ impl HeapStore {
 
     /// The realm ID stored on a `Class::Global` object (slot 0, defaulting to 0 if allocated with 0 slots).
     fn global_realm(&self, object: Value) -> u32 {
-        let shapes = self.shapes.borrow();
-        let raw = self.with(object, |scope, obj| {
-            let slots = scope.slots(obj);
-            let inline = u32::from(shapes.inline_slots(object::shape(scope, obj)));
-            // `object::extra` starts at `inline + 2` (after inline properties, overflow, and elements slots).
-            let extra_index = FIXED;
-            if slots > inline + 2 + extra_index {
-                object::extra(scope, &shapes, obj, extra_index)
-            } else {
-                Value::int32(0)
-            }
-        });
-        raw.as_int32().unwrap_or(0) as u32
+        self.heap.read_slot(object, EXTRA + FIXED).and_then(|v| v.as_int32()).unwrap_or(0) as u32
     }
 
     /// The `(realm, atom)` of `key` when it names a global: a name, on a live realm's global object.
@@ -374,10 +364,6 @@ impl HeapStore {
             }
             _ => None,
         }
-    }
-
-    fn is_array_length(&self, object: Value, key: Key) -> bool {
-        key == names::LENGTH && self.class(object) == Class::Array
     }
 
     /// An array's `length` follows its indices.
@@ -741,8 +727,9 @@ impl Store for HeapStore {
     }
 
     fn extensible(&self, object: Value) -> bool {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| shapes.is_extensible(object::shape(scope, object)))
+        let bits = self.heap.shape_of(object).expect("a live object") as u32;
+        let id = sg_object::ShapeId::from_bits(bits).expect("an object with a shape");
+        self.shapes.borrow().is_extensible(id)
     }
 
     fn prevent_extensions(&self, object: Value) {
@@ -753,21 +740,9 @@ impl Store for HeapStore {
         });
     }
 
+    #[inline]
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
-        if let Some((realm, atom)) = self.global_atom(object, key) {
-            let number = *self.global_numbers.borrow().get(&atom)?;
-            return self.with_realm_globals(realm, |globals| {
-                let g = globals.get(number as usize)?;
-                g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter })
-            })?;
-        }
-        if self.is_array_length(object, key) {
-            let attrs = if self.length_writable(object) { Attrs::WRITABLE } else { Attrs::NONE };
-            return Some(Own { attrs, value: self.fixed(object, A), setter: Value::undefined() });
-        }
-        let shapes = self.shapes.borrow();
-        let own = self.with(object, |scope, object| object::get(scope, &shapes, object, property_key(key)))?;
-        Some(Own { attrs: attrs(own.attributes), value: own.value, setter: own.setter })
+        self.own_impl(object, key)
     }
 
     fn define_data(
@@ -826,27 +801,9 @@ impl Store for HeapStore {
         Ok(())
     }
 
+    #[inline]
     fn put(&self, object: Value, key: Key, value: Value) {
-        if let Some((realm, atom)) = self.global_atom(object, key) {
-            let number = self.global(atom) as usize;
-            let wrote = self.with_realm_globals_mut(realm, |globals| {
-                if let Some(g) = globals.get_mut(number) {
-                    g.value = value;
-                    true
-                } else {
-                    false
-                }
-            });
-            if wrote == Some(true) {
-                self.note_young_global(realm, number as u32, value);
-            }
-            return;
-        }
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let value = handle(scope, value);
-            object::put(scope, &shapes, object, property_key(key), value);
-        });
+        self.put_impl(object, key, value);
     }
 
     fn remove(&self, object: Value, key: Key) {

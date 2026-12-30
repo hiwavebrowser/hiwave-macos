@@ -1,11 +1,11 @@
-//! Direct monomorphic `CallIc`, slow `Call`/`Construct`, and `Return` codegen.
+//! Direct polymorphic `CallIcSlot`, slow `Call`/`Construct`, and `Return` codegen.
 
 use super::{
     emit_ic_addr, emit_sync_fuel_and_call, FUEL_RELOAD, MAX_FRAMES, OBJECT_KIND, OFF_FN_CODE, OFF_TAG, RESERVE,
     T_UNDEFINED,
 };
 use crate::arm64::*;
-use crate::{CallIc, JitCtx, JitHelpers, EXIT_RETURN};
+use crate::{CallIc, CallIcSlot, JitCtx, JitHelpers, CALL_IC_LEXICAL, CALL_IC_WAYS, EXIT_RETURN};
 use sg_bytecode::{Function, Op};
 use std::mem::offset_of;
 
@@ -99,6 +99,23 @@ fn emit_call(a: &mut Asm, func: &Function, pc: usize, d: u8, w: u8, argc: u8, fb
     a.bind(done);
 }
 
+fn emit_probe_call_ic(a: &mut Asm, fb: u16, matched: Label, slow_call: Label) {
+    let probe = a.label();
+    emit_ic_addr(a, X10, X27, fb, std::mem::size_of::<CallIcSlot>() as u32);
+    a.mov_imm32(W8, CALL_IC_WAYS as u32);
+
+    a.bind(probe);
+    a.ldr_x(X14, X10, offset_of!(CallIc, entry) as u32);
+    a.cbz_x(X14, slow_call);
+    a.ldr_w(W13, X10, offset_of!(CallIc, code_id) as u32);
+    a.cmp_w(W11, W13);
+    a.b_cond(Cond::Eq, matched);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow_call);
+    a.add_x_imm(X10, X10, std::mem::size_of::<CallIc>() as u16);
+    a.b(probe);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_direct_call_fast(
     a: &mut Asm,
@@ -119,30 +136,33 @@ fn emit_direct_call_fast(
     a.cmp_w_imm(W11, OBJECT_KIND);
     a.b_cond(Cond::Ne, slow_call);
 
-    emit_ic_addr(a, X10, X27, fb, std::mem::size_of::<CallIc>() as u32);
-    a.ldr_x(X14, X10, offset_of!(CallIc, entry) as u32);
-    a.cbz_x(X14, slow_call);
-
     a.ldr_x(X11, X9, OFF_TAG);
     a.eor_x(X12, X11, X23);
     a.tst_x_hi32(X12);
     a.b_cond(Cond::Ne, slow_call);
     a.ldr_w(W13, X20, offset_of!(JitCtx, expected_fn_tag) as u32);
     // Compare against the active realm, even when another realm populated this site.
+    // Delta 0 = SCRIPT, delta 1 = SCRIPT_WITH_THIS; anything else is NATIVE or another realm.
     a.subs_w(X16.w(), W11, W13);
-    a.ldrb(W13, X10, offset_of!(CallIc, lexical) as u32);
-    a.cmp_w(X16.w(), W13);
-    a.b_cond(Cond::Ne, slow_call);
-    a.mov_x(X17, X9);
+    a.cmp_w_imm(X16.w(), 1);
+    a.b_cond(Cond::Hi, slow_call);
 
     a.ldr_x(X11, X9, OFF_FN_CODE);
-    a.ldr_w(W13, X10, offset_of!(CallIc, code_id) as u32);
-    a.cmp_w(W11, W13);
+    a.mov_x(X17, X9);
+
+    let matched = a.label();
+    emit_probe_call_ic(a, fb, matched, slow_call);
+
+    a.bind(matched);
+    a.ldrb(W9, X10, offset_of!(CallIc, flags) as u32);
+    a.mov_imm32(W13, u32::from(CALL_IC_LEXICAL));
+    a.and_w(W13, W9, W13);
+    a.cmp_w(X16.w(), W13);
     a.b_cond(Cond::Ne, slow_call);
 
     let this_ok = a.label();
-    a.ldrb(W13, X10, offset_of!(CallIc, needs_this_obj) as u32);
-    a.cbz_w(W13, this_ok);
+    a.lsr_x_imm(X9, X9, 1);
+    a.cbz_w(W9, this_ok);
     a.ldr_x(X11, X19, (u32::from(w) + 1) * 8);
     a.eor_x(X12, X11, X24);
     a.tst_x_hi16(X12);
@@ -156,10 +176,8 @@ fn emit_direct_call_fast(
 
     a.ldr_w(W12, X20, offset_of!(JitCtx, frame_base) as u32);
     a.add_w_imm(W12, W12, u16::from(w));
-    a.ldr_w(W13, X10, offset_of!(CallIc, params) as u32);
-    a.lsr_x_imm(X15, X13, 16); // W15 = frame_size
-    a.mov_imm32(W9, 0xFFFF);
-    a.and_w(W13, W13, W9); // W13 = params
+    a.ldrh(W15, X10, offset_of!(CallIc, frame_size) as u32);
+    a.ldrb(W13, X10, offset_of!(CallIc, params) as u32);
     a.add_x(X9, X12, X15); // new_end = new_base + frame_size
 
     a.add_x_imm(X0, X12, 256);
