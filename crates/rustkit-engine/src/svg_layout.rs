@@ -394,20 +394,6 @@ impl layout_ctx::LayoutCtx {
         let order = sheet_document_order(document, &inline_owned, external.len(), owners, javascript_enabled);
         let inline: Vec<Rc<Stylesheet>> = inline_owned.into_iter().map(|(_, sheet)| sheet).collect();
         let rules = self.svg_paint_rules(inline, external, &order, viewport);
-        let sheet_rule = |source: SheetRef, rule: usize| -> &rustkit_css::Rule {
-            match source {
-                SheetRef::Inline(i) => &rules.inline[i].rules[rule],
-                SheetRef::External(i) => &external[i].rules[rule],
-            }
-        };
-        // (order, rule, the subject keys of its selector list, its members with their specificities)
-        let paint_rules: Vec<(usize, &rustkit_css::Rule, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)> = rules
-            .paint
-            .iter()
-            .map(|(order, source, rule, keys, members)| {
-                (*order, sheet_rule(*source, *rule), keys.clone(), members.clone())
-            })
-            .collect();
         // Share the same per-node custom properties between author paint
         // declarations and presentation attributes. Populate only on var().
         let mut memo = HashMap::new();
@@ -416,15 +402,32 @@ impl layout_ctx::LayoutCtx {
         // Share ancestor & sibling keys across every element and rule in this read-only pass.
         let _query_scope = rustkit_dom::QueryScope::enter();
         svg_prepass::note_state(state);
-        if paint_rules.is_empty() {
+        if rules.paint.is_empty() {
             return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new(), memo);
         }
 
-        fn walk(node: &Rc<Node>, under: bool, reached: &dyn Fn(usize) -> bool, f: &mut impl FnMut(&Rc<Node>, bool)) {
+        fn walk(
+            node: &Rc<Node>,
+            under: bool,
+            reached: &dyn Fn(usize) -> bool,
+            chain: &mut Vec<Rc<Node>>,
+            chain_marks: &mut Vec<u8>,
+            marks: &dyn Fn(usize) -> u8,
+            f: &mut impl FnMut(&Rc<Node>, bool, &[Rc<Node>], &[u8]),
+        ) {
             let under = under || reached(node.id.raw());
-            f(node, under);
+            let pushed = node.is_element();
+            if pushed {
+                chain.push(node.clone());
+                chain_marks.push(marks(node.id.raw()));
+                f(node, under, chain, chain_marks);
+            }
             for child in node.borrow_children().iter() {
-                walk(child, under, reached, f);
+                walk(child, under, reached, chain, chain_marks, marks, f);
+            }
+            if pushed {
+                chain.pop();
+                chain_marks.pop();
             }
         }
         // HOVER-FULL-REBUILD: with the DOM, sheets and viewport as they were
@@ -450,106 +453,82 @@ impl layout_ctx::LayoutCtx {
         let reached = |raw: usize| reach.as_ref().is_none_or(|(reached, _)| reached.contains(&raw));
         let checked = &state.checked;
         let mut cand = Vec::new();
+        let mut won: Vec<(bool, (usize, usize, usize), usize, &str, std::borrow::Cow<'_, str>, svg_prepass::PaintWide)> =
+            Vec::new();
+        let mut transitions: Vec<(bool, (usize, usize, usize), usize, &str, std::borrow::Cow<'_, str>)> = Vec::new();
         let mut compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
             SVG_PAINT_COMPUTES.with(|c| c.set(c.get() + 1));
             let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { return None };
             let keyed = KeyedElement::of(tag_name, attributes);
             rules.paint_index.candidates(&keyed, &mut cand);
-            let mut won: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
-            let mut transitions: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
+            won.clear();
+            transitions.clear();
+            let mut any_wide = false;
             for &ri in &cand {
-                let (order, rule, keys, members) = &paint_rules[ri];
-                let (order, rule) = (*order, *rule);
+                let (order, _, _, keys, members, decls) = &rules.paint[ri];
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                // SVG-PAINT-SELECTOR-CACHE: the members, prepared selectors, and specificities were worked out
-                // once, when the rule set was read (`svg_paint_rules`).
+                // SVG-PAINT-SELECTOR-CACHE: per-member subject keys reject non-matching comma-list
+                // branches before running the prepared selector matcher.
                 let specificity = members
                     .iter()
-                    .filter(|m| m.matches(n, checked))
+                    .filter(|m| m.matches_keyed(n, &keyed, checked))
                     .map(|m| m.specificity)
                     .max();
                 let Some(specificity) = specificity else { continue };
-                for decl in &rule.declarations {
-                    let rustkit_css::PropertyValue::Specified(value) = &decl.value else { continue };
-                    let property = decl.property.as_str();
-                    let transition = SVG_TRANSITION_PROPERTIES.contains(&property);
-                    if !transition && !SVG_PAINT_PROPERTIES.contains(&property) {
-                        continue;
-                    }
-                    let value = if next_var(value).is_some() {
+                for decl in decls.iter() {
+                    if decl.has_var {
                         let vars = self.svg_custom_properties(n, &rules, checked, &mut memo);
-                        let Some(value) = self.resolve_css_variables_or_invalid(value, &*vars) else {
+                        let Some(value) = self.resolve_css_variables_or_invalid(&decl.value, &*vars) else {
                             continue;
                         };
-                        value
+                        if decl.transition {
+                            transitions.push((decl.important, specificity, *order, decl.property.as_str(), std::borrow::Cow::Owned(value)));
+                            continue;
+                        }
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() || value.contains(';') || (value.contains('"') && value.contains('\'')) {
+                            continue;
+                        }
+                        let cleaned = if trimmed.contains('"') { trimmed.replace('"', "'") } else { trimmed.to_string() };
+                        let wide = svg_prepass::classify_paint_wide(decl.property.as_str(), &cleaned);
+                        any_wide |= wide != svg_prepass::PaintWide::None;
+                        won.push((decl.important, specificity, *order, decl.property.as_str(), std::borrow::Cow::Owned(cleaned), wide));
+                    } else if decl.transition {
+                        transitions.push((decl.important, specificity, *order, decl.property.as_str(), std::borrow::Cow::Borrowed(decl.value.as_str())));
                     } else {
-                        resolve_light_dark(value.clone())
-                    };
-                    if transition {
-                        transitions.push((decl.important, specificity, order, property, value));
-                        continue;
+                        any_wide |= decl.wide != svg_prepass::PaintWide::None;
+                        won.push((decl.important, specificity, *order, decl.property.as_str(), std::borrow::Cow::Borrowed(decl.value.as_str()), decl.wide));
                     }
-                    if value.trim().is_empty() || value.contains(';') || (value.contains('"') && value.contains('\'')) {
-                        continue;
-                    }
-                    let value = value.replace('"', "'");
-                    won.push((decl.important, specificity, order, decl.property.as_str(), value));
                 }
             }
-            if won.is_empty() && transitions.is_empty() {
-                return None;
-            }
-            won.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
-            transitions.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
-            let mut style = SvgPaintStyle {
-                transitions: transitions
-                    .into_iter()
-                    .map(|(_, _, _, property, value)| (property.to_string(), value))
-                    .collect(),
-                ..SvgPaintStyle::default()
-            };
-            // The winner per property is its last entry; a CSS-wide
-            // keyword there is applied here rather than written out.
-            let mut keyword: HashMap<&str, String> = HashMap::new();
-            for (_, _, _, property, value) in &won {
-                keyword.insert(property, value.trim().to_ascii_lowercase());
-            }
-            let wide = |v: &str| matches!(v, "inherit" | "unset" | "initial" | "revert" | "revert-layer");
-            for (property, value) in &keyword {
-                let inherits = value == "inherit"
-                    || (value == "unset" && !SVG_PAINT_NOT_INHERITED.contains(property));
-                if inherits {
-                    style.inherit.push(property.to_string());
-                }
-            }
-            style.inherit.sort();
-            won.retain(|(_, _, _, property, _)| !keyword.get(property).is_some_and(|v| wide(v)));
-            if won.is_empty() && style.inherit.is_empty() && style.transitions.is_empty() {
-                return None;
-            }
-            for (important, _, _, property, value) in won {
-                let out = if important { &mut style.important } else { &mut style.normal };
-                out.push_str(property);
-                out.push(':');
-                out.push_str(value.trim());
-                out.push(';');
-            }
-            Some(style)
+            svg_prepass::finalize_svg_paint_style(&mut won, &mut transitions, any_wide)
         };
         let mut prepass = self.svg_prepass.borrow_mut();
         let mut styles = HashMap::new();
+        let mut chain: Vec<Rc<Node>> = Vec::new();
+        let mut chain_marks: Vec<u8> = Vec::new();
+        let marks = |raw: usize| state.mark_bits(raw);
         for svg_el in document.get_elements_by_tag_name("svg") {
+            chain.clear();
+            chain_marks.clear();
             let mut above = svg_el.parent();
             let mut under = false;
-            while let Some(node) = above.filter(|_| !under) {
-                under = reached(node.id.raw());
+            while let Some(node) = above {
+                if !under {
+                    under = reached(node.id.raw());
+                }
                 above = node.parent();
+                chain.push(node);
             }
-            walk(&svg_el, under, &reached, &mut |n, under| {
-                if styles.contains_key(&n.id.raw()) || !n.is_element() {
+            chain.reverse();
+            for n in &chain {
+                chain_marks.push(marks(n.id.raw()));
+            }
+            walk(&svg_el, under, &reached, &mut chain, &mut chain_marks, &marks, &mut |n, under, ch, cm| {
+                if styles.contains_key(&n.id.raw()) {
                     return;
                 }
                 if let (false, Some((_, map))) = (under, reach.as_ref()) {
@@ -566,7 +545,7 @@ impl layout_ctx::LayoutCtx {
                 let style = match rules.local {
                     // The rules read only the element and its ancestors:
                     // an element whose chain is unchanged keeps its answer.
-                    true => prepass.element_paint(n, &rules, &|raw| state.mark_bits(raw), &mut |n| compute(n)),
+                    true => prepass.element_paint_with_chain(n, ch, cm, &rules, &mut |n| compute(n)),
                     false => compute(n),
                 };
                 if let Some(style) = style {
@@ -824,16 +803,15 @@ impl layout_ctx::LayoutCtx {
                     SVG_PAINT_PROPERTIES.contains(&d.property.as_str())
                         || SVG_TRANSITION_PROPERTIES.contains(&d.property.as_str())
                 }) {
-                    let keys = self.subject_keys(&rule.selector);
-                    paint_uses_vars |= rule.declarations.iter().any(|decl| {
-                        (SVG_PAINT_PROPERTIES.contains(&decl.property.as_str())
-                            || SVG_TRANSITION_PROPERTIES.contains(&decl.property.as_str()))
-                            && matches!(&decl.value, rustkit_css::PropertyValue::Specified(v) if next_var(v).is_some())
-                    });
-                    paint.push((order, source, index, keys, selector_members(&rule.selector)));
+                    let decls = svg_prepass::prep_paint_decls(rule);
+                    if !decls.is_empty() {
+                        let keys = self.subject_keys(&rule.selector);
+                        paint_uses_vars |= decls.iter().any(|d| d.has_var);
+                        paint.push((order, source, index, keys, selector_members(self, &rule.selector), decls));
+                    }
                 }
                 if rule.declarations.iter().any(|d| d.property.starts_with("--")) {
-                    vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(&rule.selector)));
+                    vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(self, &rule.selector)));
                 }
                 order += 1;
             }
@@ -847,10 +825,13 @@ impl layout_ctx::LayoutCtx {
         // A variable used by a paint rule can depend on a different
         // selector. Include those selectors in reuse and hover checks.
         let selectors = || {
-            paint.iter().chain(vars.iter().filter(|_| paint_uses_vars))
-                .map(|(_, source, index, ..)| match *source {
-                    SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
-                    SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
+            paint
+                .iter()
+                .map(|(_, source, index, ..)| (*source, *index))
+                .chain(vars.iter().filter(|_| paint_uses_vars).map(|(_, source, index, ..)| (*source, *index)))
+                .map(|(source, index)| match source {
+                    SheetRef::Inline(i) => inline[i].rules[index].selector.as_str(),
+                    SheetRef::External(i) => external[i].rules[index].selector.as_str(),
                 })
         };
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
@@ -950,7 +931,14 @@ pub(crate) struct SvgPaintRules {
     /// The sheets that count, copied with their `@layer` ranks assigned (`Rule::layer_order`); empty when no
     /// sheet has a layer, and the rules are then the sheets' own.
     pub(crate) layered: Vec<(SheetRef, Stylesheet)>,
-    pub(crate) paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
+    pub(crate) paint: Vec<(
+        usize,
+        SheetRef,
+        usize,
+        Rc<Vec<SubjectKey>>,
+        Rc<Vec<SelectorMember>>,
+        Rc<Vec<svg_prepass::PreppedPaintDecl>>,
+    )>,
     pub(crate) paint_index: svg_prepass::SvgRuleIndex,
     pub(crate) vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     pub(crate) vars_index: svg_prepass::SvgRuleIndex,

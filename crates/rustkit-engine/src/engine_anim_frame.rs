@@ -476,6 +476,21 @@ impl Engine {
         }
     }
 
+    fn check_forced_reuse(
+        &self,
+        id: EngineViewId,
+        forced: Option<forced_reuse::ForcedTree>,
+        document: &Rc<Document>,
+        bounds: (f32, f32),
+    ) -> Option<forced_reuse::ForcedTree> {
+        let candidate = forced?;
+        let building = self.build_view(id);
+        let view = self.views.get(&id)?;
+        let outcome = candidate.reuse_outcome(&self.lctx, &view.lay, document, &building, bounds);
+        forced_reuse::note(outcome);
+        (outcome == "hit").then_some(candidate)
+    }
+
     pub(crate) fn relayout_uncounted(&mut self, id: EngineViewId) -> Result<bool, EngineError> {
         // This build reads the hovered and pressed chains as they are now.
         let mut restyle_only = false;
@@ -518,10 +533,14 @@ impl Engine {
 
         debug!(?id, width = bounds.0, height = bounds.1, "Performing layout");
 
-        // Inline <svg> subtrees parse into svg_cache before the tree build,
-        // which only looks the documents up; the author paint declarations
-        // go first, since they are part of the markup that is parsed.
-        {
+        // FORCED-LAYOUT-REUSE fast path: when not verifying and not pointer-restyling,
+        // validate the forced tree before the SVG pre-pass so a hit skips both SVG work and build.
+        let had_forced = forced.is_some();
+        let early_reuse = (!restyle_only && !forced_reuse::verifies())
+            .then(|| self.check_forced_reuse(id, forced.take(), &document, bounds))
+            .flatten();
+
+        if early_reuse.is_none() {
             let _svg = relayout_cause::time_stage(relayout_cause::Stage::Svg);
             self.cache_svg_paint_styles(&document, id, Some(bounds));
             self.lctx.cache_inline_svgs(&document, self.views.get(&id).map(|v| &*v.lay));
@@ -552,7 +571,7 @@ impl Engine {
         // speculative paint build here would overwrite last_build_elements
         // with a partial count and prevent the next measured edit from
         // retaining a large tree. Validate the forced tree first instead.
-        if let Some(written) = script_roots.filter(|_| forced.is_none()) {
+        if let Some(written) = script_roots.filter(|_| !had_forced) {
             if self.repaint_script_restyled(id, &document, &external_stylesheets, bounds, written)? {
                 return Ok(true);
             }
@@ -569,13 +588,7 @@ impl Engine {
         }
         // FORCED-LAYOUT-REUSE: the tree the task's last forced layout built, when nothing that
         // build read has changed since (`forced_reuse`).
-        let reuse = forced.and_then(|forced| {
-            let building = self.build_view(id);
-            let view = self.views.get(&id)?;
-            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, bounds);
-            forced_reuse::note(outcome);
-            (outcome == "hit").then_some(forced)
-        });
+        let reuse = early_reuse.or_else(|| self.check_forced_reuse(id, forced, &document, bounds));
         let mut repainted = false;
         let mut measured_scroll = None;
         let mut retained_list = None;
