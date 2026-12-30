@@ -271,10 +271,18 @@ impl<S: Store> JitHost for Vm<S> {
         };
         r[usize::from(d)].set(v);
         self.sync_all_ics();
-        if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
+        let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
+        let plan = if key.as_int32().is_some_and(|i| i >= 0) {
+            self.store.ic_plan_elem(obj)
+        } else if key.kind() == Kind::String {
+            self.store.ic_plan_keyed_get(obj, key)
+        } else {
+            None
+        };
+        if let Some(plan) = plan {
             if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
-                bucket.entries[0] = plan;
+                bucket.insert(plan);
                 cell.set(bucket);
                 self.note_ic_populated(at);
             }
@@ -301,10 +309,18 @@ impl<S: Store> JitHost for Vm<S> {
             return halt_to_exit(h);
         }
         self.sync_all_ics();
-        if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
+        let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
+        let plan = if key.as_int32().is_some_and(|i| i >= 0) {
+            self.store.ic_plan_elem(obj)
+        } else if key.kind() == Kind::String {
+            self.store.ic_plan_keyed_set(obj, key)
+        } else {
+            None
+        };
+        if let Some(plan) = plan {
             if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
-                bucket.entries[0] = plan;
+                bucket.insert(plan);
                 cell.set(bucket);
                 self.note_ic_populated(at);
             }

@@ -34,6 +34,8 @@ pub const IC_TRANSITION_OVERFLOW: u8 = 7;
 pub const IC_PROTO_GETTER: u8 = 8;
 pub const IC_PROTO_SETTER: u8 = 9;
 pub const IC_PROTO_MISSING: u8 = 10;
+pub const IC_KEYED_OWN_INLINE: u8 = 11;
+pub const IC_KEYED_OWN_OVERFLOW: u8 = 12;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -71,13 +73,16 @@ pub struct PropIcSlot {
 }
 
 impl PropIcSlot {
-    /// Inserts or updates `entry` in this 4-way bucket (replaces matching `(shape, p1_shape, kind)`,
+    /// Inserts or updates `entry` in this 4-way bucket (replaces matching key,
     /// fills first empty, or rotates slot 0..3 so polymorphic OOP & DOM call sites stabilize).
     #[inline]
     pub fn insert(&mut self, entry: PropIc) {
         for e in &mut self.entries {
             if e.kind == IC_EMPTY
-                || (e.shape == entry.shape && e.p1_shape == entry.p1_shape && e.kind == entry.kind)
+                || (e.shape == entry.shape
+                    && e.p1_shape == entry.p1_shape
+                    && e.kind == entry.kind
+                    && (entry.kind < IC_KEYED_OWN_INLINE || e.to_shape == entry.to_shape))
             {
                 *e = entry;
                 return;

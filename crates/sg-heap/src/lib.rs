@@ -298,7 +298,7 @@ impl<W: Word> Heap<W> {
         shape_word: u64,
         proto_slot: u32,
         proto: W,
-        extra_init: Option<(u32, W)>,
+        extra_inits: &[(u32, W)],
     ) -> Option<W> {
         if self.collecting.get()
             || self.config.stress != 0
@@ -317,7 +317,7 @@ impl<W: Word> Heap<W> {
         counters.allocated_bytes += words as u64 * 8;
         self.counters.set(counters);
         // SAFETY: `bump` returned `words` unused words at `addr` inside the active nursery semispace.
-        // Because the new object is young, storing `proto`/`extra_init` needs no generational write barrier.
+        // Because the new object is young, storing `proto`/`extra_inits` needs no generational write barrier.
         unsafe {
             space::write(addr, header(kind, slots));
             space::write(addr + 8, shape_word);
@@ -327,9 +327,43 @@ impl<W: Word> Heap<W> {
             }
             debug_assert!((proto_slot as usize) < slots as usize);
             space::write(addr + (HEADER_WORDS + proto_slot as usize) as u64 * 8, proto.bits());
-            if let Some((slot, val)) = extra_init {
+            for &(slot, val) in extra_inits {
                 debug_assert!((slot as usize) < slots as usize);
                 space::write(addr + (HEADER_WORDS + slot as usize) as u64 * 8, val.bits());
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
+    /// Fast-path nursery bump allocation for a closure environment (`slot 0 = outer`, `1..slots = fill`).
+    /// Returns `None` if nursery is full, too large, or GC is due so the caller falls back to `Scope::alloc`.
+    #[inline]
+    pub fn alloc_nursery_env_fast(&self, kind: u16, slots: u32, outer: W, fill: W) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let words = HEADER_WORDS + slots as usize;
+        if slots == 0 || words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words inside the active nursery semispace; young writes need no WB.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, 0);
+            space::write(addr + HEADER_WORDS as u64 * 8, outer.bits());
+            let fill_bits = fill.bits();
+            for i in (HEADER_WORDS + 1)..words {
+                space::write(addr + i as u64 * 8, fill_bits);
             }
         }
         self.record_start(addr);

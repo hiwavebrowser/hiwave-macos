@@ -4,7 +4,7 @@
 //! the one that object's kind gives, and every index is checked against the object. A stale value is therefore
 //! refused, unless another object of the same sort has taken its address since.
 
-use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS, PROTO_HOLDER};
+use crate::{header, header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS, LARGE_BYTES, PROTO_HOLDER};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -272,6 +272,68 @@ impl<W: Word> Heap<W> {
             );
         }
         true
+    }
+
+    /// Fast-path nursery allocation + concatenation of two UTF-16 `DATA` strings without opening a `Scope`.
+    /// Returns `None` if nursery is full, too large, or GC is due so the caller falls back to `Scope::alloc_data`.
+    #[inline]
+    pub fn concat_nursery_units_fast(&self, kind: u16, a: W, len_a: u32, b: W, len_b: u32) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let total = len_a.checked_add(len_b)?;
+        let slots = 1u32.checked_add(total.div_ceil(4))?;
+        let words = HEADER_WORDS + slots as usize;
+        if words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let (a_addr, a_header) = self.object_at(a)?;
+        let (b_addr, b_header) = self.object_at(b)?;
+        if a_header & DATA == 0
+            || b_header & DATA == 0
+            || 1 + len_a.div_ceil(4) as usize > header_slots(a_header)
+            || 1 + len_b.div_ceil(4) as usize > header_slots(b_header)
+        {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        let dst_units = addr + (HEADER_WORDS as u64 + 1) * 8;
+        let a_units = a_addr + (HEADER_WORDS as u64 + 1) * 8;
+        let b_units = b_addr + (HEADER_WORDS as u64 + 1) * 8;
+        // SAFETY: `bump` returned `words` unused words inside the active nursery without moving `a` or `b`,
+        // both source lengths were checked against their headers, and all pointers are 2-byte aligned and non-overlapping.
+        unsafe {
+            space::write(addr, header(kind, slots) | DATA);
+            space::write(addr + 8, 0);
+            space::write(addr + HEADER_WORDS as u64 * 8, u64::from(total));
+            if total % 4 != 0 {
+                space::write(addr + (words as u64 - 1) * 8, 0);
+            }
+            if len_a > 0 {
+                std::ptr::copy_nonoverlapping(
+                    std::ptr::with_exposed_provenance::<u16>(a_units as usize),
+                    std::ptr::with_exposed_provenance_mut::<u16>(dst_units as usize),
+                    len_a as usize,
+                );
+            }
+            if len_b > 0 {
+                std::ptr::copy_nonoverlapping(
+                    std::ptr::with_exposed_provenance::<u16>(b_units as usize),
+                    std::ptr::with_exposed_provenance_mut::<u16>((dst_units + u64::from(len_a) * 2) as usize),
+                    len_b as usize,
+                );
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
     }
 
     #[inline]

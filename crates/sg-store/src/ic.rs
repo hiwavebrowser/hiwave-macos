@@ -1,14 +1,14 @@
 //! Inline-cache fast paths and planning helpers for [`HeapStore`].
 #![forbid(unsafe_code)]
 
-use crate::{attrs, pack_tag, property_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
+use crate::{attrs, pack_tag, property_key, vm_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
 use sg_heap::{PropRead, PropReadResult, PropWrite};
 use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
     names, Attrs, Class, Key, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
-    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER,
-    IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
+    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 
 /// Maximum prototype chain depth cached by `IC_PROTO_DATA`, `IC_PROTO_GETTER`, and `IC_TRANSITION_*`.
@@ -28,7 +28,8 @@ fn class_of_word(word: u64) -> Option<Class> {
 
 #[inline(always)]
 fn is_ic_class(c: Class) -> bool {
-    matches!(c, Class::Ordinary | Class::Array | Class::Function | Class::Error)
+    !matches!(c, Class::Proxy | Class::Global | Class::String | Class::Arguments | Class::Namespace)
+        && c.element_size().is_none()
 }
 
 #[inline(always)]
@@ -795,5 +796,116 @@ impl HeapStore {
     #[inline(always)]
     pub(crate) fn script_function_tag_impl(&self, realm: u32) -> u32 {
         pack_tag(SCRIPT, realm) as u32
+    }
+
+    #[inline]
+    pub(crate) fn ic_get_keyed_impl(&self, object: Value, key: Value, ic: PropIc) -> Option<Value> {
+        if key.kind() != sg_value::Kind::String {
+            return None;
+        }
+        let k_word = self.heap.shape_of(key)?;
+        if k_word as u32 != ic.to_shape || (k_word >> 32) as u32 != ic.p1_shape {
+            return None;
+        }
+        match ic.kind {
+            IC_KEYED_OWN_INLINE => self.heap.read_slot_if_shape(object, ic.shape, ic.slot),
+            IC_KEYED_OWN_OVERFLOW => self.heap.read_overflow_if_shape(object, ic.shape, OVERFLOW_SLOT, ic.slot),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ic_set_keyed_impl(&self, object: Value, key: Value, ic: PropIc, value: Value) -> bool {
+        if ic.flags & IC_FLAG_WRITABLE == 0 || key.kind() != sg_value::Kind::String {
+            return false;
+        }
+        let Some(k_word) = self.heap.shape_of(key) else { return false };
+        if k_word as u32 != ic.to_shape || (k_word >> 32) as u32 != ic.p1_shape {
+            return false;
+        }
+        match ic.kind {
+            IC_KEYED_OWN_INLINE => self.heap.write_slot_if_shape(object, ic.shape, ic.slot, value),
+            IC_KEYED_OWN_OVERFLOW => self.heap.write_overflow_if_shape(object, ic.shape, OVERFLOW_SLOT, ic.slot, value),
+            _ => false,
+        }
+    }
+
+    fn ic_plan_keyed_own(&self, object: Value, key: Value, require_writable: bool) -> Option<PropIc> {
+        if object.kind() != sg_value::Kind::Object || key.kind() != sg_value::Kind::String {
+            return None;
+        }
+        let k_word = self.heap.shape_of(key)?;
+        let k_hi = (k_word >> 32) as u32;
+        if (k_hi & 3) != 1 || u64::from(k_hi >> 2) != self.meta.atom_epoch.get() {
+            return None;
+        }
+        let atom = k_word as u32;
+        let shape_word = self.heap.shape_of(object)?;
+        let shape_bits = shape_word as u32;
+        let shape_id = sg_object::ShapeId::from_bits(shape_bits)?;
+        let shapes = self.shapes.borrow();
+        if shapes.is_dictionary(shape_id) {
+            return None;
+        }
+        let class = class_of_word(shape_word)?;
+        if !is_ic_class(class) || (class == Class::Array && Key::Name(atom) == names::LENGTH) {
+            return None;
+        }
+        let prop = shapes.lookup(shape_id, property_key(Key::Name(atom)))?;
+        if prop.attributes.contains(Attributes::ACCESSOR) {
+            return None;
+        }
+        let writable = prop.attributes.contains(Attributes::WRITABLE);
+        if require_writable && !writable {
+            return None;
+        }
+        let flags = if writable { IC_FLAG_WRITABLE } else { 0 };
+        let (slot, kind) = match prop.slot.as_inline() {
+            Some(s) => (u32::from(s), IC_KEYED_OWN_INLINE),
+            None => (prop.slot.as_overflow()?, IC_KEYED_OWN_OVERFLOW),
+        };
+        Some(PropIc {
+            shape: shape_bits,
+            p1_shape: k_hi,
+            to_shape: atom,
+            slot,
+            kind,
+            flags,
+            hops: 0,
+            _pad: 0,
+        })
+    }
+
+    pub(crate) fn ic_plan_keyed_get_impl(&self, object: Value, key: Value) -> Option<PropIc> {
+        self.ic_plan_keyed_own(object, key, false)
+    }
+
+    pub(crate) fn ic_plan_keyed_set_impl(&self, object: Value, key: Value) -> Option<PropIc> {
+        self.ic_plan_keyed_own(object, key, true)
+    }
+
+    pub(crate) fn own_for_in_keys_impl(&self, object: Value, out: &mut Vec<(Key, bool)>) -> bool {
+        let Some(shape_word) = self.heap.shape_of(object) else { return false };
+        let Some(class) = class_of_word(shape_word) else { return false };
+        if matches!(class, Class::Proxy | Class::String | Class::Global | Class::Namespace)
+            || class.element_size().is_some()
+        {
+            return false;
+        }
+        let mut keys = Vec::new();
+        {
+            let shapes = self.shapes.borrow();
+            self.with(object, |scope, obj| object::own_for_in_keys(scope, &shapes, obj, &mut keys));
+        }
+        self.count_walked(keys.len() as u64);
+        if class == Class::Array {
+            let indices = keys.iter().take_while(|(k, _)| k.as_index().is_some()).count();
+            out.extend(keys[..indices].iter().map(|&(k, e)| (vm_key(k), e)));
+            out.push((names::LENGTH, false));
+            out.extend(keys[indices..].iter().map(|&(k, e)| (vm_key(k), e)));
+        } else {
+            out.extend(keys.into_iter().map(|(k, e)| (vm_key(k), e)));
+        }
+        true
     }
 }

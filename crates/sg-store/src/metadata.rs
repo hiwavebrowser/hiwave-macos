@@ -1,10 +1,13 @@
 //! Safe-point metadata sweeping for [`HeapStore`]: reclaims dead [`ShapeId`]s, unreferenced dynamic atoms,
 //! and collected dynamic symbols so unique-property, symbol, and navigation churn hits a flat memory plateau.
 
-use crate::{handle, oom, HeapStore, DESCRIPTION, NUMBER, SYMBOL_KIND, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS};
-use sg_object::{object, ShapeId};
+use crate::{
+    handle, oom, pack_tag, HeapStore, A, B, C, DESCRIPTION, ENV_KIND, EXTRA, FIXED, INLINE, NUMBER, PROTO, SCRIPT,
+    SCRIPT_WITH_THIS, SYMBOL_KIND, TAG, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS,
+};
+use sg_object::{object, Root, ShapeId};
 use sg_value::Value;
-use sg_vm::{names, Key, OutOfMemory, Store, Word};
+use sg_vm::{names, Class, Key, OutOfMemory, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
@@ -230,6 +233,9 @@ impl HeapStore {
     pub(crate) fn concat_strings_impl(&self, a: &Cell<Value>, b: &Cell<Value>) -> Result<Value, OutOfMemory> {
         let len_a = self.heap.read_data(a.get(), 0).expect("string a length") as u32;
         let len_b = self.heap.read_data(b.get(), 0).expect("string b length") as u32;
+        if let Some(dst) = self.heap.concat_nursery_units_fast(crate::STRING_KIND, a.get(), len_a, b.get(), len_b) {
+            return Ok(dst);
+        }
         let total = len_a.checked_add(len_b).ok_or(OutOfMemory)?;
         let scope = self.heap.scope();
         let dst = scope.alloc_data(crate::STRING_KIND, 1 + total.div_ceil(4)).map_err(crate::oom)?;
@@ -238,6 +244,117 @@ impl HeapStore {
         assert!(self.heap.copy_units(dst_val, 1, 0, a.get(), 1, len_a), "copy string a");
         assert!(self.heap.copy_units(dst_val, 1, len_a as usize, b.get(), 1, len_b), "copy string b");
         Ok(dst_val)
+    }
+
+    pub(crate) fn new_env_impl(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
+        let outer_val = outer.get();
+        let resolved_outer = if outer_val.kind() == sg_value::Kind::Null {
+            Some(outer_val)
+        } else if self.heap.kind_of(outer_val) == Some(ENV_KIND) {
+            Some(outer_val)
+        } else if self.heap.kind_of(outer_val) == Some(object::OBJECT_KIND) {
+            self.heap.read_slot(outer_val, EXTRA + B)
+        } else {
+            None
+        };
+        if let Some(env_outer) = resolved_outer {
+            if let Some(env) = self.heap.alloc_nursery_env_fast(ENV_KIND, 1 + u32::from(slots), env_outer, Value::hole()) {
+                return Ok(env);
+            }
+        }
+        let scope = self.heap.scope();
+        let outer = self.env_of(&scope, handle(&scope, outer.get()));
+        self.allocate_env(&scope, outer, slots.into())
+    }
+
+    pub(crate) fn new_function_impl(
+        &self,
+        code: u32,
+        env: &Cell<Value>,
+        this: Option<&Cell<Value>>,
+        proto: &Cell<Value>,
+    ) -> Result<Value, OutOfMemory> {
+        let env_val = env.get();
+        let resolved_env = if env_val.kind() == sg_value::Kind::Null || self.heap.kind_of(env_val) == Some(ENV_KIND) {
+            Some(env_val)
+        } else if self.heap.kind_of(env_val) == Some(object::OBJECT_KIND) {
+            self.heap.read_slot(env_val, EXTRA + B)
+        } else {
+            None
+        };
+        if let Some(fn_env) = resolved_env {
+            let mut word = self.function_root_word.get();
+            if word == 0 {
+                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: Class::Function as u8, inline_slots: INLINE });
+                word = u64::from(shape.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                self.function_root_word.set(word);
+            }
+            let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
+            let mut inits = [
+                (EXTRA + TAG, Value::int32(tag)),
+                (EXTRA + A, Value::int32(code as i32)),
+                (EXTRA + B, fn_env),
+                (EXTRA + C, Value::undefined()),
+            ];
+            let slice = if let Some(t) = this {
+                inits[3].1 = t.get();
+                &inits[..4]
+            } else {
+                &inits[..3]
+            };
+            if let Some(obj) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                word,
+                EXTRA + PROTO,
+                proto.get(),
+                slice,
+            ) {
+                return Ok(obj);
+            }
+        }
+        let scope = self.heap.scope();
+        let env = self.env_of(&scope, handle(&scope, env.get()));
+        let this = this.map(|this| handle(&scope, this.get()));
+        let proto = handle(&scope, proto.get());
+        let function = self.object(&scope, proto, Class::Function, 0)?;
+        let shapes = self.shapes.borrow();
+        let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(tag)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(code as i32)));
+        object::set_extra(&scope, &shapes, function, B, env);
+        if let Some(this) = this {
+            object::set_extra(&scope, &shapes, function, C, this);
+        }
+        Ok(scope.get(function))
+    }
+
+    pub(crate) fn new_object_impl(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
+            let cache = if class == Class::Ordinary { &self.ordinary_root_word } else { &self.array_root_word };
+            let mut word = cache.get();
+            if word == 0 {
+                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
+                word = u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT);
+                cache.set(word);
+            }
+            let arr_init = [(EXTRA + A, Value::int32(0))];
+            let extra: &[(u32, Value)] = if class == Class::Array { &arr_init } else { &[] };
+            if let Some(obj) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                word,
+                EXTRA + PROTO,
+                proto.get(),
+                extra,
+            ) {
+                return Ok(obj);
+            }
+        }
+        let scope = self.heap.scope();
+        let proto = handle(&scope, proto.get());
+        let object = self.object(&scope, proto, class, slots)?;
+        Ok(scope.get(object))
     }
 
     pub(crate) fn atom_impl(&self, atom: u32) -> Value {
@@ -351,6 +468,7 @@ impl HeapStore {
         if self.shapes.borrow().len() != shapes_before {
             self.ordinary_root_word.set(0);
             self.array_root_word.set(0);
+            self.function_root_word.set(0);
             self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
         }
 

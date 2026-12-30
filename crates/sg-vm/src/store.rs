@@ -448,6 +448,17 @@ names! {
     FLAGS = "flags",
     GROUPS = "groups",
     INDICES = "indices",
+    HAS = "has",
+    OWN_KEYS = "ownKeys",
+    APPLY = "apply",
+    CONSTRUCT = "construct",
+    GET_PROTOTYPE_OF = "getPrototypeOf",
+    SET_PROTOTYPE_OF = "setPrototypeOf",
+    IS_EXTENSIBLE = "isExtensible",
+    PREVENT_EXTENSIONS = "preventExtensions",
+    GET_OWN_PROPERTY_DESCRIPTOR = "getOwnPropertyDescriptor",
+    DEFINE_PROPERTY = "defineProperty",
+    DELETE_PROPERTY = "deleteProperty",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
@@ -523,8 +534,9 @@ impl Room {
 
 pub use sg_jit::{
     CallIc, CallIcSlot, PropIc, PropIcSlot, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH, IC_ELEM_DENSE,
-    IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
-    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE,
+    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE,
+    IC_TRANSITION_OVERFLOW,
 };
 
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
@@ -905,6 +917,32 @@ pub trait Store {
     /// Computes a dense-element [`PropIc`] for `object` (`Class::Array` or `Class::Ordinary`) for JIT fast paths.
     fn ic_plan_elem(&self, _object: Self::V) -> Option<PropIc> {
         None
+    }
+
+    /// Fast string-keyed own property read using `ic` (`IC_KEYED_OWN_INLINE` / `IC_KEYED_OWN_OVERFLOW`).
+    fn ic_get_keyed(&self, _object: Self::V, _key: Self::V, _ic: PropIc) -> Option<Self::V> {
+        None
+    }
+
+    /// Fast string-keyed own property write using `ic` (`IC_KEYED_OWN_INLINE` / `IC_KEYED_OWN_OVERFLOW`).
+    fn ic_set_keyed(&self, _object: Self::V, _key: Self::V, _ic: PropIc, _value: Self::V) -> bool {
+        false
+    }
+
+    /// Computes a string-keyed [`PropIc`] for reading `object[key]` when `key` is a cached string atom.
+    fn ic_plan_keyed_get(&self, _object: Self::V, _key: Self::V) -> Option<PropIc> {
+        None
+    }
+
+    /// Computes a string-keyed [`PropIc`] for overwriting `object[key]` when `key` is a cached string atom.
+    fn ic_plan_keyed_set(&self, _object: Self::V, _key: Self::V) -> Option<PropIc> {
+        None
+    }
+
+    /// Appends non-symbol, non-private `(key, enumerable)` pairs of an ordinary-key object in `for-in` order.
+    /// Returns `true` if handled directly, or `false` to fall back to `own_keys` + `own_property`.
+    fn own_for_in_keys(&self, _object: Self::V, _out: &mut Vec<(Key, bool)>) -> bool {
+        false
     }
 
     /// Converts a string value to a property [`Key`] (`Key::Index` or interned `Key::Name`), allowing

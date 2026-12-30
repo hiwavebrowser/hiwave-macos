@@ -7,9 +7,9 @@ use super::{
 };
 use crate::arm64::*;
 use crate::{
-    JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_OWN_INLINE,
-    IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE,
-    IC_TRANSITION_OVERFLOW, IC_WAYS,
+    JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
+    IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
+    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -448,23 +448,47 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
 
 fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue: Label) {
     let slow = a.label();
+    let check_str = a.label();
+    let dense_probe = a.label();
+    let dense_next = a.label();
+    let dense_hit = a.label();
+    let str_probe = a.label();
+    let str_next = a.label();
+    let str_hit = a.label();
+    let str_check_ov = a.label();
     let done = a.label();
+
     a.ldr_x(X0, X19, u32::from(o) * 8);
     a.ldr_x(X1, X19, u32::from(k) * 8);
     a.eor_x(X9, X0, X24);
     a.tst_x_hi16(X9);
     a.b_cond(Cond::Ne, slow);
+
+    // Fast path 1: non-negative Int32 index against 4-way dense element IC.
     a.eor_x(X10, X1, X23);
     a.tst_x_hi32(X10);
-    a.b_cond(Cond::Ne, slow);
+    a.b_cond(Cond::Ne, check_str);
     a.cmp_w_imm(W1, 0);
     a.b_cond(Cond::Lt, slow);
+
     emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
-    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
-    a.cbz_w(W11, slow);
     a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.mov_imm32(W8, IC_WAYS as u32);
+    a.bind(dense_probe);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.cbz_w(W13, slow);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
+    a.b_cond(Cond::Ne, dense_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
     a.cmp_w(W12, W11);
-    a.b_cond(Cond::Ne, slow);
+    a.b_cond(Cond::Eq, dense_hit);
+    a.bind(dense_next);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow);
+    a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
+    a.b(dense_probe);
+
+    a.bind(dense_hit);
     a.ldr_x(X11, X9, OFF_ELEMENTS);
     a.eor_x(X11, X11, X24);
     a.tst_x_hi16(X11);
@@ -483,6 +507,56 @@ fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue:
     a.str_x(X0, X19, u32::from(d) * 8);
     a.b(done);
 
+    // Fast path 2: String key with cached `(atom_id, (atom_epoch << 2) | 1)` in its shape word.
+    a.bind(check_str);
+    a.movz_x(X10, T_STRING_HI16, 48);
+    a.eor_x(X11, X1, X10);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W14, X11, OFF_SHAPE_ID);
+    a.ldr_w(W15, X11, OFF_SHAPE_ID + 4);
+    a.cbz_w(W15, slow);
+
+    emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
+    a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.mov_imm32(W8, IC_WAYS as u32);
+    a.bind(str_probe);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.cbz_w(W13, slow);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
+    a.cmp_w(W12, W11);
+    a.b_cond(Cond::Ne, str_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, to_shape) as u32);
+    a.cmp_w(W14, W11);
+    a.b_cond(Cond::Ne, str_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cmp_w(W15, W11);
+    a.b_cond(Cond::Eq, str_hit);
+    a.bind(str_next);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow);
+    a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
+    a.b(str_probe);
+
+    a.bind(str_hit);
+    a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+    a.cmp_w_imm(W13, u16::from(IC_KEYED_OWN_INLINE));
+    a.b_cond(Cond::Ne, str_check_ov);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X9, X14);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
+    a.bind(str_check_ov);
+    a.cmp_w_imm(W13, u16::from(IC_KEYED_OWN_OVERFLOW));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X11, X9, OFF_OVERFLOW);
+    a.ubfx_x_48(X11, X11);
+    a.add_w_imm(W14, W14, 2);
+    a.ldr_x_reg_lsl3(X0, X11, X14);
+    a.str_x(X0, X19, u32::from(d) * 8);
+    a.b(done);
+
     a.bind(slow);
     a.mov_x(X0, X20);
     a.mov_imm32(W1, pc as u32);
@@ -497,23 +571,47 @@ fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue:
 #[allow(clippy::too_many_arguments)]
 fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: bool, epilogue: Label) {
     let slow = a.label();
+    let check_str = a.label();
+    let dense_probe = a.label();
+    let dense_next = a.label();
+    let dense_hit = a.label();
+    let str_probe = a.label();
+    let str_next = a.label();
+    let str_hit = a.label();
+    let str_set_ov = a.label();
     let done = a.label();
+
     a.ldr_x(X0, X19, u32::from(o) * 8);
     a.ldr_x(X1, X19, u32::from(k) * 8);
     a.eor_x(X9, X0, X24);
     a.tst_x_hi16(X9);
     a.b_cond(Cond::Ne, slow);
+
+    // Fast path 1: non-negative Int32 index against 4-way dense element IC.
     a.eor_x(X10, X1, X23);
     a.tst_x_hi32(X10);
-    a.b_cond(Cond::Ne, slow);
+    a.b_cond(Cond::Ne, check_str);
     a.cmp_w_imm(W1, 0);
     a.b_cond(Cond::Lt, slow);
+
     emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
-    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
-    a.cbz_w(W11, slow);
     a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.mov_imm32(W8, IC_WAYS as u32);
+    a.bind(dense_probe);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.cbz_w(W13, slow);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
+    a.b_cond(Cond::Ne, dense_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
     a.cmp_w(W12, W11);
-    a.b_cond(Cond::Ne, slow);
+    a.b_cond(Cond::Eq, dense_hit);
+    a.bind(dense_next);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow);
+    a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
+    a.b(dense_probe);
+
+    a.bind(dense_hit);
     a.ldr_x(X0, X9, OFF_ELEMENTS);
     a.eor_x(X11, X0, X24);
     a.tst_x_hi16(X11);
@@ -532,6 +630,56 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     a.b_cond(Cond::Eq, slow);
     a.ldr_x(X2, X19, u32::from(ra) * 8);
     emit_store_slot_with_wb(a, X0, X11, W14, X2);
+    a.b(done);
+
+    // Fast path 2: String key overwriting an existing writable own data property.
+    a.bind(check_str);
+    a.movz_x(X10, T_STRING_HI16, 48);
+    a.eor_x(X11, X1, X10);
+    a.tst_x_hi16(X11);
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W14, X11, OFF_SHAPE_ID);
+    a.ldr_w(W15, X11, OFF_SHAPE_ID + 4);
+    a.cbz_w(W15, slow);
+
+    emit_ic_addr(a, X10, X22, fb, std::mem::size_of::<PropIcSlot>() as u32);
+    a.ldr_w(W12, X9, OFF_SHAPE_ID);
+    a.mov_imm32(W8, IC_WAYS as u32);
+    a.bind(str_probe);
+    a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+    a.cbz_w(W13, slow);
+    a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
+    a.cmp_w(W12, W11);
+    a.b_cond(Cond::Ne, str_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, to_shape) as u32);
+    a.cmp_w(W14, W11);
+    a.b_cond(Cond::Ne, str_next);
+    a.ldr_w(W11, X10, offset_of!(PropIc, p1_shape) as u32);
+    a.cmp_w(W15, W11);
+    a.b_cond(Cond::Eq, str_hit);
+    a.bind(str_next);
+    a.subs_w_imm(W8, W8, 1);
+    a.b_cond(Cond::Eq, slow);
+    a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
+    a.b(str_probe);
+
+    a.bind(str_hit);
+    a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
+    a.cmp_w_imm(W15, u16::from(IC_FLAG_WRITABLE));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+    a.ldr_x(X2, X19, u32::from(ra) * 8);
+    a.cmp_w_imm(W13, u16::from(IC_KEYED_OWN_INLINE));
+    a.b_cond(Cond::Ne, str_set_ov);
+    emit_store_slot_with_wb(a, X0, X9, W14, X2);
+    a.b(done);
+
+    a.bind(str_set_ov);
+    a.cmp_w_imm(W13, u16::from(IC_KEYED_OWN_OVERFLOW));
+    a.b_cond(Cond::Ne, slow);
+    a.ldr_x(X0, X9, OFF_OVERFLOW);
+    a.ubfx_x_48(X9, X0);
+    emit_store_slot_with_wb(a, X0, X9, W14, X2);
     a.b(done);
 
     a.bind(slow);

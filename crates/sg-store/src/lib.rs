@@ -58,30 +58,30 @@ pub(crate) const DESCRIPTION: u32 = 0;
 pub(crate) const NUMBER: u32 = 1;
 
 /// Properties kept in the object itself.
-const INLINE: u8 = 4;
+pub(crate) const INLINE: u8 = 4;
 
 // The store's slots in every object.
-const PROTO: u32 = 0;
+pub(crate) const PROTO: u32 = 0;
 /// What [`Callable`] the object is, as an int32 below; `undefined` when it cannot be called.
-const TAG: u32 = 1;
+pub(crate) const TAG: u32 = 1;
 /// A function's code number; an array's `length`; a map's or set's table, `undefined` while it has none.
-const A: u32 = 2;
+pub(crate) const A: u32 = 2;
 /// A script function's environment; whether an array's `length` can be written (`undefined` until it cannot); the
 /// number of a map's or set's next entry.
-const B: u32 = 3;
+pub(crate) const B: u32 = 3;
 /// An arrow function's `this`.
-const C: u32 = 4;
-const FIXED: u32 = 5;
+pub(crate) const C: u32 = 4;
+pub(crate) const FIXED: u32 = 5;
 // Both normal and host objects have INLINE properties, then overflow and elements.
-const EXTRA: u32 = INLINE as u32 + 2;
+pub(crate) const EXTRA: u32 = INLINE as u32 + 2;
 const _: () = assert!(A == TAG + 1 && SCRIPT_WITH_THIS == SCRIPT + 1);
 
-const SCRIPT: i32 = 1;
-const SCRIPT_WITH_THIS: i32 = 2;
+pub(crate) const SCRIPT: i32 = 1;
+pub(crate) const SCRIPT_WITH_THIS: i32 = 2;
 const NATIVE: i32 = 3;
 const TAG_MASK: i32 = 3;
 
-fn pack_tag(tag: i32, realm: u32) -> i32 {
+pub(crate) fn pack_tag(tag: i32, realm: u32) -> i32 {
     debug_assert!(tag & !TAG_MASK == 0);
     let shifted = i32::try_from(realm).expect("fewer than 2^29 realms").checked_shl(2).expect("fewer than 2^29 realms");
     shifted | tag
@@ -181,6 +181,8 @@ pub struct HeapStore {
     ordinary_root_word: Cell<u64>,
     /// Cached initial shape word for `Class::Array` objects (`0` = uncached, cleared on shape sweep).
     array_root_word: Cell<u64>,
+    /// Cached initial shape word for `Class::Function` objects (`0` = uncached, cleared on shape sweep).
+    function_root_word: Cell<u64>,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -197,7 +199,7 @@ pub(crate) fn property_key(key: Key) -> PropertyKey {
 }
 
 /// A listed key: never a private one.
-fn vm_key(key: PropertyKey) -> Key {
+pub(crate) fn vm_key(key: PropertyKey) -> Key {
     match key.as_index() {
         Some(i) => Key::Index(i),
         None if key.is_symbol() => Key::Symbol(key.number()),
@@ -277,6 +279,7 @@ impl HeapStore {
             table_most: Room::MOST,
             ordinary_root_word: Cell::new(0),
             array_root_word: Cell::new(0),
+            function_root_word: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -643,9 +646,7 @@ impl Store for HeapStore {
     fn atom(&self, atom: u32) -> Value { self.atom_impl(atom) }
 
     fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
-        let scope = self.heap.scope();
-        let outer = self.env_of(&scope, handle(&scope, outer.get()));
-        self.allocate_env(&scope, outer, slots.into())
+        self.new_env_impl(outer, slots)
     }
 
     fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
@@ -671,20 +672,7 @@ impl Store for HeapStore {
         this: Option<&Cell<Value>>,
         proto: &Cell<Value>,
     ) -> Result<Value, OutOfMemory> {
-        let scope = self.heap.scope();
-        let env = self.env_of(&scope, handle(&scope, env.get()));
-        let this = this.map(|this| handle(&scope, this.get()));
-        let proto = handle(&scope, proto.get());
-        let function = self.object(&scope, proto, Class::Function, 0)?;
-        let shapes = self.shapes.borrow();
-        let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
-        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(tag)));
-        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(code as i32)));
-        object::set_extra(&scope, &shapes, function, B, env);
-        if let Some(this) = this {
-            object::set_extra(&scope, &shapes, function, C, this);
-        }
-        Ok(scope.get(function))
+        self.new_function_impl(code, env, this, proto)
     }
 
     fn new_native_as(&self, native: u32, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
@@ -713,30 +701,7 @@ impl Store for HeapStore {
     }
 
     fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
-        if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
-            let cache = if class == Class::Ordinary { &self.ordinary_root_word } else { &self.array_root_word };
-            let mut word = cache.get();
-            if word == 0 {
-                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
-                word = u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT);
-                cache.set(word);
-            }
-            let extra_init = (class == Class::Array).then_some((EXTRA + A, Value::int32(0)));
-            if let Some(obj) = self.heap.alloc_nursery_object_fast(
-                object::OBJECT_KIND,
-                EXTRA + FIXED,
-                word,
-                EXTRA + PROTO,
-                proto.get(),
-                extra_init,
-            ) {
-                return Ok(obj);
-            }
-        }
-        let scope = self.heap.scope();
-        let proto = handle(&scope, proto.get());
-        let object = self.object(&scope, proto, class, slots)?;
-        Ok(scope.get(object))
+        self.new_object_impl(proto, class, slots)
     }
 
     #[inline]
@@ -1180,6 +1145,13 @@ impl Store for HeapStore {
     #[inline]
     fn ic_set_elem(&self, object: Value, index: u32, value: Value) -> bool { self.ic_set_elem_impl(object, index, value) }
     fn ic_plan_elem(&self, object: Value) -> Option<PropIc> { self.ic_plan_elem_impl(object) }
+    #[inline]
+    fn ic_get_keyed(&self, object: Value, key: Value, ic: PropIc) -> Option<Value> { self.ic_get_keyed_impl(object, key, ic) }
+    #[inline]
+    fn ic_set_keyed(&self, object: Value, key: Value, ic: PropIc, value: Value) -> bool { self.ic_set_keyed_impl(object, key, ic, value) }
+    fn ic_plan_keyed_get(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_get_impl(object, key) }
+    fn ic_plan_keyed_set(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_set_impl(object, key) }
+    fn own_for_in_keys(&self, object: Value, out: &mut Vec<(Key, bool)>) -> bool { self.own_for_in_keys_impl(object, out) }
     #[inline]
     fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
     #[inline(always)]
