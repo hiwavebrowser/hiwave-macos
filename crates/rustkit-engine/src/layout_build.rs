@@ -1822,7 +1822,7 @@ impl layout_ctx::LayoutCtx {
             } = &html.node_type
             {
                 let _relational = RelationalNodeScope::enter(Some(html.clone()));
-                Some(memoized_style(html.id, || {
+                Some(memoized_element_style(html.id, None, || {
                     let mut style = self.compute_style_for_element(
                         tag_name,
                         attributes,
@@ -2168,7 +2168,7 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn refresh_image_sizes(
         &self,
         layout_box: &mut LayoutBox,
-        images: &HashMap<usize, (Option<f32>, Option<f32>)>,
+        images: &rustkit_layout::hashers::FxHashMap<usize, (Option<f32>, Option<f32>)>,
     ) -> usize {
         // An inline `<svg>` box carries an identity but no recorded size
         // hints — only `<img>` boxes call `note_snapshot_image` — so the

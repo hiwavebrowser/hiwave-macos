@@ -726,11 +726,11 @@ pub(crate) struct RuleIndex {
 /// Global rule indices filed by subject key. Each list is ascending.
 #[derive(Default)]
 pub(crate) struct RuleBuckets {
-    pub(crate) by_id: HashMap<String, Vec<u32>>,
-    pub(crate) by_class: HashMap<String, Vec<u32>>,
+    pub(crate) by_id: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
+    pub(crate) by_class: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
     /// Keyed by the attribute name an attribute-first subject requires.
-    pub(crate) by_attr: HashMap<String, Vec<u32>>,
-    pub(crate) by_tag: HashMap<String, Vec<u32>>,
+    pub(crate) by_attr: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
+    pub(crate) by_tag: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
     pub(crate) universal: Vec<u32>,
 }
 

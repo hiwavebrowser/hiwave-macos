@@ -76,9 +76,9 @@ pub(crate) struct StyleMemo {
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and unboxed tables of them cost
     /// the recording build more in fresh pages and rehash copies than the
     /// replay saves (wikipedia: ~11k entries).
-    pub(crate) styles: HashMap<rustkit_dom::NodeId, LayoutStyle>,
+    pub(crate) styles: rustkit_layout::hashers::FxHashMap<rustkit_dom::NodeId, LayoutStyle>,
     /// `::before`/`::after` cascades; None records that no rule matched.
-    pub(crate) pseudos: HashMap<(rustkit_dom::NodeId, Pseudo), Option<Box<ComputedStyle>>>,
+    pub(crate) pseudos: rustkit_layout::hashers::FxHashMap<(rustkit_dom::NodeId, Pseudo), Option<Box<ComputedStyle>>>,
     pub(crate) in_build: Option<MemoUse>,
     pub(crate) hits: usize,
     /// Replay lookups the recording did not cover. Each one cascades in
@@ -90,7 +90,7 @@ pub(crate) struct StyleMemo {
     pub(crate) tree: Option<LayoutBox>,
     /// `width=`/`height=` of every `<img>` box in `tree`, by the box's
     /// identity: what a reuse needs to resolve its natural size again.
-    pub(crate) tree_images: HashMap<usize, (Option<f32>, Option<f32>)>,
+    pub(crate) tree_images: rustkit_layout::hashers::FxHashMap<usize, (Option<f32>, Option<f32>)>,
     /// An `<img>` box the recording could not name. No tree is kept.
     pub(crate) tree_unusable: bool,
     /// Boxes a verifying build found different from the kept tree.
@@ -99,12 +99,12 @@ pub(crate) struct StyleMemo {
     /// replayed only for elements outside `stale` whose parents' styles did not change.
     pub(crate) retained: bool,
     /// Elements script writes reached since their entry was cascaded.
-    pub(crate) stale: HashSet<rustkit_dom::NodeId>,
+    pub(crate) stale: rustkit_layout::hashers::FxHashSet<rustkit_dom::NodeId>,
     /// Elements this build cascaded to a style other than their entry's (or with no entry): their
     /// children cascade too.
-    pub(crate) changed: HashSet<rustkit_dom::NodeId>,
+    pub(crate) changed: rustkit_layout::hashers::FxHashSet<rustkit_dom::NodeId>,
     /// Elements this build cascaded: their `::before`/`::after` cascade too.
-    pub(crate) recomputed: HashSet<rustkit_dom::NodeId>,
+    pub(crate) recomputed: rustkit_layout::hashers::FxHashSet<rustkit_dom::NodeId>,
     /// The script-set control state (checkedness, values) the entries were cascaded with.
     pub(crate) controls: u64,
     /// Relayouts in a row the styles were not kept across (`RETAINED_IDLE`).
@@ -138,21 +138,21 @@ impl StyleMemo {
         StyleMemo {
             verify,
             key: None,
-            styles: HashMap::new(),
-            pseudos: HashMap::new(),
+            styles: Default::default(),
+            pseudos: Default::default(),
             in_build: None,
             hits: 0,
             misses: 0,
             mismatches: 0,
             tree_reuse: TreeReuse::Off,
             tree: None,
-            tree_images: HashMap::new(),
+            tree_images: Default::default(),
             tree_unusable: false,
             tree_mismatches: 0,
             retained: true,
-            stale: HashSet::new(),
-            changed: HashSet::new(),
-            recomputed: HashSet::new(),
+            stale: Default::default(),
+            changed: Default::default(),
+            recomputed: Default::default(),
             controls: 0,
             untrusted_run: 0,
         }
@@ -256,21 +256,21 @@ impl StyleMemoScope {
             *m.borrow_mut() = Some(StyleMemo {
                 verify: mode == RestyleMode::Verify,
                 key: None,
-                styles: HashMap::new(),
-                pseudos: HashMap::new(),
+                styles: Default::default(),
+                pseudos: Default::default(),
                 in_build: None,
                 hits: 0,
                 misses: 0,
                 mismatches: 0,
                 tree_reuse,
                 tree: None,
-                tree_images: HashMap::new(),
+                tree_images: Default::default(),
                 tree_unusable: false,
                 tree_mismatches: 0,
                 retained: false,
-                stale: HashSet::new(),
-                changed: HashSet::new(),
-                recomputed: HashSet::new(),
+                stale: Default::default(),
+                changed: Default::default(),
+                recomputed: Default::default(),
                 controls: 0,
                 untrusted_run: 0,
             })
@@ -417,11 +417,12 @@ pub(crate) fn absolutize_root_font_size(style: &mut ComputedStyle, viewport: Opt
 /// The cascade for `node`, through the memo when the build in progress has
 /// one. `compute` is the full cascade; it runs outside the memo's borrow.
 /// Share the memo entry with its layout box until a style write separates them.
+#[cfg(test)]
 pub(crate) fn memoized_style(
     node: rustkit_dom::NodeId,
     compute: impl FnOnce() -> ComputedStyle,
 ) -> LayoutStyle {
-    memoized_element_style(node, None, compute)
+    memoized_element_style(node, None, || LayoutStyle::from(compute()))
 }
 
 /// [`memoized_style`] for an element under `dom_parent`. A retained memo (TREE-REUSE a) replays
@@ -431,7 +432,7 @@ pub(crate) fn memoized_style(
 pub(crate) fn memoized_element_style(
     node: rustkit_dom::NodeId,
     dom_parent: Option<rustkit_dom::NodeId>,
-    compute: impl FnOnce() -> ComputedStyle,
+    compute: impl FnOnce() -> LayoutStyle,
 ) -> LayoutStyle {
     // In a retained build: Some(true) replays, Some(false) cascades and keeps.
     let retained = STYLE_MEMO.with(|m| {
@@ -462,10 +463,10 @@ pub(crate) fn memoized_element_style(
                 memo.hits += 1;
                 memo.styles.get(&node).cloned()
             });
-            hit.unwrap_or_else(|| LayoutStyle::from(compute()))
+            hit.unwrap_or_else(compute)
         }
         Some((false, serves)) => {
-            let fresh = LayoutStyle::from(compute());
+            let fresh = compute();
             STYLE_MEMO.with(|m| {
                 if let Some(memo) = m.borrow_mut().as_mut() {
                     memo.stale.remove(&node);
@@ -527,7 +528,7 @@ impl RetainParent {
 
 pub(crate) fn memoized_style_through_memo(
     node: rustkit_dom::NodeId,
-    compute: impl FnOnce() -> ComputedStyle,
+    compute: impl FnOnce() -> LayoutStyle,
 ) -> LayoutStyle {
     through_memo(
         |m| &mut m.styles,
@@ -535,8 +536,140 @@ pub(crate) fn memoized_style_through_memo(
         |s| s.clone(),
         |b| b.clone(),
         |b, s| same_computed_style(b, s),
-        || LayoutStyle::from(compute()),
+        compute,
     )
+}
+
+impl layout_ctx::LayoutCtx {
+    /// Checks whether `style` needs animation/transition updates without triggering `Arc::make_mut`
+    /// on shared `LayoutStyle`s when no animations/transitions apply.
+    pub(crate) fn animate_style_layout(
+        &self,
+        node: usize,
+        style: &mut LayoutStyle,
+        stylesheets: &[rustkit_css::Stylesheet],
+    ) -> bool {
+        let lay = self.building.borrow().as_ref().and_then(|view| view.lay.clone());
+        let Some(lay) = lay else { return false };
+        let s: &ComputedStyle = style;
+        let has_script = {
+            let animated = lay.animated.borrow();
+            !animated.script.is_empty() && animated.script.contains_key(&node)
+        };
+        let named = s
+            .animations
+            .iter()
+            .any(|item| !item.name.trim().is_empty() && !item.name.trim().eq_ignore_ascii_case("none"));
+        let may_animate = named
+            || !s.transitions.is_empty()
+            || has_script
+            || lay.animations.borrow().has_records(node);
+        if !may_animate {
+            let mut anims = lay.animations.borrow_mut();
+            if !anims.captured.is_empty() {
+                anims.captured.remove(&node);
+            }
+            return false;
+        }
+        self.animate_style(node, style, stylesheets)
+    }
+
+    /// Runs `resolve_computed_values` on `style` only when at least one field will actually change,
+    /// keeping shared `LayoutStyle` `Arc`s uncloned on `StyleMemo` and `StyleShare` hits.
+    pub(crate) fn resolve_computed_values_layout(
+        &self,
+        style: &mut LayoutStyle,
+        parent_style: Option<&ComputedStyle>,
+    ) {
+        let s: &ComputedStyle = style;
+        let font_needs_resolve = matches!(
+            s.font_size,
+            rustkit_css::Length::Em(_)
+                | rustkit_css::Length::Percent(_)
+                | rustkit_css::Length::Rem(_)
+                | rustkit_css::Length::Zero
+                | rustkit_css::Length::Vw(_)
+                | rustkit_css::Length::Vh(_)
+                | rustkit_css::Length::Vmin(_)
+                | rustkit_css::Length::Vmax(_)
+                | rustkit_css::Length::Min(_)
+                | rustkit_css::Length::Max(_)
+                | rustkit_css::Length::Clamp(_)
+                | rustkit_css::Length::Round(_)
+                | rustkit_css::Length::Calc(_)
+        );
+        let fixed_default_changes = !s.font_size_absolute && {
+            let mono = s.is_generic_monospace();
+            if s.font_size_keyword > 0 {
+                s.font_size
+                    != rustkit_css::Length::Px(ComputedStyle::font_size_for_keyword(s.font_size_keyword, mono))
+            } else {
+                matches!(s.font_size, rustkit_css::Length::Px(_))
+                    && mono != parent_style.is_some_and(ComputedStyle::is_generic_monospace)
+            }
+        };
+        let line_height_changes = parent_style.is_some_and(|parent| {
+            matches!(s.line_height, rustkit_css::LineHeight::Normal)
+                && !s.line_height_declared
+                && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
+        });
+        let text_lengths_change = matches!(s.font_size, rustkit_css::Length::Px(_))
+            && (matches!(s.line_height, rustkit_css::LineHeight::Relative { .. })
+                || matches!(s.letter_spacing, rustkit_css::Length::Em(_))
+                || matches!(s.word_spacing, rustkit_css::Length::Em(_)));
+        if font_needs_resolve || fixed_default_changes || line_height_changes || text_lengths_change {
+            self.resolve_computed_values(style, parent_style);
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn hidden_box_style() -> LayoutStyle {
+    static HIDDEN: std::sync::LazyLock<LayoutStyle> =
+        std::sync::LazyLock::new(|| LayoutStyle::from(ComputedStyle::new()));
+    HIDDEN.clone()
+}
+
+#[inline]
+pub(crate) fn display_none_box_style() -> LayoutStyle {
+    static DISPLAY_NONE: std::sync::LazyLock<LayoutStyle> = std::sync::LazyLock::new(|| {
+        let mut none = ComputedStyle::new();
+        none.display = rustkit_css::Display::None;
+        LayoutStyle::from(none)
+    });
+    DISPLAY_NONE.clone()
+}
+
+/// Applies CSS Display 3 §2.7 / CSS 2.1 §9.7 blockification and out-of-flow float clearing
+/// without triggering `Arc::make_mut` on a shared `LayoutStyle` when no field changes.
+#[inline]
+pub(crate) fn blockify_box_style(
+    style: &mut LayoutStyle,
+    parent_style: Option<&ComputedStyle>,
+    tag_lower: &str,
+) -> (bool, bool, bool) {
+    let out_of_flow = matches!(style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed);
+    if out_of_flow && style.float != rustkit_css::Float::None {
+        style.float = rustkit_css::Float::None;
+    }
+    let is_item = parent_style.is_some_and(ComputedStyle::blockifies_children);
+    let floated = style.float != rustkit_css::Float::None;
+    if tag_lower == "html" && style.display == rustkit_css::Display::Contents {
+        style.display = rustkit_css::Display::Block;
+    }
+    if out_of_flow {
+        let was_inline = style.display.is_inline_level();
+        if style.abspos_was_inline_level != was_inline {
+            style.abspos_was_inline_level = was_inline;
+        }
+    }
+    if is_item || out_of_flow || floated || tag_lower == "html" {
+        let blockified = style.display.blockified();
+        if style.display != blockified {
+            style.display = blockified;
+        }
+    }
+    (out_of_flow, floated, is_item)
 }
 
 /// The `::before`/`::after` cascade for `node`, through the memo like
@@ -589,7 +722,7 @@ pub(crate) fn memoized_pseudo_style(
 /// Record, replay or verify one memo entry, per the build in progress.
 /// Values are stored as `S` (`store`) and handed back as `T` (`load`).
 pub(crate) fn through_memo<K: std::hash::Hash + Eq + std::fmt::Debug, T, S>(
-    table: fn(&mut StyleMemo) -> &mut HashMap<K, S>,
+    table: fn(&mut StyleMemo) -> &mut rustkit_layout::hashers::FxHashMap<K, S>,
     key: K,
     store: fn(&T) -> S,
     load: fn(&S) -> T,

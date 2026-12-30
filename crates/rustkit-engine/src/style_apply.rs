@@ -1090,13 +1090,11 @@ impl layout_ctx::LayoutCtx {
                 // Layout and paint already honour every keyword; only this
                 // arm was missing, so every `object-fit: cover` painted as
                 // `fill` (stretched). An invalid value is ignored.
-                let keyword = value.trim().to_ascii_lowercase();
-                if matches!(
-                    keyword.as_str(),
-                    "fill" | "contain" | "cover" | "none" | "scale-down"
-                ) {
-                    style.object_fit = keyword;
-                }
+                if let Some(fit) = match value.trim().to_ascii_lowercase().as_str() {
+                    "fill" => Some(Cow::Borrowed("fill")), "contain" => Some(Cow::Borrowed("contain")),
+                    "cover" => Some(Cow::Borrowed("cover")), "none" => Some(Cow::Borrowed("none")),
+                    "scale-down" => Some(Cow::Borrowed("scale-down")), _ => None,
+                } { style.object_fit = fit; }
             }
             "object-position" => {
                 (style.object_position, style.object_position_offset) =

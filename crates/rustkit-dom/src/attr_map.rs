@@ -53,6 +53,31 @@ impl std::hash::Hasher for NodeIdHasher {
     }
 }
 
+/// Bitmask for the 16 hottest HTML attributes queried during style matching & DOM traversal.
+/// Allows O(1) negative lookups without dereferencing `pairs`.
+#[inline(always)]
+fn common_attr_bit(name: &str) -> u16 {
+    match name {
+        "id" => 1 << 0,
+        "class" => 1 << 1,
+        "style" => 1 << 2,
+        "dir" => 1 << 3,
+        "hidden" => 1 << 4,
+        "type" => 1 << 5,
+        "href" => 1 << 6,
+        "src" => 1 << 7,
+        "name" => 1 << 8,
+        "value" => 1 << 9,
+        "disabled" => 1 << 10,
+        "checked" => 1 << 11,
+        "selected" => 1 << 12,
+        "controls" => 1 << 13,
+        "popover" => 1 << 14,
+        "open" => 1 << 15,
+        _ => 0,
+    }
+}
+
 /// Attribute names to values, in insertion order.
 #[derive(Debug, Clone, Default)]
 pub struct AttrMap {
@@ -62,6 +87,8 @@ pub struct AttrMap {
     /// every change to `pairs` changes it too.
     // Keep the hash table header out of every node until the threshold is crossed.
     names: Option<Box<std::collections::HashSet<String>>>,
+    /// Presence bitmask for the 16 common attributes in `common_attr_bit`.
+    present_mask: u16,
 }
 
 const NAME_SET_FROM: usize = 32;
@@ -83,7 +110,7 @@ impl AttrMap {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { pairs: Vec::with_capacity(capacity), names: None }
+        Self { pairs: Vec::with_capacity(capacity), names: None, present_mask: 0 }
     }
 
     pub fn len(&self) -> usize {
@@ -102,7 +129,14 @@ impl AttrMap {
 
     #[inline]
     fn position(&self, name: &str) -> Option<usize> {
-        if self.pairs.is_empty() || !self.may_have(name) {
+        if self.pairs.is_empty() {
+            return None;
+        }
+        let bit = common_attr_bit(name);
+        if bit != 0 && (self.present_mask & bit) == 0 {
+            return None;
+        }
+        if !self.may_have(name) {
             return None;
         }
         self.pairs.iter().position(|(n, _)| n == name)
@@ -138,6 +172,7 @@ impl AttrMap {
                         .get_or_insert_with(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()))
                         .insert(name.clone());
                 }
+                self.present_mask |= common_attr_bit(&name);
                 self.pairs.push((name, value));
                 None
             }
@@ -150,11 +185,13 @@ impl AttrMap {
         if let Some(names) = &mut self.names {
             names.remove(name);
         }
+        self.present_mask &= !common_attr_bit(name);
         Some(self.pairs.remove(at).1)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut String) -> bool) {
         self.pairs.retain_mut(|(n, v)| keep(n, v));
+        self.present_mask = self.pairs.iter().fold(0u16, |m, (n, _)| m | common_attr_bit(n));
         if let Some(names) = self.names.as_deref_mut() {
             *names = self.pairs.iter().map(|(n, _)| n.clone()).collect();
         }
@@ -163,6 +200,7 @@ impl AttrMap {
     pub fn clear(&mut self) {
         self.pairs.clear();
         self.names = None;
+        self.present_mask = 0;
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&String, &String)> + ExactSizeIterator + Clone {
@@ -221,8 +259,9 @@ impl From<std::collections::HashMap<String, String>> for AttrMap {
     fn from(map: std::collections::HashMap<String, String>) -> Self {
         let mut pairs: Vec<(String, String)> = map.into_iter().collect();
         pairs.sort();
+        let present_mask = pairs.iter().fold(0u16, |m, (n, _)| m | common_attr_bit(n));
         let names = (pairs.len() > NAME_SET_FROM).then(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()));
-        Self { pairs, names }
+        Self { pairs, names, present_mask }
     }
 }
 
@@ -246,6 +285,35 @@ mod tests {
     /// R1 LOW: building a long list must not be quadratic. 100,000 distinct
     /// names are a 1.5 MB start tag, which a generated or hostile page can
     /// send; scanning the list for each one was 10^10 comparisons.
+    #[test]
+    fn common_attr_mask_tracks_insert_remove_retain_clear_and_from() {
+        let mut m = AttrMap::new();
+        assert_eq!(m.get("class"), None);
+        assert_eq!(m.get("id"), None);
+        m.insert("class".into(), "a b".into());
+        m.insert("data-x".into(), "1".into());
+        assert_eq!(m.get("class").map(String::as_str), Some("a b"));
+        assert_eq!(m.get("id"), None);
+        assert_eq!(m.get("style"), None);
+        assert_eq!(m.get("data-x").map(String::as_str), Some("1"));
+        assert_eq!(m.remove("class").as_deref(), Some("a b"));
+        assert_eq!(m.get("class"), None);
+        m.insert("id".into(), "hero".into());
+        m.insert("href".into(), "/x".into());
+        m.retain(|k, _| k != "id");
+        assert_eq!(m.get("id"), None);
+        assert_eq!(m.get("href").map(String::as_str), Some("/x"));
+        m.clear();
+        assert_eq!(m.get("href"), None);
+        let mut hm = std::collections::HashMap::new();
+        hm.insert("style".into(), "color:red".into());
+        hm.insert("open".into(), "".into());
+        let from_hm = AttrMap::from(hm);
+        assert_eq!(from_hm.get("style").map(String::as_str), Some("color:red"));
+        assert_eq!(from_hm.get("open").map(String::as_str), Some(""));
+        assert_eq!(from_hm.get("class"), None);
+    }
+
     #[test]
     fn a_hundred_thousand_attributes_build_in_linear_time() {
         let started = std::time::Instant::now();
