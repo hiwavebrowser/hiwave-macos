@@ -344,15 +344,18 @@ impl ShapeTable {
         self.get(id).root.proto
     }
 
+    #[inline]
     pub fn class(&self, id: ShapeId) -> u8 {
         self.get(id).root.class
     }
 
+    #[inline]
     pub fn is_extensible(&self, id: ShapeId) -> bool {
         self.get(id).extensible
     }
 
     /// How many properties an object of this shape stores in itself.
+    #[inline]
     pub fn inline_slots(&self, id: ShapeId) -> u8 {
         self.get(id).root.inline_slots
     }
@@ -403,6 +406,7 @@ impl ShapeTable {
         shape.root.overflow_capacity(places)
     }
 
+    #[inline]
     pub fn lookup(&self, id: ShapeId, key: PropertyKey) -> Option<Property> {
         let shape = self.get(id);
         if let Some(dictionary) = &shape.dictionary {

@@ -49,7 +49,17 @@ pub struct Own {
 }
 
 const HOLEY: u64 = 1 << 32;
+/// 7-bit class id stored in bits 33..40 of the shape word (between `HOLEY` and `IDENTITY_AT`).
+pub const CLASS_AT: u32 = 33;
+pub const CLASS_MASK: u64 = 0x7F;
 const IDENTITY_AT: u32 = 40;
+
+#[inline]
+fn initial_shape_word(shape: ShapeId, shapes: &ShapeTable) -> u64 {
+    let class = u64::from(shapes.class(shape));
+    debug_assert!(class <= CLASS_MASK, "object class {class} exceeds 7-bit shape word field");
+    u64::from(shape.to_bits()) | (class << CLASS_AT)
+}
 
 /// An object with no properties, the shape `shape` and `extra` slots of `undefined` for the caller.
 pub fn new<'s>(
@@ -61,7 +71,7 @@ pub fn new<'s>(
     assert_eq!(shapes.property_count(shape), 0, "a new object has no properties");
     let slots = u32::from(shapes.inline_slots(shape)) + 2 + extra;
     let object = scope.alloc(OBJECT_KIND, slots)?;
-    scope.set_shape(object, u64::from(shape.to_bits()));
+    scope.set_shape(object, initial_shape_word(shape, shapes));
     Ok(object)
 }
 
@@ -77,7 +87,7 @@ pub fn new_host<'s>(
     assert_eq!(shapes.property_count(shape), 0, "a new object has no properties");
     let slots = u32::from(shapes.inline_slots(shape)) + 2 + extra;
     let object = scope.alloc_host(OBJECT_KIND, slots, payload)?;
-    scope.set_shape(object, u64::from(shape.to_bits()));
+    scope.set_shape(object, initial_shape_word(shape, shapes));
     Ok(object)
 }
 
@@ -118,6 +128,7 @@ fn set_holey(scope: &Scope<Value>, object: Local) {
 }
 
 /// The object's slot for its overflow array; the elements array is in the one after.
+#[inline]
 fn overflow_at(scope: &Scope<Value>, shapes: &ShapeTable, object: Local) -> u32 {
     u32::from(shapes.inline_slots(shape(scope, object)))
 }
@@ -128,11 +139,13 @@ pub fn extra(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u3
     scope.peek(object, overflow_at(scope, shapes, object) + 2 + index)
 }
 
+#[inline]
 pub fn set_extra(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index: u32, value: Local) {
     scope.store(object, overflow_at(scope, shapes, object) + 2 + index, value);
 }
 
 /// What a property's slot holds.
+#[inline]
 fn peek_slot(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, slot: SlotIndex) -> Value {
     match slot.as_inline() {
         Some(at) => scope.peek(object, at.into()),

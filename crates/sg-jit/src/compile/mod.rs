@@ -28,8 +28,16 @@ pub(super) const T_NULL: u64 = 0xFFF3_0000_0000_0000;
 pub(super) const T_BOOL_FALSE: u64 = 0xFFF4_0000_0000_0000;
 pub(super) const T_BOOL_TRUE: u64 = 0xFFF4_0000_0000_0001;
 pub(super) const T_HOLE: u64 = 0xFFF5_0000_0000_0000;
+pub(super) const T_STRING_HI16: u16 = 0xFFFA;
+pub(super) const T_SYMBOL_HI16: u16 = 0xFFFB;
 pub(super) const T_OBJECT_TAG: u64 = 0xFFFD_0000_0000_0000;
 pub(super) const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
+/// `Class::HtmlDda as u8`, pinned by `const assert!` in `sg-store`.
+pub(super) const CLASS_HTML_DDA: u16 = 47;
+/// Byte 4 of the 64-bit shape word at `OFF_SHAPE_ID` holds `HOLEY` (bit 0) and 7-bit class (bits 1..7).
+pub(super) const OFF_CLASS_BYTE: u32 = OFF_SHAPE_ID + 4;
+/// Low 32 bits of word 0 of a string data object (`HEADER_WORDS * 8 = 16`) store UTF-16 unit length.
+pub(super) const OFF_STRING_LEN: u32 = 2 * 8;
 
 /// Maximum bytecode instructions in a single function eligible for JIT compilation.
 const MAX_CODE_LEN: usize = 16_384;
@@ -325,6 +333,8 @@ pub(super) fn emit_branch_truthy(a: &mut Asm, val: XReg, on_true: Label, on_fals
     let check_int = a.label();
     let check_bool = a.label();
     let check_nullish = a.label();
+    let check_object = a.label();
+    let check_string = a.label();
     let slow_truthy = a.label();
 
     a.cmp_x(val, X23);
@@ -355,7 +365,32 @@ pub(super) fn emit_branch_truthy(a: &mut Asm, val: XReg, on_true: Label, on_fals
     a.cmp_x(X9, X10);
     a.b_cond(Cond::Ls, on_false);
 
+    // Inline Object truthiness: all objects are truthy except Class::HtmlDda (`document.all`).
+    a.bind(check_object);
+    a.eor_x(X9, val, X24);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, check_string);
+    a.ldrb(W10, X9, OFF_CLASS_BYTE);
+    a.lsr_x_imm(X10, X10, 1);
+    a.cmp_w_imm(W10, CLASS_HTML_DDA);
+    a.b_cond(Cond::Eq, on_false);
+    a.b(on_true);
+
+    // Inline String & Symbol truthiness: non-empty string is truthy, every symbol is truthy.
+    a.bind(check_string);
+    a.movz_x(X10, T_STRING_HI16, 48);
+    a.eor_x(X9, val, X10);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow_truthy);
+    a.ldr_w(W10, X9, OFF_STRING_LEN);
+    a.cbz_w(W10, on_false);
+    a.b(on_true);
+
     a.bind(slow_truthy);
+    a.lsr_x_imm(X9, val, 48);
+    a.movz_w(W10, T_SYMBOL_HI16, 0);
+    a.cmp_x(X9, X10);
+    a.b_cond(Cond::Eq, on_true);
     a.mov_x(X1, val);
     a.mov_x(X0, X20);
     a.ldr_x(X16, X26, offset_of!(JitHelpers, truthy) as u32);

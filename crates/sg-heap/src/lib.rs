@@ -159,6 +159,10 @@ const fn value_slots(header: u64) -> usize {
     }
 }
 
+/// Direct-mapped L1-resident cache of verified live object start addresses (nursery + old space).
+/// Cleared on every `scavenge()` and `collect()`. 2048 × 8 B = 16 KiB (fits comfortably in L1d).
+const HEAP_STARTS_CACHE_LEN: usize = 2048;
+
 /// One thread's heap. It is neither `Send` nor `Sync`.
 pub struct Heap<W: Word> {
     /// The semispace that allocates, and the empty one a scavenge copies into.
@@ -167,6 +171,8 @@ pub struct Heap<W: Word> {
     /// Cached bounds of `active` so `is_young` and JIT write-barrier checks avoid `RefCell::borrow`.
     active_start: Cell<u64>,
     active_end: Cell<u64>,
+    /// L1-resident direct-mapped cache of live object starts across both nursery and old space.
+    starts_cache: Box<[Cell<u64>; HEAP_STARTS_CACHE_LEN]>,
     old: RefCell<OldSpace>,
     /// The old space is collected before an allocation once it holds more than this.
     collect_at: Cell<usize>,
@@ -211,6 +217,7 @@ impl<W: Word> Heap<W> {
             idle: semispace(),
             active_start: Cell::new(active_start),
             active_end: Cell::new(active_end),
+            starts_cache: Box::new(std::array::from_fn(|_| Cell::new(0))),
             old: RefCell::default(),
             collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
@@ -299,7 +306,20 @@ impl<W: Word> Heap<W> {
                 }
             }
         }
+        self.record_start(addr);
         Ok(addr)
+    }
+
+    #[inline(always)]
+    pub(crate) fn record_start(&self, addr: u64) {
+        let idx = (((addr >> 4) ^ (addr >> 14)) as usize) & (HEAP_STARTS_CACHE_LEN - 1);
+        self.starts_cache[idx].set(addr);
+    }
+
+    fn clear_starts_cache(&self) {
+        for slot in self.starts_cache.iter() {
+            slot.set(0);
+        }
     }
 
     /// Collects if it is time to, or if `large` bytes with a mapping of their own would not fit under the limit
@@ -366,6 +386,7 @@ impl<W: Word> Heap<W> {
     }
 
     /// The header of an object that no collection has freed.
+    #[inline]
     fn header_of(&self, addr: u64) -> u64 {
         // SAFETY: `addr` comes from a handle's root slot, which the collector keeps pointing at a live object; from
         // the collector while it visits objects; or from `object_at`, which has found an object's start there.
@@ -375,12 +396,14 @@ impl<W: Word> Heap<W> {
     }
 
     /// The address of value slot `index` of a live object; panics past the end.
+    #[inline]
     fn slot(&self, object: u64, index: u32) -> u64 {
         let slots = value_slots(self.header_of(object));
         assert!((index as usize) < slots, "slot {index} of an object with {slots}");
         object + (HEADER_WORDS as u64 + u64::from(index)) * 8
     }
 
+    #[inline]
     fn load_raw(&self, object: u64, index: u32) -> W {
         let slot = self.slot(object, index);
         // SAFETY: `slot` checked the index, and slots always hold the bits of a `W`.
@@ -388,14 +411,34 @@ impl<W: Word> Heap<W> {
     }
 
     /// The only way a value gets into an object after it is allocated, so the only write barrier.
+    #[inline]
     fn store_raw(&self, object: u64, index: u32, value: W) {
-        let slot = self.slot(object, index);
-        // SAFETY: `slot` checked the index.
-        unsafe { space::write(slot, value.bits()) };
         let header = self.header_of(object);
+        let slots = value_slots(header);
+        assert!((index as usize) < slots, "slot {index} of an object with {slots}");
+        let slot = object + (HEADER_WORDS as u64 + u64::from(index)) * 8;
+        // SAFETY: `slots` checked the index.
+        unsafe { space::write(slot, value.bits()) };
+        if header & EPHEMERON != 0 || (header & WEAK != 0 && index == 0) {
+            self.store_raw_special(object, header, index, value);
+            return;
+        }
+        let Some(target) = value.addr() else { return };
+        let start = self.active_start.get();
+        let end = self.active_end.get();
+        if target >= start && target < end && !(object >= start && object < end) {
+            self.record_remembered(object, header, slots, index);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn store_raw_special(&self, object: u64, header: u64, index: u32, value: W) {
+        let start = self.active_start.get();
+        let end = self.active_end.get();
         if header & EPHEMERON != 0 {
             let Some(target) = value.addr() else { return };
-            if self.active.borrow().contains(target) && header & WEAK_YOUNG == 0 {
+            if target >= start && target < end && header & WEAK_YOUNG == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, header | WEAK_YOUNG) };
                 self.ephemeron_young.borrow_mut().push(object);
@@ -404,7 +447,7 @@ impl<W: Word> Heap<W> {
         }
         if header & WEAK != 0 && index == 0 {
             let mut next = header & !WEAK_CLEARED;
-            let young = value.addr().is_some_and(|t| self.active.borrow().contains(t));
+            let young = value.addr().is_some_and(|t| t >= start && t < end);
             if young && next & WEAK_YOUNG == 0 {
                 next |= WEAK_YOUNG;
                 self.weak_young.borrow_mut().push(object);
@@ -413,24 +456,23 @@ impl<W: Word> Heap<W> {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, next) };
             }
-            return;
         }
-        let Some(target) = value.addr() else { return };
-        let active = self.active.borrow();
-        if active.contains(target) && !active.contains(object) {
-            let slots = value_slots(header);
-            if slots > cards::CARD_SLOTS {
-                self.old.borrow_mut().cards.mark(object, slots, index as usize);
-                if header & CARDS == 0 {
-                    // SAFETY: `object` is live, and its header is its first word.
-                    unsafe { space::write(object, header | CARDS) };
-                    self.remembered_cards.borrow_mut().push(object);
-                }
-            } else if header & REMEMBERED == 0 {
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_remembered(&self, object: u64, header: u64, slots: usize, index: u32) {
+        if slots > cards::CARD_SLOTS {
+            self.old.borrow_mut().cards.mark(object, slots, index as usize);
+            if header & CARDS == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
-                unsafe { space::write(object, header | REMEMBERED) };
-                self.remembered.borrow_mut().push(object);
+                unsafe { space::write(object, header | CARDS) };
+                self.remembered_cards.borrow_mut().push(object);
             }
+        } else if header & REMEMBERED == 0 {
+            // SAFETY: `object` is live, and its header is its first word.
+            unsafe { space::write(object, header | REMEMBERED) };
+            self.remembered.borrow_mut().push(object);
         }
     }
 
@@ -449,6 +491,7 @@ impl<W: Word> Heap<W> {
             .borrow_mut()
             .retain(|&object| self.is_marked(object) && self.header_of(object) & WEAK_YOUNG != 0);
         self.unmark_nursery();
+        self.clear_starts_cache();
         let mut old = self.old.borrow_mut();
         let swept = old.sweep(self.config.stress != 0);
         // Double the threshold for normal heaps, but cap headroom at 48 MiB so large
@@ -703,6 +746,7 @@ impl<W: Word> Heap<W> {
             self.active_start.set(active.start());
             self.active_end.set(active.end());
         }
+        self.clear_starts_cache();
         let mut idle = self.idle.borrow_mut();
         idle.reset();
         if self.config.stress != 0 {

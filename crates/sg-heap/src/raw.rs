@@ -80,16 +80,31 @@ impl<W: Word> Heap<W> {
     }
 
     /// The address and header of the object `value` points at, if it points at one.
+    #[inline]
     pub(crate) fn object_at(&self, value: W) -> Option<(u64, u64)> {
         assert!(!self.collecting.get(), "the heap read during a collection");
         let addr = value.addr()?;
-        let active = self.active.borrow();
-        if !active.is_start(addr) && !self.old.borrow().is_start(addr) {
-            return None;
+        let idx = (((addr >> 4) ^ (addr >> 14)) as usize) & (crate::HEAP_STARTS_CACHE_LEN - 1);
+        let slot = &self.starts_cache[idx];
+        if addr == 0 || slot.get() != addr {
+            if !self.is_valid_start_slow(addr) {
+                return None;
+            }
+            slot.set(addr);
         }
         // SAFETY: an object starts at `addr`, so its header is there.
         let header = unsafe { space::read(addr) };
         (W::pointer(header_kind(header), addr).bits() == value.bits()).then_some((addr, header))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_valid_start_slow(&self, addr: u64) -> bool {
+        if addr >= self.active_start.get() && addr < self.active_end.get() {
+            self.active.borrow().is_start(addr)
+        } else {
+            self.old.borrow().is_start(addr)
+        }
     }
 
     /// The kind `object` was allocated with.

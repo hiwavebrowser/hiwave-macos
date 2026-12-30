@@ -35,8 +35,14 @@ pub use weak::CollectHandle;
 pub(crate) const WELL_KNOWN_SYMBOLS: usize = Key::WELL_KNOWN.len();
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
-// Pinned for `sg-jit`'s inline `LoadEnv`/`StoreEnv` AArch64 fast path.
-const _: () = assert!(object::OBJECT_KIND == 1 && ENV_KIND == 9);
+// Pinned for `sg-jit`'s inline `LoadEnv`/`StoreEnv` and `ToBoolean` AArch64 fast paths.
+const _: () = assert!(
+    object::OBJECT_KIND == 1
+        && ENV_KIND == 9
+        && Class::ALL.len() <= 128
+        && Class::HtmlDda as u8 == 47
+        && object::CLASS_AT == 33
+);
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
 const WEAK_TABLE_KIND: u16 = object::FIRST_FREE_KIND + 2;
 const WEAK_CELL_KIND: u16 = object::FIRST_FREE_KIND + 3;
@@ -711,10 +717,11 @@ impl Store for HeapStore {
         Ok(scope.get(object))
     }
 
+    #[inline]
     fn class(&self, object: Value) -> Class {
         let bits = self.heap.shape_of(object).expect("a live object");
-        let id = sg_object::ShapeId::from_bits(bits as u32).expect("an object with a shape");
-        Class::from_u8(self.shapes.borrow().class(id)).expect("a class the store was given")
+        let raw = ((bits >> object::CLASS_AT) & object::CLASS_MASK) as u8;
+        Class::from_u8(raw).expect("a class the store was given")
     }
 
     fn slot(&self, object: Value, slot: u8) -> Value {
