@@ -263,7 +263,7 @@ fn dense_enough(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, index:
 }
 
 /// Makes `index` an element if it is one or near enough to the others to become one.
-fn add_element(
+pub fn add_element(
     scope: &Scope<Value>,
     shapes: &ShapeTable,
     object: Local,

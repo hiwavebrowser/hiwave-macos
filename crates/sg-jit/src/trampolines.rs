@@ -309,6 +309,32 @@ extern "C" fn h_cmp_slow<H: JitHost>(ctx: *mut JitCtx, pc: u32) -> u32 {
     rc
 }
 
+extern "C" fn h_for_in_next<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, a: u32) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_for_in_next(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, a as u8);
+    sync_after_gc(ctx, host);
+    if rc >= 2 {
+        ctx.exit_kind = if rc == 3 { EXIT_INTERRUPTED } else { EXIT_THROW };
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
+extern "C" fn h_iterator_step<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, i: u32, n: u32) -> u32 {
+    // SAFETY: `ctx` and `ctx.host` are live for the duration of `execute`.
+    let ctx = unsafe { &mut *ctx };
+    let host = unsafe { &*(ctx.host.cast::<H>()) };
+    let rc = host.jit_iterator_step(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, i as u8, n as u8);
+    sync_after_gc(ctx, host);
+    if rc >= 2 {
+        ctx.exit_kind = if rc == 3 { EXIT_INTERRUPTED } else { EXIT_THROW };
+        ctx.exit_pc = pc;
+    }
+    rc
+}
+
 pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
     JitHelpers {
         refuel: h_refuel::<H>,
@@ -332,5 +358,7 @@ pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
         write_barrier: h_write_barrier::<H>,
         truthy: h_truthy::<H>,
         cmp_slow: h_cmp_slow::<H>,
+        for_in_next: h_for_in_next::<H>,
+        iterator_step: h_iterator_step::<H>,
     }
 }

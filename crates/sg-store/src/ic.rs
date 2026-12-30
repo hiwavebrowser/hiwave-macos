@@ -1,15 +1,16 @@
 //! Inline-cache fast paths and planning helpers for [`HeapStore`].
 #![forbid(unsafe_code)]
 
-use crate::{attrs, pack_tag, property_key, vm_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
+use crate::{attrs, handle, oom, pack_tag, property_key, vm_key, HeapStore, A, B, INLINE, PROTO, SCRIPT};
 use sg_heap::{PropRead, PropReadResult, PropWrite};
 use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
-    names, Attrs, Class, Key, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
-    IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
-    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    names, Attrs, Class, Key, OutOfMemory, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW,
+    IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA,
+    IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
+use std::cell::Cell;
 
 /// Maximum prototype chain depth cached by `IC_PROTO_DATA`, `IC_PROTO_GETTER`, and `IC_TRANSITION_*`.
 const MAX_PROTO_HOPS: u8 = 15;
@@ -907,5 +908,76 @@ impl HeapStore {
             out.extend(keys.into_iter().map(|(k, e)| (vm_key(k), e)));
         }
         true
+    }
+
+    /// Fast-path `Store::put_element`: overwrites an existing dense element or appends/fills a dense element on an
+    /// extensible `Class::Array` whose prototype chain has no index properties, updating `length` without a full
+    /// property lookup or prototype-chain walk.
+    #[inline]
+    pub(crate) fn put_element_impl(
+        &self,
+        object: &Cell<Value>,
+        index: u32,
+        value: &Cell<Value>,
+    ) -> Result<bool, OutOfMemory> {
+        let obj = object.get();
+        let val = value.get();
+        if self.ic_set_elem_impl(obj, index, val) {
+            return Ok(true);
+        }
+        if index >= (i32::MAX as u32) - 1 {
+            return Ok(false);
+        }
+        let Some(shape_word) = self.heap.shape_of(obj) else { return Ok(false) };
+        if class_of_word(shape_word) != Some(Class::Array) {
+            return Ok(false);
+        }
+        let arr_len = self.length(obj);
+        if index > arr_len || (index == arr_len && !self.length_writable(obj)) {
+            return Ok(false);
+        }
+        {
+            let shapes = self.shapes.borrow();
+            let Some(id) = sg_object::ShapeId::from_bits(shape_word as u32) else { return Ok(false) };
+            if shapes.is_dictionary(id) || !shapes.is_extensible(id) {
+                return Ok(false);
+            }
+            let mut proto = self.heap.read_slot(obj, PROTO_SLOT).unwrap_or(Value::null());
+            while proto.kind() == sg_value::Kind::Object {
+                let Some(pw) = self.heap.shape_of(proto) else { return Ok(false) };
+                if !class_of_word(pw).is_some_and(Class::stores_its_indices) {
+                    return Ok(false);
+                }
+                let Some(pid) = sg_object::ShapeId::from_bits(pw as u32) else { return Ok(false) };
+                if shapes.is_dictionary(pid) {
+                    return Ok(false);
+                }
+                if let Some(elems) = self.heap.read_slot(proto, ELEMENTS_SLOT) {
+                    if elems.kind() == sg_value::Kind::Object
+                        && self.heap.read_slot(elems, 0).and_then(elem_len_of).unwrap_or(0) > 0
+                    {
+                        return Ok(false);
+                    }
+                }
+                proto = self.heap.read_slot(proto, PROTO_SLOT).unwrap_or(Value::null());
+            }
+        }
+        if self.heap.append_dense_element(obj, ELEMENTS_SLOT, index, val, elem_len_of, elem_len_of, Value::int32) {
+            if index == arr_len {
+                self.set_fixed(obj, A, Value::number(f64::from(index + 1)));
+            }
+            return Ok(true);
+        }
+        let added = {
+            let scope = self.heap.scope();
+            let target = handle(&scope, object.get());
+            let v = handle(&scope, value.get());
+            let shapes = self.shapes.borrow();
+            object::add_element(&scope, &shapes, target, index, v).map_err(oom)?
+        };
+        if added && index == arr_len {
+            self.set_fixed(object.get(), A, Value::number(f64::from(index + 1)));
+        }
+        Ok(added)
     }
 }

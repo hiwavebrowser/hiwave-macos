@@ -170,6 +170,27 @@ fn try_emit_jump(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: 
             a.cmp_x(X0, X9);
             a.b_cond(Cond::Ne, pc_labels[to as usize]);
         }
+        Op::ForInNext { d, a: ra, to } => {
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(d));
+            a.mov_imm32(W3, u32::from(ra));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, for_in_next), false, epilogue);
+            a.cmp_w_imm(W0, 2);
+            a.b_cond(Cond::Hs, epilogue);
+            a.cbnz_w(W0, pc_labels[to as usize]);
+        }
+        Op::IteratorStep { d, i, n, to } => {
+            a.mov_x(X0, X20);
+            a.mov_imm32(W1, pc as u32);
+            a.mov_imm32(W2, u32::from(d));
+            a.mov_imm32(W3, u32::from(i));
+            a.mov_imm32(W4, u32::from(n));
+            emit_sync_fuel_and_call(a, offset_of!(JitHelpers, iterator_step), false, epilogue);
+            a.cmp_w_imm(W0, 2);
+            a.b_cond(Cond::Hs, epilogue);
+            a.cbnz_w(W0, pc_labels[to as usize]);
+        }
         _ => return false,
     }
     true

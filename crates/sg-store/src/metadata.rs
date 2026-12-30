@@ -2,14 +2,36 @@
 //! and collected dynamic symbols so unique-property, symbol, and navigation churn hits a flat memory plateau.
 
 use crate::{
-    handle, oom, pack_tag, HeapStore, A, B, C, DESCRIPTION, ENV_KIND, EXTRA, FIXED, INLINE, NUMBER, PROTO, SCRIPT,
-    SCRIPT_WITH_THIS, SYMBOL_KIND, TAG, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS,
+    attributes, handle, oom, pack_tag, property_key, HeapStore, A, B, C, DESCRIPTION, ENV_KIND, EXTRA, FIXED, INLINE,
+    NUMBER, PROTO, SCRIPT, SCRIPT_WITH_THIS, SYMBOL_KIND, TAG, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS,
 };
 use sg_object::{object, Root, ShapeId};
 use sg_value::Value;
-use sg_vm::{names, Class, Key, OutOfMemory, Store, Word};
+use sg_vm::{names, Attrs, Class, Key, OutOfMemory, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+
+/// Cached root and freshly-furnished shape words on [`HeapStore`] (`0` = uncached, cleared on shape sweep).
+#[derive(Default)]
+pub(crate) struct CachedShapes {
+    pub(crate) ordinary_root: Cell<u64>,
+    pub(crate) array_root: Cell<u64>,
+    pub(crate) function_root: Cell<u64>,
+    pub(crate) fn_arrow: Cell<u64>,
+    pub(crate) fn_ctor: Cell<u64>,
+    pub(crate) fn_proto: Cell<u64>,
+}
+
+impl CachedShapes {
+    pub(crate) fn clear(&self) {
+        self.ordinary_root.set(0);
+        self.array_root.set(0);
+        self.function_root.set(0);
+        self.fn_arrow.set(0);
+        self.fn_ctor.set(0);
+        self.fn_proto.set(0);
+    }
+}
 
 /// Fast non-cryptographic multiply-xor hasher for internal atom and global lookup tables.
 #[derive(Default, Clone, Copy)]
@@ -283,11 +305,11 @@ impl HeapStore {
             None
         };
         if let Some(fn_env) = resolved_env {
-            let mut word = self.function_root_word.get();
+            let mut word = self.cached_shapes.function_root.get();
             if word == 0 {
                 let shape = self.shapes.borrow_mut().root(Root { proto: None, class: Class::Function as u8, inline_slots: INLINE });
                 word = u64::from(shape.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
-                self.function_root_word.set(word);
+                self.cached_shapes.function_root.set(word);
             }
             let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
             let mut inits = [
@@ -331,7 +353,7 @@ impl HeapStore {
 
     pub(crate) fn new_object_impl(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
         if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
-            let cache = if class == Class::Ordinary { &self.ordinary_root_word } else { &self.array_root_word };
+            let cache = if class == Class::Ordinary { &self.cached_shapes.ordinary_root } else { &self.cached_shapes.array_root };
             let mut word = cache.get();
             if word == 0 {
                 let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
@@ -355,6 +377,73 @@ impl HeapStore {
         let proto = handle(&scope, proto.get());
         let object = self.object(&scope, proto, class, slots)?;
         Ok(scope.get(object))
+    }
+
+    /// Fast-path furnishing of a freshly allocated `Class::Function` (`length`, `name`, optional `.prototype`)
+    /// using pre-cached shape transitions from `ShapeTable::add` — avoids 2–4 `define_data` / `heap.scope()` calls.
+    pub(crate) fn furnish_function_impl(
+        &self,
+        function: &Cell<Value>,
+        length: u16,
+        name: u32,
+        obj_proto: Option<&Cell<Value>>,
+    ) -> Result<bool, OutOfMemory> {
+        let fn_root_word = self.cached_shapes.function_root.get();
+        if fn_root_word == 0 || self.heap.shape_of(function.get()) != Some(fn_root_word) {
+            return Ok(false);
+        }
+        if let Some(obj_proto) = obj_proto {
+            let mut ctor_word = self.cached_shapes.fn_ctor.get();
+            let mut proto_word = self.cached_shapes.fn_proto.get();
+            if ctor_word == 0 || proto_word == 0 {
+                let mut shapes = self.shapes.borrow_mut();
+                let fn_root = ShapeId::from_bits(fn_root_word as u32).expect("function root shape");
+                let Some(s1) = shapes.add(fn_root, property_key(names::LENGTH), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s2) = shapes.add(s1.to, property_key(names::NAME), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s3) = shapes.add(s2.to, property_key(names::PROTOTYPE), attributes(Attrs::WRITABLE)) else { return Ok(false) };
+                debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline(), s3.slot.as_inline()), (Some(0), Some(1), Some(2)));
+                let ord_root = shapes.root(Root { proto: None, class: Class::Ordinary as u8, inline_slots: INLINE });
+                let Some(p1) = shapes.add(ord_root, property_key(names::CONSTRUCTOR), attributes(Attrs::HIDDEN)) else { return Ok(false) };
+                debug_assert_eq!(p1.slot.as_inline(), Some(0));
+                ctor_word = u64::from(s3.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                proto_word = u64::from(p1.to.to_bits()) | (u64::from(Class::Ordinary as u8) << object::CLASS_AT);
+                self.cached_shapes.fn_arrow.set(u64::from(s2.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT));
+                self.cached_shapes.fn_ctor.set(ctor_word);
+                self.cached_shapes.fn_proto.set(proto_word);
+            }
+            let f = function.get();
+            let Some(proto) = self.heap.alloc_nursery_object_fast(
+                object::OBJECT_KIND,
+                EXTRA + FIXED,
+                proto_word,
+                EXTRA + PROTO,
+                obj_proto.get(),
+                &[(0, f)],
+            ) else {
+                return Ok(false);
+            };
+            self.heap.write_slot(f, 0, Value::int32(i32::from(length)));
+            self.heap.write_slot(f, 1, self.atom_impl(name));
+            self.heap.write_slot(f, 2, proto);
+            self.heap.set_shape_of(f, ctor_word);
+            Ok(true)
+        } else {
+            let mut arrow_word = self.cached_shapes.fn_arrow.get();
+            if arrow_word == 0 {
+                let mut shapes = self.shapes.borrow_mut();
+                let fn_root = ShapeId::from_bits(fn_root_word as u32).expect("function root shape");
+                let Some(s1) = shapes.add(fn_root, property_key(names::LENGTH), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                let Some(s2) = shapes.add(s1.to, property_key(names::NAME), attributes(Attrs::CONFIGURABLE)) else { return Ok(false) };
+                debug_assert_eq!((s1.slot.as_inline(), s2.slot.as_inline()), (Some(0), Some(1)));
+                arrow_word = u64::from(s2.to.to_bits()) | (u64::from(Class::Function as u8) << object::CLASS_AT);
+                self.cached_shapes.fn_arrow.set(arrow_word);
+            }
+            let f = function.get();
+            self.heap.write_slot(f, 0, Value::int32(i32::from(length)));
+            self.heap.write_slot(f, 1, self.atom_impl(name));
+            self.heap.set_shape_of(f, arrow_word);
+            Ok(true)
+        }
     }
 
     pub(crate) fn atom_impl(&self, atom: u32) -> Value {
@@ -466,9 +555,7 @@ impl HeapStore {
         let shapes_before = self.shapes.borrow().len();
         self.shapes.borrow_mut().sweep(|id| live_shapes.contains(&id));
         if self.shapes.borrow().len() != shapes_before {
-            self.ordinary_root_word.set(0);
-            self.array_root_word.set(0);
-            self.function_root_word.set(0);
+            self.cached_shapes.clear();
             self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
         }
 

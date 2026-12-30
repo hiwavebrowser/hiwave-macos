@@ -936,6 +936,43 @@ impl<W: Word> Heap<W> {
         true
     }
 
+    /// Appends `value` directly at `index == elems_len` inside an existing dense elements backing array
+    /// when it already has spare capacity (`2 + index < elems_slots`), updating `elems_len` and `present`
+    /// with the generational write barrier and zero heap allocation.
+    #[inline]
+    pub fn append_dense_element(
+        &self,
+        object: W,
+        elements_slot: u32,
+        index: u32,
+        value: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        present_of: impl FnOnce(W) -> Option<u32>,
+        make_int32: impl Fn(i32) -> W,
+    ) -> bool {
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        if (elements_slot as usize) >= value_slots(header) {
+            return false;
+        }
+        let elems = self.load_raw(addr, elements_slot);
+        let Some((elems_addr, elems_header)) = self.object_at(elems) else { return false };
+        let Some(slot) = index.checked_add(2) else { return false };
+        if (slot as usize) >= value_slots(elems_header) {
+            return false;
+        }
+        if len_of(self.load_raw(elems_addr, 0)) != Some(index) {
+            return false;
+        }
+        let Some(present) = present_of(self.load_raw(elems_addr, 1)) else { return false };
+        if value.addr().is_some() && self.object_at(value).is_none() {
+            return false;
+        }
+        self.store_raw(elems_addr, slot, value);
+        self.store_raw(elems_addr, 0, make_int32((index + 1) as i32));
+        self.store_raw(elems_addr, 1, make_int32((present + 1) as i32));
+        true
+    }
+
     /// Executes the generational write barrier for a slot write already performed by JIT code into `object`.
     #[inline]
     pub fn write_barrier_after_jit_store(&self, object: W, slot: u32, value: W) {

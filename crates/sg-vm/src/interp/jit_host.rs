@@ -548,6 +548,36 @@ impl<S: Store> JitHost for Vm<S> {
         }
     }
 
+    fn jit_for_in_next(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, a: u8) -> u32 {
+        self.store.set_top(top as usize);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
+        let r = window(self.store.registers(), base as usize);
+        match self.for_in_next(&r[usize::from(a)]) {
+            Ok(Some(key)) => {
+                r[usize::from(d)].set(key);
+                0
+            }
+            Ok(None) => 1,
+            Err(Halt::Interrupted) => 3,
+            Err(_) => 2,
+        }
+    }
+
+    fn jit_iterator_step(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, i: u8, n: u8) -> u32 {
+        self.store.set_top(top as usize);
+        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
+        let r = window(self.store.registers(), base as usize);
+        match self.iterator_step(&r[usize::from(i)], &r[usize::from(n)]) {
+            Ok(Some(val)) => {
+                r[usize::from(d)].set(val);
+                0
+            }
+            Ok(None) => 1,
+            Err(Halt::Interrupted) => 3,
+            Err(_) => 2,
+        }
+    }
+
     fn jit_nursery_range(&self) -> (u64, u64) {
         self.sync_all_ics();
         self.store.nursery_range()
