@@ -187,7 +187,8 @@ impl<S: Store> Vm<S> {
     #[inline(always)]
     pub(super) fn op_get_elem(&self, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
         self.sync_all_ics();
-        if let Some(i) = r[usize::from(k)].get().as_int32().filter(|&i| i >= 0) {
+        let key_val = r[usize::from(k)].get();
+        if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
             if let Some(v) = self.store.ic_get_elem(r[usize::from(o)].get(), i as u32) {
                 return Ok(v);
             }
@@ -196,7 +197,32 @@ impl<S: Store> Vm<S> {
             if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
-                    bucket.entries[0] = plan;
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
+            }
+            return Ok(v);
+        }
+        if key_val.kind() == crate::store::Kind::String {
+            if let Some(slots) = at.ic.get() {
+                let bucket = slots[usize::from(fb)].get();
+                let obj = r[usize::from(o)].get();
+                for entry in bucket.entries {
+                    if entry.kind == 0 {
+                        break;
+                    }
+                    if let Some(v) = self.store.ic_get_keyed(obj, key_val, entry) {
+                        return Ok(v);
+                    }
+                }
+            }
+            let v = self.get_elem_slow(r, o, k)?;
+            self.sync_all_ics();
+            if let Some(plan) = self.store.ic_plan_keyed_get(r[usize::from(o)].get(), r[usize::from(k)].get()) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
                     cell.set(bucket);
                     self.note_ic_populated(at);
                 }
@@ -219,22 +245,49 @@ impl<S: Store> Vm<S> {
         strict: bool,
     ) -> Result<(), Halt> {
         self.sync_all_ics();
-        if let Some(i) = r[usize::from(k)].get().as_int32().filter(|&i| i >= 0) {
+        let key_val = r[usize::from(k)].get();
+        if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
             if self.store.ic_set_elem(r[usize::from(o)].get(), i as u32, r[usize::from(a)].get()) {
                 return Ok(());
             }
-        }
-        self.set_elem_slow(r, o, k, a, strict)?;
-        self.sync_all_ics();
-        if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
-                let mut bucket = cell.get();
-                bucket.entries[0] = plan;
-                cell.set(bucket);
-                self.note_ic_populated(at);
+            self.set_elem_slow(r, o, k, a, strict)?;
+            self.sync_all_ics();
+            if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
             }
+            return Ok(());
         }
-        Ok(())
+        if key_val.kind() == crate::store::Kind::String {
+            if let Some(slots) = at.ic.get() {
+                let bucket = slots[usize::from(fb)].get();
+                let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
+                for entry in bucket.entries {
+                    if entry.kind == 0 {
+                        break;
+                    }
+                    if self.store.ic_set_keyed(obj, key_val, entry, val) {
+                        return Ok(());
+                    }
+                }
+            }
+            self.set_elem_slow(r, o, k, a, strict)?;
+            self.sync_all_ics();
+            if let Some(plan) = self.store.ic_plan_keyed_set(r[usize::from(o)].get(), r[usize::from(k)].get()) {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
+            }
+            return Ok(());
+        }
+        self.set_elem_slow(r, o, k, a, strict)
     }
 
     #[inline(never)]

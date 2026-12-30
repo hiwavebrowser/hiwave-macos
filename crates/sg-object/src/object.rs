@@ -516,3 +516,33 @@ pub fn own_keys(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, out: &
     out.extend(named().filter(|key| !key.is_symbol() && !key.is_private()));
     out.extend(named().filter(|key| key.is_symbol()));
 }
+
+/// Appends the object's non-symbol, non-private keys paired with whether each is enumerable (`for-in` order:
+/// ascending array indices, then string keys in insertion order) in a single pass over elements and shape.
+pub fn own_for_in_keys(scope: &Scope<Value>, shapes: &ShapeTable, object: Local, out: &mut Vec<(PropertyKey, bool)>) {
+    let start = out.len();
+    let len = length(scope, shapes, object);
+    for i in 0..len {
+        if element(scope, shapes, object, i).is_some() {
+            if let Some(k) = PropertyKey::index(i) {
+                out.push((k, true));
+            }
+        }
+    }
+    let id = shape(scope, object);
+    let mut has_shape_indices = false;
+    for (key, prop) in shapes.properties(id) {
+        if key.as_index().is_some() {
+            out.push((key, prop.attributes.contains(Attributes::ENUMERABLE)));
+            has_shape_indices = true;
+        }
+    }
+    if has_shape_indices {
+        out[start..].sort_unstable_by_key(|(key, _)| key.as_index());
+    }
+    for (key, prop) in shapes.properties(id) {
+        if key.as_index().is_none() && !key.is_symbol() && !key.is_private() {
+            out.push((key, prop.attributes.contains(Attributes::ENUMERABLE)));
+        }
+    }
+}

@@ -594,3 +594,80 @@ fn jit_differential_try_catch_fast_call_and_bound_dispatch() {
         "#,
     );
 }
+
+#[test]
+fn jit_matches_interpreter_keyed_elem_ic_brand_classes_and_for_in() {
+    assert_jit_matches_interp(
+        "keyed_elem_ic_brand_classes_and_for_in",
+        r#"
+        // 1. Keyed GetElem/SetElem inline + overflow + mixed dense + non-writable + numeric string keys.
+        function readKey(o, k) { return o[k]; }
+        function writeKey(o, k, v) { o[k] = v; }
+        function writeKeyStrict(o, k, v) { "use strict"; o[k] = v; }
+        var inlineObj = { a: 1, b: 2, c: 3, d: 4 };
+        var overflowObj = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 };
+        var roObj = {};
+        Object.defineProperty(roObj, "x", { value: 99, writable: false, configurable: true, enumerable: true });
+        var arr = [10, 20, 30, 40];
+        var ks = ["a", "b", "e", "f"];
+        var total = 0;
+        for (var i = 0; i < 60; i++) {
+            total += readKey(inlineObj, ks[i & 1]);
+            total += readKey(overflowObj, ks[2 + (i & 1)]);
+            total += readKey(arr, i & 3);
+            total += readKey(arr, "" + (i & 3));
+            writeKey(inlineObj, ks[i & 1], (i & 7) + 1);
+            writeKey(overflowObj, ks[2 + (i & 1)], (i & 7) + 2);
+            writeKey(arr, i & 3, (i & 7) + 10);
+            writeKey(roObj, "x", i);
+        }
+        var strictCaught = 0;
+        for (var i = 0; i < 40; i++) {
+            try { writeKeyStrict(roObj, "x", i); } catch (e) { strictCaught++; }
+        }
+
+        // 2. Brand classes (Map, Set, RegExp, Date) hitting property ICs.
+        function useBrands(m, s, r, d) {
+            m.set("k", d.getTime() & 255);
+            s.add(m.get("k"));
+            return (r.test("abc123") ? 1 : 0) + s.size + m.size;
+        }
+        var m = new Map(), s = new Set(), r = /\d+/, d = new Date(1700000000000);
+        var brandSum = 0;
+        for (var i = 0; i < 60; i++) brandSum += useBrands(m, s, r, d);
+
+        // 3. for..in over empty, plain, prototype-shadowed (non-enum shadows enum!), array, and Proxy.
+        var proto = { shared: 1, hidden: 2, extra: 3 };
+        var child = Object.create(proto);
+        child.own = 10;
+        Object.defineProperty(child, "hidden", { value: 20, enumerable: false });
+        var seenChild = [];
+        for (var k in child) seenChild.push(k);
+        var seenEmpty = 0;
+        for (var k in {}) seenEmpty++;
+        var pTarget = { p1: 1, p2: 2 };
+        var proxyLog = 0;
+        var p = new Proxy(pTarget, {
+            get: function(t, prop, recv) { proxyLog++; return t[prop]; },
+            set: function(t, prop, v, recv) { proxyLog++; t[prop] = v; return true; }
+        });
+        for (var i = 0; i < 50; i++) { p.p1 = p.p1 + 1; }
+        var seenProxy = [];
+        for (var k in p) seenProxy.push(k);
+
+        // 4. Nursery closure/env/furnish + string concat fast paths.
+        function makeAdder(base) {
+            return function(x) { return base + x; };
+        }
+        var fnSum = 0;
+        var strAcc = "";
+        for (var i = 0; i < 60; i++) {
+            var fn = makeAdder(i);
+            fnSum += fn(3) + fn.length + (fn.prototype && fn.prototype.constructor === fn ? 1 : 0);
+            if (i < 10) strAcc = strAcc + ("s" + i);
+        }
+
+        print(total, roObj.x, strictCaught, brandSum, seenChild.join(","), seenEmpty, p.p1, proxyLog, seenProxy.join(","), fnSum, strAcc);
+        "#,
+    );
+}
