@@ -28,7 +28,7 @@ impl Engine {
     /// `:empty` input: any element or text child (whitespace included —
     /// Selectors 4 §14.5 counts it); comments do not count.
     pub(crate) fn node_has_children(node: &Rc<Node>) -> bool {
-        node.children().iter().any(|c| {
+        node.borrow_children().iter().any(|c| {
             matches!(
                 c.node_type,
                 NodeType::Element { .. } | NodeType::Text(_)
@@ -422,12 +422,12 @@ impl layout_ctx::LayoutCtx {
                     // replaced box while the element has `controls`.
                     if attributes.contains_key("controls") {
                         if let Some(root) = node.shadow_root() {
-                            for child in root.children() {
+                            for child in root.borrow_children().iter() {
                                 if !matches!(child.node_type, NodeType::Element { .. }) {
                                     continue;
                                 }
                                 let child_box = self.build_layout_from_parent_style_and_path(
-                                    &child,
+                                    child,
                                     &[],
                                     css_vars,
                                     &[],
@@ -1100,13 +1100,7 @@ impl layout_ctx::LayoutCtx {
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
                 // selector segments (`:nth-of-type` needs the full count).
-                let mut type_totals: HashMap<Cow<'_, str>, usize> = HashMap::new();
-                for c in child_nodes.iter() {
-                    if let NodeType::Element { tag_name, .. } = &c.node_type {
-                        *type_totals.entry(lower_tag(tag_name)).or_insert(0) += 1;
-                    }
-                }
-                let mut type_seen: HashMap<Cow<'_, str>, usize> = HashMap::new();
+                let mut type_counts = type_counts::TypeCounts::new(&child_nodes, child_element_count);
                 // A <details> renders its first <summary> child first,
                 // wherever it sits, and without `open` nothing else (HTML
                 // §15.3.9: the summary goes in the UA shadow tree's first
@@ -1168,7 +1162,7 @@ impl layout_ctx::LayoutCtx {
                         SKIPPED_SIBLINGS.with(|n| n.set(n.get() + 1));
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
-                            *type_seen.entry(t.clone()).or_insert(0) += 1;
+                            type_counts.bump_seen(&t);
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
@@ -1189,11 +1183,12 @@ impl layout_ctx::LayoutCtx {
                         (_, Some(identity)) => Cow::Borrowed(&identity.selector),
                         (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
+                            let (seen, total) = type_counts.seen_and_total(&t);
                             let segment = Engine::selector_segment(
                                 &t,
                                 attributes,
-                                type_seen.get(&*t).copied().unwrap_or(0) + 1,
-                                type_totals.get(&*t).copied().unwrap_or(1),
+                                seen + 1,
+                                total,
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
                             Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
@@ -1203,12 +1198,12 @@ impl layout_ctx::LayoutCtx {
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
                             let t = lower_tag(tag_name);
-                            let type_index = *type_seen.get(&*t).unwrap_or(&0);
+                            let (type_index, type_count) = type_counts.seen_and_total(&t);
                             SiblingContext {
                                 index: preceding_siblings.len(),
                                 count: child_element_count,
                                 type_index,
-                                type_count: type_totals.get(&*t).copied().unwrap_or(1),
+                                type_count,
                                 has_children: Engine::node_has_children(child),
                             }
                         }
@@ -1246,7 +1241,7 @@ impl layout_ctx::LayoutCtx {
                             });
                         }
                         let t = lower_tag(tag_name);
-                        *type_seen.entry(t.clone()).or_insert(0) += 1;
+                        type_counts.bump_seen(&t);
                         if chain == root_restyle::Chain::Full {
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);

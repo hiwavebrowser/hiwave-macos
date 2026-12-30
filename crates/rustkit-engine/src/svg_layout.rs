@@ -75,8 +75,8 @@ impl Engine {
                         out.push('"');
                     }
                     out.push('>');
-                    for child in node.children() {
-                        walk(&child, paint, out);
+                    for child in node.borrow_children().iter() {
+                        walk(child, paint, out);
                     }
                     out.push_str("</");
                     out.push_str(tag_name);
@@ -183,36 +183,56 @@ impl layout_ctx::LayoutCtx {
         // paint rules read it. The rules last read stand for the ones the
         // key is checked against: with the sheets the same (the rest of
         // the key), they are the same rules.
+        if !document.has_svg() {
+            if !self.svg_paint_styles.borrow().is_empty() {
+                *self.svg_paint_styles.borrow_mut() = Rc::new(HashMap::new());
+            }
+            return;
+        }
         let state = Self::svg_element_state(document, lay);
         let reads_state = {
             let prepass = self.svg_prepass.borrow();
             prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
         };
+        let svg_gen = rustkit_dom::svg_generation();
+        let mut_gen = rustkit_dom::mutation_generation();
         let key = svg_prepass::PaintKey {
-            gen: rustkit_dom::mutation_generation(),
+            gen: mut_gen,
+            svg_gen_only: false,
             external: Rc::downgrade(external),
             viewport: viewport.map(|(w, h)| (w.to_bits(), h.to_bits(), rustkit_css::device_scale::key())),
             javascript_enabled,
             state: reads_state.then(|| state.clone()),
         };
-        let kept = self.svg_prepass.borrow_mut().paint_for(document.root(), &key);
+        let kept = self.svg_prepass.borrow_mut().paint_for(document.root(), &key, svg_gen, mut_gen);
         if let Some(map) = kept {
             *self.svg_paint_styles.borrow_mut() = map;
             return;
         }
         // HOVER-FULL-REBUILD: the map last used for this document under
         // the same DOM, sheets and viewport but another element state.
-        let previous = self.svg_prepass.borrow().paint_under_other_state(document.root(), &key);
+        let previous = self
+            .svg_prepass
+            .borrow()
+            .paint_under_other_state(document.root(), &key, svg_gen, mut_gen);
         let previous = previous.as_ref().map(|(was, map)| (was, &**map));
         let map =
             self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state, previous);
-        // The rules read now decide whether the state is in the key.
-        let key = svg_prepass::PaintKey {
-            state: {
-                let prepass = self.svg_prepass.borrow();
-                prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
+        // The rules read now decide whether the state and SVG-only generation apply.
+        let (reads_state, svg_gen_only) = {
+            let prepass = self.svg_prepass.borrow();
+            match prepass.paint_rules.as_ref() {
+                Some(rules) => (
+                    rules.map_reads_state(prepass.var_attrs),
+                    rules.local && !rules.sibling_vars && rules.opaque_vars.is_empty() && !rules.reads_below,
+                ),
+                None => (true, false),
             }
-            .then_some(state),
+        };
+        let key = svg_prepass::PaintKey {
+            gen: if svg_gen_only { svg_gen } else { mut_gen },
+            svg_gen_only,
+            state: reads_state.then_some(state),
             ..key
         };
         // An unchanged map stays the same `Rc`, which is what the markup
@@ -368,8 +388,8 @@ impl layout_ctx::LayoutCtx {
         fn walk(node: &Rc<Node>, under: bool, reached: &dyn Fn(usize) -> bool, f: &mut impl FnMut(&Rc<Node>, bool)) {
             let under = under || reached(node.id.raw());
             f(node, under);
-            for child in node.children() {
-                walk(&child, under, reached, f);
+            for child in node.borrow_children().iter() {
+                walk(child, under, reached, f);
             }
         }
         // HOVER-FULL-REBUILD: with the DOM, sheets and viewport as they were
@@ -553,7 +573,7 @@ impl layout_ctx::LayoutCtx {
         for svg_el in document.get_elements_by_tag_name("svg") {
             let mut stack = vec![svg_el];
             while let Some(n) = stack.pop() {
-                stack.extend(n.children());
+                stack.extend(n.borrow_children().iter().cloned());
                 let NodeType::Element { attributes, .. } = &n.node_type else { continue };
                 if !seen.insert(n.id.raw()) {
                     continue;
@@ -1006,7 +1026,19 @@ impl layout_ctx::LayoutCtx {
     /// `lay` is the view the pass is for (`None` outside one: no key of
     /// it is transient).
     pub(crate) fn cache_inline_svgs(&self, document: &Document, lay: Option<&layout_ctx::ViewLayout>) {
-        // Nothing in the document and nothing in its paint map changed
+        if !document.has_svg() {
+            if let Some(lay) = lay {
+                let mut keys = lay.svg_transient_keys.borrow_mut();
+                if !keys.is_empty() {
+                    let mut cache = self.svg_cache.borrow_mut();
+                    for key in keys.drain(..) {
+                        cache.remove(&key);
+                    }
+                }
+            }
+            return;
+        }
+        // Nothing in the document's SVG/style state and nothing in its paint map changed
         // since the last pass: every svg's document is cached (LAT4b).
         let paint = self.svg_paint_styles.borrow().clone();
         if self.svg_prepass.borrow().pass_done(document.root(), &paint) {

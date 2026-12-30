@@ -391,12 +391,18 @@ fn the_relayout_line_counts_the_svgs_looked_at_and_the_ones_serialized() {
     engine.relayout(view).expect("relayout");
     let idle = engine.relayout_stats(view).expect("view");
     assert_eq!((idle.last_svg_keys, idle.last_svg_markups), (0, 0), "an unchanged page looks at no svg");
-    // A change away from the icons: every svg is looked at, none serialized.
+    // A change away from the icons: svg_generation() does not move, so the pre-pass skips all icons.
     let before = markup_builds();
     engine.execute_script(view, "document.getElementById('t').textContent = '1'").expect("script");
     let away = engine.relayout_stats(view).expect("view");
-    assert!(away.last_svg_keys >= 150, "each icon is looked at: {}", away.last_svg_keys);
+    assert_eq!(away.last_svg_keys, 0, "unrelated DOM write skips SVG pre-pass: {}", away.last_svg_keys);
     assert_eq!(away.last_svg_markups, 0, "no icon is serialized");
+    assert_eq!(markup_builds() - before, 0);
+    // A class write on an ancestor of the icons moves svg_generation(): every svg is looked at, none serialized.
+    engine.execute_script(view, "document.body.className = 'x'").expect("script");
+    let ancestor = engine.relayout_stats(view).expect("view");
+    assert!(ancestor.last_svg_keys >= 150, "each icon is looked at: {}", ancestor.last_svg_keys);
+    assert_eq!(ancestor.last_svg_markups, 0, "no icon is serialized");
     assert_eq!(markup_builds() - before, 0);
     // A symbol edited: the icons that name it are serialized again, and the line counts them.
     let before = markup_builds();

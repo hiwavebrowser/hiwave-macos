@@ -138,8 +138,8 @@ fn children_sig(node: &Rc<Node>) -> u64 {
         return known;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for child in node.children() {
-        (Rc::as_ptr(&child) as usize).hash(&mut h);
+    for child in node.borrow_children().iter() {
+        (Rc::as_ptr(child) as usize).hash(&mut h);
         if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &child.node_type {
             tag_name.hash(&mut h);
             for (name, value) in attributes.iter() {
@@ -267,8 +267,8 @@ pub(crate) const REFERABLE: &[&str] = &[
 
 fn walk(node: &Rc<Node>, f: &mut impl FnMut(&Rc<Node>)) {
     f(node);
-    for child in node.children() {
-        walk(&child, f);
+    for child in node.borrow_children().iter() {
+        walk(child, f);
     }
 }
 
@@ -361,6 +361,10 @@ impl Entry {
 /// The author paint map's inputs besides the document's own tree.
 pub(crate) struct PaintKey {
     pub(crate) gen: u64,
+    /// True when the paint rules only read `<svg>` subtrees and their ancestors
+    /// (`rules.local && rules.vars_local && !rules.reads_below`), so `gen` is
+    /// `rustkit_dom::svg_generation()` instead of `mutation_generation()`.
+    pub(crate) svg_gen_only: bool,
     pub(crate) external: Weak<Vec<Stylesheet>>,
     /// Width, height and page zoom, as bits.
     pub(crate) viewport: Option<(u32, u32, u32)>,
@@ -377,6 +381,19 @@ impl PaintKey {
 
     fn same_but_state(&self, other: &PaintKey) -> bool {
         self.gen == other.gen
+            && self.svg_gen_only == other.svg_gen_only
+            && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
+            && self.viewport == other.viewport
+            && self.javascript_enabled == other.javascript_enabled
+    }
+
+    fn same_at(&self, other: &PaintKey, svg_gen: u64, mut_gen: u64) -> bool {
+        self.same_but_state_at(other, svg_gen, mut_gen) && self.state == other.state
+    }
+
+    fn same_but_state_at(&self, other: &PaintKey, svg_gen: u64, mut_gen: u64) -> bool {
+        let expected = if self.svg_gen_only { svg_gen } else { mut_gen };
+        self.gen == expected
             && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
             && self.viewport == other.viewport
             && self.javascript_enabled == other.javascript_enabled
@@ -443,7 +460,7 @@ impl SvgPrepass {
         marks: &dyn Fn(usize) -> u8,
         compute: &mut dyn FnMut(&Rc<Node>) -> Option<SvgPaintStyle>,
     ) -> Option<SvgPaintStyle> {
-        self.at_generation(rustkit_dom::mutation_generation());
+        self.at_generation(rustkit_dom::svg_generation());
         let mut chain = vec![element.clone()];
         while let Some(parent) = chain.last().and_then(|n| n.parent()) {
             chain.push(parent);
@@ -478,7 +495,7 @@ impl SvgPrepass {
 
     /// `svg`'s parts, resolved through the id index.
     pub(crate) fn parts(&mut self, svg: &Rc<Node>) -> SvgParts {
-        self.at_generation(rustkit_dom::mutation_generation());
+        self.at_generation(rustkit_dom::svg_generation());
         let root = tree_root(svg);
         svg_parts(svg, &mut |id| self.resolve(&root, id))
     }
@@ -491,7 +508,7 @@ impl SvgPrepass {
         paint: &Rc<PaintMap>,
         serialize: impl FnOnce(&SvgParts, &PaintMap) -> String,
     ) -> String {
-        let gen = rustkit_dom::mutation_generation();
+        let gen = rustkit_dom::svg_generation();
         self.at_generation(gen);
         let at = Rc::as_ptr(svg) as usize;
         if let Some((_, entry)) = self.entries.get(&at) {
@@ -530,10 +547,16 @@ impl SvgPrepass {
     }
 
     /// The paint map kept for `document_root` under `key`, if any.
-    pub(crate) fn paint_for(&mut self, document_root: &Rc<Node>, key: &PaintKey) -> Option<Rc<PaintMap>> {
-        self.at_generation(key.gen);
+    pub(crate) fn paint_for(
+        &mut self,
+        document_root: &Rc<Node>,
+        key: &PaintKey,
+        svg_gen: u64,
+        mut_gen: u64,
+    ) -> Option<Rc<PaintMap>> {
+        self.at_generation(svg_gen);
         let (_, kept) = self.paint.get_mut(&(Rc::as_ptr(document_root) as usize))?;
-        let at = kept.iter().position(|(was, _)| was.same(key))?;
+        let at = kept.iter().position(|(was, _)| was.same_at(key, svg_gen, mut_gen))?;
         let used = kept.remove(at);
         let map = used.1.clone();
         kept.push(used);
@@ -546,10 +569,12 @@ impl SvgPrepass {
         &self,
         document_root: &Rc<Node>,
         key: &PaintKey,
+        svg_gen: u64,
+        mut_gen: u64,
     ) -> Option<(crate::SvgElementState, Rc<PaintMap>)> {
         key.state.as_ref()?;
         let (_, kept) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state(key))?;
+        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state_at(key, svg_gen, mut_gen))?;
         Some((was.state.clone()?, map.clone()))
     }
 
@@ -567,12 +592,12 @@ impl SvgPrepass {
         kept.push((key, map));
     }
 
-    /// Whether the whole pre-pass already ran for this document, DOM
+    /// Whether the whole pre-pass already ran for this document, SVG
     /// generation and paint map.
     pub(crate) fn pass_done(&self, document_root: &Rc<Node>, paint: &Rc<PaintMap>) -> bool {
         self.last_pass.as_ref().is_some_and(|(root, gen, map)| {
             std::ptr::eq(root.as_ptr(), Rc::as_ptr(document_root))
-                && *gen == rustkit_dom::mutation_generation()
+                && *gen == rustkit_dom::svg_generation()
                 && std::ptr::eq(map.as_ptr(), Rc::as_ptr(paint))
         })
     }
@@ -580,7 +605,7 @@ impl SvgPrepass {
     pub(crate) fn note_pass(&mut self, document_root: &Rc<Node>, paint: &Rc<PaintMap>) {
         self.last_pass = Some((
             Rc::downgrade(document_root),
-            rustkit_dom::mutation_generation(),
+            rustkit_dom::svg_generation(),
             Rc::downgrade(paint),
         ));
     }

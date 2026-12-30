@@ -1,4 +1,4 @@
-use rustkit_dom::{Document, Node};
+use rustkit_dom::{Document, Node, NodeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -126,28 +126,31 @@ pub(super) fn first_with_id(document: &Document, id: &str) -> Option<Rc<Node>> {
 }
 
 /// A document's named-access index: each id, and each name on an embed/form/img/object, to its
-/// elements in tree order; `true` where an iframe/frame carries the name (and no id says it).
-type NamedIndex = HashMap<String, (Vec<std::rc::Weak<Node>>, bool)>;
+/// element NodeIds in tree order; `true` where an iframe/frame carries the name (and no id says it).
+/// Stored by `NodeId` (not `Weak<Node>`) so `replace_node_data` on non-id/name attributes (e.g.
+/// `class`, `style`) keeps hitting the swapped `Node` without rebuilding the index.
+type NamedIndex = HashMap<String, (Vec<NodeId>, bool)>;
 
 thread_local! {
     /// How many times named access on the Window walked a whole document (WINDOW-NAMED-INDEX).
     static NAMED_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// The last index built: for which document, at which DOM mutation generation. Weak nodes, so
-    /// it keeps no node (and no document) alive.
-    static NAMED_INDEX: RefCell<Option<(usize, u64, NamedIndex)>> = const { RefCell::new(None) };
+    /// The last index built: for which document root (held weakly so its address cannot be reused
+    /// by a new document while cached), at which `named_generation()`.
+    static NAMED_INDEX: RefCell<Option<(std::rc::Weak<Node>, u64, NamedIndex)>> = const { RefCell::new(None) };
 }
 
 /// Named access on the Window object (HTML §7.2.2.3): the elements whose id is `name`, or whose
 /// name is `name` on an embed, form, img or object, in tree order, and whether an iframe/frame
 /// carries the name. WINDOW-NAMED-INDEX: answered from an index of the whole document built in
-/// one walk and kept until any DOM tree on this thread changes (`mutation_generation`), so a page
-/// that reads missing globals (or the engine's own dispatch, before STRESS-SPEED's fix) no longer
-/// walks the document per read. The answers are the walk's: same matches, same order.
+/// one walk and kept until any named-access DOM state on this thread changes (`named_generation`),
+/// so a page that reads missing globals (or the engine's own dispatch, before STRESS-SPEED's fix)
+/// no longer walks the document per read. The answers are the walk's: same matches, same order.
 pub(super) fn named_lookup(document: &Document, name: &str) -> (Vec<Rc<Node>>, bool) {
-    let key = (document as *const Document as usize, rustkit_dom::named_generation());
+    let root = document.root();
+    let gen = rustkit_dom::named_generation();
     NAMED_INDEX.with(|cell| {
         let mut slot = cell.borrow_mut();
-        if !matches!(&*slot, Some((p, g, _)) if (*p, *g) == key) {
+        if !matches!(&*slot, Some((r, g, _)) if std::ptr::eq(r.as_ptr(), Rc::as_ptr(root)) && *g == gen) {
             NAMED_WALKS.with(|w| w.set(w.get() + 1));
             let mut index = NamedIndex::new();
             document.traverse(|n| {
@@ -155,20 +158,20 @@ pub(super) fn named_lookup(document: &Document, name: &str) -> (Vec<Rc<Node>>, b
                 let is = |names: &[&str]| names.iter().any(|k| tag.eq_ignore_ascii_case(k));
                 let id = n.get_attribute("id").filter(|v| !v.is_empty());
                 if let Some(id) = id {
-                    index.entry(id.to_string()).or_default().0.push(Rc::downgrade(n));
+                    index.entry(id.to_string()).or_default().0.push(n.id);
                 }
                 if let Some(nm) = n.get_attribute("name").filter(|v| !v.is_empty() && Some(*v) != id) {
                     if is(&["embed", "form", "img", "object"]) {
-                        index.entry(nm.to_string()).or_default().0.push(Rc::downgrade(n));
+                        index.entry(nm.to_string()).or_default().0.push(n.id);
                     } else if is(&["iframe", "frame"]) {
                         index.entry(nm.to_string()).or_default().1 = true;
                     }
                 }
             });
-            *slot = Some((key.0, key.1, index));
+            *slot = Some((Rc::downgrade(root), gen, index));
         }
         match slot.as_ref().and_then(|(_, _, index)| index.get(name)) {
-            Some((nodes, frame)) => (nodes.iter().filter_map(std::rc::Weak::upgrade).collect(), *frame),
+            Some((ids, frame)) => (ids.iter().filter_map(|&id| document.get_node(id)).collect(), *frame),
             None => (Vec::new(), false),
         }
     })
