@@ -34,6 +34,7 @@ members = [
     "crates/sg-object",
     "crates/sg-store",
     "crates/sg-bytecode",
+    "crates/sg-jit",
     "crates/sg-vm",
     "crates/sg-builtins",
     "crates/sg-intl",
@@ -65,7 +66,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.7.1"
+version = "1.8.0"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
@@ -187,6 +188,8 @@ opt-level = 2
 [profile.dev.package.sg-regexp]
 opt-level = 2
 [profile.dev.package.sg-bytecode]
+opt-level = 2
+[profile.dev.package.sg-jit]
 opt-level = 2
 [profile.dev.package.sg-vm]
 opt-level = 2

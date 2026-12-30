@@ -14,6 +14,25 @@ impl<S: Store> Vm<S> {
     /// `+` when either side is a string or an object.
     #[inline(never)]
     pub(crate) fn add_values(&self, a: S::V, b: S::V) -> R<S::V> {
+        if a.kind() == Kind::String && b.kind() == Kind::String {
+            let x = self.store.with_string(a, <[u16]>::len);
+            let y = self.store.with_string(b, <[u16]>::len);
+            if x == 0 {
+                self.charge(1)?;
+                return Ok(b);
+            }
+            if y == 0 {
+                self.charge(1)?;
+                return Ok(a);
+            }
+            if !crate::convert::string_fits(x.checked_add(y)) {
+                return Err(self.error(ErrorKind::Range, "Invalid string length"));
+            }
+            self.charge(1 + ((x + y) >> 6) as u32)?;
+            let cx = Scope::open(self);
+            let (ra, rb) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
+            return self.store.concat_strings(ra, rb).map_err(OutOfMemory::halt);
+        }
         let cx = Scope::open(self);
         let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
         if a.get().is_object() {

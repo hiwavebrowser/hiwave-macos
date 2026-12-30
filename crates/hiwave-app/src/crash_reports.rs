@@ -70,10 +70,11 @@ pub(crate) fn page(reports: &Reports) -> String {
     }
     format!(
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>Crash reports</title><style>\
-         body{{margin:32px auto;max-width:960px;padding:0 24px;background:#0f172a;color:#f1f5f9;font:14px -apple-system,sans-serif}}\
+         body{{margin:32px auto;max-width:960px;padding:0 24px;background:#020611;color:#f8fafc;font:14px -apple-system,sans-serif}}\
+         h1{{color:#38bdf8;letter-spacing:-0.02em}}\
          p{{line-height:1.5;color:#cbd5e1}}\
-         pre{{margin:16px 0;padding:16px;background:#1e293b;border:1px solid #334155;border-radius:8px;\
-         font:12px Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}}\
+         pre{{margin:16px 0;padding:16px;background:#0b162e;border:1px solid rgba(148,163,184,0.2);border-radius:12px;\
+         font:12px 'SF Mono',Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}}\
          </style></head><body><h1>Crash reports</h1>{body}</body></html>"
     )
 }

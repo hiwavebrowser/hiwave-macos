@@ -7,9 +7,7 @@
  *
  * Reads computed_read_cases.json. Each case is one declaration on one element;
  * cases with an empty `value` read an unstyled element, Chromium's initial value.
- * `inline` declares it in a style attribute. `gap` names a case the engine does
- * not answer yet, and why: the test requires it to stay wrong, so the list
- * cannot go stale.
+ * `inline` declares it in a style attribute. Every case is checked.
  * With --write it stores Chromium's answer in `chrome`; without, it prints
  * any case whose stored answer differs and exits 1.
  *

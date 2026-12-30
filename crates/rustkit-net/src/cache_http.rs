@@ -10,7 +10,7 @@ use tracing::debug;
 
 use crate::cache::{
     cache_eligibility, capture_vary_headers, parse_cache_control, CacheKey, CacheLookup,
-    CachedResponse,
+    CachedResponse, MAX_CACHEABLE_BODY_BYTES,
 };
 use crate::{hops_of, sends_cookies, vet_hop, Request, ResourceLoader, Response, ResponseBody};
 
@@ -192,6 +192,7 @@ impl ResourceLoader {
         if !one_site
             || !http_response.status.is_success()
             || http_response.status == StatusCode::PARTIAL_CONTENT
+            || http_response.body.len() > MAX_CACHEABLE_BODY_BYTES
         {
             return;
         }

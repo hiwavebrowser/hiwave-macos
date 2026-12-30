@@ -1282,11 +1282,12 @@ fn style_record(
                 (None, None) => "auto".into(),
             }),
             "vertical-align" => Some(match s.vertical_align {
+                rustkit_css::VerticalAlign::Percent(p) => format!("{p}%"),
                 rustkit_css::VerticalAlign::Length(px) => css_px(px),
                 v => kw(&v),
             }),
             "background-image" => Some(background_image(b)),
-            "object-fit" => Some(s.object_fit.clone()),
+            "object-fit" => Some(s.object_fit.to_string()),
             // The computed style keeps `auto` as 0: an explicit `z-index: 0`
             // and `auto` cannot be told apart, and they stack differently.
             "z-index" if s.z_index == 0 => {

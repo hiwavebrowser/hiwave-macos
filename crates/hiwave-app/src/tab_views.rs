@@ -397,6 +397,42 @@ impl TabViews {
         gone
     }
 
+    /// Clear the active tab when no open tabs remain (closing the last tab): drop every
+    /// closed tab view (including the previously active one) and blank `self.current`
+    /// so its DOM, JS heap, media players, and GPU textures release immediately.
+    pub(crate) fn clear_active(&mut self, open: impl Fn(TabId) -> bool) -> Vec<TabId> {
+        use crate::content_webview_trait::ContentWebViewOps;
+        self.active = None;
+        let gone = self.retain(open);
+        self.current.unload_to_blank();
+        gone
+    }
+
+    /// Drop closed tab views before switching to `next`, including a closed previous
+    /// active tab so its memory is released before `activate` allocates a new view.
+    pub(crate) fn retain_before_activate(
+        &mut self,
+        next: TabId,
+        open: impl Fn(TabId) -> bool,
+    ) -> Vec<TabId> {
+        let gone: Vec<TabId> = self
+            .live
+            .keys()
+            .copied()
+            .filter(|tab| *tab != next && !open(*tab))
+            .collect();
+        for tab in &gone {
+            if self.active == Some(*tab) {
+                self.active = None;
+            }
+            self.live.remove(tab);
+            self.find.remove(tab);
+        }
+        self.open_posts
+            .retain(|(owner, ..)| *owner == next || open(*owner));
+        gone
+    }
+
     /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view
     /// this is all `retain` has to do.
     pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {

@@ -2977,7 +2977,7 @@ impl DomBindings {
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
         runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
-        runtime.install_script(include_str!("web_traversal.js"))?;
+        runtime.install_with_host(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this
@@ -3151,6 +3151,20 @@ impl DomBindings {
         f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         self.media.borrow().with_mse_video(id, t, f)
+    }
+
+    /// Zero-allocation fast path of [`Self::with_mse_video`]: skips GOP extraction when
+    /// the frame at `t` matches `skip_pts`.
+    pub fn with_mse_video_if_changed<R>(
+        &self,
+        id: u32,
+        t: f64,
+        skip_pts: Option<f64>,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
+    ) -> Option<R> {
+        self.media
+            .borrow()
+            .with_mse_video_if_changed(id, t, skip_pts, f)
     }
 
     /// Whether script called `load()` on media element `node` since the engine last took
@@ -4272,7 +4286,17 @@ impl DomBindings {
     /// cascade's), and this crate can't depend on the engine; without one
     /// they fall back to rustkit-dom's single tag/`#id`/`.class` matcher.
     pub fn set_selector_matcher(&self, matcher: SelectorMatchFn) {
-        self.dom_host.borrow_mut().matcher = Some(matcher);
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = false;
+    }
+
+    /// Install the standard CSS selector matcher, enabling the simple-selector fast path
+    /// for bare tag, `.class`, `tag.class`, and `#id` queries in non-quirks documents.
+    pub fn set_standard_selector_matcher(&self, matcher: SelectorMatchFn) {
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = true;
     }
 
     /// Publish where the layout put each element (by raw NodeId), for

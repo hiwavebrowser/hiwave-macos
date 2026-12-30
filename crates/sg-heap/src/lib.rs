@@ -21,7 +21,7 @@ mod weak;
 
 pub use bytes::{BorrowedGuard, BorrowedSpan, BytesInfo};
 pub use handles::{Escapable, Local, Scope};
-pub use raw::RootSource;
+pub use raw::{PropRead, PropReadResult, PropWrite, RootSource};
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use old::OldSpace;
@@ -137,6 +137,10 @@ const WEAK_NOTIFY: u64 = 1 << 11;
 const WEAK_CLEARED: u64 = 1 << 12;
 const CARDS: u64 = 1 << 13;
 const BORROWED: u64 = 1 << 14;
+/// Object has been used as a `[[Prototype]]` (or sits on a cached prototype chain); mutations
+/// to its own properties or prototype must bump `shape_epoch` to invalidate prototype ICs.
+const PROTO_HOLDER: u64 = 1 << 15;
+pub const HEADER_PROTO_HOLDER_BIT: u32 = 15;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -159,11 +163,25 @@ const fn value_slots(header: u64) -> usize {
     }
 }
 
+/// Direct-mapped L1-resident cache of verified live object start addresses (nursery + old space).
+/// Cleared on every `scavenge()` and `collect()`. 8192 × 8 B = 64 KiB (fits inside M-series 128 KiB L1d).
+const HEAP_STARTS_CACHE_LEN: usize = 8192;
+
+#[inline(always)]
+pub(crate) const fn starts_cache_idx(addr: u64) -> usize {
+    (((addr >> 4) ^ (addr >> 17)) as usize) & (HEAP_STARTS_CACHE_LEN - 1)
+}
+
 /// One thread's heap. It is neither `Send` nor `Sync`.
 pub struct Heap<W: Word> {
     /// The semispace that allocates, and the empty one a scavenge copies into.
     active: RefCell<Space>,
     idle: RefCell<Space>,
+    /// Cached bounds of `active` so `is_young` and JIT write-barrier checks avoid `RefCell::borrow`.
+    active_start: Cell<u64>,
+    active_end: Cell<u64>,
+    /// L1-resident direct-mapped cache of live object starts across both nursery and old space.
+    starts_cache: Box<[Cell<u64>; HEAP_STARTS_CACHE_LEN]>,
     old: RefCell<OldSpace>,
     /// The old space is collected before an allocation once it holds more than this.
     collect_at: Cell<usize>,
@@ -198,9 +216,17 @@ impl<W: Word> Heap<W> {
         assert!(config.max_all_maximums <= 1 << 62, "more than can be counted");
         let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
         let semispace = || RefCell::new(Space::new(words).expect("no memory for the nursery"));
+        let active = semispace();
+        let (active_start, active_end) = {
+            let s = active.borrow();
+            (s.start(), s.end())
+        };
         Heap {
-            active: semispace(),
+            active,
             idle: semispace(),
+            active_start: Cell::new(active_start),
+            active_end: Cell::new(active_end),
+            starts_cache: Box::new(std::array::from_fn(|_| Cell::new(0))),
             old: RefCell::default(),
             collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
@@ -260,6 +286,130 @@ impl<W: Word> Heap<W> {
         self.old.borrow().for_each_live_shape(kind, &mut visit);
     }
 
+    /// Fast-path nursery allocation for plain JS objects/arrays when no collection or stress GC is due.
+    /// Returns `None` if nursery lacks room, stress GC is active, or the old-space threshold is exceeded,
+    /// so callers fall back to the full `Scope::alloc` path.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn alloc_nursery_object_fast(
+        &self,
+        kind: u16,
+        slots: u32,
+        shape_word: u64,
+        proto_slot: u32,
+        proto: W,
+        extra_inits: &[(u32, W)],
+    ) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let words = HEADER_WORDS + slots as usize;
+        if words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words at `addr` inside the active nursery semispace.
+        // Because the new object is young, storing `proto`/`extra_inits` needs no generational write barrier.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, shape_word);
+            let empty = W::EMPTY.bits();
+            for i in HEADER_WORDS..words {
+                space::write(addr + i as u64 * 8, empty);
+            }
+            debug_assert!((proto_slot as usize) < slots as usize);
+            space::write(addr + (HEADER_WORDS + proto_slot as usize) as u64 * 8, proto.bits());
+            for &(slot, val) in extra_inits {
+                debug_assert!((slot as usize) < slots as usize);
+                space::write(addr + (HEADER_WORDS + slot as usize) as u64 * 8, val.bits());
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
+    /// Fast-path nursery bump allocation for a closure environment (`slot 0 = outer`, `1..slots = fill`).
+    /// Returns `None` if nursery is full, too large, or GC is due so the caller falls back to `Scope::alloc`.
+    #[inline]
+    pub fn alloc_nursery_env_fast(&self, kind: u16, slots: u32, outer: W, fill: W) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let words = HEADER_WORDS + slots as usize;
+        if slots == 0 || words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words inside the active nursery semispace; young writes need no WB.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, 0);
+            space::write(addr + HEADER_WORDS as u64 * 8, outer.bits());
+            let fill_bits = fill.bits();
+            for i in (HEADER_WORDS + 1)..words {
+                space::write(addr + i as u64 * 8, fill_bits);
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
+    /// Fast-path nursery bump allocation for a dense elements backing array (`[len, present, args...]`).
+    /// Returns `None` if nursery is full, too large, or GC is due so the caller falls back to `Scope::alloc`.
+    #[inline]
+    pub fn alloc_nursery_dense_elements_fast(
+        &self,
+        kind: u16,
+        args: &[Cell<W>],
+        len_word: W,
+    ) -> Option<W> {
+        if self.collecting.get()
+            || self.config.stress != 0
+            || self.old.borrow().used_bytes() > self.collect_at.get()
+        {
+            return None;
+        }
+        self.lent.assert_none("allocation");
+        let slots = u32::try_from(2usize.checked_add(args.len())?).ok()?;
+        let words = HEADER_WORDS + slots as usize;
+        if words * 8 > LARGE_BYTES {
+            return None;
+        }
+        let addr = self.active.borrow_mut().bump(words)?;
+        let mut counters = self.counters.get();
+        counters.allocations += 1;
+        counters.allocated_bytes += words as u64 * 8;
+        self.counters.set(counters);
+        // SAFETY: `bump` returned `words` unused words inside the active nursery; young writes need no WB.
+        unsafe {
+            space::write(addr, header(kind, slots));
+            space::write(addr + 8, 0);
+            space::write(addr + HEADER_WORDS as u64 * 8, len_word.bits());
+            space::write(addr + (HEADER_WORDS + 1) as u64 * 8, len_word.bits());
+            for (i, cell) in args.iter().enumerate() {
+                space::write(addr + (HEADER_WORDS + 2 + i) as u64 * 8, cell.get().bits());
+            }
+        }
+        self.record_start(addr);
+        Some(W::pointer(kind, addr))
+    }
+
     /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`
     /// and not 0. An `old` one starts in the old space and so never moves. May collect.
     fn alloc_raw(&self, kind: u16, slots: u32, sort: u64, old: bool) -> Result<u64, OutOfMemory> {
@@ -289,7 +439,19 @@ impl<W: Word> Heap<W> {
                 }
             }
         }
+        self.record_start(addr);
         Ok(addr)
+    }
+
+    #[inline(always)]
+    pub(crate) fn record_start(&self, addr: u64) {
+        self.starts_cache[starts_cache_idx(addr)].set(addr);
+    }
+
+    fn clear_starts_cache(&self) {
+        for slot in self.starts_cache.iter() {
+            slot.set(0);
+        }
     }
 
     /// Collects if it is time to, or if `large` bytes with a mapping of their own would not fit under the limit
@@ -335,7 +497,28 @@ impl<W: Word> Heap<W> {
         addr.map_or_else(|| self.old.borrow_mut().alloc(words), Ok)
     }
 
+    /// The shape word of a live object (validated by a handle or `object_at`).
+    #[inline(always)]
+    pub(crate) fn shape_raw(&self, object: u64) -> u64 {
+        // SAFETY: `object` is a live object address; its second word is always its shape word.
+        unsafe { space::read(object + 8) }
+    }
+
+    /// Writes the shape word of a live object (validated by a handle or `object_at`).
+    #[inline(always)]
+    pub(crate) fn set_shape_raw(&self, object: u64, shape: u64) {
+        // SAFETY: `object` is a live object address; its second word is always its shape word.
+        unsafe { space::write(object + 8, shape) }
+    }
+
+    /// Active nursery address range `[start, end)` for fast young-pointer checks.
+    #[inline(always)]
+    pub fn active_nursery_range(&self) -> (u64, u64) {
+        (self.active_start.get(), self.active_end.get())
+    }
+
     /// The header of an object that no collection has freed.
+    #[inline]
     fn header_of(&self, addr: u64) -> u64 {
         // SAFETY: `addr` comes from a handle's root slot, which the collector keeps pointing at a live object; from
         // the collector while it visits objects; or from `object_at`, which has found an object's start there.
@@ -345,12 +528,14 @@ impl<W: Word> Heap<W> {
     }
 
     /// The address of value slot `index` of a live object; panics past the end.
+    #[inline]
     fn slot(&self, object: u64, index: u32) -> u64 {
         let slots = value_slots(self.header_of(object));
         assert!((index as usize) < slots, "slot {index} of an object with {slots}");
         object + (HEADER_WORDS as u64 + u64::from(index)) * 8
     }
 
+    #[inline]
     fn load_raw(&self, object: u64, index: u32) -> W {
         let slot = self.slot(object, index);
         // SAFETY: `slot` checked the index, and slots always hold the bits of a `W`.
@@ -358,14 +543,34 @@ impl<W: Word> Heap<W> {
     }
 
     /// The only way a value gets into an object after it is allocated, so the only write barrier.
+    #[inline]
     fn store_raw(&self, object: u64, index: u32, value: W) {
-        let slot = self.slot(object, index);
-        // SAFETY: `slot` checked the index.
-        unsafe { space::write(slot, value.bits()) };
         let header = self.header_of(object);
+        let slots = value_slots(header);
+        assert!((index as usize) < slots, "slot {index} of an object with {slots}");
+        let slot = object + (HEADER_WORDS as u64 + u64::from(index)) * 8;
+        // SAFETY: `slots` checked the index.
+        unsafe { space::write(slot, value.bits()) };
+        if header & EPHEMERON != 0 || (header & WEAK != 0 && index == 0) {
+            self.store_raw_special(object, header, index, value);
+            return;
+        }
+        let Some(target) = value.addr() else { return };
+        let start = self.active_start.get();
+        let end = self.active_end.get();
+        if target >= start && target < end && !(object >= start && object < end) {
+            self.record_remembered(object, header, slots, index);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn store_raw_special(&self, object: u64, header: u64, index: u32, value: W) {
+        let start = self.active_start.get();
+        let end = self.active_end.get();
         if header & EPHEMERON != 0 {
             let Some(target) = value.addr() else { return };
-            if self.active.borrow().contains(target) && header & WEAK_YOUNG == 0 {
+            if target >= start && target < end && header & WEAK_YOUNG == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, header | WEAK_YOUNG) };
                 self.ephemeron_young.borrow_mut().push(object);
@@ -374,7 +579,7 @@ impl<W: Word> Heap<W> {
         }
         if header & WEAK != 0 && index == 0 {
             let mut next = header & !WEAK_CLEARED;
-            let young = value.addr().is_some_and(|t| self.active.borrow().contains(t));
+            let young = value.addr().is_some_and(|t| t >= start && t < end);
             if young && next & WEAK_YOUNG == 0 {
                 next |= WEAK_YOUNG;
                 self.weak_young.borrow_mut().push(object);
@@ -383,24 +588,23 @@ impl<W: Word> Heap<W> {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, next) };
             }
-            return;
         }
-        let Some(target) = value.addr() else { return };
-        let active = self.active.borrow();
-        if active.contains(target) && !active.contains(object) {
-            let slots = value_slots(header);
-            if slots > cards::CARD_SLOTS {
-                self.old.borrow_mut().cards.mark(object, slots, index as usize);
-                if header & CARDS == 0 {
-                    // SAFETY: `object` is live, and its header is its first word.
-                    unsafe { space::write(object, header | CARDS) };
-                    self.remembered_cards.borrow_mut().push(object);
-                }
-            } else if header & REMEMBERED == 0 {
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_remembered(&self, object: u64, header: u64, slots: usize, index: u32) {
+        if slots > cards::CARD_SLOTS {
+            self.old.borrow_mut().cards.mark(object, slots, index as usize);
+            if header & CARDS == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
-                unsafe { space::write(object, header | REMEMBERED) };
-                self.remembered.borrow_mut().push(object);
+                unsafe { space::write(object, header | CARDS) };
+                self.remembered_cards.borrow_mut().push(object);
             }
+        } else if header & REMEMBERED == 0 {
+            // SAFETY: `object` is live, and its header is its first word.
+            unsafe { space::write(object, header | REMEMBERED) };
+            self.remembered.borrow_mut().push(object);
         }
     }
 
@@ -419,9 +623,17 @@ impl<W: Word> Heap<W> {
             .borrow_mut()
             .retain(|&object| self.is_marked(object) && self.header_of(object) & WEAK_YOUNG != 0);
         self.unmark_nursery();
+        self.clear_starts_cache();
         let mut old = self.old.borrow_mut();
         let swept = old.sweep(self.config.stress != 0);
-        self.collect_at.set(self.config.first_old_collection_bytes.max(old.used_bytes() * 2));
+        // Double the threshold for normal heaps, but cap headroom at 48 MiB so large
+        // streaming workloads (e.g. MSE video ArrayBuffers) do not accumulate hundreds of
+        // MiB of dead external buffers before the next mark-sweep.
+        const MAX_OLD_GC_HEADROOM: usize = 48 << 20;
+        let used = old.used_bytes();
+        let next_collect = used.saturating_add(used.min(MAX_OLD_GC_HEADROOM));
+        self.collect_at
+            .set(self.config.first_old_collection_bytes.max(next_collect));
 
         let mut counters = self.counters.get();
         counters.collections_old += 1;
@@ -661,6 +873,12 @@ impl<W: Word> Heap<W> {
 
         drop((from, to));
         self.active.swap(&self.idle);
+        {
+            let active = self.active.borrow();
+            self.active_start.set(active.start());
+            self.active_end.set(active.end());
+        }
+        self.clear_starts_cache();
         let mut idle = self.idle.borrow_mut();
         idle.reset();
         if self.config.stress != 0 {

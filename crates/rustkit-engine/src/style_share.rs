@@ -268,8 +268,8 @@ pub(crate) fn table_span_of(tag: &str, attributes: &rustkit_dom::AttrMap) -> Opt
 pub(crate) enum StyleShared {
     /// No sharing in this build, or the parent's style has no share id.
     Untracked,
-    /// An earlier element's style, to use as is.
-    Hit(Box<ComputedStyle>),
+    /// An earlier element's style, shared as an `Arc` without deep-cloning.
+    Hit(rustkit_layout::LayoutStyle),
     /// Nothing stored under this key yet: compute, then store.
     Miss(StyleShareKey),
     /// Verify mode: compute anyway and compare with the style under this key.
@@ -316,7 +316,7 @@ pub(crate) struct StyleShare {
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
     /// (C2X-STYLE-SHARE: 8% of elements-load-2x's style build, in `reserve_rehash`).
-    pub(crate) styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, Box<ComputedStyle>)>,
+    pub(crate) styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, rustkit_layout::LayoutStyle)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
@@ -397,12 +397,12 @@ pub(crate) struct MatchShare {
     pub(crate) window: ShareWindow,
     /// `RuleIndex::source` of the index the entries' rule numbers belong to.
     pub(crate) source: Option<(usize, usize, usize)>,
-    pub(crate) entries: HashMap<MatchShareKey, Rc<MatchShareEntry>>,
+    pub(crate) entries: rustkit_layout::hashers::SeededMap<MatchShareKey, Rc<MatchShareEntry>>,
     /// Chain ids by content: the rest of the chain's id, then the nearest
     /// ancestor's tag, classes and id (the id only when a selector names
     /// it) and the attributes an ancestor compound reads. The empty chain
     /// is 0.
-    pub(crate) chain_ids: HashMap<(u64, String, Vec<String>, Option<String>, Vec<(String, MatchKeyValue)>), u64>,
+    pub(crate) chain_ids: rustkit_layout::hashers::SeededMap<(u64, String, Vec<String>, Option<String>, Vec<(String, MatchKeyValue)>), u64>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address and length of the ancestor slice their children
     /// are matched against, and its chain id.
@@ -1219,8 +1219,8 @@ impl StyleShareScope {
                 verify: mode == StyleShareMode::Verify,
                 window: ShareWindow::default(),
                 source: None,
-                entries: HashMap::new(),
-                chain_ids: HashMap::new(),
+                entries: Default::default(),
+                chain_ids: Default::default(),
                 chains: Vec::new(),
                 next_chain: 0,
                 hits: 0,
@@ -1385,7 +1385,7 @@ pub(crate) fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> S
 }
 
 /// The cascade finished for an element `style_share_lookup` did not answer.
-pub(crate) fn style_share_store(found: StyleShared, style: &ComputedStyle) {
+pub(crate) fn style_share_store(found: StyleShared, style: &rustkit_layout::LayoutStyle) {
     STYLE_SHARE.with(|s| {
         let mut slot = s.borrow_mut();
         let Some(share) = slot.as_mut() else {
@@ -1395,7 +1395,7 @@ pub(crate) fn style_share_store(found: StyleShared, style: &ComputedStyle) {
             StyleShared::Miss(key) => {
                 let id = share.fresh_id();
                 share.last_id = Some(id);
-                share.styles.insert(key, (id, Box::new(style.clone())));
+                share.styles.insert(key, (id, style.clone()));
             }
             StyleShared::Check(key) => {
                 let differs = share

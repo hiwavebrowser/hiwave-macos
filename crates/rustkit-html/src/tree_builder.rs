@@ -40,7 +40,9 @@ pub struct FragmentContext {
 impl FragmentContext {
     /// An HTML context element.
     pub fn new(name: &str) -> Self {
-        Self::in_namespace(&name.to_ascii_lowercase(), Namespace::Html)
+        let mut context = Self::in_namespace(name, Namespace::Html);
+        context.name.make_ascii_lowercase();
+        context
     }
 
     pub fn in_namespace(name: &str, namespace: Namespace) -> Self {
@@ -361,12 +363,14 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     /// Parse `html` to its end.
     pub fn parse(mut self, html: &str) -> S {
-        let mut tokenizer = Tokenizer::new(html);
+        // Whole input without CR already has normalized line endings.
+        let borrowed = (!html.as_bytes().contains(&b'\r')).then_some(html);
+        let mut tokenizer = Tokenizer::new(if borrowed.is_some() { "" } else { html });
         // No start tag was seen, so no end tag closes a raw text context.
         if let Some(state) = self.next_state.take() {
             tokenizer.set_state(state);
         }
-        while let Some(token) = tokenizer.next_token(self.takes_cdata()) {
+        while let Some(token) = tokenizer.next_from(self.takes_cdata(), borrowed) {
             let done = token == Token::Eof;
             self.accept(token);
             if let Some(state) = self.next_state.take() {
@@ -680,6 +684,10 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn insert_text(&mut self, text: &str) {
+        self.queue_text(std::borrow::Cow::Borrowed(text));
+    }
+
+    fn queue_text(&mut self, text: std::borrow::Cow<'_, str>) {
         if text.is_empty() {
             return;
         }
@@ -694,7 +702,11 @@ impl<S: TreeSink> TreeBuilder<S> {
             self.flush_text();
             self.text_place = Some(place);
         }
-        self.text.push_str(text);
+        if self.text.is_empty() {
+            self.text = text.into_owned();
+        } else {
+            self.text.push_str(&text);
+        }
     }
 
     /// Give the sink the text waiting for its place.
@@ -1273,7 +1285,7 @@ impl<S: TreeSink> TreeBuilder<S> {
 
     fn in_body(&mut self, token: Token) {
         match token {
-            Token::Characters(text) => self.characters_in_body(&text),
+            Token::Characters(text) => self.characters_in_body(text),
             Token::Comment(data) => self.insert_comment(data),
             Token::Doctype { .. } => {}
             Token::StartTag { name, attrs, self_closing } => self.start_in_body(Tag { name, attrs, self_closing }),
@@ -1283,21 +1295,18 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
     }
 
-    fn characters_in_body(&mut self, text: &str) {
-        let without_nulls;
-        let mut text = text;
+    fn characters_in_body(&mut self, mut text: String) {
         if text.as_bytes().contains(&0) {
-            without_nulls = text.replace('\0', "");
-            text = &without_nulls;
+            text.retain(|c| c != '\0');
         }
         if text.is_empty() {
             return;
         }
         self.reconstruct_active_formatting();
-        self.insert_text(text);
         if self.frameset_ok && !text.chars().all(is_space) {
             self.frameset_ok = false;
         }
+        self.queue_text(std::borrow::Cow::Owned(text));
     }
 
     fn start_in_body(&mut self, tag: Tag) {
@@ -2001,7 +2010,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::Characters(text) => {
                 let (space, rest) = split_space(&text);
                 if !space.is_empty() {
-                    self.characters_in_body(space);
+                    self.characters_in_body(space.to_owned());
                 }
                 if !rest.is_empty() {
                     self.again_in(Mode::InBody, Token::Characters(rest.to_string()));
@@ -2061,7 +2070,7 @@ impl<S: TreeSink> TreeBuilder<S> {
         match token {
             Token::Characters(text) => {
                 let space: String = text.chars().filter(|c| is_space(*c)).collect();
-                self.characters_in_body(&space);
+                self.characters_in_body(space);
             }
             Token::Comment(data) => self.comment_in_document(data),
             Token::StartTag { ref name, .. } if name == "html" => self.in_body(token),

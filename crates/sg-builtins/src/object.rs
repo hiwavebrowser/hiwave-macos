@@ -2,7 +2,7 @@
 use crate::iterator::Iteration;
 use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, wrong_value};
 use crate::{built, constructor, create_from, is_absent, kept, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Property, Refusal, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Property, Refusal, Scope, Store, Word};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -116,7 +116,26 @@ pub(crate) fn to_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local<'s
     if !cx.is_object(object) {
         return Err(complain(cx, "Property description must be an object: ", object, ""));
     }
+    let store = cx.store();
+    let ordinary = cx.class(object) == Class::Ordinary;
     let field = |key: Key| -> Result<Option<Local<'s>>, Halt> {
+        if ordinary {
+            let o = cx.peek(object);
+            if let Some((attrs, val, _)) = cx.own(object, key)? {
+                if !attrs.accessor() {
+                    return Ok(Some(val));
+                }
+            } else {
+                let proto = store.proto(o);
+                if proto.is_nullish()
+                    || (proto.bits() == cx.peek(cx.at(intrinsic::OBJECT_PROTO)).bits()
+                        && store.proto(proto).is_nullish()
+                        && store.own(proto, key).is_none())
+                {
+                    return Ok(None);
+                }
+            }
+        }
         if cx.has(object, key)? {
             Ok(Some(cx.get(object, key)?))
         } else {
@@ -609,7 +628,10 @@ pub(crate) fn all_keys<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, wanted
         }
         let each = cx.child();
         each.charge(1)?;
-        each.define(out, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
+        let val = each.key_value(key)?;
+        if !each.put_element(out, n, val)? {
+            each.define(out, Key::Index(n), val, Attrs::DATA)?;
+        }
         n += 1;
     }
     Ok(out)

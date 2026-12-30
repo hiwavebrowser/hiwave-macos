@@ -109,7 +109,7 @@ impl DisplayList {
             let fragments = layout_box
                 .text_lines
                 .iter()
-                .flatten()
+                .flat_map(|v| v.iter())
                 .enumerate()
                 .filter(|(_, l)| !l.text.is_empty())
                 .map(|(i, l)| {

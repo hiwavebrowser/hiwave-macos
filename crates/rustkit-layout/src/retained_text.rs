@@ -200,7 +200,7 @@ impl RetainedText {
             return None;
         }
         let content = b.dimensions.content;
-        let (x, top) = match b.text_lines.as_deref() {
+        let (x, top) = match b.text_lines.as_deref().map(Vec::as_slice) {
             None => (content.x, content.y),
             Some([line])
                 if !raw.is_empty()
@@ -469,12 +469,12 @@ mod tests {
         root.children.insert(0, line(4, "new"));
         root.children[1].style.color = Color::from_rgb(80, 25, 140);
         root.children[1].dimensions.content.y = 43.75;
-        root.children[1].text_lines = Some(vec![TextLine {
+        root.children[1].text_lines = Some(Arc::new(vec![TextLine {
             text: "two".into(),
             width: 50.0,
             x_offset: 23.0,
             justify_space: 0.0,
-        }]);
+        }]));
         let next = paint(&root, Some(old.clone()));
         assert_eq!(old.commands, original);
         // Some platform shapers don't provide glyph runs. Verification
@@ -505,12 +505,12 @@ mod tests {
             |b| b.style.text_decoration_line.underline = true,
             |b| b.style.text_transform = TextTransform::Uppercase,
             |b| {
-                b.text_lines = Some(vec![TextLine {
+                b.text_lines = Some(Arc::new(vec![TextLine {
                     text: "sample".into(),
                     width: 80.0,
                     x_offset: 0.0,
                     justify_space: 1.0,
-                }])
+                }]))
             },
         ];
         for edit in edits {

@@ -14,7 +14,7 @@ use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
-use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{names, Attrs, CallIcSlot, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, PropIcSlot, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod eval;
+mod ic;
+mod jit_host;
 mod module;
 mod origin;
 mod realm;
@@ -70,14 +72,29 @@ pub struct Counts {
     pub ops: Vec<u64>,
 }
 
+/// Back-edges / calls before a function tiers up to the ARM64 JIT.
+const JIT_TIER_THRESHOLD: u32 = 8;
+
 pub(crate) struct Loaded {
     pub(crate) f: Rc<Function>,
     /// Numbers of the nested functions.
     nested: Vec<u32>,
     consts: Vec<Loadable>,
     feedback: Vec<Cell<u8>>,
-    /// Where in [`intrinsic::TEMPLATES`] each tagged template's array is, once it has been made.
-    templates: Vec<Cell<Option<u32>>>,
+    /// 4-way polymorphic inline-cache buckets indexed by feedback slot (`0..f.feedback`),
+    /// allocated lazily on first property/element IC write or JIT compilation.
+    pub(crate) ic: OnceCell<Box<[Cell<PropIcSlot>]>>,
+    /// 4-way polymorphic direct-call inline-cache buckets indexed by feedback slot (`0..f.feedback`),
+    /// allocated lazily on first direct-call IC write or JIT compilation.
+    pub(crate) call_ic: OnceCell<Box<[Cell<CallIcSlot>]>>,
+    /// Compiled ARM64 machine code (lazily populated once `hotness >= JIT_TIER_THRESHOLD`).
+    pub(crate) compiled: OnceCell<Option<sg_jit::CompiledFn>>,
+    /// Whether this function is currently tracked in `Vm::populated_ics`.
+    pub(crate) ic_populated: Cell<bool>,
+    /// `Store::shape_epoch()` when `ic` was last validated.
+    ic_epoch: Cell<u64>,
+    /// Hotness counter (calls + loop back-edges) used to trigger JIT compilation / OSR.
+    pub(crate) hotness: Cell<u32>,
     /// The function's name, interned.
     pub(crate) name: u32,
     pub(crate) origin: ScriptOrigin,
@@ -138,16 +155,16 @@ impl Functions {
     }
 }
 
-struct Frame<'a> {
-    remaining: u64,
-    at: &'a Loaded,
-    pc: u32,
-    base: u32,
-    top: u32,
-    d: u8,
-    construct: bool,
-    realm: u16,
-    argc: u32,
+pub(super) struct Frame<'a> {
+    pub(super) remaining: u64,
+    pub(super) at: &'a Loaded,
+    pub(super) pc: u32,
+    pub(super) base: u32,
+    pub(super) top: u32,
+    pub(super) d: u8,
+    pub(super) construct: bool,
+    pub(super) realm: u16,
+    pub(super) argc: u32,
 }
 
 // The synchronous call borrows its parent Args for 'a. The register
@@ -251,6 +268,11 @@ pub struct Vm<S: Store> {
     pub(crate) native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    /// The native number of `Function.prototype.call`, dispatched in-place from `dispatch_window` without native frame overhead.
+    pub(crate) fn_call: Cell<u32>,
+    /// Native numbers of `Function.prototype.bind` bound functions (constructor and non-constructor) for zero-copy dispatch.
+    pub(crate) fn_bound_ctor: Cell<u32>,
+    pub(crate) fn_bound_plain: Cell<u32>,
     pub(crate) proxy_apply: OnceCell<u32>,
     pub(crate) proxy_construct: OnceCell<u32>,
     pub(crate) around: Around,
@@ -269,6 +291,18 @@ pub struct Vm<S: Store> {
     typeof_strings: [Cell<u32>; 8],
     /// Pinned 1-unit ASCII strings (`0..128`), lazily populated on first `s[i]` read.
     pub(crate) ascii_strings: [Cell<u32>; 128],
+    /// W^X executable code arena owned by this VM.
+    jit: RefCell<sg_jit::JitArena>,
+    /// Runtime kill switch for the ARM64 JIT (`HIWAVE_JS_JIT=0` disables).
+    jit_enabled: Cell<bool>,
+    /// Last `Store::shape_epoch()` synced across populated `Loaded.ic` tables.
+    ic_epoch: Cell<u64>,
+    /// IDs of `Loaded` functions whose `ic` currently holds at least one entry, so
+    /// `clear_all_ics` only clears populated functions instead of scanning all loaded code.
+    populated_ics: RefCell<Vec<u32>>,
+    /// Per-realm tagged template object indices in `intrinsic::TEMPLATES`, keyed by
+    /// `(realm_id, loaded_id, template_place)` so shared `Loaded` functions stay realm-isolated.
+    pub(crate) templates: RefCell<std::collections::HashMap<(u32, u32, usize), u32>>,
 }
 
 impl<S: Store> Vm<S> {
@@ -292,6 +326,9 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            fn_call: Cell::new(u32::MAX),
+            fn_bound_ctor: Cell::new(u32::MAX),
+            fn_bound_plain: Cell::new(u32::MAX),
             proxy_apply: OnceCell::new(),
             proxy_construct: OnceCell::new(),
             around: Around::default(),
@@ -307,6 +344,11 @@ impl<S: Store> Vm<S> {
             origin: origin::OriginState::default(),
             typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
             ascii_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
+            jit: RefCell::new(sg_jit::JitArena::new()),
+            jit_enabled: Cell::new(sg_jit::jit_enabled_by_env()),
+            ic_epoch: Cell::new(0),
+            populated_ics: RefCell::new(Vec::new()),
+            templates: RefCell::new(std::collections::HashMap::new()),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -415,9 +457,8 @@ impl<S: Store> Vm<S> {
         let name = self.store.intern(&utf16(&f.name))?;
         self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
-        let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone(), id: 0 })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(0), name, origin: origin.clone(), id: 0 })
     }
 
     #[inline(always)]
@@ -490,20 +531,53 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
-        if self.too_deep() {
-            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-        }
-        // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
-        // of its own, so work made only of such calls would never come to the interrupt word.
-        self.charge(1)?;
-        let callee = self.store.registers()[base].get();
-        match self.store.callable(callee) {
-            Some(Callable::Script { code, this, realm }) => {
-                let _guard = RealmGuard::enter(&self.store, u32::from(realm));
-                self.execute_from(self.loaded(code), this, base, argc, construct, bridge)
+        self.dispatch_window(base, argc, construct, bridge, None)
+    }
+
+    fn dispatch_window(&self, mut base: usize, mut argc: usize, construct: bool, bridge: Bridge<'_>, mut site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
+        loop {
+            if self.too_deep() {
+                return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
             }
-            Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
-            None => Err(self.unworded(ErrorKind::Type, "not a function")),
+            // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
+            // of its own, so work made only of such calls would never come to the interrupt word.
+            self.charge(1)?;
+            let callee = self.store.registers()[base].get();
+            match self.store.callable(callee) {
+                Some(Callable::Script { code, this, realm }) => {
+                    if let Some((at, fb)) = site {
+                        self.try_populate_call_ic(at, fb, code, realm, this.is_some());
+                    }
+                    let _guard = RealmGuard::enter(&self.store, u32::from(realm));
+                    return self.call_script_window(self.loaded(code), this, base, argc, construct, bridge);
+                }
+                Some(Callable::Native(n)) => {
+                    if !construct {
+                        if n == self.fn_call.get() && argc >= 1 {
+                            let target = self.store.registers()[base + 1].get();
+                            if self.store.callable(target).is_some() {
+                                base += 1;
+                                argc -= 1;
+                                site = None;
+                                continue;
+                            }
+                        } else if n == self.fn_bound_ctor.get() || n == self.fn_bound_plain.get() {
+                            let first_args = self.store.slot(callee, 2);
+                            if first_args.is_undefined() {
+                                let target = self.store.slot(callee, 0);
+                                let bound_this = self.store.slot(callee, 1);
+                                let registers = self.store.registers();
+                                registers[base].set(target);
+                                registers[base + 1].set(bound_this);
+                                site = None;
+                                continue;
+                            }
+                        }
+                    }
+                    return self.call_native(n, base, argc, construct);
+                }
+                None => return Err(self.unworded(ErrorKind::Type, "not a function")),
+            }
         }
     }
 
@@ -577,6 +651,13 @@ impl<S: Store> Vm<S> {
             natives.push(Native { function, name: name.into(), constructor, stands_for });
             natives.len() - 1
         });
+        if stands_for {
+            if constructor {
+                self.fn_bound_ctor.set(at as u32);
+            } else {
+                self.fn_bound_plain.set(at as u32);
+            }
+        }
         at as u32
     }
 
@@ -739,6 +820,20 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     fn arguments(&self, f: &Function, from: usize, argc: usize) -> Result<S::V, Halt> {
         let registers = self.store.registers();
+        let callee_or_thrower = if f.flags.mapped { &registers[from] } else { &registers[intrinsic::THROW_TYPE_ERROR] };
+        if let Some(obj) = self
+            .store
+            .new_arguments(
+                &registers[intrinsic::OBJECT_PROTO],
+                callee_or_thrower,
+                &registers[intrinsic::ARRAY_VALUES],
+                f.flags.mapped,
+                &registers[from + 2..from + 2 + argc],
+            )
+            .map_err(OutOfMemory::halt)?
+        {
+            return Ok(obj);
+        }
         let cx = Scope::open(self);
         let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
         let cell = cx.cell(object)?;
@@ -1021,6 +1116,7 @@ impl<S: Store> Vm<S> {
         let mut cur_argc = argc as u32;
         // The code and the feedback slots are the function's, kept apart from it: the loop reads them at every
         // instruction, and `at` only where a function's constants or flags are wanted.
+        self.sync_all_ics();
         let mut code: &[Op] = &at.f.code;
         let mut feedback: &[Cell<u8>] = &at.feedback;
         let mut r = window(registers, base);
@@ -1028,6 +1124,8 @@ impl<S: Store> Vm<S> {
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
         let mut stop_grace: Option<u32> = None;
+        let jit_regs = if !COUNT && self.jit_enabled.get() { store.value_registers() } else { None };
+        let mut try_jit_entry = jit_regs.is_some() && resumed.is_none();
 
         macro_rules! get {
             ($a:expr) => {
@@ -1138,6 +1236,16 @@ impl<S: Store> Vm<S> {
                             if let (Some(x), Some(y)) = (as_number(a), as_number(b)) { x == y } else { ok!(self.$f(a, b)) }
                         }
                     }};
+                }
+
+                if let (false, true, None, Some(val_regs)) = (COUNT, std::mem::take(&mut try_jit_entry), stop_grace, jit_regs) {
+                    if let Some(step) = self.step_jit(&mut at, val_regs, &mut pc, &mut base, &mut top, &mut constructing, &mut cur_argc, &mut fuel, &mut refuels, &mut calls, BOUNDED, &mut remaining, &mut frames) {
+                        match step {
+                            ic::JitStep::Returned(v) => { leave!(); return Ok(v); }
+                            ic::JitStep::Halt(h) => break 'op h,
+                            ic::JitStep::Continue => { (code, feedback, r) = (&at.f.code, &at.feedback, window(registers, base)); continue 'run; }
+                        }
+                    }
                 }
 
                 // The operands are read where they are used: read here, they would all stay live in registers across
@@ -1263,6 +1371,7 @@ impl<S: Store> Vm<S> {
                         }
                         charge!();
                         pc = to as usize;
+                        if !COUNT && jit_regs.is_some() { try_jit_entry = true; }
                     }
                     Op::JumpTrue { a, to } => {
                         if truthy(store, get!(a)) {
@@ -1324,6 +1433,7 @@ impl<S: Store> Vm<S> {
                                 (pc, base, constructing, cur_argc) = (0, call_base, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
+                                try_jit_entry = !COUNT && jit_regs.is_some();
                             }
                             Some(Callable::Native(n)) => {
                                 let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc };
@@ -1386,24 +1496,13 @@ impl<S: Store> Vm<S> {
                         set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(&r[usize::from(env)], depth, slot, &at, name)) } else { v });
                     }
 
-                    Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
-                        let v = store.global_get(at.consts[usize::from(name)].global);
-                        if v.kind() == Kind::Hole {
-                            ok!(self.object_op(op, r, &at));
-                        } else {
-                            set!(d, v);
-                        }
-                    }
-                    Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
-                        if !store.global_put(at.consts[usize::from(name)].global, get!(a)) {
-                            ok!(self.object_op(op, r, &at));
-                        }
-                    }
+                    Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
+                    | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::DefineProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } => ok!(self.ic_op(op, r, at)),
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. }
                     | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
@@ -1443,7 +1542,7 @@ impl<S: Store> Vm<S> {
                 return Err(halt);
             }
             if !interrupted {
-                self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
+                self.origin.record_throw_in(self, at, pc.saturating_sub(1) as u32, &frames);
                 self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
             }
             loop {
@@ -1465,6 +1564,7 @@ impl<S: Store> Vm<S> {
                 at = caller.at;
                 r = window(registers, base);
             }
+            self.sync_all_ics();
             (code, feedback) = (&at.f.code, &at.feedback);
         }
     }
@@ -1574,24 +1674,24 @@ impl<S: Store> Vm<S> {
     /// A new function's own properties: `length`, `name` and, if it can construct, `prototype`.
     #[inline(never)]
     fn furnish(&self, function: &Cell<S::V>, loaded: &Loaded) -> Result<(), Halt> {
+        let f = &loaded.f.flags;
+        let has_proto = !f.arrow && !f.method && !f.class;
+        if !f.generator && !f.async_fn && self.store.furnish_function(function, loaded.f.length, loaded.name, has_proto.then(|| &self.store.registers()[intrinsic::OBJECT_PROTO])).map_err(OutOfMemory::halt)? {
+            return Ok(());
+        }
         let cx = Scope::open(self);
-        let f = cx.root(function.get())?;
-        cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
-        cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
-        if loaded.f.flags.generator {
-            if loaded.f.flags.async_fn {
-                return self.furnish_async_generator(&cx, f);
-            }
-            return self.furnish_generator(&cx, f);
+        let val = cx.cell(cx.int(loaded.f.length.into()))?;
+        self.store.define_data(function, names::LENGTH, Attrs::CONFIGURABLE, val).map_err(OutOfMemory::halt)?;
+        val.set(self.store.atom(loaded.name));
+        self.store.define_data(function, names::NAME, Attrs::CONFIGURABLE, val).map_err(OutOfMemory::halt)?;
+        if f.generator || f.async_fn {
+            let f_loc = cx.root(function.get())?;
+            return if f.generator && f.async_fn { self.furnish_async_generator(&cx, f_loc) } else if f.generator { self.furnish_generator(&cx, f_loc) } else { self.furnish_async(&cx, f_loc) };
         }
-        if loaded.f.flags.async_fn {
-            return self.furnish_async(&cx, f);
-        }
-        // A class's constructor gets the class's prototype object ([`Op::Class`]).
-        if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
-            let proto = cx.object()?;
-            cx.define(proto, names::CONSTRUCTOR, f, Attrs::HIDDEN)?;
-            cx.define(f, names::PROTOTYPE, proto, Attrs::WRITABLE)?;
+        if has_proto {
+            let proto = cx.cell(cx.object()?)?;
+            self.store.define_data(proto, names::CONSTRUCTOR, Attrs::HIDDEN, function).map_err(OutOfMemory::halt)?;
+            self.store.define_data(function, names::PROTOTYPE, Attrs::WRITABLE, proto).map_err(OutOfMemory::halt)?;
         }
         Ok(())
     }

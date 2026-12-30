@@ -327,11 +327,11 @@ pub(crate) fn parse_transform_op(func: &str, args: &str) -> Option<rustkit_css::
     /// A length with no percentage: a depth has no box side to be a part of.
     /// One inside `calc()` refuses it even if it sums to nothing, and a `calc()`
     /// that comes to a number is no length.
-    fn depth(s: &str) -> Option<()> {
+    fn depth(s: &str) -> Option<rustkit_css::Length> {
         if s.contains('%') || matches!(transform_math(s), Some((_, TransformMathKind::Number))) {
             return None;
         }
-        length(s).map(|_| ())
+        length(s)
     }
     fn number(s: &str) -> Option<f32> {
         match transform_math(s) {
@@ -350,13 +350,10 @@ pub(crate) fn parse_transform_op(func: &str, args: &str) -> Option<rustkit_css::
         ("translatex", [x]) => Some(Op::TranslateX(length(x)?)),
         ("translatey", [y]) => Some(Op::TranslateY(length(y)?)),
         ("translatez", [z]) => {
-            depth(z)?;
-            Some(still())
+            let zero = rustkit_css::Length::Zero;
+            Some(Op::Translate3d(Box::new((zero.clone(), zero, depth(z)?))))
         }
-        ("translate3d", [x, y, z]) => {
-            depth(z)?;
-            Some(Op::Translate(length(x)?, length(y)?))
-        }
+        ("translate3d", [x, y, z]) => Some(Op::Translate3d(Box::new((length(x)?, length(y)?, depth(z)?)))),
         ("scale", [s]) => {
             let s = factor(s)?;
             Some(Op::Scale(s, s))

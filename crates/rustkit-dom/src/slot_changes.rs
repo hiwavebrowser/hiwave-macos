@@ -99,6 +99,7 @@ pub fn assign_nodes(slot: &Rc<Node>, nodes: &[Rc<Node>]) {
     manual.slots.insert(slot.id, (Rc::downgrade(slot), list));
     MANUAL.with(|map| keep(&mut map.borrow_mut(), &root, manual));
     crate::note_mutation();
+    crate::svg_track::note_all();
     touch(&root, |t| {
         if changed {
             t.assigned.insert(slot.id);
@@ -158,7 +159,7 @@ fn slots_in(node: &Rc<Node>) -> Vec<Rc<Node>> {
     let mut found = Vec::new();
     let mut pending = vec![node.clone()];
     while let Some(node) = pending.pop() {
-        pending.extend(node.children().into_iter().rev());
+        pending.extend(node.borrow_children().iter().rev().cloned());
         if node.is_slot() {
             found.push(node);
         }
