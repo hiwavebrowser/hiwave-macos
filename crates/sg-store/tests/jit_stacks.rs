@@ -10,6 +10,8 @@ fn vm(jit: bool, gc_stress: u32) -> Vm<HeapStore> {
     let vm = Vm::new(HeapStore::new(1 << 18, gc_stress)).expect("vm");
     vm.set_jit_enabled(jit);
     sg_builtins::install(&vm).expect("builtins");
+    // As in the app.
+    vm.set_allow_unworded_messages(true);
     vm
 }
 
