@@ -150,7 +150,7 @@ impl CmdSender {
         let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
         match cmd.silence() {
             Silence::No => {}
-            Silence::IfHeld => to.2.stop(),
+            Silence::IfHeld => to.2.stop_if_held(),
             Silence::Now => to.2.stop(),
         }
         let sent = to.0.send(cmd);
