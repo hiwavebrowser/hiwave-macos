@@ -93,6 +93,10 @@ export const cases = [
   ['nested: a getter that forEach reads', 'var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });', 'l.forEach(function () {});'],
   ['after a new that threw', 'var a = () => 1; function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new a(); } catch (e) {} return Reflect.construct(K, [], B);'],
   ['after a field that threw', 'class F { constructor() { return Object.freeze({}); } } class G extends F { x = 1; } function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new G(); } catch (e) {} return Reflect.construct(K, [], B);'],
+  ['field of a typed array', 'var P = new Proxy({}, { defineProperty: function trap() { say(); } }); function plain() { Reflect.defineProperty(P, "x", { value: 1 }); } class T extends (function R() { return new Uint8Array(1); }) { 0 = { valueOf: function vo() { plain(); return 0; } }; }', 'new T();'],
+  ['callback of Array.from, closing throws', 'var it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { throw 1; } };', 'Array.from(it, function cb() { say(); });'],
+  ['callback of Array.from, closing throws an error of the engine', 'var it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { JSON.parse("{"); } };', 'Array.from(it, function cb() { say(); });'],
+  ['callback of Array.from, closing catches one', 'var it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { try { null.x; } catch (e) {} return {}; } };', 'Array.from(it, function cb() { say(); });'],
   ['nested: a proxy in JSON.stringify', 'var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });', 'return JSON.stringify(p);'],
 ];
 
