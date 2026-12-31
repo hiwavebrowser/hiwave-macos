@@ -1418,13 +1418,13 @@ impl Engine {
     /// `__rk.mseStatus`). Returns whether a video's size came.
     pub(crate) fn poll_mse(media: &mut media::MediaElements, bindings: &DomBindings) -> bool {
         let mut resized = false;
-        for (node, source, now) in media.mse_attached() {
+        for (node, source, now, held) in media.mse_attached() {
             // A `load()` script called is ahead of what the MediaSource has still to tell
             // the element (Chrome 148, media_mse_cft148 close: no metadata before `abort`).
             if bindings.media_load_pending(node) {
                 continue;
             }
-            let status = bindings.mse_status(source, now).ok().flatten();
+            let status = bindings.mse_status(source, now, held).ok().flatten();
             resized |= media.mse_status(node, status.as_deref());
         }
         resized
@@ -1491,9 +1491,9 @@ impl Engine {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
             // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
-            let attach = |url: &str| {
+            let attach = |node: usize, url: &str| {
                 let bindings = self.views.get(&id).and_then(|v| v.live_bindings());
-                match bindings.map(|b| b.mse_attach(url)) {
+                match bindings.map(|b| b.mse_attach(node, url)) {
                     Some(Ok(Some(Some(source)))) => media::MseAttach::Attached(source),
                     Some(Ok(Some(None))) => media::MseAttach::Refused,
                     _ => media::MseAttach::NotMse,

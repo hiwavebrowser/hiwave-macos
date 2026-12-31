@@ -825,12 +825,20 @@ impl MediaElements {
         self.elements.get_mut(&node).expect("there").state.ready_state = 1;
     }
 
-    /// The elements attached to a MediaSource: (node, its id, the playback position).
-    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64)> {
+    /// The elements attached to a MediaSource: (node, its id, the playback position, whether
+    /// it is kept though script held neither: in the document, playing, seeking, or with
+    /// no metadata yet).
+    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64, bool)> {
         self.elements
             .iter()
             .filter_map(|(n, e)| match e.stage {
-                Stage::Mse { id, .. } => Some((*n, id, e.state.current_time)),
+                Stage::Mse { id, .. } => {
+                    let held = e.connected
+                        || !e.state.paused
+                        || e.play.seek.is_some()
+                        || e.state.ready_state == 0;
+                    Some((*n, id, e.state.current_time, held))
+                }
                 _ => None,
             })
             .collect()
@@ -1540,7 +1548,7 @@ impl MediaElements {
         reload: &[usize],
         resolve: &dyn Fn(&str) -> Option<url::Url>,
         can_play: &dyn Fn(&str) -> &'static str,
-        attach: &dyn Fn(&str) -> MseAttach,
+        attach: &dyn Fn(usize, &str) -> MseAttach,
     ) {
         let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
@@ -1697,7 +1705,7 @@ impl MediaElements {
             }
             entry.state.network_state = 2;
             if url.starts_with("blob:") {
-                match attach(&url) {
+                match attach(raw, &url) {
                     MseAttach::Attached(id) => {
                         entry.state.mse = Some(id);
                         entry.stage = Stage::Mse {
