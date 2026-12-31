@@ -241,6 +241,8 @@ pub struct Vm<S: Store> {
     pub(crate) private_names: Cell<u32>,
     jit_helper_calls: Cell<u64>,
     jit_windows: Cell<u64>,
+    /// The compiled frames whose helpers run now.
+    jit_frames: sg_jit::LiveFrames<origin::Under>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
@@ -304,6 +306,7 @@ impl<S: Store> Vm<S> {
             private_names: Cell::new(0),
             jit_helper_calls: Cell::new(0),
             jit_windows: Cell::new(0),
+            jit_frames: sg_jit::LiveFrames::default(),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
@@ -1433,7 +1436,7 @@ impl<S: Store> Vm<S> {
                                 let next = self.loaded(number);
                                 let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, under + frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
-                                self.origin.push_call(call_base as u32, number, u32::from(argc));
+                                self.origin.push_call(call_base as u32, number, u32::from(argc), pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing, cur_argc) = (0, call_base, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
@@ -1523,7 +1526,7 @@ impl<S: Store> Vm<S> {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare_eval_frame(next, eval_base, top, frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
-                            self.origin.push_call(eval_base as u32, number, 0);
+                            self.origin.push_call(eval_base as u32, number, 0, pc as u32);
                             if BOUNDED { remaining = self.loop_limit; }
                             (pc, base, constructing, cur_argc) = (0, eval_base, false, 0);
                             (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));

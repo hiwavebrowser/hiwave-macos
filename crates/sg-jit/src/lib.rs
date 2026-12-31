@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-pub use frames::JitFrame;
+pub use frames::{JitFrame, LiveFrames};
 pub use mem::{JitArena, MemError};
 
 /// Inline-cache kind tags shared between `sg-vm` and `sg-jit`.
@@ -299,14 +299,19 @@ pub struct JitCtx {
     pub ic_ptr: *const PropIcSlot,
     pub call_ic_ptr: *const CallIcSlot,
     pub loaded_id: u32,
+    /// Non-zero when the current frame was invoked via `new` (`construct == true`).
+    pub constructing: u32,
     pub fuel: u32,
+    /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
+    /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
+    pub expected_fn_tag: u32,
     pub depth: u32,
+    /// The depth from which compiled code asks the host to make a call, for the number of frames or the native stack.
+    pub depth_limit: u32,
     /// `depth` when `execute` entered: the frames above it were called straight from compiled code.
     pub entry_depth: u32,
     /// The stack pointer when `execute` entered. The machine code writes it.
     pub entry_sp: u64,
-    /// The lowest stack pointer from which compiled code calls compiled code: there is room for one more call.
-    pub stack_limit: u64,
     pub remaining: u64,
     /// What `remaining` is for a frame that begins: `u64::MAX` without a limit.
     pub loop_limit: u64,
@@ -319,11 +324,6 @@ pub struct JitCtx {
     pub return_value: u64,
     pub frame_base: u32,
     pub frame_top: u32,
-    /// Non-zero when the current frame was invoked via `new` (`construct == true`).
-    pub constructing: u32,
-    /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
-    /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
-    pub expected_fn_tag: u32,
     /// The payload of the panic of `EXIT_PANIC`. Machine code does not touch it.
     pub panic: Option<Box<dyn std::any::Any + Send>>,
 }
@@ -500,9 +500,9 @@ pub fn execute<H: JitHost>(
         loaded_id,
         fuel: *fuel,
         depth,
+        depth_limit: frames::depth_limit(depth, stack_limit),
         entry_depth: depth,
         entry_sp: 0,
-        stack_limit: stack_limit.saturating_add(frames::CALL_BYTES) as u64,
         remaining: *remaining,
         loop_limit,
         refuels: 0,

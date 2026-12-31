@@ -93,9 +93,17 @@ impl<S: Store> Vm<S> {
         self.ic_epoch.set(epoch);
     }
 
+    /// The running function, for the getter, setter or proxy trap an access of its may call: such a call has no
+    /// [`Trace`](super::Trace) to say who made it. Only the slow paths take one, and it holds no text.
+    fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
+        let into = std::ptr::from_ref(op).addr().wrapping_sub(at.f.code.as_ptr().addr());
+        self.origin.enter_interpreted(at.id, (into / size_of::<sg_bytecode::Op>()) as u32)
+    }
+
     #[inline(always)]
     pub(super) fn op_get_prop(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -115,6 +123,7 @@ impl<S: Store> Vm<S> {
                         return if v.is_undefined() {
                             Ok(v)
                         } else {
+                            let _frame = self.accessor_frame(at, op);
                             self.call(v, &r[usize::from(o)], &[])
                         };
                     }
@@ -122,6 +131,7 @@ impl<S: Store> Vm<S> {
                 }
             }
         }
+        let _frame = self.accessor_frame(at, op);
         self.get_prop_slow(r, at, o, name, fb)
     }
 
@@ -129,6 +139,7 @@ impl<S: Store> Vm<S> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn op_set_prop(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -153,6 +164,7 @@ impl<S: Store> Vm<S> {
                             }
                             break;
                         }
+                        let _frame = self.accessor_frame(at, op);
                         self.call(setter, &r[usize::from(o)], &[&r[usize::from(a)]])?;
                         return Ok(());
                     }
@@ -163,6 +175,7 @@ impl<S: Store> Vm<S> {
                 }
             }
         }
+        let _frame = self.accessor_frame(at, op);
         self.set_prop_slow(r, at, o, name, a, fb, strict)
     }
 
@@ -193,7 +206,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[inline(always)]
-    pub(super) fn op_get_elem(&self, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
+    pub(super) fn op_get_elem(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
         self.sync_all_ics();
         let key_val = r[usize::from(k)].get();
         if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
@@ -225,7 +238,10 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            let v = self.get_elem_slow(r, o, k)?;
+            let v = {
+                let _frame = self.accessor_frame(at, op);
+                self.get_elem_slow(r, o, k)?
+            };
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_get(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -244,6 +260,7 @@ impl<S: Store> Vm<S> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn op_set_elem(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -283,7 +300,10 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            self.set_elem_slow(r, o, k, a, strict)?;
+            {
+                let _frame = self.accessor_frame(at, op);
+                self.set_elem_slow(r, o, k, a, strict)?;
+            }
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_set(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -425,7 +445,7 @@ impl<S: Store> Vm<S> {
         }
         self.sync_all_ics();
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
-        let host = Host { vm: self, callers, bridge, stopped: Cell::new(None) };
+        let host = Host { vm: self, callers, bridge, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
             &host,
@@ -523,7 +543,7 @@ impl<S: Store> Vm<S> {
         let mut refuels = 0u64;
         let mut calls = 0u64;
         let mut remaining = self.loop_limit;
-        let host = Host { vm: self, callers: &[], bridge, stopped: Cell::new(None) };
+        let host = Host { vm: self, callers: &[], bridge, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
             &host,
@@ -660,13 +680,13 @@ impl<S: Store> Vm<S> {
                     self.object_op(op, r, at)?;
                 }
             }
-            sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(r, at, o, name, fb)?),
-            sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, at.f.flags.strict)?,
-            sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, true)?,
+            sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(op, r, at, o, name, fb)?),
+            sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(op, r, at, o, name, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(op, r, at, o, name, a, fb, true)?,
             sg_bytecode::Op::DefineProp { o, name, a, fb } => self.op_define_prop(r, at, o, name, a, fb)?,
-            sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(r, at, o, k, fb)?),
-            sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, at.f.flags.strict)?,
-            sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, true)?,
+            sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(op, r, at, o, k, fb)?),
+            sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(op, r, at, o, k, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(op, r, at, o, k, a, fb, true)?,
             _ => unreachable!(),
         }
         Ok(())

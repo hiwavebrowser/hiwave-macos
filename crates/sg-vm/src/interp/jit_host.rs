@@ -1,5 +1,6 @@
 //! Safe `sg_jit::JitHost` implementation for [`Vm`] (zero `unsafe` in `sg-vm`).
 
+use super::origin::Under;
 use super::{as_number, intrinsic, power, seen, truthy, window, Bridge, CompiledCall, Failure, Frame, Halt, Loaded, Relation, Seen, Trace, Vm};
 use crate::convert::to_int32;
 use crate::numeric::Operator;
@@ -193,6 +194,7 @@ pub(super) struct Host<'a, S: Store> {
     /// The frames of the interpreter that enters the machine code, without the one that goes on in it.
     pub(super) callers: &'a [Frame<'a>],
     pub(super) bridge: Bridge<'a>,
+    pub(super) under: Under,
     /// Why the run was stopped, after [`sg_jit::JitExit::Stopped`].
     pub(super) stopped: Cell<Option<Halt>>,
 }
@@ -218,23 +220,30 @@ impl<S: Store> Host<'_, S> {
         }
     }
 
+    /// `frame` and what is under it, for a call that it makes.
+    fn call<'c>(&'c self, frame: JitFrame<'c>) -> CompiledCall<'c> {
+        CompiledCall { frame, functions: &self.vm.functions, callers: self.callers, bridge: self.bridge }
+    }
+
     /// Does with `f` what `frame` is at, which may run any program and throw. The answer is `f`'s or the way to leave.
-    fn at(&self, frame: JitFrame<'_>, f: impl FnOnce(&CompiledCall<'_>) -> Result<u32, Halt>) -> u32 {
+    #[inline]
+    fn at(&self, frame: JitFrame<'_>, f: impl FnOnce() -> Result<u32, Halt>) -> u32 {
         self.store.set_top(frame.top as usize);
-        let call = CompiledCall { frame, functions: &self.vm.functions, callers: self.callers, bridge: self.bridge };
-        let _origin = self.origin.enter_compiled(&call);
-        f(&call).unwrap_or_else(|halt| {
-            if halt == Halt::Throw {
-                self.note_throw(&Trace { bridge: Bridge::Compiled(&call), current: None, callers: &[] });
-            }
-            self.exit(halt)
-        })
+        self.jit_frames.with(frame, self.under, || f().unwrap_or_else(|halt| self.leave(frame, halt)))
+    }
+
+    #[cold]
+    fn leave(&self, frame: JitFrame<'_>, halt: Halt) -> u32 {
+        if halt == Halt::Throw {
+            self.note_throw(&Trace { bridge: Bridge::Compiled(&self.call(frame)), current: None, callers: &[] });
+        }
+        self.exit(halt)
     }
 
     /// As [`Host::at`], for a helper whose answers 2, 3 and 4 are the ways to leave.
-    fn answer(&self, frame: JitFrame<'_>, f: impl FnOnce(&CompiledCall<'_>) -> Result<u32, Halt>) -> u32 {
+    fn answer(&self, frame: JitFrame<'_>, f: impl FnOnce() -> Result<u32, Halt>) -> u32 {
         let mut left = None;
-        let answer = self.at(frame, |call| f(call).inspect_err(|halt| left = Some(*halt)));
+        let answer = self.at(frame, || f().inspect_err(|halt| left = Some(*halt)));
         match left {
             None => answer,
             Some(Halt::Throw) => 2,
@@ -260,7 +269,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_exec_op(&self, frame: JitFrame<'_>) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let at = self.loaded(frame.loaded_id);
             let r = window(self.store.registers(), frame.base as usize);
             let op = &at.f.code[frame.pc as usize];
@@ -270,7 +279,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_get_prop_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, name: u16, fb: u16) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let r = window(self.store.registers(), frame.base as usize);
             r[usize::from(d)].set(self.get_prop_slow(r, self.loaded(frame.loaded_id), o, name, fb)?);
             Ok(0)
@@ -286,7 +295,7 @@ impl<S: Store> JitHost for Host<'_, S> {
         fb: u16,
         strict: bool,
     ) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let r = window(self.store.registers(), frame.base as usize);
             self.set_prop_slow(r, self.loaded(frame.loaded_id), o, name, a, fb, strict)?;
             Ok(0)
@@ -294,7 +303,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_get_elem_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, k: u8, fb: u16) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let at = self.loaded(frame.loaded_id);
             let r = window(self.store.registers(), frame.base as usize);
             let v = self.get_elem_slow(r, o, k)?;
@@ -331,7 +340,7 @@ impl<S: Store> JitHost for Host<'_, S> {
         fb: u16,
         strict: bool,
     ) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let at = self.loaded(frame.loaded_id);
             let r = window(self.store.registers(), frame.base as usize);
             self.set_elem_slow(r, o, k, a, strict)?;
@@ -364,7 +373,7 @@ impl<S: Store> JitHost for Host<'_, S> {
             r[usize::from(d)].set(v);
             return 0;
         }
-        self.at(frame, |_| self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
+        self.at(frame, || self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
     }
 
     fn jit_store_global(&self, frame: JitFrame<'_>, name: u16, a: u8, _strict: bool) -> u32 {
@@ -373,7 +382,7 @@ impl<S: Store> JitHost for Host<'_, S> {
         if self.store.global_put(at.consts[usize::from(name)].global, r[usize::from(a)].get()) {
             return 0;
         }
-        self.at(frame, |_| self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
+        self.at(frame, || self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
     }
 
     fn jit_load_env(&self, base: u32, d: u8, env: u8, depth: u8, slot: u16) {
@@ -388,11 +397,12 @@ impl<S: Store> JitHost for Host<'_, S> {
 
     fn jit_call_op(&self, frame: JitFrame<'_>, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
         self.jit_helper_calls.set(self.jit_helper_calls.get() + 1);
-        self.at(frame, |call| {
+        let call = self.call(frame);
+        self.at(frame, || {
             let at = self.loaded(frame.loaded_id);
             let registers = self.store.registers();
             let from = frame.base as usize + usize::from(w);
-            let (argc, construct, bridge) = (usize::from(argc), kind != 0, Bridge::Compiled(call));
+            let (argc, construct, bridge) = (usize::from(argc), kind != 0, Bridge::Compiled(&call));
             if kind == 1 {
                 registers[from + 1].set(registers[from].get());
             }
@@ -412,7 +422,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_call_getter(&self, frame: JitFrame<'_>, d: u8, o: u8, getter_bits: u64) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let registers = self.store.registers();
             let dst = self.room(frame, 2)?;
             registers[dst].set(Vm::<S>::from_bits(getter_bits));
@@ -425,7 +435,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_call_setter(&self, frame: JitFrame<'_>, o: u8, a: u8, setter_bits: u64) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let registers = self.store.registers();
             let dst = self.room(frame, 3)?;
             registers[dst].set(Vm::<S>::from_bits(setter_bits));
@@ -438,7 +448,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_define_prop_slow(&self, frame: JitFrame<'_>, o: u8, name: u16, a: u8, fb: u16) -> u32 {
-        self.at(frame, |_| {
+        self.at(frame, || {
             let r = window(self.store.registers(), frame.base as usize);
             self.define_prop_slow(r, self.loaded(frame.loaded_id), o, name, a, fb)?;
             Ok(0)
@@ -502,7 +512,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_cmp_slow(&self, frame: JitFrame<'_>) -> u32 {
-        self.answer(frame, |_| {
+        self.answer(frame, || {
             let at = self.loaded(frame.loaded_id);
             let r = window(self.store.registers(), frame.base as usize);
             let res = match at.f.code[frame.pc as usize] {
@@ -525,7 +535,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_for_in_next(&self, frame: JitFrame<'_>, d: u8, a: u8) -> u32 {
-        self.answer(frame, |_| {
+        self.answer(frame, || {
             let r = window(self.store.registers(), frame.base as usize);
             let Some(key) = self.for_in_next(&r[usize::from(a)])? else { return Ok(1) };
             r[usize::from(d)].set(key);
@@ -534,7 +544,7 @@ impl<S: Store> JitHost for Host<'_, S> {
     }
 
     fn jit_iterator_step(&self, frame: JitFrame<'_>, d: u8, i: u8, n: u8) -> u32 {
-        self.answer(frame, |_| {
+        self.answer(frame, || {
             let r = window(self.store.registers(), frame.base as usize);
             let Some(value) = self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])? else { return Ok(1) };
             r[usize::from(d)].set(value);

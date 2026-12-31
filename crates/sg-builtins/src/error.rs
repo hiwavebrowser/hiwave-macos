@@ -13,10 +13,36 @@ const MESSAGE: u8 = 2;
 
 /// The first line is written on first read, followed by any captured suffix in [`STACK`].
 const FIRST_LINE: i32 = 1;
-/// In [`KNOWN`]: the stack is what [`STACK`] holds.
+/// In [`KNOWN`]: the stack is what [`STACK`] holds. A negative number also says so, and that the engine wrote it: its
+/// first line has one unit less than the number is below zero.
 const SETTLED: i32 = 2;
 /// In [`KNOWN`]: `Error.prepareStackTrace` is running for this error.
 const PREPARING: i32 = 3;
+/// As [`FIRST_LINE`], with a line break in a function's name, so the frames cannot be told apart from the text.
+const FIRST_LINE_BROKEN: i32 = 4;
+
+/// The frames the engine noted when `error` was made, as in [`frames`]: `None` when the page has put a stack of its
+/// own there, or when a function's name could pass for a frame. Runs no code.
+pub fn own_frames<S: Store>(cx: &Scope<'_, S>, error: Local) -> Option<String> {
+    if !cx.is_object(error) || cx.class(error) != Class::Error {
+        return None;
+    }
+    let scope = cx.child();
+    let known = scope.slot(error, KNOWN).ok()?;
+    let from = match scope.kind(known) {
+        Kind::Int32 => match scope.to_number(known).ok()? as i32 {
+            FIRST_LINE => 0,
+            settled if settled < 0 => settled.unsigned_abs() as usize - 1,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let text = scope.slot(error, STACK).ok()?;
+    if !scope.is_string(text) {
+        return Some(String::new());
+    }
+    scope.units(text).get(from..).map(String::from_utf16_lossy)
+}
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -196,7 +222,7 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
         None => scope.int(SETTLED),
         Some(limit) if limit >= 1.0 => {
             let mut visited = 0;
-            let text = args
+            let (text, noted) = args
                 .map(|args| frames(&scope, args, skip, limit as usize, &mut visited))
                 .unwrap_or_default();
             scope.charge(visited)?;
@@ -204,7 +230,9 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
             if !text.is_empty() {
                 suffix = scope.string_units(&text)?;
             }
-            scope.int(FIRST_LINE)
+            // Each frame begins with a line break; any other is in a name.
+            let breaks = text.iter().filter(|&&unit| matches!(unit, 0x0a | 0x0d | 0x2028 | 0x2029)).count();
+            scope.int(if breaks > noted { FIRST_LINE_BROKEN } else { FIRST_LINE })
         }
         Some(_) => scope.int(FIRST_LINE),
     };
@@ -240,13 +268,15 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 }
 
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
-/// Stops at the script, the end of the active call chain, the requested limit, or the 32 KiB text cap.
+/// Stops at the script, the end of the active call chain, the requested limit, or the 32 KiB text cap. Also says how
+/// many frames there are.
 fn frames<S: Store>(
     cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
-) -> Vec<u16> {
+) -> (Vec<u16>, usize) {
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
     let mut calls = args.frames();
+    let mut noted = 0;
     while left > 0 {
         *visited += 1;
         let Some(call) = calls.next() else {
@@ -259,6 +289,7 @@ fn frames<S: Store>(
                     break;
                 }
                 left -= 1;
+                noted += 1;
             }
             continue;
         };
@@ -266,7 +297,7 @@ fn frames<S: Store>(
         let script = cx.is_undefined(call.callee);
         if let Some(until) = skip {
             if script {
-                return text.0;
+                return (text.0, noted);
             }
             if cx.same(until, call.callee) {
                 skip = None;
@@ -285,11 +316,12 @@ fn frames<S: Store>(
             break;
         }
         left -= 1;
+        noted += 1;
         if script {
             break;
         }
     }
-    text.0
+    (text.0, noted)
 }
 
 /// `Error.captureStackTrace(object, constructorOpt)`: omit calls through the given function.
@@ -346,6 +378,12 @@ fn owner_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Option<(
     }
 }
 
+fn is_settled<S: Store>(cx: &Scope<'_, S>, slots: Local) -> Result<bool, Halt> {
+    let scope = cx.child();
+    let known = scope.slot(slots, KNOWN)?;
+    Ok(scope.kind(known) == Kind::Int32 && matches!(scope.to_number(known)? as i32, SETTLED | ..=-1))
+}
+
 fn is_known<S: Store>(cx: &Scope<'_, S>, slots: Local, known: i32) -> Result<bool, Halt> {
     let scope = cx.child();
     Ok(scope.same(scope.slot(slots, KNOWN)?, scope.int(known)))
@@ -354,12 +392,13 @@ fn is_known<S: Store>(cx: &Scope<'_, S>, slots: Local, known: i32) -> Result<boo
 /// Render the first line (or invoke `Error.prepareStackTrace`) lazily.
 fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let Some((owner, slots)) = owner_of(cx, args.this())? else { return Ok(cx.undefined()) };
-    if is_known(cx, slots, SETTLED)? {
+    if is_settled(cx, slots)? {
         return cx.slot(slots, STACK);
     }
     if is_known(cx, slots, PREPARING)? {
         return Ok(cx.undefined());
     }
+    let before = cx.slot(slots, KNOWN)?;
     let suffix = cx.slot(slots, STACK)?;
     let prepare = cx.get_named(cx.at(kept::ERROR), "prepareStackTrace")?;
     if cx.is_callable(prepare) {
@@ -375,7 +414,7 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             }
             Err(halt) => {
                 if is_known(cx, slots, PREPARING)? {
-                    cx.set_slot(slots, KNOWN, cx.int(FIRST_LINE));
+                    cx.set_slot(slots, KNOWN, before);
                 }
                 return Err(halt);
             }
@@ -409,13 +448,18 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
         Err(halt) => return Err(halt),
     };
+    // The first line may have run a getter of the page's that settled the stack; what is written now is the engine's.
+    let known = match i32::try_from(text.len()) {
+        Ok(units) if units < i32::MAX && !cx.same(before, cx.int(FIRST_LINE_BROKEN)) => -1 - units,
+        _ => SETTLED,
+    };
     if cx.is_string(suffix) {
         cx.charge(crate::string::text::work(crate::string::text::length(cx, suffix)))?;
         cx.store().with_string(cx.peek(suffix), |units| text.extend_from_slice(units));
     }
     let text = cx.string_units(&text)?;
     cx.set_slot(slots, STACK, text);
-    cx.set_slot(slots, KNOWN, cx.int(SETTLED));
+    cx.set_slot(slots, KNOWN, cx.int(known));
     Ok(text)
 }
 

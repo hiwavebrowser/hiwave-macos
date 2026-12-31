@@ -44,6 +44,7 @@ mod string;
 mod symbol;
 pub(crate) mod temporal;
 mod typed;
+pub use error::own_frames;
 pub use shared_buffer::install as install_shared_array_buffer;
 pub use temporal::tzdb_zone;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};

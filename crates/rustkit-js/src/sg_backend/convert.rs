@@ -1,6 +1,6 @@
 //! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
 
-use crate::limits::ExecutionDeadline;
+use crate::limits::{job_limit_text, page_text, stopped_text, ExecutionDeadline, STOPPED};
 use crate::types::{JsError, JsValue};
 use sg_bytecode::CompileError;
 use sg_store::HeapStore;
@@ -311,7 +311,7 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
             let cx = vm.scope();
             match cx.caught() {
                 Ok(err) => match cx.to_units(err) {
-                    Ok(u) => String::from_utf16_lossy(&u),
+                    Ok(u) => page_text(String::from_utf16_lossy(&u)),
                     Err(e) => {
                         let name = cx
                             .get_named(err, "name")
@@ -326,7 +326,7 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
                             .map(|u| String::from_utf16_lossy(&u))
                             .unwrap_or_default();
                         if !name.is_empty() || !msg.is_empty() {
-                            format!("{name}: {msg}")
+                            page_text(format!("{name}: {msg}"))
                         } else {
                             format!("Uncaught exception (type={}, toString={e:?})", cx.type_of(err))
                         }
@@ -335,7 +335,10 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
                 Err(e) => format!("Uncaught exception (caught={e:?})"),
             }
         }
-        Halt::Interrupted => "Script execution interrupted".to_owned(),
+        Halt::Interrupted => match vm.host_state::<super::host::SgHostState>() {
+            Some(state) => stopped_text(&state.deadline),
+            None => STOPPED.to_owned(),
+        },
         Halt::Unsupported(what) => format!("Unsupported: {what}"),
     }
 }
@@ -349,14 +352,14 @@ impl JobBudget {
     pub(crate) fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
         let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
         let mut left = self.limit;
-        let mut stopped = None;
+        let mut stopped: Option<String> = None;
         let result = vm.run_jobs_while(|| {
             if left == 0 {
-                stopped = Some("Job queue iteration limit exceeded");
+                stopped = Some(job_limit_text(self.limit));
                 return false;
             }
             if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
-                stopped = Some("Job queue execution timeout exceeded");
+                stopped = Some("Job queue execution timeout exceeded".to_owned());
                 return false;
             }
             left -= 1;
@@ -365,17 +368,7 @@ impl JobBudget {
         let _ = vm.end_of_turn();
         vm.release_finalized();
         match result {
-            Err(Halt::Interrupted) => {
-                if let Some(reason) = stopped {
-                    return Err(reason.into());
-                }
-                if deadline.hit.get() || deadline.interrupted() {
-                    deadline.hit.set(true);
-                    crate::limits::note_deadline_trip();
-                    return Err("Script execution interrupted".into());
-                }
-                Err("RuntimeLimitError: Loop iteration limit exceeded".into())
-            }
+            Err(Halt::Interrupted) => Err(stopped.unwrap_or_else(|| stopped_text(deadline))),
             // Only explicit drains report an ordinary job exception to their caller.
             Err(h) if explicit => Err(format_halt(vm, h)),
             _ => Ok(()),

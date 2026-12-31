@@ -43,6 +43,7 @@ mod eval;
 mod generator;
 mod iteration;
 mod module;
+mod place;
 mod regexp;
 mod script;
 mod source;
@@ -53,6 +54,7 @@ mod tagged;
 mod using;
 use generator::Hoisted;
 use iteration::Bind;
+use place::called_at;
 pub use dynamic_fn::{compile_dynamic_function, DynamicFunctionKind};
 pub use eval::compile_direct_eval;
 pub use module::compile_module;
@@ -1941,6 +1943,7 @@ impl<'a> Body<'a, '_> {
             }
             Statement::Throw(t) => {
                 let a = self.expr(t.target())?;
+                self.mark_before(t.target(), "throw");
                 self.asm.emit(Op::Throw { a });
                 Ok(())
             }
@@ -2124,12 +2127,6 @@ impl<'a> Body<'a, '_> {
 
     // ---- expressions ----
 
-    /// Records the source position of `e` for stack traces and error locations.
-    fn mark(&mut self, e: &Expression) {
-        let at = e.span().start();
-        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-    }
-
     /// The value of `e`: a variable's own register, or a new temporary.
     fn expr(&mut self, e: &Expression) -> R<u8> {
         self.mark(e);
@@ -2221,6 +2218,7 @@ impl<'a> Body<'a, '_> {
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 if !self.try_postfix_chain(e, d)? && !self.load_member(p, d)? {
                     let r = self.reference(p, false, false)?;
+                    self.mark_field(p.field());
                     self.load(r, d)?;
                 }
             }
@@ -2352,11 +2350,15 @@ impl<'a> Body<'a, '_> {
                     inner = p.expression();
                 }
                 match inner {
-                    Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
-                        Ref::Named(o, name) => self.emit_delete_prop(d, o, name),
-                        Ref::Keyed(o, k) => self.emit_delete_elem(d, o, k),
-                        Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
-                    },
+                    Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                        let r = self.reference(p, false, false)?;
+                        self.mark_before(e, "delete");
+                        match r {
+                            Ref::Named(o, name) => self.emit_delete_prop(d, o, name),
+                            Ref::Keyed(o, k) => self.emit_delete_elem(d, o, k),
+                            Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
+                        }
+                    }
                     Expression::PropertyAccess(PropertyAccess::Super(s)) => {
                         let _ = self.super_reference(s.field())?;
                         self.asm.emit(Op::DeleteSuper {});
@@ -2494,6 +2496,7 @@ impl<'a> Body<'a, '_> {
             return Ok(());
         }
         let b = self.expr(rhs)?;
+        self.mark_operator(op, rhs);
         self.arithmetic(op, d, a, b)
     }
 
@@ -2540,6 +2543,7 @@ impl<'a> Body<'a, '_> {
                 }
                 let t = self.or_temp(d)?;
                 self.expr_to(a.rhs(), t)?;
+                self.mark_before(a.rhs(), "=");
                 return self.write(name, t);
             }
             AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
@@ -2602,7 +2606,11 @@ impl<'a> Body<'a, '_> {
                 self.free(k);
             }
             Expression::Optional(o) => self.optional_into(o, w, this)?,
-            Expression::Identifier(id) => self.ident_callee(id.sym(), w, this)?,
+            Expression::Identifier(id) => {
+                // It may name nothing.
+                self.mark(function);
+                self.ident_callee(id.sym(), w, this)?;
+            }
             f => {
                 self.expr_to(f, w)?;
                 self.undefined(this);
@@ -2621,23 +2629,7 @@ impl<'a> Body<'a, '_> {
             return self.compile_direct_eval_call(c, w, this, d);
         }
         self.callee(function, w, this)?;
-        // The parser's call span starts at the arguments. A stack names the callee.
-        let at = match function {
-            Expression::Identifier(id) => id.span().start(),
-            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
-            _ => c.span().start(),
-        };
-        if self.uses_list(c.args()) {
-            let list = self.argument_list(c.args())?;
-            self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-            self.asm.emit(Op::CallList { d, f: w, this, list });
-            return Ok(());
-        }
-        let argc = self.arguments(c.args())?;
-        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-        let fb = self.asm.feedback()?;
-        self.asm.emit(Op::Call { d, w, argc, fb });
-        Ok(())
+        self.emit_call_args(c, called_at(function, c), w, this, d)
     }
 
     /// `d = o.field`, with any register the key needs free again afterwards.
@@ -2651,6 +2643,7 @@ impl<'a> Body<'a, '_> {
                 Ref::Keyed(o, k)
             }
         };
+        self.mark_field(field);
         self.load(r, d)?;
         self.top = top;
         Ok(())
@@ -2761,6 +2754,7 @@ impl<'a> Body<'a, '_> {
                 let r = self.reference_of(p, risky, false)?;
                 let t = self.or_temp(d)?;
                 self.expr_to(a.rhs(), t)?;
+                self.mark_before(a.rhs(), "=");
                 self.store(r, t)
             }
             AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
