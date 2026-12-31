@@ -184,3 +184,17 @@ var last=document.body.appendChild(document.createElement('b'));</script>"
     assert_eq!(read(&mut engine, view, "seen"), "51", "the new target is reported");
     assert_eq!(reads, 1);
 }
+
+#[test]
+fn a_resize_target_observed_on_a_still_page_is_reported() {
+    let page = format!(
+        "<!doctype html><style>{BASE}</style><div id=t></div>{OBSERVE}<script>window.ro=[];\
+var r=new ResizeObserver(function(es){{es.forEach(function(e){{ro.push(e.target.id+e.contentRect.width)}})}});\
+r.observe(document.getElementById('t'));</script><p id=p style='width:70px'></p>"
+    );
+    let (mut engine, view, _server) = load(&page);
+    pump(&mut engine, view, 200, 16);
+    engine.execute_script(view, "r.observe(document.getElementById('p'));1").unwrap();
+    pump(&mut engine, view, 100, 16);
+    assert_eq!(read(&mut engine, view, "ro.join()"), "t100,p70");
+}

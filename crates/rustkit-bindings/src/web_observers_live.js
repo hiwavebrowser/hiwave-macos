@@ -159,8 +159,8 @@
         return { x: b.left, y: b.top, w: b.width, h: b.height };
     }
     var NO_BOX = { x: 0, y: 0, w: 0, h: 0 };
-    // `fresh`: only the targets that have reported nothing yet (`tick`).
-    function unread(io, target) { var st = io._state.get(target); return !!st && (st.index === -1 || st.w === -1); }
+    // `fresh`: only the targets that no tick has read yet (`tick`).
+    function unread(o, target) { var st = o._state.get(target); return !!st && !st.read; }
     function observeIntersections(io, fresh) {
         var targets = io._targets.filter(function (t) { return !fresh || unread(io, t); });
         if (!targets.length) return;
@@ -178,6 +178,7 @@
             if (inter) { while (index < th.length && th[index] <= ratio) index++; }
             var st = io._state.get(target);
             if (!st) return;
+            st.read = true;
             if (index === st.index && inter === st.inter) return;
             st.index = index; st.inter = inter;
             io._queue.push({
@@ -231,6 +232,7 @@
             if (fresh && !unread(ro, t[i])) continue;
             var cs = g.getComputedStyle(t[i]), st = ro._state.get(t[i]);
             if (st && (st.w !== px(cs.width) || st.h !== px(cs.height))) return true;
+            if (st) st.read = true;
         }
         return false;
     }
@@ -239,6 +241,7 @@
             var cs = g.getComputedStyle(target);
             var w = px(cs.width), h = px(cs.height);
             var st = ro._state.get(target);
+            if (st) st.read = true;
             if (!st || (st.w === w && st.h === h)) return;
             st.w = w; st.h = h;
             var bw = target.offsetWidth || 0, bh = target.offsetHeight || 0;
