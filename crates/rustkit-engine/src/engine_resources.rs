@@ -1487,7 +1487,7 @@ impl Engine {
         // With no calls too: `autoplay` may need to know of a click, and a page need not have script.
         view.media.apply_calls(calls, activated);
         let Some(view) = self.views.get(&id) else { return none };
-        if !reload.is_empty() || view.media.synced_for != Some(generation) {
+        if !reload.is_empty() || view.media.synced_for != Some(generation) || view.media.lost_element(&document) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
             // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
