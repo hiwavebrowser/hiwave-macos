@@ -62,6 +62,7 @@ use rustkit_dom::{Document, Node, NodeType};
 use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
 use rustkit_media::mse::CodedFrame;
+use rustkit_media::page_sound::PageSound;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -156,7 +157,7 @@ use crate::mse_decode::{decode_shown, MseDecoder, Undecodable};
 /// under a render synchronizer (`rustkit_media::audio_sync`), fed ahead of the position.
 #[cfg(target_os = "macos")]
 struct MseAudio {
-    out: rustkit_media::audio_sync::AacOutput,
+    out: Rc<rustkit_media::audio_sync::AacOutput>,
     /// The AudioSpecificConfig it was made for.
     asc: Vec<u8>,
     /// Frames are queued up to here (the end of the last one queued).
@@ -197,6 +198,8 @@ thread_local! {
     /// turn (the last feed of a running output). A test that reads the position after a
     /// turn and the clock later sees the clock run on by the time between, times the rate.
     pub(crate) static MSE_AUDIO_TURN: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// Tests: how often what an output had queued was thrown away and queued again.
+    pub(crate) static AUDIO_FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// What an element's audio output says about its position this tick.
@@ -237,13 +240,24 @@ impl MseAudio {
         }
         AudioStart::Waiting
     }
+
+    /// Whether what is queued is not what plays from `t` on: a seek, a jump back, a position past
+    /// all of it, sound that left the buffers (from `cut` on), or a clock that ran on over sound
+    /// that was not there (the data ran out, or a pause, while the page's thread was busy).
+    fn must_refill(&self, t: f64, seeks: u64, cut: Option<f64>) -> bool {
+        self.seeks != seeks
+            || t + 0.05 < self.last_t
+            || t > self.fed_to + 0.05
+            || cut.is_some_and(|at| at < self.fed_to)
+            || self.out.time() > t + 0.25
+    }
 }
 
 #[cfg(target_os = "macos")]
 impl Drop for MseAudio {
     fn drop(&mut self) {
         // No sound after the element lets go of its MediaSource.
-        self.out.set_rate(0.0);
+        self.out.pause();
     }
 }
 
@@ -257,9 +271,16 @@ impl MseAudio {
     }
 }
 
-/// How far ahead of the position audio is queued, in seconds.
+/// How far ahead of the position audio is queued, in seconds of play. It is all the sound there
+/// is while the page's thread is busy with something else: a big page holds it for several
+/// seconds (8.7 s seen while a video played), and Chrome's sound does not depend on it. As coded
+/// AAC, 10 s are at most about 0.4 MB. What it must not do is outlive what the page wants:
+/// [`MseAudio::must_refill`], [`rustkit_media::mse::Sound`].
 #[cfg(target_os = "macos")]
-const MSE_AUDIO_AHEAD: f64 = 2.0;
+const MSE_AUDIO_AHEAD: f64 = 10.0;
+
+/// The outputs [`MediaElements::feed_mse_audio`] made, by element.
+pub(crate) type NewSounds = Vec<(usize, std::rc::Weak<dyn rustkit_media::mse::Sound>)>;
 
 /// `MEDIA_ERR_DECODE`.
 const DECODE: u16 = 3;
@@ -974,6 +995,16 @@ impl MediaElements {
         })
     }
 
+    /// Up to where the first output has sound queued, whether its clock runs, and whether it is
+    /// muted.
+    #[cfg(all(test, feature = "headless", target_os = "macos"))]
+    pub(crate) fn mse_audio_queue(&self) -> Option<(f64, bool, bool)> {
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some((a.fed_to, a.out.rate() != 0.0, a.out.muted())),
+            _ => None,
+        })
+    }
+
     /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
     /// an audio quality switch is heard).
     #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -989,18 +1020,22 @@ impl MediaElements {
     /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
     /// the codec and the frames starting in [from, to)) and runs the output's clock at its
     /// rate from its position: started on play, stopped (rate 0) while paused, seeking or
-    /// waiting, flushed and fed again from the target after a seek, and set to the
-    /// position again if it drifts more than 0.25 s from it. Muted and volume follow the
-    /// element.
+    /// waiting, flushed and fed again from the target after a seek and where the sound was
+    /// removed or replaced (`cut`, [`rustkit_media::mse::SourceBuffer::take_audio_cut`]), and
+    /// set to the position again if it drifts more than 0.25 s from it. Muted and volume
+    /// follow the element. Returns the outputs made.
     #[cfg(target_os = "macos")]
     pub(crate) fn feed_mse_audio(
         &mut self,
+        page: &Arc<PageSound>,
+        cut: impl Fn(u32, f64) -> Option<f64>,
         with_audio: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
-    ) {
+    ) -> NewSounds {
+        let mut made = NewSounds::new();
         if self.clock.is_none() {
-            return;
+            return made;
         }
-        for e in self.elements.values_mut() {
+        for (node, e) in self.elements.iter_mut() {
             let moving = !e.state.paused
                 && !e.state.seeking
                 && !e.play.stalled
@@ -1024,7 +1059,7 @@ impl MediaElements {
             };
             if !moving {
                 if let Some(a) = audio.as_mut().filter(|a| a.running) {
-                    a.out.set_rate(0.0);
+                    a.out.pause();
                     a.running = false;
                     // The restart on play sets its own wait (R2 6296962305, nit 1).
                     a.starting = None;
@@ -1034,20 +1069,21 @@ impl MediaElements {
             if *audio_failed {
                 continue;
             }
-            // A seek, a jump back, or past what was queued: flushed, fed again from the
-            // position.
-            let jumped = audio
-                .as_ref()
-                .is_some_and(|a| a.seeks != seeks || t + 0.05 < a.last_t || t > a.fed_to + 0.05);
+            // Flushed, fed again from the position.
+            let cut = cut(*id, t);
+            let jumped = audio.as_ref().is_some_and(|a| a.must_refill(t, seeks, cut));
+            let ahead = MSE_AUDIO_AHEAD * f64::from(rate.clamp(1.0, 2.0));
+            let mut has_audio = false;
             let from = match audio.as_ref() {
                 Some(a) if !jumped => a.fed_to,
                 // The frame that holds `t` (an AAC frame lasts about 23 ms).
                 _ => t - 0.05,
             };
-            with_audio(*id, from, t + MSE_AUDIO_AHEAD, &mut |codec, frames| {
+            with_audio(*id, from, t + ahead, &mut |codec, frames| {
                 let Codec::Aac(asc) = codec else {
                     return;
                 };
+                has_audio = true;
                 // An audio quality switch ahead (the feed reached frames coded with
                 // another configuration, `audio_run`): what is queued plays out first;
                 // the new output takes over when the position gets there. Until then
@@ -1056,8 +1092,11 @@ impl MediaElements {
                 let hold =
                     audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05);
                 if !hold && audio.as_ref().is_none_or(|a| a.asc != *asc) {
-                    match rustkit_media::audio_sync::AacOutput::new(asc) {
+                    match rustkit_media::audio_sync::AacOutput::of_page(asc, page) {
                         Ok(out) => {
+                            let out = Rc::new(out);
+                            let sound: Rc<dyn rustkit_media::mse::Sound> = out.clone();
+                            made.push((*node, Rc::downgrade(&sound)));
                             *audio = Some(MseAudio {
                                 out,
                                 asc: asc.clone(),
@@ -1082,6 +1121,8 @@ impl MediaElements {
                     return;
                 };
                 if jumped {
+                    #[cfg(all(test, feature = "headless"))]
+                    AUDIO_FLUSHES.with(|c| c.set(c.get() + 1));
                     a.out.seek(t);
                     a.fed_to = from;
                     a.running = false;
@@ -1094,7 +1135,10 @@ impl MediaElements {
                     }
                     a.fed_to = frame.pts + frame.duration;
                 }
-                if a.output != Some(output) {
+                if a.out.take_stopped() {
+                    a.running = false;
+                }
+                if a.output != Some(output) || a.out.muted() != output.0 {
                     a.out.set_muted(output.0);
                     a.out.set_volume(output.1);
                     a.output = Some(output);
@@ -1105,14 +1149,13 @@ impl MediaElements {
                 if a.unheard && a.running && a.starting.is_none() && a.out.time() > a.anchored + 1e-3 {
                     a.unheard = false;
                 }
-                if !a.running || rate_changed || (a.out.time() - t).abs() > 0.25 {
-                    #[cfg(all(test, feature = "headless"))]
-                    let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
-                    #[cfg(not(all(test, feature = "headless")))]
-                    let frozen = false;
-                    if !frozen {
-                        a.out.set_rate_at(rate, t);
-                    }
+                #[cfg(all(test, feature = "headless"))]
+                let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
+                #[cfg(not(all(test, feature = "headless")))]
+                let frozen = false;
+                let start = !a.running || rate_changed || (a.out.time() - t).abs() > 0.25;
+                // Refused while the window keeps the page silent: tried again each turn.
+                if start && (frozen || a.out.set_rate_at(rate, t)) {
                     a.anchored = t;
                     // A start waits for the output (`MseAudio::start`), and so does a rate
                     // change: the synchronizer holds its clock at the new anchor for a
@@ -1139,14 +1182,21 @@ impl MediaElements {
                 #[cfg(all(test, feature = "headless"))]
                 MSE_AUDIO_TURN.with(|s| s.set(Some((a.out.time(), t))));
             });
+            if !has_audio {
+                *audio = None;
+            }
         }
+        made
     }
 
     #[cfg(not(target_os = "macos"))]
     pub(crate) fn feed_mse_audio(
         &mut self,
+        _: &Arc<PageSound>,
+        _: impl Fn(u32, f64) -> Option<f64>,
         _: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
-    ) {
+    ) -> NewSounds {
+        NewSounds::new()
     }
 
     /// Whether a MediaSource sized a video since the last call (the box is laid out
@@ -1309,17 +1359,11 @@ impl MediaElements {
             // The audio output was started: the position waits until it is heard, then
             // takes its clock, as a pipeline clocked by its audio does (else the sound
             // trails the picture by the output's start-up, up to the 0.25 s drift check).
-            match audio.as_mut().map_or(AudioStart::Free, MseAudio::start) {
-                AudioStart::Free => {}
+            let heard = match audio.as_mut().map_or(AudioStart::Free, MseAudio::start) {
+                AudioStart::Free => None,
                 AudioStart::Waiting => continue,
-                AudioStart::Heard(heard) => {
-                    if heard > e.state.current_time {
-                        e.state.current_time = heard;
-                        e.play.dirty = true;
-                    }
-                    continue;
-                }
-            }
+                AudioStart::Heard(heard) => Some(heard),
+            };
             let (source_ended, near) = (*source_ended, *near);
             #[cfg(target_os = "macos")]
             let audio_clock = audio.as_ref().and_then(|a| {
@@ -1335,6 +1379,7 @@ impl MediaElements {
             // Lock MSE video playback position to the hardware AAC render synchronizer
             // clock when audio is actively rendering to eliminate A/V drift & hard seeks.
             let next = match audio_clock {
+                _ if heard.is_some() => heard.map_or(t, |heard| heard.max(t)),
                 Some(ac) if (ac - wall_next).abs() < 0.25 && ac >= t - 0.05 => ac.max(t),
                 _ => wall_next,
             };
