@@ -829,9 +829,10 @@ fn video_frames_to_drop(t: &TrackBuffer, start: f64, end: f64) -> Vec<bool> {
         let (gop, later) = rest.split_at(next);
         rest = later;
         let inside = |i: &usize| (start..end).contains(&t.frames[*i].pts);
-        if t.frames[sync].pts >= end {
-            // This GOP stays, but for frames shown before its sync frame.
-            gop.iter().filter(|i| inside(i)).for_each(|&i| drop[i] = true);
+        let shown = t.frames[sync].pts;
+        if shown >= end {
+            // This GOP stays, but for the frames shown before its sync frame: they can refer to each other.
+            gop.iter().skip_while(|i| !inside(i)).filter(|i| t.frames[**i].pts < shown).for_each(|&i| drop[i] = true);
         } else if gop.iter().any(inside) {
             gop.iter().skip_while(|i| t.frames[**i].pts < start).for_each(|&i| drop[i] = true);
         }
@@ -1302,6 +1303,51 @@ mod tests {
         assert_eq!(sb.buffered(false), vec![(0.0, 1.0), (3.0, 5.0)]);
         let left: Vec<f64> = sb.frames(true).iter().map(|f| f.pts).collect();
         assert_eq!(left, [0.0, 3.0, 4.0]);
+    }
+
+    /// Frames shown before their sync frame (I8 B4 B2 B6 P10 as decoded) refer to each other: with B4 go
+    /// those decoded after it, and what is shown from the sync frame on stays.
+    #[test]
+    fn a_removal_takes_the_frames_before_a_sync_frame_that_refer_to_a_removed_one() {
+        let frame = |(n, pts): (usize, f64)| CodedFrame {
+            pts,
+            dts: n as f64,
+            duration: 2.0,
+            sync: n < 2,
+            config: 0,
+            nr: n as u64,
+            data: Box::default(),
+        };
+        let decoded = [0.0, 8.0, 4.0, 2.0, 6.0, 10.0];
+        for (start, end, left) in [
+            (4.0, 5.0, &[0.0, 8.0, 10.0][..]),
+            (2.0, 3.0, &[0.0, 4.0, 8.0, 10.0]),
+            (6.0, 8.0, &[0.0, 2.0, 4.0, 8.0, 10.0]),
+        ] {
+            let mut frames: Vec<CodedFrame> = decoded.into_iter().enumerate().map(frame).collect();
+            frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            let mut sb = SourceBuffer::new();
+            sb.tracks.push(TrackBuffer {
+                video: true,
+                codec: Codec::Avc(vec![]),
+                configs: vec![Codec::Avc(vec![])],
+                config: 0,
+                id: 1,
+                timescale: 1,
+                edit_start: 0,
+                need_sync: false,
+                longest: 2.0,
+                ranges: vec![(0.0, 12.0)],
+                frames,
+                cuts: Vec::new(),
+                dts_index: Vec::new(),
+                pts_to_dts_pos: Vec::new(),
+            });
+            sb.tracks[0].rebuild_dts_index();
+            sb.remove(start, end);
+            let kept: Vec<f64> = sb.frames(true).iter().map(|f| f.pts).collect();
+            assert_eq!(kept, left, "{start} to {end}");
+        }
     }
 
     /// The oracle's steps on a video with B-frames (media_mse_removed_log.mjs): `buffered` is Chrome's,
