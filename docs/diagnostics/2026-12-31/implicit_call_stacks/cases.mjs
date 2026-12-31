@@ -90,6 +90,7 @@ export const cases = [
   ['nested: replace in a spread', 'function f(s) { return s.replace("a", () => say()); }', 'return f(...["a"]);'],
   ['nested: an iterator in Array.from in valueOf', 'var l = { [Symbol.iterator]() { return { next() { say(); } }; } }, o = { valueOf() { return Array.from(l); } };', 'return o * 2;'],
   ['nested: call in apply with spreads', 'function g() { say(); } function f() { g.call(...[null]); }', 'return f.apply(null, [...[1]]);'],
+  ['nested: a getter that forEach reads', 'var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });', 'l.forEach(function () {});'],
   ['nested: a proxy in JSON.stringify', 'var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });', 'return JSON.stringify(p);'],
 ];
 

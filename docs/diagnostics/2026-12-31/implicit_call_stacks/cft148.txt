@@ -291,6 +291,10 @@ nested: call in apply with spreads
 function g() { say(); } function f() { g.call(...[null]); }
 return f.apply(null, [...[1]]);
 say 1:24 | g 2:16 | f 2:42 | run 4:12 | 6:1
+nested: a getter that forEach reads
+var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });
+l.forEach(function () {});
+say 1:24 | Array.get 2:52 | Array.forEach (<anonymous>) | run 4:5 | 6:1
 nested: a proxy in JSON.stringify
 var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });
 return JSON.stringify(p);

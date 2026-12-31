@@ -52,7 +52,7 @@ fn cases() -> Vec<[&'static str; 4]> {
     assert_eq!(version, "Chrome 148.0.7778.216");
     let lines: Vec<&str> = cases.lines().collect();
     let cases: Vec<[&str; 4]> = lines.chunks(4).map(|c| c.try_into().expect("four lines")).collect();
-    assert_eq!(cases.len(), 74);
+    assert_eq!(cases.len(), 75);
     cases
 }
 
