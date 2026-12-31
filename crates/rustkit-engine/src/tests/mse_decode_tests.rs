@@ -161,3 +161,49 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let decoded = decoder.as_ref().unwrap().decoded;
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }
+
+/// A part of a moving pattern removed or replaced: each frame that is left is the picture that was drawn, and
+/// not one decoded without the frame it refers to.
+#[test]
+fn what_a_removal_leaves_is_shown_whole() {
+    let whole = stream("m128");
+    let picture = |buffer: &SourceBuffer, n: usize| {
+        let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05)?;
+        assert_eq!((pts * 10.0).round() as usize, n);
+        decode_shown(&mut None, codec, &gop, pts, 0).unwrap_or_else(|e| panic!("frame {n}: {e:?}"))
+    };
+    for from in 0..10 {
+        let mut buffer = stream("m128");
+        buffer.remove(from as f64 / 10.0, (from + 1) as f64 / 10.0);
+        let left: Vec<usize> = (0..20).filter(|n| buffer.buffered(false).iter().any(|r| (r.0..r.1).contains(&(*n as f64 / 10.0 + 0.05)))).collect();
+        assert!(left.ends_with(&(10..20).collect::<Vec<_>>()), "{from}: {left:?}");
+        for n in left {
+            let (got, want) = (picture(&buffer, n).expect("a picture"), picture(&whole, n).expect("a picture"));
+            assert!(got.rgba == want.rgba, "without frame {from}, frame {n} is another picture");
+        }
+    }
+}
+
+/// Other data in the place of the group being shown, with the same times: a picture the decoder still
+/// held back of the old one does not come out in the new run.
+#[test]
+fn a_picture_held_back_of_the_old_data_is_not_shown_in_the_new() {
+    let show = |decoder: &mut Option<MseDecoder>, buffer: &SourceBuffer, n: usize| {
+        let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
+        decode_shown(decoder, codec, &gop, pts, 0).expect("decodes")
+    };
+    let path = format!("{}/../../fixtures/media/mse/m128/seg3.m4s", env!("CARGO_MANIFEST_DIR"));
+    let third = std::fs::read(path).expect("fixture");
+    for until in 0..9 {
+        let mut buffer = stream("m128");
+        let mut decoder = None;
+        let old: Vec<_> = (0..=until).map(|n| show(&mut decoder, &buffer, n).expect("a picture")).collect();
+        buffer.timestamp_offset = -2.0;
+        buffer.append(&third).expect("append");
+        assert!(old[until].rgba != show(&mut None, &buffer, until).expect("a picture").rgba, "the data differs");
+        for n in until + 1..10 {
+            let want = show(&mut None, &buffer, n).expect("a picture");
+            assert!(show(&mut decoder, &buffer, n).expect("a picture").rgba == want.rgba, "{n} after {until}");
+        }
+    }
+}
