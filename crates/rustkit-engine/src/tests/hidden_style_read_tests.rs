@@ -42,22 +42,31 @@ fn styled() -> usize {
     HIDDEN_STYLED.with(Cell::get)
 }
 
+/// What reads otherwise than in Chrome, however the elements are styled: a container query under a
+/// container that has no box, `display` of text in an svg, and `::slotted()` under a hidden host.
+const DIFFERENT: [&str; 4] = ["containers 1 b", "svg 0 u", "hidden_host 0 a", "hidden_host 1 a"];
+
 #[test]
 fn hidden_elements_read_as_in_chrome() {
     let mut wrong = Vec::new();
+    let mut different = Vec::new();
     for case in cases() {
         let (mut engine, view) = load(case["html"].as_str().unwrap());
         let got = eval(&mut engine, view, case["js"].as_str().unwrap());
         let name = case["name"].as_str().unwrap();
         for (step, (got, chrome)) in got.split(" | ").zip(case["chrome"].as_str().unwrap().split(" | ")).enumerate() {
             for (got, chrome) in got.split(" / ").zip(chrome.split(" / ")) {
-                if got != chrome {
+                let read = format!("{name} {step} {}", chrome.split(' ').next().unwrap());
+                if got != chrome && DIFFERENT.contains(&&*read) {
+                    different.push(read);
+                } else if got != chrome {
                     wrong.push(format!("{name} step {step}: chrome {chrome:?}, engine {got:?}"));
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "{} reads differ:\n{}", wrong.len(), wrong.join("\n"));
+    assert_eq!(different, DIFFERENT);
 }
 
 /// Every hidden element has the same style, every property of it, whether the elements are read one by
@@ -91,8 +100,10 @@ fn a_read_styles_an_element_as_a_build_of_every_hidden_element_does() {
                     let lay = &single.views[&single_view].lay;
                     lay.hidden_reads.set(0);
                     if order == Order::Alone {
+                        // A build of the page forgets the element read before.
                         one.extend(notes(&single, single_view));
-                        lay.boxless_styles.borrow_mut().retain(|_, note| !note.hidden || note.svg);
+                        eval(&mut single, single_view, &format!("document.documentElement.setAttribute('data-read', {i}); 1"));
+                        assert!(notes(&single, single_view).is_empty(), "{name}: a build styled hidden elements");
                     }
                     eval(&mut single, single_view, &format!("{READ}; getComputedStyle(e[{i}]).color"));
                 }

@@ -155,13 +155,14 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
                 .commands
         ));
     }
-    let before = cascades_for_test();
+    // Hidden elements are styled for the read (`hidden_styles`); the page is not built for it.
+    let builds = |engine: &Engine| {
+        let stats = engine.relayout_stats(view).expect("view");
+        (stats.forced_layouts, stats.forced_styles, stats.relayouts)
+    };
+    let before = builds(&engine);
     let html = engine.execute_script(view, &DUMP.replace("SVG", "false")).expect("dump");
-    assert_eq!(
-        cascades_for_test(),
-        before,
-        "the read of a clean document built nothing"
-    );
+    assert_eq!(builds(&engine), before, "the read of a clean document built it");
     let svg = engine.execute_script(view, &DUMP.replace("SVG", "true")).expect("dump svg content");
     let styles = format!("{html:?}\n{svg:?}");
     set_retained_styles_for_test(None);
