@@ -105,6 +105,16 @@ fn the_sound_plays_on_while_the_page_is_busy() {
     assert_eq!((flushes(), starts()), (0, 1), "(flushed, started)");
 }
 
+/// A timer that runs for 700 ms, and the turn after it.
+fn long_task(page: &mut Page) {
+    script(
+        page,
+        "window.ready = false; setTimeout(() => { const t = performance.now(); while (performance.now() - t < 700); window.ready = true; }, 0)",
+    );
+    until(page, "ready");
+    run(page, 40);
+}
+
 /// The same with the page busy inside a turn, as it is when a timer runs long: the media's step comes at
 /// the turn's end.
 #[test]
@@ -112,17 +122,35 @@ fn a_long_task_in_a_turn_sets_neither_the_sound_nor_the_position_back() {
     let mut page = playing(4);
     for _ in 0..3 {
         let (before, held) = (number(&mut page, "r.v.currentTime"), Instant::now());
-        script(
-            &mut page,
-            "window.ready = false; setTimeout(() => { const t = performance.now(); while (performance.now() - t < 700); window.ready = true; }, 0)",
-        );
-        until(&mut page, "ready");
-        run(&mut page, 40);
+        long_task(&mut page);
         let (position, held) = (number(&mut page, "r.v.currentTime"), held.elapsed().as_secs_f64());
         assert_eq!((flushes(), starts()), (0, 1), "(flushed, started), {before} -> {position} in {held} s");
         assert!(position > before + held - 0.2, "{before} -> {position} in {held} s");
         in_step();
     }
+}
+
+/// The long turn begins while the output is starting: the sound starts in it, and the position is where it is heard.
+#[test]
+fn a_long_task_while_the_sound_starts_loses_none_of_it() {
+    let mut page = opened(
+        "r.add('audio/mp4; codecs=\"mp4a.40.2\"'); \
+         for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) await r.append(0, '/a/' + s)",
+    );
+    script(&mut page, "r.v.play()");
+    let start = Instant::now();
+    while queue(&page).is_none_or(|(_, runs, _)| !runs) {
+        assert!(start.elapsed() < Duration::from_secs(5), "never started");
+        run(&mut page, 1);
+    }
+    let (starting, held) = (starts() == 0, Instant::now());
+    long_task(&mut page);
+    let (position, held) = (number(&mut page, "r.v.currentTime"), held.elapsed().as_secs_f64());
+    assert!(starting, "the output was heard before the task began");
+    assert_eq!((flushes(), starts()), (0, 1), "(flushed, started), at {position} after {held} s");
+    // What the start itself takes is not play.
+    assert!((held - 0.4..held + 0.05).contains(&position), "at {position} after {held} s");
+    in_step();
 }
 
 #[test]
