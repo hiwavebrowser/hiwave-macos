@@ -2406,9 +2406,9 @@ struct DocState {
     lazy_images_scroll_y: f32,
     /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
     /// late/dynamically inserted stylesheets).
-    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
-    /// Remote font URLs already started for this document (prevents duplicate background fetches).
-    fonts_requested: std::collections::HashSet<Url>,
+    live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
+    /// The faces a fetch was started for in this document (prevents duplicate background fetches).
+    fonts_requested: std::collections::HashSet<rustkit_layout::FontCacheKey>,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,

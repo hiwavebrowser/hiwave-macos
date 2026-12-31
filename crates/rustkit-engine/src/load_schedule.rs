@@ -501,15 +501,17 @@ impl Engine {
             return false;
         }
         let mut fonts_loaded = 0usize;
-        for (key, family, outcome) in landed {
-            match outcome {
-                Ok(bytes) => {
-                    self.lctx.font_loader.insert_loaded(key, bytes);
-                    fonts_loaded += 1;
-                }
-                Err(reason) => {
-                    warn!(%family, %reason, "Async web font not loaded");
-                    self.lctx.font_loader.mark_failed(key);
+        for (keys, family, outcome) in landed {
+            if let Err(reason) = &outcome {
+                warn!(%family, %reason, "Async web font not loaded");
+            }
+            for key in keys {
+                match &outcome {
+                    Ok(bytes) => {
+                        self.lctx.font_loader.insert_loaded(key, bytes.clone());
+                        fonts_loaded += 1;
+                    }
+                    Err(_) => self.lctx.font_loader.mark_failed(key),
                 }
             }
         }
