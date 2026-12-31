@@ -204,6 +204,10 @@ impl layout_ctx::LayoutCtx {
         };
         let kept = self.svg_prepass.borrow_mut().paint_for(document.root(), &key);
         if let Some(map) = kept {
+            #[cfg(test)]
+            svg_prepass::check_kept(self, &map, || {
+                self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state, None)
+            });
             *self.svg_paint_styles.borrow_mut() = map;
             return;
         }

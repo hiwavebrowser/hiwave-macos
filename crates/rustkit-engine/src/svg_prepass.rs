@@ -512,6 +512,30 @@ impl PaintKey {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: `Some((checked, wrong))` has every kept paint map compared with one worked out from nothing.
+    pub(crate) static KEPT_CHECKED: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn check_kept(lctx: &crate::layout_ctx::LayoutCtx, kept: &PaintMap, fresh: impl FnOnce() -> PaintMap) {
+    let Some((checked, wrong)) = KEPT_CHECKED.with(std::cell::Cell::get) else { return };
+    let maps = crate::SVG_PAINT_MAPS.with(std::cell::Cell::get);
+    let prepass = lctx.svg_prepass.replace(Default::default());
+    clear_custom();
+    let fresh = fresh();
+    lctx.svg_prepass.replace(prepass);
+    crate::SVG_PAINT_MAPS.with(|n| n.set(maps));
+    // An entry that says nothing is as good as none.
+    let empty = SvgPaintStyle::default();
+    let differ = kept.keys().chain(fresh.keys()).find(|k| kept.get(k).unwrap_or(&empty) != fresh.get(k).unwrap_or(&empty));
+    if let Some(node) = differ {
+        eprintln!("SVG-MAP-DIFF node {node}: kept {:?}, now {:?}", kept.get(node), fresh.get(node));
+    }
+    KEPT_CHECKED.with(|c| c.set(Some((checked + 1, wrong + usize::from(differ.is_some())))));
+}
+
 /// SVG-PAINT-TWO-STATES: how many paint maps a document keeps. A pointer restyle reads the state
 /// it goes to, the one it comes from and the one it goes to again (`repaint_restyled`).
 const PAINT_KEPT: usize = 2;
