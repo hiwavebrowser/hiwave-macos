@@ -26,7 +26,9 @@ impl Page {
             font("/regular.ttf"),
             font("/bold.ttf"),
         ]);
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        // As the app runs: no load waits for a font.
+        let config = EngineConfig { post_load_requests_live: true, ..EngineConfig::default() };
+        let mut engine = Engine::new(config).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 200 }).expect("view");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
@@ -71,8 +73,10 @@ impl Page {
 }
 
 /// Where the engine still fetches a font Chrome does not; what is drawn is the same.
-const FETCHES_MORE: [&str; 3] = [
-    // The load goes by the characters and families the document holds, not by its boxes.
+const FETCHES_MORE: [&str; 4] = [
+    // The load goes by the characters the document holds, in a box or not, and takes every family
+    // declared: a canvas may name it.
+    "a family a script names",
     "hidden text asks for nothing until it shows",
     "text hidden from the start asks for nothing",
     // Whether an installed font has the text is not asked.
