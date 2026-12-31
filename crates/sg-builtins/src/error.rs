@@ -270,6 +270,9 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
 /// Stops at the script, the end of the active call chain, the requested limit, or the 32 KiB text cap. Also says how
 /// many frames there are.
+///
+/// Under a page's function, the embedder's own are left out, as V8 has none for what is not script: a listener is
+/// followed by the page's code that dispatched the event. So is a native method that the embedder's code calls.
 fn frames<S: Store>(
     cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
 ) -> (Vec<u16>, usize) {
@@ -277,6 +280,9 @@ fn frames<S: Store>(
     let mut text = StackText(Vec::new());
     let mut calls = args.frames();
     let mut noted = 0;
+    let mut of_page = false;
+    // A native method whose caller is not known yet.
+    let mut method_called = None;
     while left > 0 {
         *visited += 1;
         let Some(call) = calls.next() else {
@@ -285,16 +291,15 @@ fn frames<S: Store>(
             };
             calls = parent.frames();
             if skip.is_none() {
-                if write!(text, "\n    at {method} (<anonymous>)").is_err() {
-                    break;
-                }
-                left -= 1;
-                noted += 1;
+                method_called = Some(method);
             }
             continue;
         };
         let f = call.function;
         let script = cx.is_undefined(call.callee);
+        let of_embedder = call.origin.withheld.is_none();
+        let left_out = of_page && of_embedder;
+        of_page |= !of_embedder;
         if let Some(until) = skip {
             if script {
                 return (text.0, noted);
@@ -303,6 +308,23 @@ fn frames<S: Store>(
                 skip = None;
             }
             continue;
+        }
+        if left_out {
+            method_called = None;
+            if script {
+                break;
+            }
+            continue;
+        }
+        if let Some(method) = method_called.take() {
+            if write!(text, "\n    at {method} (<anonymous>)").is_err() {
+                break;
+            }
+            left -= 1;
+            noted += 1;
+            if left == 0 {
+                break;
+            }
         }
         let file = if call.origin.name.is_empty() { "<anonymous>" } else { &*call.origin.name };
         let async_prefix = if !script && f.flags.async_fn { "async " } else { "" };
@@ -319,6 +341,11 @@ fn frames<S: Store>(
         noted += 1;
         if script {
             break;
+        }
+    }
+    if let Some(method) = method_called.filter(|_| left > 0) {
+        if write!(text, "\n    at {method} (<anonymous>)").is_ok() {
+            noted += 1;
         }
     }
     (text.0, noted)

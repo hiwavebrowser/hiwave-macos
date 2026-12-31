@@ -59,7 +59,7 @@ pub struct JitFrame<'c> {
 #[derive(Clone, Copy)]
 struct Stack {
     entry_sp: usize,
-    /// An address below every save area.
+    /// An address below every save area: of a local of [`JitCtx::frame`], which a helper called.
     floor: usize,
     /// How many there are.
     calls: usize,
@@ -98,14 +98,16 @@ impl Stack {
         if at < self.floor || at % align_of::<SaveArea>() != 0 {
             return None;
         }
-        // SAFETY: `at` is aligned, and `at .. at + 48` lies between `floor`, a local of a helper that runs, and
-        // `entry_sp`, the stack pointer when `execute` entered the machine code: that part of this thread's stack is
-        // in use, by machine code that waits for the helper. It is a save area that machine code has filled: every
-        // direct call takes `CALL_BYTES`, its area at the lower end of its caller's frame, nothing else moves the stack
-        // pointer, and `depth` counts the direct calls that have not returned. No Rust reference covers it, nothing
-        // writes it before the helper returns, and a `JitFrame` cannot outlive the helper's borrow of the context, nor
-        // its time in `LiveFrames`, which ends within that borrow. Any bits are a valid `SaveArea`: numbers and raw
-        // pointers.
+        // SAFETY: `at` is aligned, and `at .. at + 48` lies between `floor`, where a local of `JitCtx::frame` was, and
+        // `entry_sp`, the stack pointer when `execute` entered the machine code. `execute` and the helper have not
+        // returned, so that is mapped memory of this thread's own stack whatever `calls` is, and any bits are a valid
+        // `SaveArea`: numbers and raw pointers. That is what the checks above give: no read outside this stack.
+        //
+        // That it is a save area rests on the machine code. Every direct call takes `CALL_BYTES`, its area at the lower
+        // end of its caller's frame, nothing else moves the stack pointer, and `depth` counts the direct calls that have
+        // not returned. No Rust reference covers such an area and nothing writes it before the helper returns, and a
+        // `JitFrame` cannot outlive the helper's borrow of the context, nor its time in `LiveFrames`, which ends within
+        // that borrow.
         Some(unsafe { std::ptr::with_exposed_provenance::<SaveArea>(at).read() })
     }
 }
