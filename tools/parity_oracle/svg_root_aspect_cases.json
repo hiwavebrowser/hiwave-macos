@@ -1,0 +1,270 @@
+{
+ "chrome": "148.0.7778.216",
+ "note": "",
+ "cases": [
+  {
+   "name": "no attribute 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,7.5,10,7.5"
+  },
+  {
+   "name": "no attribute 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "14,3,20,15"
+  },
+  {
+   "name": "none 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,3,10,15"
+  },
+  {
+   "name": "none 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "4,3,40,15"
+  },
+  {
+   "name": "xMinYMin 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,1.5,10,7.5"
+  },
+  {
+   "name": "xMinYMin 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "2,3,20,15"
+  },
+  {
+   "name": "xMidYMid meet 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,7.5,10,7.5"
+  },
+  {
+   "name": "xMidYMid meet 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "14,3,20,15"
+  },
+  {
+   "name": "xMaxYMax 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,13.5,10,7.5"
+  },
+  {
+   "name": "xMaxYMax 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "26,3,20,15"
+  },
+  {
+   "name": "xMinYMax meet 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,13.5,10,7.5"
+  },
+  {
+   "name": "xMinYMax meet 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "2,3,20,15"
+  },
+  {
+   "name": "xMaxYMid slice 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "-10,3,20,15"
+  },
+  {
+   "name": "xMaxYMid slice 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "4,-6,40,30"
+  },
+  {
+   "name": "xMidYMid slice 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "-4,3,20,15"
+  },
+  {
+   "name": "xMidYMid slice 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "4,-6,40,30"
+  },
+  {
+   "name": "xMinYMin slice 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "2,3,20,15"
+  },
+  {
+   "name": "xMinYMin slice 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "4,6,40,30"
+  },
+  {
+   "name": "defer xMinYMin 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,7.5,10,7.5"
+  },
+  {
+   "name": "defer xMinYMin 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "14,3,20,15"
+  },
+  {
+   "name": "bogus 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1,7.5,10,7.5"
+  },
+  {
+   "name": "bogus 48x24",
+   "size": [
+    48,
+    24
+   ],
+   "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "14,3,20,15"
+  },
+  {
+   "name": "origin 12x24",
+   "size": [
+    12,
+    24
+   ],
+   "svg": "<svg viewBox=\"4 2 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"4 2 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "-1,6.5,10,7.5"
+  },
+  {
+   "name": "wide box 40x40",
+   "size": [
+    40,
+    40
+   ],
+   "svg": "<svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:40px;height:40px}</style><svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
+   "chrome": "1.67,12.5,16.67,12.5"
+  }
+ ]
+}
