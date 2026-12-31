@@ -87,13 +87,22 @@ fn a_video_with_sound_starts_by_itself_after_a_gesture() {
 /// With a media host, as in the app; without one `play()` on an element with no MediaSource yet is
 /// refused.
 fn early_play(case: &str) {
+    early_play_but(case, &[]);
+}
+
+/// `early_play` without the entries `but` of the order.
+fn early_play_but(case: &str, but: &[&str]) {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
-    let want = &receipt["cases"][case];
-    assert_eq!(want["moved"], true, "{case}: {want}");
+    let mut want = receipt["cases"][case].clone();
+    assert!(want["order"].is_array(), "{case}: {want}");
     let mut page = Page::open_with(Some(Arc::new(SilentHost)));
     page.engine.execute_script(page.view, CASES).expect("cases");
-    let ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
-    assert_eq!(&ours, want, "{case}");
+    let mut ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
+    for answer in [&mut want, &mut ours] {
+        let order = answer["order"].as_array_mut().expect("order");
+        order.retain(|entry| !but.contains(&entry.as_str().unwrap_or_default()));
+    }
+    assert_eq!(ours, want, "{case}");
 }
 
 #[test]
@@ -114,4 +123,27 @@ fn a_play_on_an_open_empty_source_waits_for_the_data() {
 #[test]
 fn another_source_ends_the_first_play_and_the_second_waits() {
     early_play("play_then_another_source");
+}
+
+#[test]
+fn another_source_while_one_plays_goes_on_playing() {
+    early_play("another_source_while_it_plays");
+    early_play("another_source_before_the_first_play");
+}
+
+/// Chrome runs two loads here and drops the first one's `abort` with its other tasks; here it is one.
+#[test]
+fn a_load_between_the_source_and_the_play_keeps_the_play() {
+    early_play_but("load_between_the_source_and_play", &["abort"]);
+}
+
+/// Without a call after the new `src`, the old promise ends with the load's first event, not before it.
+#[test]
+fn a_play_long_after_another_source_waits_for_the_data() {
+    early_play_but("play_a_while_after_another_source", &["<play AbortError>"]);
+}
+
+#[test]
+fn a_pause_after_another_source_and_a_play_holds() {
+    early_play("pause_after_another_source_and_play");
 }

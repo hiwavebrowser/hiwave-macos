@@ -13,7 +13,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json');
 const read = (f) => readFileSync(join(HERE, f), 'utf8');
-const NAMES = ['play_with_the_source', 'play_before_the_source', 'play_when_open', 'play_then_another_source', 'muted', 'muted_set_when_attached', 'muted_set_when_ready', 'sound', 'sound_play', 'paused_by_script', 'paused_before_the_source', 'seek_to_the_data', 'ended_then_seek', 'sound_after_a_gesture', 'file_paused_before_the_source'];
+const NAMES = ['play_with_the_source', 'play_before_the_source', 'play_when_open', 'play_then_another_source', 'play_then_the_source', 'load_between_the_source_and_play', 'play_a_while_after_another_source', 'another_source_before_the_first_play', 'pause_after_another_source_and_play', 'another_source_while_it_plays', 'muted', 'muted_set_when_attached', 'muted_set_when_ready', 'sound', 'sound_play', 'paused_by_script', 'paused_before_the_source', 'seek_to_the_data', 'ended_then_seek', 'sound_after_a_gesture', 'file_paused_before_the_source'];
 
 const options = getDeterministicLaunchOptions();
 const browser = await chromium.launch({ ...options, headless: true, executablePath: getPinnedExecutablePath({ required: true }) });

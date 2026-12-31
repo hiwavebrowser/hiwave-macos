@@ -50,7 +50,7 @@ window.AUTOPLAY_CASES = (() => {
     await sleep(700);
     const t = r.v.currentTime;
     await sleep(300);
-    const order = r.log.filter((l) => /^(v:(emptied|play|waiting|playing|pause|loadeddata|canplay):|<(play|data))/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
+    const order = r.log.filter((l) => /^(v:(abort|emptied|loadstart|play|waiting|playing|pause|loadeddata|canplay):|<(play|data))/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
     return { order, paused: r.v.paused, rs: r.v.readyState, moved: r.v.currentTime > t && t > 0 };
   };
   return {
@@ -62,6 +62,51 @@ window.AUTOPLAY_CASES = (() => {
       r.v.src = URL.createObjectURL(new MediaSource());
       play('play');
       await sleep(150);
+      r.v.src = url;
+      play('play again');
+    }),
+    play_then_the_source: () => early((r, url, play) => { play('play'); r.v.src = url; }),
+    load_between_the_source_and_play: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      await sleep(150);
+      r.v.src = url;
+      r.v.load();
+      play('play again');
+    }),
+    play_a_while_after_another_source: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      await sleep(150);
+      r.v.src = url;
+      await sleep(100);
+      play('play again');
+    }),
+    // Loaded and never played, then another source and play() in one task.
+    another_source_before_the_first_play: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      await sleep(150);
+      r.v.src = url;
+      play('play');
+      play('play twice');
+    }),
+    pause_after_another_source_and_play: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      await sleep(150);
+      r.v.src = url;
+      play('play again');
+      r.v.pause();
+    }),
+    // One that plays, then the next, as a player goes on to another video.
+    another_source_while_it_plays: () => early(async (r, url, play) => {
+      const one = new Rig();
+      one.v = r.v;
+      await one.open();
+      one.add(AV);
+      play('play');
+      await fill(one);
+      await sleep(300);
       r.v.src = url;
       play('play again');
     }),
