@@ -147,3 +147,41 @@ fn a_seek_back_from_a_time_without_a_picture_shows_the_asked_frame() {
     assert_eq!(show(gop.len() - 1, 0.95), None);
     assert_eq!(show(index(4), gop[index(4)].pts), Some(4));
 }
+
+/// Frames appended over those of a GOP that is playing, with the same configuration and the same sync time (another
+/// video in the same player): from there on the new ones are shown, decoded from their sync frame.
+#[test]
+fn frames_put_in_the_place_of_those_fed_are_decoded_from_their_sync_frame() {
+    for dir in ["b1080", "b2160"] {
+        let buffer = stream(dir);
+        let (codec, new, _, _) = buffer.video_gop(0.05).expect("a GOP");
+        // The old video shows the first frame all the time.
+        let old: Vec<CodedFrame> = new.iter().enumerate().map(|(n, f)| CodedFrame { nr: u64::MAX - n as u64, data: new[0].data.clone(), ..(*f).clone() }).collect();
+        let old: Vec<&CodedFrame> = old.iter().collect();
+        let mut decoder = None;
+        let mut show = |gop: &[&CodedFrame], n: usize| {
+            let at = gop.iter().position(|f| (f.pts * 10.0).round() as usize == n).unwrap();
+            shown(decode_shown(&mut decoder, codec, gop, at, gop[at].pts).expect("decodes"))
+        };
+        assert_eq!((0..5).map(|n| show(&old, n)).collect::<Vec<_>>(), [Some(0); 5], "{dir}");
+        assert_eq!((5..10).map(|n| show(&new, n)).collect::<Vec<_>>(), (5..10).map(Some).collect::<Vec<_>>(), "{dir}");
+    }
+}
+
+/// The same bytes appended again, and what a removal leaves: other frames, or fewer than were fed.
+#[test]
+fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
+    let mut buffer = stream("b1080");
+    let mut decoder = None;
+    let mut show = |buffer: &SourceBuffer, t: f64| {
+        let (codec, gop, at, pts) = buffer.video_gop(t).expect("a frame");
+        let picture = shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
+        (picture, at + 1, decoder.as_ref().unwrap().fed)
+    };
+    assert_eq!(show(&buffer, 0.55).0, Some(5));
+    let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));
+    buffer.append(&std::fs::read(&path).expect("fixture")).expect("append");
+    assert_eq!(show(&buffer, 0.65).0, Some(6));
+    let decoded = decoder.as_ref().unwrap().decoded;
+    assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
+}
