@@ -1398,6 +1398,7 @@ pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
 use selector_index::*;
 mod rule_index;
+mod scrollbar_rules;
 mod style_cascade;
 mod style_apply;
 mod style_font;
@@ -1441,6 +1442,7 @@ mod late_fonts;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
+use scrollbar_rules::*;
 use var_resolve::*;
 /// A test's way to make a stylesheet link listener's turn panic: the
 /// engine has no panic a page can cause on purpose, and #1661's hazard 1
@@ -5790,6 +5792,9 @@ mod logical_property_tests;
 #[cfg(test)]
 #[path = "tests/css_cases.rs"]
 mod css_cases;
+#[cfg(test)]
+#[path = "tests/scrollbar_rules_tests.rs"]
+mod scrollbar_rules_tests;
 #[cfg(test)]
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
