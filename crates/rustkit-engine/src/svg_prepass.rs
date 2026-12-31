@@ -396,7 +396,13 @@ impl Follows {
                 tracing::debug!(selector, "The svg paint map follows every write");
                 Follows::Everything
             }
-            None => Follows::Names(Rc::new(names)),
+            None => {
+                let names = Rc::new(names);
+                match rustkit_dom::follow_names(&names) {
+                    true => Follows::Names(names),
+                    false => Follows::Everything,
+                }
+            }
         }
     }
 }
