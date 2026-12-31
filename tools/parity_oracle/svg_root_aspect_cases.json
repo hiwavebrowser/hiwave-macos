@@ -3,268 +3,268 @@
  "note": "",
  "cases": [
   {
-   "name": "no attribute 12x24",
+   "name": "no attribute 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,7.5,10,7.5"
+   "chrome": "10,75,100,75"
   },
   {
-   "name": "no attribute 48x24",
+   "name": "no attribute 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "14,3,20,15"
+   "chrome": "140,30,200,150"
   },
   {
-   "name": "none 12x24",
+   "name": "none 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,3,10,15"
+   "chrome": "10,30,100,150"
   },
   {
-   "name": "none 48x24",
+   "name": "none 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"none\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "4,3,40,15"
+   "chrome": "40,30,400,150"
   },
   {
-   "name": "xMinYMin 12x24",
+   "name": "xMinYMin 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,1.5,10,7.5"
+   "chrome": "10,15,100,75"
   },
   {
-   "name": "xMinYMin 48x24",
+   "name": "xMinYMin 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "2,3,20,15"
+   "chrome": "20,30,200,150"
   },
   {
-   "name": "xMidYMid meet 12x24",
+   "name": "xMidYMid meet 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,7.5,10,7.5"
+   "chrome": "10,75,100,75"
   },
   {
-   "name": "xMidYMid meet 48x24",
+   "name": "xMidYMid meet 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "14,3,20,15"
+   "chrome": "140,30,200,150"
   },
   {
-   "name": "xMaxYMax 12x24",
+   "name": "xMaxYMax 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,13.5,10,7.5"
+   "chrome": "10,135,100,75"
   },
   {
-   "name": "xMaxYMax 48x24",
+   "name": "xMaxYMax 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMax\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "26,3,20,15"
+   "chrome": "260,30,200,150"
   },
   {
-   "name": "xMinYMax meet 12x24",
+   "name": "xMinYMax meet 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,13.5,10,7.5"
+   "chrome": "10,135,100,75"
   },
   {
-   "name": "xMinYMax meet 48x24",
+   "name": "xMinYMax meet 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMax meet\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "2,3,20,15"
+   "chrome": "20,30,200,150"
   },
   {
-   "name": "xMaxYMid slice 12x24",
+   "name": "xMaxYMid slice 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "-10,3,20,15"
+   "chrome": "-100,30,200,150"
   },
   {
-   "name": "xMaxYMid slice 48x24",
+   "name": "xMaxYMid slice 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMaxYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "4,-6,40,30"
+   "chrome": "40,-60,400,300"
   },
   {
-   "name": "xMidYMid slice 12x24",
+   "name": "xMidYMid slice 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "-4,3,20,15"
+   "chrome": "-40,30,200,150"
   },
   {
-   "name": "xMidYMid slice 48x24",
+   "name": "xMidYMid slice 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMidYMid slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "4,-6,40,30"
+   "chrome": "40,-60,400,300"
   },
   {
-   "name": "xMinYMin slice 12x24",
+   "name": "xMinYMin slice 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "2,3,20,15"
+   "chrome": "20,30,200,150"
   },
   {
-   "name": "xMinYMin slice 48x24",
+   "name": "xMinYMin slice 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"xMinYMin slice\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "4,6,40,30"
+   "chrome": "40,60,400,300"
   },
   {
-   "name": "defer xMinYMin 12x24",
+   "name": "defer xMinYMin 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,7.5,10,7.5"
+   "chrome": "10,75,100,75"
   },
   {
-   "name": "defer xMinYMin 48x24",
+   "name": "defer xMinYMin 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"defer xMinYMin\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "14,3,20,15"
+   "chrome": "140,30,200,150"
   },
   {
-   "name": "bogus 12x24",
+   "name": "bogus 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1,7.5,10,7.5"
+   "chrome": "10,75,100,75"
   },
   {
-   "name": "bogus 48x24",
+   "name": "bogus 480x240",
    "size": [
-    48,
-    24
+    480,
+    240
    ],
    "svg": "<svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:48px;height:24px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:240px}</style><svg viewBox=\"0 0 24 24\" preserveAspectRatio=\"bogus\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "14,3,20,15"
+   "chrome": "140,30,200,150"
   },
   {
-   "name": "origin 12x24",
+   "name": "origin 120x240",
    "size": [
-    12,
-    24
+    120,
+    240
    ],
    "svg": "<svg viewBox=\"4 2 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:12px;height:24px}</style><svg viewBox=\"4 2 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:120px;height:240px}</style><svg viewBox=\"4 2 24 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "-1,6.5,10,7.5"
+   "chrome": "-10,65,100,75"
   },
   {
-   "name": "wide box 40x40",
+   "name": "wide box 400x400",
    "size": [
-    40,
-    40
+    400,
+    400
    ],
    "svg": "<svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:40px;height:40px}</style><svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:400px;height:400px}</style><svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "1.67,12.5,16.67,12.5"
+   "chrome": "16.67,125,166.67,125"
   }
  ]
 }
