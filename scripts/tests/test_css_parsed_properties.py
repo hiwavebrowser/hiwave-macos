@@ -7,8 +7,8 @@ be a faked API, and a parsed property missing from it makes libraries take their
 found no transform property on github.com, and every tween threw).
 
 "Parsed" is what the CSS census means by it (trench/devtools/tools/css_census, `extract_arms`): an arm in
-`apply_style_property(_with_weight)` or `logical_to_physical`, including the names a `_ if f(property)`
-guard arm accepts, plus the SVG paint properties (`SVG_PAINT_PROPERTIES`, drawn by svg_layout.rs), kept to the names the pinned Chromium has as CSS properties (value keywords such as
+`apply_style_property(_with_weight)` or `logical_to_physical`, including the names a guard arm
+(`_ if f(property)`, `property if f(property)`) accepts, plus the SVG paint properties (`SVG_PAINT_PROPERTIES`, drawn by svg_layout.rs), kept to the names the pinned Chromium has as CSS properties (value keywords such as
 `inherit` are arms too). Chromium's names are in tools/parity_oracle/style_in_cases.json
 (style_in_log.mjs --write).
 
@@ -103,7 +103,7 @@ def read_heads(body, guards, names):
         indent, first = len(line) - len(line.lstrip()), line.strip()
         if not 8 <= indent <= 12:
             continue
-        if first.startswith("_ if "):
+        if first.startswith(("_ if ", "property if ")):
             if "=>" in first:
                 guards.append(first.split("=>")[0])
             continue
@@ -140,6 +140,8 @@ def engine_arms():
             names = set()
             if gbody:
                 read_heads(gbody, [], names)
+                for listed in re.findall(r'matches!\(\s*\w+,([\s"|A-Za-z-]*)\)', gbody):
+                    names |= set(re.findall(r'"([A-Za-z-]+)"', listed))
                 prefix = re.search(r'strip_prefix\("([^"]+)"\)', gbody)
                 if prefix:
                     names |= {prefix.group(1) + n for n in names}
