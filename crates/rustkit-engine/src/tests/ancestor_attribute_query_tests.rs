@@ -185,3 +185,30 @@ fn cascade_gaps_match_chrome() {
     }
     assert!(wrong.is_empty(), "differs from Chrome:\n{}", wrong.join("\n"));
 }
+
+/// Positions and earlier siblings read from an ancestor's DOM node, where the complex selector
+/// sits inside `:is()`, `:not()`, `:where()` or a list, and beside a `:has()`: a query names its
+/// node for each of them (`PreparedSelector::reads_node`). Chrome for Testing 148.0.7778.216.
+#[test]
+fn nested_ancestor_positions_are_read_from_the_node_a_query_names() {
+    let (mut engine, view) = loaded(PAGE);
+    let mut wrong = Vec::new();
+    for (selector, want) in [
+        (":is(.tab:first-child .tab-title)", "s0"),
+        ("span:is(.tab:nth-child(2) > *, #none)", "s1"),
+        ("span:not(.tab:first-child .tab-title)", "s1,s2"),
+        (".tab:is(#tabs > :last-child) span", "s2"),
+        (".tab:is(.a + .b) span", "s1"),
+        (r#"span:is(.tab:not([data-id="0"]) + .tab span)"#, "s2"),
+        (".tab:not(:last-child):not(:first-child) > span", "s1"),
+        ("#none, .tab:last-child > span", "s2"),
+        (".tab:has(+ .b) span", "s0"),
+        (".tab:first-child span:first-child", "s0"),
+    ] {
+        let got = queried(&mut engine, view, selector);
+        if got != want {
+            wrong.push(format!("{selector}: got [{got}], Chrome [{want}]"));
+        }
+    }
+    assert!(wrong.is_empty(), "querySelectorAll differs from Chrome:\n{}", wrong.join("\n"));
+}
