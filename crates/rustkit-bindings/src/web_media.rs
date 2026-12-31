@@ -77,7 +77,6 @@ pub(crate) struct MediaStore {
 
 impl MediaStore {
     /// The bytes every live MediaSource's buffers hold, and how many MediaSources there are.
-    #[cfg(test)]
     pub(crate) fn mse_held(&self) -> (usize, usize) {
         let bytes = self
             .sources

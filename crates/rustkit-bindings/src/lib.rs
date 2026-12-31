@@ -3243,6 +3243,14 @@ impl DomBindings {
         })
     }
 
+    /// Reads what this document's MediaSources hold natively, (bytes, MediaSources), and
+    /// keeps nothing: (0, 0) once the document is gone. For tests of what is let go.
+    #[doc(hidden)]
+    pub fn mse_held_reader(&self) -> impl Fn() -> (usize, usize) {
+        let media = Rc::downgrade(&self.media);
+        move || media.upgrade().map_or((0, 0), |m| m.borrow().mse_held())
+    }
+
     /// The element attached to MediaSource `id` took a decode error (its `error` is not
     /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
     pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
