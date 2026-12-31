@@ -155,6 +155,25 @@ impl Functions {
     }
 }
 
+/// A frame that goes on: a generator's, or one that compiled code left.
+#[derive(Clone, Copy)]
+pub(crate) struct GoingOn {
+    pc: u32,
+    /// The loop rounds it has left, or `None` for a new count.
+    remaining: Option<u64>,
+    /// The refuels left to the `finally` blocks of a script that is being stopped.
+    stop_grace: Option<u32>,
+}
+
+impl GoingOn {
+    pub(crate) fn at(pc: u32) -> Self {
+        GoingOn { pc, remaining: None, stop_grace: None }
+    }
+}
+
+/// How often a script that is being stopped may refuel in its `finally` blocks.
+const STOP_GRACE: u32 = 64;
+
 pub(super) struct Frame<'a> {
     pub(super) remaining: u64,
     pub(super) at: &'a Loaded,
@@ -263,6 +282,7 @@ pub struct Vm<S: Store> {
     /// How many private names classes have been given.
     pub(crate) private_names: Cell<u32>,
     jit_helper_calls: Cell<u64>,
+    jit_windows: Cell<u64>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
@@ -279,8 +299,8 @@ pub struct Vm<S: Store> {
     pub(crate) around: Around,
     modules: RefCell<module::Modules>,
     pub(crate) promises: Cell<Promises<S>>,
-    /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
-    pub(crate) resuming: Cell<Option<u32>>,
+    /// Where the next run of the loop starts, when it goes on with a frame that is in place.
+    pub(crate) resuming: Cell<Option<GoingOn>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) error_capture: Cell<Option<ErrorCapture<S>>>,
     pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
@@ -325,6 +345,7 @@ impl<S: Store> Vm<S> {
             scopes: Cell::new(0),
             private_names: Cell::new(0),
             jit_helper_calls: Cell::new(0),
+            jit_windows: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
@@ -485,6 +506,11 @@ impl<S: Store> Vm<S> {
         self.jit_helper_calls.get()
     }
 
+    /// How many calls from native code went straight into compiled code, for tests.
+    pub fn jit_windows(&self) -> u64 {
+        self.jit_windows.get()
+    }
+
     pub fn output(&self) -> Vec<String> {
         self.output.borrow().clone()
     }
@@ -493,7 +519,8 @@ impl<S: Store> Vm<S> {
         Counts { units: self.units.get(), calls: self.calls.get(), ops: if self.counting.get() { self.ops.iter().map(Cell::get).collect() } else { Vec::new() } }
     }
 
-    /// Enables or disables per-opcode instruction counting on this VM.
+    /// Enables or disables per-opcode instruction counting on this VM. Counting runs everything in the interpreter:
+    /// compiled code has no opcodes to count.
     pub fn set_counting(&self, on: bool) {
         self.counting.set(on);
     }
@@ -1122,7 +1149,7 @@ impl<S: Store> Vm<S> {
         let mut frames: Vec<Frame> = Vec::new();
         let mut at = entry;
         let resumed = self.resuming.take();
-        let (mut pc, mut base) = (resumed.map_or(0, |pc| pc as usize), start);
+        let (mut pc, mut base) = (resumed.map_or(0, |on| on.pc as usize), start);
         let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
         store.set_top(top);
         let mut constructing = construct;
@@ -1133,10 +1160,10 @@ impl<S: Store> Vm<S> {
         let mut code: &[Op] = &at.f.code;
         let mut feedback: &[Cell<u8>] = &at.feedback;
         let mut r = window(registers, base);
-        let mut remaining = self.loop_limit;
+        let mut remaining = resumed.and_then(|on| on.remaining).unwrap_or(self.loop_limit);
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
-        let mut stop_grace: Option<u32> = None;
+        let mut stop_grace: Option<u32> = resumed.and_then(|on| on.stop_grace);
         let jit_regs = if !COUNT && self.jit_enabled.get() { store.value_registers() } else { None };
         let mut try_jit_entry = jit_regs.is_some() && resumed.is_none();
 
@@ -1597,7 +1624,7 @@ impl<S: Store> Vm<S> {
     #[cold]
     fn unwind_value(&self, interrupted: bool, stop_grace: &mut Option<u32>) -> S::V {
         if interrupted {
-            stop_grace.get_or_insert(64);
+            stop_grace.get_or_insert(STOP_GRACE);
             S::V::hole()
         } else {
             self.store.take_pending()

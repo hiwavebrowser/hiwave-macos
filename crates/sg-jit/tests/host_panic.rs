@@ -55,17 +55,29 @@ impl JitHost for Host {
     fn jit_nursery_range(&self) -> (u64, u64) { (0, 0) }
 }
 
-/// Runs `func` with registers full of `undefined`, 7 units of fuel and 9 loop rounds.
+/// Runs `func` with 7 units of fuel, 9 loop rounds and registers full of `undefined`; for the write barrier with ones
+/// that make its store one of a young object into an old environment.
 fn run(func: &Function, host: &Host, fuel: &mut u32, remaining: &mut u64) -> JitExit {
     let mut arena = JitArena::new();
     let compiled = compile_function(&mut arena, func).expect("compiles to machine code");
     let registers = vec![Cell::new(Value::undefined()); 1024];
+    // An environment as the store lays it out: the kind in the header's second half-word, then a word, the outer
+    // environment (itself, for any depth) and the slots.
+    let environment = [Cell::new(9u64 << 16), Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0)];
+    let old = Value::object(environment.as_ptr().expose_provenance() as u64);
+    environment[2].set(old.bits());
+    let nursery = (0x1000, 0x2000);
+    if host.at == "write_barrier" {
+        registers.iter().for_each(|register| register.set(old));
+        // The first argument.
+        registers[2].set(Value::object(nursery.0));
+    }
     let ic = vec![Cell::new(PropIcSlot::default()); usize::from(func.feedback)];
     let call_ic = vec![Cell::new(CallIcSlot::empty()); usize::from(func.feedback)];
     let (mut refuels, mut calls) = (0, 0);
     execute(
         &compiled, host, &registers, &ic, &call_ic, 0, 0, 0, func.frame_size() as u32, false, fuel, &mut refuels,
-        &mut calls, u64::MAX, remaining, (0, 0), 0, 1,
+        &mut calls, u64::MAX, remaining, nursery, 0, 1,
     )
 }
 
@@ -87,6 +99,7 @@ fn a_panic_in_any_helper_comes_out_of_execute() {
         ("store_global", "«a = 1;»"),
         ("load_env", "function f() { var x = 1; return function () { «return x;» }; }"),
         ("store_env", "function f() { var x = 1; return function () { «x = 2;» }; }"),
+        ("write_barrier", "function f() { var x = 1; return function (v) { «x = v;» }; }"),
         ("call_op", "«a();»"),
         ("call_op", "«new a();»"),
         ("define_prop_slow", "«a = { b: 1 };»"),

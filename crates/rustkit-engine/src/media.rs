@@ -819,12 +819,16 @@ impl MediaElements {
         std::mem::take(&mut self.detaches)
     }
 
-    /// The elements attached to a MediaSource: (node, its id, the playback position).
-    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64)> {
+    /// The elements attached to a MediaSource: (node, its id, the playback position, whether
+    /// it is kept though script held neither: in the document, playing or seeking).
+    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64, bool)> {
         self.elements
             .iter()
             .filter_map(|(n, e)| match e.stage {
-                Stage::Mse { id, .. } => Some((*n, id, e.state.current_time)),
+                Stage::Mse { id, .. } => {
+                    let held = e.connected || !e.state.paused || e.play.seek.is_some();
+                    Some((*n, id, e.state.current_time, held))
+                }
                 _ => None,
             })
             .collect()
@@ -1515,6 +1519,14 @@ impl MediaElements {
         self.events.push(MediaEvent { node, kind, state });
     }
 
+    /// An element outside `document` whose node was freed: nothing can put it back or read
+    /// it, so the next [`MediaElements::sync`] lets it and its MediaSource's bytes go.
+    pub(crate) fn lost_element(&self, document: &Document) -> bool {
+        self.elements
+            .iter()
+            .any(|(n, e)| !e.connected && document.get_node(rustkit_dom::NodeId::new(*n)).is_none())
+    }
+
     /// Bring the host in line with `document`: forget elements that left it, and run
     /// the load algorithm for each one whose selected resource changed or whose
     /// `load()` script called (`reload`). `resolve` makes a URL absolute against the
@@ -1526,7 +1538,7 @@ impl MediaElements {
         reload: &[usize],
         resolve: &dyn Fn(&str) -> Option<url::Url>,
         can_play: &dyn Fn(&str) -> &'static str,
-        attach: &dyn Fn(&str) -> MseAttach,
+        attach: &dyn Fn(usize, &str) -> MseAttach,
     ) {
         let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
@@ -1683,7 +1695,7 @@ impl MediaElements {
             }
             entry.state.network_state = 2;
             if url.starts_with("blob:") {
-                match attach(&url) {
+                match attach(raw, &url) {
                     MseAttach::Attached(id) => {
                         entry.state.mse = Some(id);
                         entry.stage = Stage::Mse {
@@ -1734,6 +1746,8 @@ impl MediaElements {
         // Chrome 148, reinsert and pending_play_removed: `timeupdate`, `pause`, a
         // pending play() rejected), then its probe, bytes, fetches and player go. What
         // it needs to come back as it was is kept ([`Departed`]).
+        // An attached MediaSource's bytes are in no server to be asked again: its element
+        // stays whole, as one never inserted, until its node is freed (`lost_element`).
         let gone: Vec<usize> = self
             .elements
             .keys()
@@ -1742,6 +1756,13 @@ impl MediaElements {
             .collect();
         for node in gone {
             self.pause(node);
+            if document.get_node(rustkit_dom::NodeId::new(node)).is_some() {
+                let e = self.elements.get_mut(&node).expect("listed");
+                if matches!(e.stage, Stage::Mse { .. }) {
+                    e.connected = false;
+                    continue;
+                }
+            }
             let e = self.elements.remove(&node).expect("listed");
             if let Stage::Mse { id, .. } = &e.stage {
                 self.detaches.push_back(*id);

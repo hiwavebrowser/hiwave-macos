@@ -180,7 +180,7 @@ impl<S: Store> Vm<S> {
         store.set_slot(gen.get(), VALUE, value.get());
         store.set_slot(gen.get(), AG_STATE, S::V::int32(AG_RUNNING));
         let pc = store.slot(gen.get(), PC).as_int32().unwrap_or(0);
-        self.resuming.set(Some(pc as u32));
+        self.resuming.set(Some(crate::interp::GoingOn::at(pc as u32)));
         let result = self.execute(loaded, None, base, 0, false);
         store.set_top(base);
         match result {

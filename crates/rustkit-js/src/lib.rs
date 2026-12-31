@@ -67,6 +67,8 @@ pub struct JsRuntime {
     /// The microtask job cap while a watchdog turn is open (H19c): a drain that the budget
     /// interrupt bounds may run this many jobs. 0 = no raise: the config's cap holds always.
     armed_job_cap: u64,
+    /// The loop limit outside a watchdog turn, and in one.
+    loop_limit: (u64, u64),
     console_handler: Option<Arc<ConsoleHandler>>,
     console_shape_handler: Option<Arc<ConsoleHandler>>,
     /// [`set_console_live`](Self::set_console_live)'s predicate, kept so the
@@ -154,6 +156,7 @@ impl JsRuntime {
             current_realm: RealmId::MAIN,
             config,
             armed_job_cap: 0,
+            loop_limit: (u64::MAX, u64::MAX),
             console_handler: None,
             console_shape_handler: None,
             console_live: None,
@@ -642,7 +645,18 @@ impl JsRuntime {
     /// Bound loop iterations within a script frame. A limit stop bypasses
     /// JavaScript catch handlers. SG counts completed loop back-edges.
     pub fn set_loop_iteration_limit(&mut self, max_iterations: u64) {
-        self.sg.set_loop_iteration_limit(max_iterations);
+        self.set_loop_iteration_limits(max_iterations, max_iterations);
+    }
+
+    /// [`set_loop_iteration_limit`](Self::set_loop_iteration_limit), with its own limit while a watchdog turn is open:
+    /// the turn's time ends a runaway there, so a long loop that would end may be let go on. `u64::MAX` is none.
+    pub fn set_loop_iteration_limits(&mut self, max_iterations: u64, in_a_turn: u64) {
+        self.loop_limit = (max_iterations, in_a_turn);
+        self.apply_loop_limit(self.deadline.armed.get());
+    }
+
+    fn apply_loop_limit(&mut self, armed: bool) {
+        self.sg.set_loop_iteration_limit(if armed { self.loop_limit.1 } else { self.loop_limit.0 });
     }
 
     /// Stop script that is still running at `at`: from then on every host
@@ -737,6 +751,7 @@ impl JsRuntime {
     fn arm(&mut self, armed: bool) {
         self.deadline.armed.set(armed);
         self.apply_job_cap(armed);
+        self.apply_loop_limit(armed);
         if let Some(c) = self.deadline.control.borrow().as_ref() {
             self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 });
         }

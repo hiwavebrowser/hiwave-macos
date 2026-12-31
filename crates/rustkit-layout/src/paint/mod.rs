@@ -623,7 +623,9 @@ impl DisplayList {
         // An element scroller's scroll is a translate just inside its clip:
         // the clip stays with the box and everything under it moves, as the
         // page's own scroll is one translate around the list.
-        let overflow_clip = self.overflow_clip(layout_box);
+        // An image has no children to clip: its own picture is clipped where it is painted.
+        let has_content = !(matches!(layout_box.box_type, BoxType::Image { .. }) && layout_box.children.is_empty());
+        let overflow_clip = self.overflow_clip(layout_box).filter(|_| has_content);
         let element_scroll = layout_box.element_scroll.get();
         let mut panel_start = None;
         if let Some((rect, radius)) = overflow_clip {
