@@ -472,6 +472,12 @@ impl<S: Store> Vm<S> {
         f.feedback.get(usize::from(fb)).map(|c| Seen(c.get()))
     }
 
+    /// How many inline-cache slots of the function called `name` hold an entry, for tests.
+    pub fn ics_filled(&self, name: &str) -> Option<usize> {
+        let f = self.functions.iter().find(|l| l.f.name == name)?;
+        Some(f.ic.get().map_or(0, |ic| ic.iter().filter(|slot| slot.get().entries[0].kind != sg_jit::IC_EMPTY).count()))
+    }
+
     pub fn output(&self) -> Vec<String> {
         self.output.borrow().clone()
     }

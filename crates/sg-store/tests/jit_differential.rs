@@ -847,3 +847,58 @@ fn jit_matches_interpreter_throws_from_for_in_for_of_and_fused_compare() {
         "#,
     );
 }
+
+/// `m[1][0]` compiles to a second read whose result register is also its object register. The slow path has to
+/// plan the cache entry from the object, not from the element it just read. The arrays are only touched once the
+/// function runs as machine code, so the interpreter's own cache filling cannot stand in for the helper's.
+#[test]
+fn jit_element_read_into_its_own_object_register_fills_the_cache() {
+    let source = r#"
+        function read(m, i, j, go) { if (!go) return 0; return m[i][j]; }
+        for (var n = 0; n < 40; n++) read(null, 0, 0, false);
+        print(read([[1, 2], [3, 4]], 1, 0, true));
+        function named(m, i, j, go) { if (!go) return 0; return m[i][j]; }
+        for (var n = 0; n < 40; n++) named(null, "a", "b", false);
+        var deep = { a: { b: 5 } };
+        print(named(deep, "a", "b", true));
+    "#;
+    assert_jit_matches_interp("element_read_into_object_register", source);
+
+    let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(true);
+    if !vm.jit_enabled() {
+        return; // no machine code on this platform
+    }
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+    vm.run(id).expect("runs");
+    assert_eq!(vm.output(), ["3", "5"]);
+    assert_eq!(vm.ics_filled("read"), Some(2), "both dense reads of m[i][j] are cached");
+    assert_eq!(vm.ics_filled("named"), Some(2), "both keyed reads of m[i][j] are cached");
+}
+
+/// Under a loop limit every call gets the limit anew and leaves its caller's count alone, also when machine code
+/// calls machine code.
+#[test]
+fn jit_calls_under_a_loop_limit_count_per_frame() {
+    let run = |source: &str, jit: bool| {
+        let mut vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+        vm.set_jit_enabled(jit);
+        vm.set_loop_iteration_limit(32);
+        sg_builtins::install(&vm).expect("builtins");
+        let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+        let end = vm.run(id).map(|_| ());
+        (vm.output(), end)
+    };
+    for jit in [false, true] {
+        let within = "function step() { for (var k = 0; k < 15; k++) {} } \
+            function all() { for (var i = 0; i < 15; i++) step(); return 'done'; } \
+            for (var r = 0; r < 20; r++) all(); print(all());";
+        assert_eq!(run(within, jit), (vec!["done".to_string()], Ok(())), "jit {jit}");
+        let past = "function step() { for (var k = 0; k < 3; k++) {} } \
+            function all(n) { for (var i = 0; i < n; i++) step(); print('ended', n); } \
+            for (var r = 0; r < 20; r++) all(1); print('warm'); all(40);";
+        let (out, end) = run(past, jit);
+        assert_eq!((out.last().map(String::as_str), end), (Some("warm"), Err(Halt::Interrupted)), "jit {jit}");
+    }
+}
