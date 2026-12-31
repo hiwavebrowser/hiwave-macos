@@ -1,20 +1,25 @@
-use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::sync::{atomic::Ordering, Arc};
 
-use crate::text::{FontCacheKey, FontLoader, TopLevelSite, FONT_CACHE_MAX_BYTES};
+use crate::text::{FontCacheKey, FontLoader, LoadedFont, TopLevelSite, FONT_CACHE_MAX_BYTES};
+
+/// The bytes the faces hold; a file several of them share counts once.
+fn held_bytes(loaded: &HashMap<FontCacheKey, LoadedFont>) -> usize {
+    let files: HashMap<_, usize> = loaded.values().map(|f| (Arc::as_ptr(&f.data), f.data.len())).collect();
+    files.values().sum()
+}
 
 impl FontLoader {
     /// Give up faces, the longest unused first, until the budget holds: none of `declared`, the
     /// faces open documents declare, however many bytes those are.
     pub fn trim(&self, declared: &HashSet<FontCacheKey>) {
         let mut loaded = self.loaded.write().unwrap();
-        let mut total: usize = loaded.values().map(|f| f.data.len()).sum();
-        while total > FONT_CACHE_MAX_BYTES {
+        while held_bytes(&loaded) > FONT_CACHE_MAX_BYTES {
             let spare = loaded.iter().filter(|(key, _)| !declared.contains(*key));
             let Some(victim) = spare.min_by_key(|(_, f)| f.last_used.load(Ordering::Relaxed)).map(|(k, _)| k.clone()) else {
                 break;
             };
-            total -= loaded.remove(&victim).map_or(0, |f| f.data.len());
+            loaded.remove(&victim);
             self.removals.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -33,7 +38,7 @@ impl FontLoader {
 
     /// Total bytes of loaded webfont payloads currently retained.
     pub fn loaded_bytes(&self) -> usize {
-        self.loaded.read().unwrap().values().map(|f| f.data.len()).sum()
+        held_bytes(&self.loaded.read().unwrap())
     }
 
     /// Drop all cached webfonts belonging to a partition (e.g. when its last view closes).
