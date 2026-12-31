@@ -1011,3 +1011,41 @@ fn a_dropped_frames_namespace_is_not_made_from_the_pages_modules() {
         assert_eq!(log(&mut rt), expected);
     }
 }
+
+/// How many modules each of the realms parses that load one of `rounds` after the other.
+fn parsed_by_realms(rounds: &[&[(String, String)]]) -> Vec<u64> {
+    let mut rt = runtime();
+    let mut parsed = Vec::new();
+    for modules in rounds {
+        let frame = frame_of(&mut rt);
+        let page = rt.enter_realm(frame);
+        let before = rt.total_parses();
+        for (url, source) in *modules {
+            rt.begin_module(url, source).expect("parses");
+        }
+        parsed.push(rt.total_parses() - before);
+        rt.enter_realm(page);
+    }
+    parsed
+}
+
+/// A page may load more modules than are kept, each time in the same order.
+#[test]
+fn a_full_module_cache_keeps_what_it_has() {
+    let of = |n: usize, source: &dyn Fn(usize) -> String| -> Vec<_> {
+        (0..n).map(|i| (format!("https://site.test/{i}.js"), source(i))).collect()
+    };
+    let small = of(4200, &|i| format!("export const f = () => {i};"));
+    assert_eq!(parsed_by_realms(&[&small, &small]), [4200, 104]);
+    // Functions hold their text anyway. Without one only the cache does, and not for more than 8 MiB.
+    let words = "x".repeat(900 << 10);
+    let code = of(12, &|i| format!("export const f = () => {i}; '{words}'"));
+    assert_eq!(parsed_by_realms(&[&code, &code]), [12, 0]);
+    let data = of(12, &|i| format!("export const n = {i}; '{words}'"));
+    let other = of(12, &|i| format!("export const m = {i}; '{words}'"));
+    assert_eq!(parsed_by_realms(&[&data, &data, &other, &other]), [12, 3, 12, 3]);
+    // One that is too long costs the others nothing.
+    let mut long = of(4, &|i| format!("export const n = {i};"));
+    long.push(("https://site.test/long.js".into(), format!("export const n = 1; '{}'", "x".repeat(9 << 20))));
+    assert_eq!(parsed_by_realms(&[&long, &long]), [5, 1]);
+}
