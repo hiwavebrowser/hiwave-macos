@@ -57,6 +57,9 @@ fn hidden_elements_read_as_in_chrome() {
         for (step, (got, chrome)) in got.split(" | ").zip(case["chrome"].as_str().unwrap().split(" | ")).enumerate() {
             for (got, chrome) in got.split(" / ").zip(chrome.split(" / ")) {
                 let read = format!("{name} {step} {}", chrome.split(' ').next().unwrap());
+                if reads_nothing(name, step, got, chrome) {
+                    continue;
+                }
                 if got != chrome && DIFFERENT.contains(&&*read) {
                     different.push(read);
                 } else if got != chrome {
@@ -69,9 +72,14 @@ fn hidden_elements_read_as_in_chrome() {
     assert_eq!(different, DIFFERENT);
 }
 
-/// What reads as nothing: a shadow tree under a hidden element (`docs/layout/HIDDEN_STYLES.md`, Limits).
-fn in_hidden_shadow_tree(name: &str, step: usize, element: &str) -> bool {
-    name == "shadow_tree_in_hidden" && (1..=2).contains(&step) && ["k", "m", "l"].contains(&element)
+/// An element of a shadow tree under a hidden element, read as if it had no style
+/// (`docs/layout/HIDDEN_STYLES.md`, Limits).
+fn reads_nothing(name: &str, step: usize, got: &str, chrome: &str) -> bool {
+    let element = chrome.split(' ').next().unwrap();
+    name == "shadow_tree_in_hidden"
+        && (1..=2).contains(&step)
+        && ["k", "m", "l"].contains(&element)
+        && got.trim_start_matches(element).trim_matches([' ', ';']) == "none"
 }
 
 /// Each step a task of its own, and the reads in a later one: after every step, or only after the last,
@@ -96,9 +104,7 @@ fn hidden_elements_read_as_in_chrome_in_later_tasks() {
                 for (got, chrome) in got.split(" / ").zip(chrome.split(" / ")) {
                     let element = chrome.split(' ').next().unwrap();
                     let known = DIFFERENT.contains(&&*format!("{name} {step} {element}"));
-                    let nothing = in_hidden_shadow_tree(name, step, element);
-                    let nothing = nothing && got.trim_start_matches(element).trim_matches([' ', ';']) == "none";
-                    if got != chrome && !known && !nothing {
+                    if got != chrome && !known && !reads_nothing(name, step, got, chrome) {
                         wrong.push(format!("{name} step {step} cold {cold}: chrome {chrome:?}, engine {got:?}"));
                     }
                 }
@@ -256,11 +262,12 @@ fn an_svg_read_while_hidden_has_its_content_styled_when_shown() {
     assert_eq!(read(&mut engine, "r"), "19px");
 }
 
-/// Script for `writes` writes with `reads` reads of hidden elements after each: how many read the wrong value.
+/// Script for `writes` writes, each of another colour than the one before in any task, with `reads` reads of
+/// hidden elements after each: how many read the wrong value.
 fn writes_with_reads(writes: usize, reads: usize) -> String {
     format!(
         "var h = document.getElementById('h'), li = document.querySelectorAll('#h li'), wrong = 0; \
-         for (var w = 0; w < {writes}; w++) {{ var c = 'rgb(' + w + ', 9, 9)'; h.style.color = c; \
+         for (var w = 0; w < {writes}; w++) {{ window.n = (window.n || 0) + 1; var c = 'rgb(' + n % 256 + ', 9, 9)'; h.style.color = c; \
          for (var r = 0; r < {reads}; r++) if (getComputedStyle(li[r]).color !== c) wrong++; }} String(wrong)"
     )
 }
