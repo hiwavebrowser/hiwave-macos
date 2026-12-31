@@ -64,8 +64,9 @@ var cases = {
     var e = caught(function u() { using a = { [Symbol.dispose]: function () { throw 1; } }, b = { [Symbol.dispose]: function () { throw 2; } }; });
     return Object.getOwnPropertyNames(e) + e.stack;
   },
+  // Without the first line: V8 writes it before Blink says which call it was.
   'made by the browser for the page': function () {
-    return [function a() { document.body.appendChild(null); }, function s() { structuredClone(); }, function l() { document.body.append({ toString: function mine() { throw new Error('m'); } }); }].map(function (f) { return caught(f).stack; }).join('\n');
+    return [function a() { document.body.appendChild(null); }, function s() { structuredClone(); }, function l() { document.body.append({ toString: function mine() { throw new Error('m'); } }); }].map(function (f) { return caught(f).stack.split('\n').slice(1).join('\n'); }).join('\n');
   },
   'cloned': function () { return all(structuredClone(select())); },
   'cloned, made': function () { return all(structuredClone(make())); }
