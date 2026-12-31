@@ -181,7 +181,7 @@
     function mediaLocalOf(el) {
         var l = mediaLocal.get(el);
         if (!l) {
-            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: false, asked: null };
             mediaLocal.set(el, l);
         }
         return l;
@@ -204,16 +204,25 @@
         // engine fires `ratechange` when that changed it).
         var reset = mediaLocal.get(target);
         if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
+        // The load that calls waited for has come: a play() made after it is not ended by its `emptied`.
+        var after = [];
+        if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
+            reset.owed = false;
+            after = reset.pending;   // `loadOwed` ended the earlier ones
+            reset.pending = [];
+        }
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
         var local = mediaLocal.get(target);
-        if (!local || !local.pending.length) return;
-        if (type === 'emptied') {
+        if (local && type === 'emptied') {
             local.pending.splice(0).forEach(function (x) {
                 x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
             });
-        } else if (type === 'playing') {
+        }
+        if (after.length) local.pending = after.concat(local.pending);
+        if (!local || !local.pending.length) return;
+        if (type === 'playing') {
             local.pending.splice(0).forEach(function (x) { x[0](); });
         } else if (type === 'pause') {
             local.pending.splice(0).forEach(function (x) {
