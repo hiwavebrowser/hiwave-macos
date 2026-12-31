@@ -1210,6 +1210,7 @@ impl Engine {
         self.page_commits.remove(&frame.view);
         forget_load_stop(frame.view);
         let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
+        self.trim_svg_cache();
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }
