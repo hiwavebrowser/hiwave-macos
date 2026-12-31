@@ -425,10 +425,16 @@ impl Engine {
                 continue;
             }
             match resolve_font_source(base, &rule.src) {
-                FontSource::Data(bytes) => {
-                    self.lctx.font_loader.insert_loaded(key, bytes);
-                    loaded += 1;
-                }
+                FontSource::Data(bytes) => match readable_font(bytes) {
+                    Ok(bytes) => {
+                        self.lctx.font_loader.insert_loaded(key, bytes);
+                        loaded += 1;
+                    }
+                    Err(reason) => {
+                        warn!(family = %rule.family, %reason, "@font-face: data font not loaded");
+                        self.lctx.font_loader.mark_failed(key);
+                    }
+                },
                 FontSource::File(path) => match std::fs::read(&path) {
                     Ok(bytes) => {
                         debug!(family = %rule.family, ?path, len = bytes.len(), "@font-face: loaded local font");
@@ -522,7 +528,7 @@ impl Engine {
             for rule in rules {
                 let face = Self::layout_font_face(&rule);
                 let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
-                if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
+                if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
                     continue;
                 }
                 if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
@@ -611,13 +617,16 @@ impl Engine {
         id: EngineViewId,
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let Some(view) = self.views.get(&id) else {
+            return 0;
+        };
+        let base = view.url.clone();
         let partition = self.font_site(id);
         let mut targets = Vec::new();
         for rule in rules {
             let face = Self::layout_font_face(&rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
-            if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
+            if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
@@ -687,14 +696,14 @@ impl Engine {
         fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
         for (_, key, family, url, outcome) in fetched {
-            match outcome {
+            match outcome.and_then(readable_font) {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
                     loaded += 1;
                 }
                 Err(reason) => {
                     warn!(%family, url = %url_for_log(&url), %reason, "Web font not loaded");
-                    self.lctx.font_loader.mark_failed(key);
+                    view.fonts_failed.borrow_mut().insert(key);
                 }
             }
         }
@@ -702,6 +711,14 @@ impl Engine {
         loaded
     }
 
+}
+
+/// `bytes`, if they are a font: an address can answer 200 with a page that says it is not there.
+pub(crate) fn readable_font(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    match rustkit_layout::webfonts::inspect(&bytes) {
+        Ok(_) => Ok(bytes),
+        Err(reason) => Err(format!("Not a font: {reason:?}")),
+    }
 }
 
 impl layout_ctx::LayoutCtx {
