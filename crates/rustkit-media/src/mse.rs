@@ -472,7 +472,12 @@ impl SourceBuffer {
                 .fold(f64::NEG_INFINITY, f64::max);
             // New frames replace the ones they overlap, and the old frames that depended
             // on those go up to the next sync frame (MSE §3.5.8 step 14).
-            remove_frames(t, from, to);
+            let inside = t.ranges.iter().any(|r| r.0 <= from && from < r.1);
+            let cut = remove_frames(t, from, to);
+            // Put into a range: what is left of it goes on in the new frames, over the hole that frames
+            // dropped before `from` leave. Not where the first one decoded of those dropped was shown at
+            // `from` itself (Chrome 148, media_mse_removed_cft148 replaced_*).
+            let goes_on = cut.filter(|cut| t.video && inside && cut.first_decoded > from + JOIN);
             // A hole counts from the start of the frame before it: what is left of `near` at that
             // frame's end.
             let longest = mine.iter().map(|f| f.duration).fold(t.longest, f64::max);
@@ -491,7 +496,8 @@ impl SourceBuffer {
                 t.frames.extend(mine);
                 t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
             }
-            add_span(&mut t.ranges, (group_start.min(from), to), before, after);
+            let start = goes_on.map_or(from, |cut| from.min(cut.hole));
+            add_span(&mut t.ranges, (group_start.min(start), to), before, after);
             if append_at_end {
                 t.extend_dts_index(prev_len);
             } else {
@@ -812,31 +818,55 @@ fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span, before: f64, after: f6
     *ranges = out;
 }
 
-/// Drops `t`'s frames starting in `[start, end)` (and, for video, the frames after them up
-/// to the next random access point), and cuts its ranges to match.
-fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
-    let mut cut_to = end;
-    let mut dropping = false;
+/// Which of a video track's frames go when those starting in `[start, end)` do: in each GOP that has one,
+/// all that is decoded from the first frame at or after `start` on. What is left refers to nothing that is
+/// gone (MSE §3.5.9; Chrome 148, media_mse_removed_cft148).
+fn video_frames_to_drop(t: &TrackBuffer, start: f64, end: f64) -> Vec<bool> {
+    let mut drop = vec![false; t.frames.len()];
+    let mut rest = &t.dts_index[..];
+    while let Some((&sync, after)) = rest.split_first() {
+        let next = after.iter().position(|&i| t.frames[i].sync).map_or(rest.len(), |at| at + 1);
+        let (gop, later) = rest.split_at(next);
+        rest = later;
+        let inside = |i: &usize| (start..end).contains(&t.frames[*i].pts);
+        if t.frames[sync].pts >= end {
+            // This GOP stays, but for frames shown before its sync frame.
+            gop.iter().filter(|i| inside(i)).for_each(|&i| drop[i] = true);
+        } else if gop.iter().any(inside) {
+            gop.iter().skip_while(|i| t.frames[**i].pts < start).for_each(|&i| drop[i] = true);
+        }
+    }
+    drop
+}
+
+/// What [`remove_frames`] took away.
+struct Cut {
+    /// When the first frame dropped was shown, the first in the order they are decoded.
+    first_decoded: f64,
+    /// Where the ranges end now.
+    hole: f64,
+}
+
+/// Drops `t`'s frames starting in `[start, end)` (and, for video, those that depend on them),
+/// and cuts its ranges to match. `None` when it had none.
+fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) -> Option<Cut> {
     let video = t.video;
+    let drop = video.then(|| video_frames_to_drop(t, start, end));
+    let first_decoded = drop.as_ref().and_then(|d| t.dts_index.iter().find(|i| d[**i])).map(|&i| t.frames[i].pts);
     let mut removal_end = f64::INFINITY;
-    let mut last = None;
+    // The first and the last frame dropped.
+    let (mut first, mut last) = (None, None);
+    let mut at = 0;
     t.frames.retain(|f| {
-        if f.pts < start {
-            return true;
-        }
-        if f.pts < cut_to {
-            dropping = true;
+        let gone = drop.as_ref().map_or((start..end).contains(&f.pts), |d| d[at]);
+        at += 1;
+        if gone {
+            first = first.or(Some(f.pts));
             last = Some(f.pts);
-            return false;
+        } else if f.pts >= start {
+            removal_end = removal_end.min(f.pts);
         }
-        if video && dropping && !f.sync && removal_end.is_infinite() {
-            cut_to = f.pts + f.duration;
-            return false;
-        }
-        if removal_end.is_infinite() {
-            removal_end = f.pts;
-        }
-        true
+        !gone
     });
     if let Some(last) = last.filter(|_| !video) {
         // Nobody asks for them without an audio output: a few, then one over all of them.
@@ -852,6 +882,8 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         .filter(|f| f.pts < start)
         .map(|f| f.pts + f.duration)
         .fold(start, f64::max);
+    // Frames before `start` that depend on one after it are a part of the hole.
+    let kept_end = first.filter(|first| *first < start).unwrap_or(kept_end);
     // Without a frame after, the cut runs to the end of the range it is in.
     let cut_end = t
         .ranges
@@ -863,6 +895,7 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         t.frames.shrink_to_fit();
     }
     t.rebuild_dts_index();
+    Some(Cut { first_decoded: first_decoded.or(first)?, hole: kept_end })
 }
 
 /// Chrome 148's SourceBuffer memory limits per stream: a stream holds at most this many
