@@ -568,6 +568,10 @@ window.addEventListener('load', function () { while (true) {} });
 const CALLBACK_SPIN: &str =
     "var row = new Array(100000).fill(0); row.forEach(function () { row.forEach(function () {}); });";
 
+/// The texts `rustkit_js::engine_limit` knows, as the script log holds them.
+const LOOP_LIMIT: &str = "RuntimeLimitError: Loop iteration limit exceeded";
+const JOB_LIMIT: &str = "Job queue iteration limit (100000) exceeded";
+
 /// #1612 R1 (Prometheus's parallel app run, Atlas #2406 item 2): any forced
 /// end of a load execution is the load's one stop. A load script ended by the
 /// loop-iteration limit, not the watchdog, used to leave the load's later
@@ -588,7 +592,7 @@ fn a_load_script_the_loop_limit_ends_is_the_load_s_one_stop() {
     let records = engine.script_log(view).unwrap_or_default().to_vec();
     let log = format!("{records:#?}");
     assert!(
-        records.iter().any(|r| r.source == "inline#2" && matches!(&r.outcome, ScriptOutcome::Threw(m) if m.contains("iteration loops"))),
+        records.iter().any(|r| r.source == "inline#2" && matches!(&r.outcome, ScriptOutcome::Threw(m) if m == LOOP_LIMIT)),
         "the bare loop should end at the loop-iteration limit\n{log}"
     );
     let listener = records
@@ -702,32 +706,26 @@ fn forced_end_marked_by_pump_error(message: &str) -> bool {
 }
 
 /// #2410 nit 1: an inserted script's pump routed the errors its bridge raised straight into the log,
-/// past `log_script`, so a loop-iteration or recursion limit that ended a continuation there was never
+/// past `log_script`, so a loop-iteration limit that ended a continuation there was never
 /// the load's one stop, and the load's later steps got a whole live stop again.
 #[test]
 fn a_limit_that_ends_an_inserted_script_continuation_is_the_load_s_one_stop() {
-    assert!(forced_end_marked_by_pump_error(
-        "RuntimeLimitError: reached the maximum number of iteration loops"
-    ));
-    assert!(forced_end_marked_by_pump_error(
-        "RuntimeLimitError: reached the maximum number of recursive calls"
-    ));
+    assert!(forced_end_marked_by_pump_error(LOOP_LIMIT));
 }
 
-/// #2410 nit 2, decided: the microtask job cap ends a drain by force, as the loop and recursion limits
-/// end a script, so it is the load's one stop. Its two messages (the iteration limit and the total).
+/// #2410 nit 2, decided: the microtask job cap ends a drain by force, as the loop limit ends a script, so
+/// it is the load's one stop.
 #[test]
 fn the_microtask_job_cap_is_a_forced_end_of_the_load() {
-    assert!(forced_end_marked_by_pump_error(
-        "Job queue iteration limit (10000) exceeded (runaway promise/microtask recursion)"
-    ));
-    assert!(forced_end_marked_by_pump_error("Job queue total job limit (100000) exceeded"));
+    assert!(forced_end_marked_by_pump_error(JOB_LIMIT));
 }
 
 /// The control: an ordinary exception is not a forced end.
 #[test]
 fn an_ordinary_error_from_an_inserted_script_continuation_is_not_a_forced_end() {
     assert!(!forced_end_marked_by_pump_error("TypeError: x is not a function"));
+    // Nor is a page's error in the engine's words: rustkit-js marks it (`page_text`).
+    assert!(!forced_end_marked_by_pump_error(&format!("Uncaught {LOOP_LIMIT}")));
 }
 
 /// #1648 R1 nit 1: the yielded load tail's `load` and timer steps logged their errors with a raw
@@ -739,9 +737,8 @@ fn an_ordinary_error_from_an_inserted_script_continuation_is_not_a_forced_end() 
 fn a_yielded_tail_step_error_goes_through_log_script() {
     const VIEW: u64 = 424_243;
     for (message, stop) in [
-        ("RuntimeLimitError: reached the maximum number of iteration loops", true),
-        ("RuntimeLimitError: reached the maximum number of recursive calls", true),
-        ("Job queue total job limit (100000) exceeded", true),
+        (LOOP_LIMIT, true),
+        (JOB_LIMIT, true),
         ("TypeError: x is not a function", false),
     ] {
         SCRIPT_JS.with(|js| js.load_view.set(VIEW));

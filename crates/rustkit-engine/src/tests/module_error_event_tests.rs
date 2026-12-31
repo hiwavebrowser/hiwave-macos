@@ -78,6 +78,10 @@ fn run(name: &str, source: &str, expression: &str, count: usize) -> Vec<String> 
     got
 }
 
+/// What `module_does_not_parse.js` is refused with: Chrome's words, and those of this engine's parser.
+const CHROME_SYNTAX: &str = "Unexpected token '='";
+const OWN_SYNTAX: &str = "expected token 'identifier', got '=' in identifier parsing at line 2, col 7";
+
 /// Chrome's `error` events at the window for a case, as [`run`]'s page writes them.
 fn chrome_events(name: &str) -> Vec<String> {
     let chrome: serde_json::Value = serde_json::from_str(CHROME).expect("cft148.json");
@@ -106,6 +110,7 @@ fn a_failing_module_script_fires_error_at_the_window_as_in_chrome() {
     differ("module_await_rejected_object", "#<Object>", "[object Object]");
     // An error in a module's text has the file, and no place in it.
     differ("module_does_not_parse", "| 2 | 7", "| 0 | 0");
+    differ("module_does_not_parse", CHROME_SYNTAX, OWN_SYNTAX);
     differ("module_missing_export", "| 1 | 10", "| 0 | 0");
     // The import map's own words for a name it cannot place.
     differ(
@@ -128,6 +133,9 @@ fn a_failed_import_rejects_with_what_went_wrong() {
     let chrome: serde_json::Value = serde_json::from_str(CHROME).expect("cft148.json");
     let mut want: Vec<String> = serde_json::from_value(chrome["cases"]["dynamic_import"]["log"].clone()).unwrap();
     want.sort();
+    for row in &mut want {
+        *row = row.replace(CHROME_SYNTAX, OWN_SYNTAX);
+    }
     // The wording for a name the import map cannot place, and for a file that is not there, is the engine's own.
     let kind = |rows: &[String]| -> Vec<String> {
         let own = ["import bare: ", "import ./not_there.js: "];

@@ -558,6 +558,14 @@ fn writes_last(e: &Expression) -> bool {
     }
 }
 
+/// Where Chrome places the call of a property: at its name, or at the `(` when the key is computed.
+fn called_at(p: &SimplePropertyAccess, c: &Call) -> boa_ast::Position {
+    match p.field() {
+        PropertyAccessField::Const(id) => id.span().start(),
+        PropertyAccessField::Expr(_) => c.span().start(),
+    }
+}
+
 /// The part of `e` that is written first. The parser starts a call's span at its arguments.
 fn leftmost(mut e: &Expression) -> &Expression {
     loop {
@@ -2650,7 +2658,11 @@ impl<'a> Body<'a, '_> {
                 self.free(k);
             }
             Expression::Optional(o) => self.optional_into(o, w, this)?,
-            Expression::Identifier(id) => self.ident_callee(id.sym(), w, this)?,
+            Expression::Identifier(id) => {
+                // It may name nothing.
+                self.mark(function);
+                self.ident_callee(id.sym(), w, this)?;
+            }
             f => {
                 self.expr_to(f, w)?;
                 self.undefined(this);
@@ -2672,7 +2684,7 @@ impl<'a> Body<'a, '_> {
         // The parser's call span starts at the arguments. A stack names the callee.
         let at = match function {
             Expression::Identifier(id) => id.span().start(),
-            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => called_at(p, c),
             _ => c.span().start(),
         };
         if self.uses_list(c.args()) {

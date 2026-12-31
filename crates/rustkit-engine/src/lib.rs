@@ -3110,8 +3110,8 @@ pub struct EngineConfig {
     pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,
-    /// Iterations any single loop in a page script may run before Boa
-    /// throws an error the script cannot catch. It is the guard for a config
+    /// Iterations any single loop in a page script may run before the
+    /// engine ends the script, which cannot catch it. It is the guard for a config
     /// without `interrupt_scripts_at_budget`; with the watchdog on, the time
     /// budget stops a runaway and this is only a backstop. 10M ended a
     /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).

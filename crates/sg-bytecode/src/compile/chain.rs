@@ -184,7 +184,7 @@ impl Body<'_, '_> {
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: this, a: acc });
                     self.member(p.field(), this, w)?;
-                    self.emit_call_args(c, p.field().span().start(), w, this, acc)?;
+                    self.emit_call_args(c, called_at(p, c), w, this, acc)?;
                 }
                 PostfixStep::Tag(t) => {
                     let (w, this) = (self.temp()?, self.temp()?);

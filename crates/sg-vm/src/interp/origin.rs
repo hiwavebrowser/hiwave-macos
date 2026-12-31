@@ -43,14 +43,19 @@ pub(crate) struct ActiveCall {
     pub(crate) base: u32,
     pub(crate) code: u32,
     pub(crate) argc: u32,
+    /// Where the caller goes on, when that is the call before this one; or [`ActiveCall::NOWHERE`].
+    from: u32,
 }
 
 impl ActiveCall {
     pub(crate) const NATIVE: u32 = u32::MAX;
+    const NOWHERE: u32 = u32::MAX;
 }
 
 enum OriginEntry {
-    Jit { loaded_id: u32, pc: u32 },
+    /// `calls`: how many of [`OriginState::active_calls`] there were, the last being this function's; 0 when its
+    /// callers have entries of their own.
+    Jit { loaded_id: u32, pc: u32, calls: u32 },
     Origin { origin: ScriptOrigin },
     Trace { immediate: ScriptOrigin, page_site: Option<ThrowSite>, frames: Vec<ThrowFrame> },
 }
@@ -124,8 +129,30 @@ impl OriginState {
     /// `ThrowFrame` materialization happen lazily only if an error or stack trace is inspected.
     #[inline]
     pub(crate) fn enter_jit_frame(&self, loaded_id: u32, pc: u32) -> OriginGuard<'_> {
-        self.entries.borrow_mut().push(OriginEntry::Jit { loaded_id, pc });
+        self.entries.borrow_mut().push(OriginEntry::Jit { loaded_id, pc, calls: 0 });
         OriginGuard { state: self }
+    }
+
+    /// As [`OriginState::enter_jit_frame`], for a function the interpreter runs.
+    pub(crate) fn enter_interpreted(&self, loaded_id: u32, pc: u32) -> OriginGuard<'_> {
+        let calls = self.active_calls.borrow().len() as u32;
+        self.entries.borrow_mut().push(OriginEntry::Jit { loaded_id, pc, calls });
+        OriginGuard { state: self }
+    }
+
+    /// Goes through the functions of an [`OriginEntry::Jit`], innermost first, until `stop` says so.
+    fn walk(&self, loaded_id: u32, pc: u32, calls: u32, mut stop: impl FnMut(u32, u32) -> bool) {
+        if stop(loaded_id, pc) {
+            return;
+        }
+        let list = self.active_calls.borrow();
+        let mut at = calls as usize;
+        while let (Some(call), Some(caller)) = (at.checked_sub(1).and_then(|i| list.get(i)), at.checked_sub(2).and_then(|i| list.get(i))) {
+            if call.from == ActiveCall::NOWHERE || stop(caller.code, call.from.saturating_sub(1)) {
+                return;
+            }
+            at -= 1;
+        }
     }
 
     pub(crate) fn clear_throw(&self) {
@@ -139,16 +166,17 @@ impl OriginState {
                 break;
             }
             match entry {
-                OriginEntry::Jit { loaded_id, pc } => {
-                    let at = vm.loaded(*loaded_id);
-                    let pos = at.f.position(*pc as usize);
+                OriginEntry::Jit { loaded_id, pc, calls } => self.walk(*loaded_id, *pc, *calls, |id, pc| {
+                    let at = vm.loaded(id);
+                    let pos = at.f.position(pc as usize);
                     out.push(ThrowFrame {
                         origin: at.origin.clone(),
                         function: at.f.name.clone(),
                         line: pos.map_or(0, |p| p.line),
                         column: pos.map_or(0, |p| p.column),
                     });
-                }
+                    out.len() >= limit
+                }),
                 OriginEntry::Trace { frames, .. } => {
                     let room = limit - out.len();
                     out.extend(frames.iter().take(room).cloned());
@@ -246,15 +274,22 @@ impl OriginState {
     pub(crate) fn active_page_site<S: Store>(&self, vm: &Vm<S>) -> Option<ThrowSite> {
         for entry in self.entries.borrow().iter().rev() {
             match entry {
-                OriginEntry::Jit { loaded_id, pc } => {
-                    let at = vm.loaded(*loaded_id);
-                    if at.origin.withheld.is_some() {
-                        let pos = at.f.position(*pc as usize);
-                        return Some(ThrowSite {
-                            origin: at.origin.clone(),
-                            line: pos.map_or(0, |p| p.line),
-                            column: pos.map_or(0, |p| p.column),
-                        });
+                OriginEntry::Jit { loaded_id, pc, calls } => {
+                    let mut site = None;
+                    self.walk(*loaded_id, *pc, *calls, |id, pc| {
+                        let at = vm.loaded(id);
+                        if at.origin.withheld.is_some() {
+                            let pos = at.f.position(pc as usize);
+                            site = Some(ThrowSite {
+                                origin: at.origin.clone(),
+                                line: pos.map_or(0, |p| p.line),
+                                column: pos.map_or(0, |p| p.column),
+                            });
+                        }
+                        site.is_some()
+                    });
+                    if site.is_some() {
+                        return site;
                     }
                 }
                 OriginEntry::Trace { page_site, .. } => return page_site.clone(),
@@ -270,15 +305,15 @@ impl OriginState {
         let mut list = self.active_calls.borrow_mut();
         let saved = list.len();
         if native_boundary {
-            list.push(ActiveCall { base: 0, code: ActiveCall::NATIVE, argc: 0 });
+            list.push(ActiveCall { base: 0, code: ActiveCall::NATIVE, argc: 0, from: ActiveCall::NOWHERE });
         }
-        list.push(ActiveCall { base, code, argc });
+        list.push(ActiveCall { base, code, argc, from: ActiveCall::NOWHERE });
         CallStackGuard { state: self, saved }
     }
 
     #[inline]
-    pub(crate) fn push_call(&self, base: u32, code: u32, argc: u32) {
-        self.active_calls.borrow_mut().push(ActiveCall { base, code, argc });
+    pub(crate) fn push_call(&self, base: u32, code: u32, argc: u32, from: u32) {
+        self.active_calls.borrow_mut().push(ActiveCall { base, code, argc, from });
     }
 
     #[inline]
