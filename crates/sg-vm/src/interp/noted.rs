@@ -6,7 +6,7 @@
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Class, Store, Word};
+use crate::store::{Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -108,24 +108,13 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || self.iterator_step(iterator, next))
     }
 
-    /// A member or a field is defined. A constructor may have put a proxy in the place of the new object, or an array,
-    /// whose `length` is a number, or a typed array, which converts all that is put in it.
+    /// A member or a field is defined. A constructor may have put a proxy in the place of the new object.
     #[inline(never)]
     pub(super) fn member_op(&self, (at, next): At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
-        if let Op::DefineMember { o, a, .. } = *op {
-            if r[usize::from(a)].get().is_object() && self.converts(r[usize::from(o)].get()) {
-                return self.noted((at, next), move || self.object_op(op, r, at));
-            }
-        }
         self.origin.aside.set(Some((at.id, (next as u32).wrapping_sub(1))));
         let done = self.object_op(op, r, at);
         self.origin.aside.set(None);
         done
-    }
-
-    fn converts(&self, target: S::V) -> bool {
-        let class = target.is_object().then(|| self.store.class(target));
-        class.is_some_and(|class| class == Class::Array || class.element_size().is_some())
     }
 
     /// `await` and what an async function ends with. An object is asked for its `then`.

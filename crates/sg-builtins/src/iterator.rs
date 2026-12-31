@@ -221,7 +221,6 @@ impl<'s> Iteration<'s> {
         let scope = cx.child();
         let close = || -> Result<Halt, Halt> {
             let thrown = scope.caught()?;
-            let place = scope.vm().keep_throw();
             let closed = scope.get(self.iterator, names::RETURN).and_then(|method| {
                 if scope.is_callable(method) {
                     scope.call(method, self.iterator, &[])?;
@@ -235,7 +234,6 @@ impl<'s> Iteration<'s> {
                 Err(halt) => return Err(halt),
                 Ok(()) => {}
             }
-            scope.vm().put_throw(place);
             Ok(scope.throw(thrown))
         };
         close().unwrap_or_else(|halt| halt)
