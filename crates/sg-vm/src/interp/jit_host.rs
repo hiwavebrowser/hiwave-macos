@@ -1,11 +1,12 @@
 //! Safe `sg_jit::JitHost` implementation for [`Vm`] (zero `unsafe` in `sg-vm`).
 
-use super::{as_number, intrinsic, power, seen, truthy, window, Failure, Halt, Loaded, Relation, Seen, Vm};
+use super::origin::Under;
+use super::{as_number, intrinsic, power, seen, truthy, window, Bridge, CompiledCall, Failure, Frame, Halt, Loaded, Relation, Seen, Trace, Vm};
 use crate::convert::to_int32;
 use crate::numeric::Operator;
 use crate::store::{Class, ErrorKind, Kind, Store, Word};
 use sg_bytecode::{Op, NEAR};
-use sg_jit::{CallIc, JitHost, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
+use sg_jit::{CallIc, JitFrame, JitHost, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
 use std::cell::Cell;
 
 fn halt_to_exit(h: Halt) -> u32 {
@@ -205,157 +206,186 @@ impl<S: Store> Vm<S> {
     }
 }
 
-impl<S: Store> JitHost for Vm<S> {
+/// What one run of machine code works for: the VM, and what is under the run.
+pub(super) struct Host<'a, S: Store> {
+    pub(super) vm: &'a Vm<S>,
+    /// The frames of the interpreter that enters the machine code, without the one that goes on in it.
+    pub(super) callers: &'a [Frame<'a>],
+    pub(super) bridge: Bridge<'a>,
+    pub(super) under: Under,
+}
+
+impl<S: Store> std::ops::Deref for Host<'_, S> {
+    type Target = Vm<S>;
+
+    fn deref(&self) -> &Vm<S> {
+        self.vm
+    }
+}
+
+impl<S: Store> Host<'_, S> {
+    /// `frame` and what is under it, for a call that it makes.
+    fn call<'c>(&'c self, frame: JitFrame<'c>) -> CompiledCall<'c> {
+        CompiledCall { frame, functions: &self.vm.functions, callers: self.callers, bridge: self.bridge }
+    }
+
+    /// Does with `f` what `frame` is at, which may run any program and throw. The answer is `f`'s or the way to leave.
+    #[inline]
+    fn at(&self, frame: JitFrame<'_>, f: impl FnOnce() -> Result<u32, Halt>) -> u32 {
+        self.store.set_top(frame.top as usize);
+        self.jit_frames.with(frame, self.under, || f().unwrap_or_else(|halt| self.leave(frame, halt)))
+    }
+
+    #[cold]
+    fn leave(&self, frame: JitFrame<'_>, halt: Halt) -> u32 {
+        if halt == Halt::Throw {
+            self.note_throw(&Trace { bridge: Bridge::Compiled(&self.call(frame)), current: None, callers: &[] });
+        }
+        halt_to_exit(halt)
+    }
+
+    /// As [`Host::at`], for a helper whose answers 2 and 3 are the ways to leave.
+    fn answer(&self, frame: JitFrame<'_>, f: impl FnOnce() -> Result<u32, Halt>) -> u32 {
+        let mut left = None;
+        let answer = self.at(frame, || f().inspect_err(|halt| left = Some(*halt)));
+        match left {
+            None => answer,
+            Some(Halt::Interrupted) => 3,
+            Some(_) => 2,
+        }
+    }
+
+    /// Takes a call window of `n` registers above `frame`.
+    fn room(&self, frame: JitFrame<'_>, n: usize) -> Result<usize, Halt> {
+        let window = frame.top as usize;
+        if window + n + super::RESERVE > self.store.registers().len() {
+            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        self.store.set_top(window + n);
+        Ok(window)
+    }
+}
+
+impl<S: Store> JitHost for Host<'_, S> {
     fn jit_refuel(&self) -> u32 {
         if self.stopped() { EXIT_INTERRUPTED } else { 0 }
     }
 
-    fn jit_exec_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
-        let op = &at.f.code[pc as usize];
-        let res = match self.jit_exec_arith_op(op, r, &at.feedback) {
-            Some(res) => res,
-            None => self.jit_exec_misc_op(op, r, at),
-        };
-        match res {
-            Ok(()) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+    fn jit_exec_op(&self, frame: JitFrame<'_>) -> u32 {
+        self.at(frame, || {
+            let at = self.loaded(frame.loaded_id);
+            let r = window(self.store.registers(), frame.base as usize);
+            let op = &at.f.code[frame.pc as usize];
+            self.jit_exec_arith_op(op, r, &at.feedback).unwrap_or_else(|| self.jit_exec_misc_op(op, r, at))?;
+            Ok(0)
+        })
     }
 
-    fn jit_get_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, name: u16, fb: u16) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let r = window(self.store.registers(), base as usize);
-        match self.get_prop_slow(r, at, o, name, fb) {
-            Ok(v) => {
-                r[usize::from(d)].set(v);
-                0
-            }
-            Err(h) => halt_to_exit(h),
-        }
+    fn jit_get_prop_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, name: u16, fb: u16) -> u32 {
+        self.at(frame, || {
+            let r = window(self.store.registers(), frame.base as usize);
+            r[usize::from(d)].set(self.get_prop_slow(r, self.loaded(frame.loaded_id), o, name, fb)?);
+            Ok(0)
+        })
     }
 
     fn jit_set_prop_slow(
         &self,
-        loaded_id: u32,
-        pc: u32,
-        base: u32,
-        top: u32,
+        frame: JitFrame<'_>,
         o: u8,
         name: u16,
         a: u8,
         fb: u16,
         strict: bool,
     ) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let r = window(self.store.registers(), base as usize);
-        match self.set_prop_slow(r, at, o, name, a, fb, strict) {
-            Ok(()) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+        self.at(frame, || {
+            let r = window(self.store.registers(), frame.base as usize);
+            self.set_prop_slow(r, self.loaded(frame.loaded_id), o, name, a, fb, strict)?;
+            Ok(0)
+        })
     }
 
-    fn jit_get_elem_slow(&self, loaded_id: u32, _pc: u32, base: u32, top: u32, d: u8, o: u8, k: u8, fb: u16) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
-        let v = match self.get_elem_slow(r, o, k) {
-            Ok(v) => v,
-            Err(h) => return halt_to_exit(h),
-        };
-        // Plan before writing `r[d]`: it is often the same register as `r[o]` (`m[i][j]`) or `r[k]`. Planning
-        // allocates nothing on the heap, so `v` may wait outside the registers.
-        self.sync_all_ics();
-        let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
-        let plan = if key.as_int32().is_some_and(|i| i >= 0) {
-            self.store.ic_plan_elem(obj)
-        } else if key.kind() == Kind::String {
-            self.store.ic_plan_keyed_get(obj, key)
-        } else {
-            None
-        };
-        if let Some(plan) = plan {
-            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
-                let mut bucket = cell.get();
-                bucket.insert(plan);
-                cell.set(bucket);
-                self.note_ic_populated(at);
+    fn jit_get_elem_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, k: u8, fb: u16) -> u32 {
+        self.at(frame, || {
+            let at = self.loaded(frame.loaded_id);
+            let r = window(self.store.registers(), frame.base as usize);
+            let v = self.get_elem_slow(r, o, k)?;
+            // Plan before writing `r[d]`: it is often the same register as `r[o]` (`m[i][j]`) or `r[k]`. Planning
+            // allocates nothing on the heap, so `v` may wait outside the registers.
+            self.sync_all_ics();
+            let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
+            let plan = if key.as_int32().is_some_and(|i| i >= 0) {
+                self.store.ic_plan_elem(obj)
+            } else if key.kind() == Kind::String {
+                self.store.ic_plan_keyed_get(obj, key)
+            } else {
+                None
+            };
+            if let Some(plan) = plan {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
             }
-        }
-        r[usize::from(d)].set(v);
-        0
+            r[usize::from(d)].set(v);
+            Ok(0)
+        })
     }
 
     fn jit_set_elem_slow(
         &self,
-        loaded_id: u32,
-        _pc: u32,
-        base: u32,
-        top: u32,
+        frame: JitFrame<'_>,
         o: u8,
         k: u8,
         a: u8,
         fb: u16,
         strict: bool,
     ) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
-        if let Err(h) = self.set_elem_slow(r, o, k, a, strict) {
-            return halt_to_exit(h);
-        }
-        self.sync_all_ics();
-        let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
-        let plan = if key.as_int32().is_some_and(|i| i >= 0) {
-            self.store.ic_plan_elem(obj)
-        } else if key.kind() == Kind::String {
-            self.store.ic_plan_keyed_set(obj, key)
-        } else {
-            None
-        };
-        if let Some(plan) = plan {
-            if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
-                let mut bucket = cell.get();
-                bucket.insert(plan);
-                cell.set(bucket);
-                self.note_ic_populated(at);
+        self.at(frame, || {
+            let at = self.loaded(frame.loaded_id);
+            let r = window(self.store.registers(), frame.base as usize);
+            self.set_elem_slow(r, o, k, a, strict)?;
+            self.sync_all_ics();
+            let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
+            let plan = if key.as_int32().is_some_and(|i| i >= 0) {
+                self.store.ic_plan_elem(obj)
+            } else if key.kind() == Kind::String {
+                self.store.ic_plan_keyed_set(obj, key)
+            } else {
+                None
+            };
+            if let Some(plan) = plan {
+                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                    let mut bucket = cell.get();
+                    bucket.insert(plan);
+                    cell.set(bucket);
+                    self.note_ic_populated(at);
+                }
             }
-        }
-        0
+            Ok(0)
+        })
     }
 
-    fn jit_load_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, name: u16, _or_undef: bool) -> u32 {
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
+    fn jit_load_global(&self, frame: JitFrame<'_>, d: u8, name: u16, _or_undef: bool) -> u32 {
+        let at = self.loaded(frame.loaded_id);
+        let r = window(self.store.registers(), frame.base as usize);
         let v = self.store.global_get(at.consts[usize::from(name)].global);
         if v.kind() != Kind::Hole {
             r[usize::from(d)].set(v);
             return 0;
         }
-        self.store.set_top(top as usize);
-        match self.global_op(&at.f.code[pc as usize], r, at) {
-            Ok(()) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+        self.at(frame, || self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
     }
 
-    fn jit_store_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, name: u16, a: u8, _strict: bool) -> u32 {
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
+    fn jit_store_global(&self, frame: JitFrame<'_>, name: u16, a: u8, _strict: bool) -> u32 {
+        let at = self.loaded(frame.loaded_id);
+        let r = window(self.store.registers(), frame.base as usize);
         if self.store.global_put(at.consts[usize::from(name)].global, r[usize::from(a)].get()) {
             return 0;
         }
-        self.store.set_top(top as usize);
-        match self.global_op(&at.f.code[pc as usize], r, at) {
-            Ok(()) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+        self.at(frame, || self.global_op(&at.f.code[frame.pc as usize], r, at).map(|()| 0))
     }
 
     fn jit_load_env(&self, base: u32, d: u8, env: u8, depth: u8, slot: u16) {
@@ -368,101 +398,64 @@ impl<S: Store> JitHost for Vm<S> {
         self.store.env_set(r[usize::from(env)].get(), depth, slot, r[usize::from(a)].get());
     }
 
-    fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
-        self.store.set_top(top as usize);
+    fn jit_call_op(&self, frame: JitFrame<'_>, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
         self.jit_helper_calls.set(self.jit_helper_calls.get() + 1);
-        let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let registers = self.store.registers();
-        let from = base as usize + usize::from(w);
-        let construct = kind != 0;
-        if kind == 1 {
-            registers[from + 1].set(registers[from].get());
-        }
-        let result = if at.f.far == 0 {
-            let site = (!construct).then_some((at, fb));
-            self.dispatch_window(from, usize::from(argc), construct, None, site)
-        } else {
-            let n = 2 + usize::from(argc);
-            let dst = top as usize;
-            if dst + n + super::RESERVE > registers.len() {
-                Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"))
+        let call = self.call(frame);
+        self.at(frame, || {
+            let at = self.loaded(frame.loaded_id);
+            let registers = self.store.registers();
+            let from = frame.base as usize + usize::from(w);
+            let (argc, construct, bridge) = (usize::from(argc), kind != 0, Bridge::Compiled(&call));
+            if kind == 1 {
+                registers[from + 1].set(registers[from].get());
+            }
+            let v = if at.f.far == 0 {
+                self.dispatch_window(from, argc, construct, bridge, (!construct).then_some((at, fb)))?
             } else {
-                for i in 0..n {
+                let dst = self.room(frame, 2 + argc)?;
+                for i in 0..2 + argc {
                     registers[dst + i].set(registers[from + i].get());
                 }
-                self.store.set_top(dst + n);
-                let res = self.call_window(dst, usize::from(argc), construct);
-                self.store.set_top(top as usize);
-                res
-            }
-        };
-        match result {
-            Ok(v) => {
-                self.store.set_top(top as usize);
-                self.store.registers()[base as usize + usize::from(d)].set(v);
-                0
-            }
-            Err(h) => halt_to_exit(h),
-        }
+                self.call_window_from(dst, argc, construct, bridge)?
+            };
+            self.store.set_top(frame.top as usize);
+            registers[frame.base as usize + usize::from(d)].set(v);
+            Ok(0)
+        })
     }
 
-    fn jit_call_getter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, getter_bits: u64) -> u32 {
-        self.store.set_top(top as usize);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let registers = self.store.registers();
-        let dst = top as usize;
-        if dst + 2 + super::RESERVE > registers.len() {
-            return halt_to_exit(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-        }
-        let getter = Self::from_bits(getter_bits);
-        let receiver = registers[base as usize + usize::from(o)].get();
-        registers[dst].set(getter);
-        registers[dst + 1].set(receiver);
-        self.store.set_top(dst + 2);
-        let result = self.dispatch_window(dst, 0, false, None, None);
-        self.store.set_top(top as usize);
-        match result {
-            Ok(v) => {
-                self.store.registers()[base as usize + usize::from(d)].set(v);
-                0
-            }
-            Err(h) => halt_to_exit(h),
-        }
+    fn jit_call_getter(&self, frame: JitFrame<'_>, d: u8, o: u8, getter_bits: u64) -> u32 {
+        self.at(frame, || {
+            let registers = self.store.registers();
+            let dst = self.room(frame, 2)?;
+            registers[dst].set(Vm::<S>::from_bits(getter_bits));
+            registers[dst + 1].set(registers[frame.base as usize + usize::from(o)].get());
+            let v = self.call_window(dst, 0, false)?;
+            self.store.set_top(frame.top as usize);
+            registers[frame.base as usize + usize::from(d)].set(v);
+            Ok(0)
+        })
     }
 
-    fn jit_call_setter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, a: u8, setter_bits: u64) -> u32 {
-        self.store.set_top(top as usize);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let registers = self.store.registers();
-        let dst = top as usize;
-        if dst + 3 + super::RESERVE > registers.len() {
-            return halt_to_exit(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-        }
-        let setter = Self::from_bits(setter_bits);
-        let receiver = registers[base as usize + usize::from(o)].get();
-        let val = registers[base as usize + usize::from(a)].get();
-        registers[dst].set(setter);
-        registers[dst + 1].set(receiver);
-        registers[dst + 2].set(val);
-        self.store.set_top(dst + 3);
-        let result = self.dispatch_window(dst, 1, false, None, None);
-        self.store.set_top(top as usize);
-        match result {
-            Ok(_) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+    fn jit_call_setter(&self, frame: JitFrame<'_>, o: u8, a: u8, setter_bits: u64) -> u32 {
+        self.at(frame, || {
+            let registers = self.store.registers();
+            let dst = self.room(frame, 3)?;
+            registers[dst].set(Vm::<S>::from_bits(setter_bits));
+            registers[dst + 1].set(registers[frame.base as usize + usize::from(o)].get());
+            registers[dst + 2].set(registers[frame.base as usize + usize::from(a)].get());
+            self.call_window(dst, 1, false)?;
+            self.store.set_top(frame.top as usize);
+            Ok(0)
+        })
     }
 
-    fn jit_define_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, name: u16, a: u8, fb: u16) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let r = window(self.store.registers(), base as usize);
-        match self.define_prop_slow(r, at, o, name, a, fb) {
-            Ok(()) => 0,
-            Err(h) => halt_to_exit(h),
-        }
+    fn jit_define_prop_slow(&self, frame: JitFrame<'_>, o: u8, name: u16, a: u8, fb: u16) -> u32 {
+        self.at(frame, || {
+            let r = window(self.store.registers(), frame.base as usize);
+            self.define_prop_slow(r, self.loaded(frame.loaded_id), o, name, a, fb)?;
+            Ok(0)
+        })
     }
 
     fn jit_new_object(&self, base: u32, top: u32, d: u8) -> u32 {
@@ -500,9 +493,6 @@ impl<S: Store> JitHost for Vm<S> {
         let Some(offset) = compiled.pc_offset(h.target as usize) else {
             return 0;
         };
-        if self.pending_needs_stack() {
-            self.capture_pending_stack(None);
-        }
         self.store.set_top(top as usize);
         let thrown = self.store.take_pending();
         let r = window(self.store.registers(), base as usize);
@@ -517,68 +507,52 @@ impl<S: Store> JitHost for Vm<S> {
     }
 
     fn jit_write_barrier(&self, obj_bits: u64, slot: u32, val_bits: u64) {
-        self.store.jit_write_barrier(Self::from_bits(obj_bits), slot, Self::from_bits(val_bits));
+        self.store.jit_write_barrier(Vm::<S>::from_bits(obj_bits), slot, Vm::<S>::from_bits(val_bits));
     }
 
     fn jit_truthy(&self, val_bits: u64) -> bool {
-        truthy(&self.store, Self::from_bits(val_bits))
+        truthy(&self.store, Vm::<S>::from_bits(val_bits))
     }
 
-    fn jit_cmp_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32 {
-        self.store.set_top(top as usize);
-        let at = self.loaded(loaded_id);
-        let r = window(self.store.registers(), base as usize);
-        let res = match at.f.code[pc as usize] {
-            Op::JumpEq { a, b, .. } => self.loose_equal(r[usize::from(a)].get(), r[usize::from(b)].get()),
-            Op::JumpNe { a, b, .. } => self.loose_equal(r[usize::from(a)].get(), r[usize::from(b)].get()).map(|v| !v),
-            Op::JumpStrictEq { a, b, .. } => self.strict_equal(r[usize::from(a)].get(), r[usize::from(b)].get()),
-            Op::JumpStrictNe { a, b, .. } => self.strict_equal(r[usize::from(a)].get(), r[usize::from(b)].get()).map(|v| !v),
-            Op::JumpLt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Less),
-            Op::JumpNotLt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Less).map(|v| !v),
-            Op::JumpLe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::LessEqual),
-            Op::JumpNotLe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::LessEqual).map(|v| !v),
-            Op::JumpGt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Greater),
-            Op::JumpNotGt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Greater).map(|v| !v),
-            Op::JumpGe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::GreaterEqual),
-            Op::JumpNotGe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::GreaterEqual).map(|v| !v),
-            _ => return 2,
-        };
-        match res {
-            Ok(false) => 0,
-            Ok(true) => 1,
-            Err(Halt::Interrupted) => 3,
-            Err(_) => 2,
-        }
+    fn jit_cmp_slow(&self, frame: JitFrame<'_>) -> u32 {
+        self.answer(frame, || {
+            let at = self.loaded(frame.loaded_id);
+            let r = window(self.store.registers(), frame.base as usize);
+            let res = match at.f.code[frame.pc as usize] {
+                Op::JumpEq { a, b, .. } => self.loose_equal(r[usize::from(a)].get(), r[usize::from(b)].get()),
+                Op::JumpNe { a, b, .. } => self.loose_equal(r[usize::from(a)].get(), r[usize::from(b)].get()).map(|v| !v),
+                Op::JumpStrictEq { a, b, .. } => self.strict_equal(r[usize::from(a)].get(), r[usize::from(b)].get()),
+                Op::JumpStrictNe { a, b, .. } => self.strict_equal(r[usize::from(a)].get(), r[usize::from(b)].get()).map(|v| !v),
+                Op::JumpLt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Less),
+                Op::JumpNotLt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Less).map(|v| !v),
+                Op::JumpLe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::LessEqual),
+                Op::JumpNotLe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::LessEqual).map(|v| !v),
+                Op::JumpGt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Greater),
+                Op::JumpNotGt { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::Greater).map(|v| !v),
+                Op::JumpGe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::GreaterEqual),
+                Op::JumpNotGe { a, b, .. } => self.relation(r[usize::from(a)].get(), r[usize::from(b)].get(), Relation::GreaterEqual).map(|v| !v),
+                _ => return Err(Halt::Unsupported("a comparison in compiled code")),
+            };
+            res.map(u32::from)
+        })
     }
 
-    fn jit_for_in_next(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, a: u8) -> u32 {
-        self.store.set_top(top as usize);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let r = window(self.store.registers(), base as usize);
-        match self.for_in_next(&r[usize::from(a)]) {
-            Ok(Some(key)) => {
-                r[usize::from(d)].set(key);
-                0
-            }
-            Ok(None) => 1,
-            Err(Halt::Interrupted) => 3,
-            Err(_) => 2,
-        }
+    fn jit_for_in_next(&self, frame: JitFrame<'_>, d: u8, a: u8) -> u32 {
+        self.answer(frame, || {
+            let r = window(self.store.registers(), frame.base as usize);
+            let Some(key) = self.for_in_next(&r[usize::from(a)])? else { return Ok(1) };
+            r[usize::from(d)].set(key);
+            Ok(0)
+        })
     }
 
-    fn jit_iterator_step(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, i: u8, n: u8) -> u32 {
-        self.store.set_top(top as usize);
-        let _origin = self.origin.enter_jit_frame(loaded_id, pc);
-        let r = window(self.store.registers(), base as usize);
-        match self.iterator_step(&r[usize::from(i)], &r[usize::from(n)]) {
-            Ok(Some(val)) => {
-                r[usize::from(d)].set(val);
-                0
-            }
-            Ok(None) => 1,
-            Err(Halt::Interrupted) => 3,
-            Err(_) => 2,
-        }
+    fn jit_iterator_step(&self, frame: JitFrame<'_>, d: u8, i: u8, n: u8) -> u32 {
+        self.answer(frame, || {
+            let r = window(self.store.registers(), frame.base as usize);
+            let Some(value) = self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])? else { return Ok(1) };
+            r[usize::from(d)].set(value);
+            Ok(0)
+        })
     }
 
     fn jit_nursery_range(&self) -> (u64, u64) {

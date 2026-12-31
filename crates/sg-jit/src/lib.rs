@@ -12,6 +12,7 @@
 pub mod arm64;
 pub mod compile;
 pub mod mem;
+mod frames;
 mod trampolines;
 
 use sg_bytecode::Function;
@@ -20,6 +21,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+pub use frames::{JitFrame, LiveFrames};
 pub use mem::{JitArena, MemError};
 
 /// Inline-cache kind tags shared between `sg-vm` and `sg-jit`.
@@ -205,8 +207,10 @@ impl CallIcSlot {
 /// Metadata for a compiled function residing in a [`JitArena`].
 #[derive(Clone, Debug)]
 pub struct CompiledFn {
-    /// Entry pointer for `pc = 0` inside the owning [`JitArena`].
+    /// Where compiled code enters it, inside the owning [`JitArena`].
     pub(crate) entry: *const u8,
+    /// Where [`execute`] enters it: the instructions before `entry`, which note the stack pointer.
+    pub(crate) host_entry: *const u8,
     /// Byte offset from `entry` for each bytecode `pc` (`u32::MAX` if not an OSR entry).
     pub(crate) pc_offsets: Box<[u32]>,
     /// True if this function is eligible for fast direct JIT-to-JIT calls.
@@ -263,8 +267,19 @@ pub struct JitCtx {
     pub ic_ptr: *const PropIcSlot,
     pub call_ic_ptr: *const CallIcSlot,
     pub loaded_id: u32,
+    /// Non-zero when the current frame was invoked via `new` (`construct == true`).
+    pub constructing: u32,
     pub fuel: u32,
+    /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
+    /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
+    pub expected_fn_tag: u32,
     pub depth: u32,
+    /// The depth from which compiled code asks the host to make a call, for the number of frames or the native stack.
+    pub depth_limit: u32,
+    /// `depth` when `execute` entered: the frames above it were called straight from compiled code.
+    pub entry_depth: u32,
+    /// The stack pointer when `execute` entered. The machine code writes it.
+    pub entry_sp: u64,
     pub remaining: u64,
     /// What `remaining` is for a frame that begins: `u64::MAX` without a limit.
     pub loop_limit: u64,
@@ -277,11 +292,6 @@ pub struct JitCtx {
     pub return_value: u64,
     pub frame_base: u32,
     pub frame_top: u32,
-    /// Non-zero when the current frame was invoked via `new` (`construct == true`).
-    pub constructing: u32,
-    /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
-    /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
-    pub expected_fn_tag: u32,
     /// The payload of the panic of `EXIT_PANIC`. Machine code does not touch it.
     pub panic: Option<Box<dyn std::any::Any + Send>>,
 }
@@ -321,19 +331,16 @@ pub struct JitHelpers {
 pub trait JitHost {
     /// Refuels execution (interrupt check). Returns `0` to continue or `EXIT_INTERRUPTED`.
     fn jit_refuel(&self) -> u32;
-    /// Syncs `store.set_top(top)` and executes the single bytecode instruction at `(loaded_id, pc)`.
+    /// Syncs `store.set_top(top)` and executes the single bytecode instruction that `frame` is at.
     /// Returns `0` on success, `EXIT_THROW`, `EXIT_INTERRUPTED`, or `EXIT_BAILOUT`.
-    fn jit_exec_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32;
+    fn jit_exec_op(&self, frame: JitFrame<'_>) -> u32;
     /// Slow path for `GetProp`: performs full lookup and populates `Loaded.ic[fb]`.
-    fn jit_get_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, name: u16, fb: u16) -> u32;
+    fn jit_get_prop_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, name: u16, fb: u16) -> u32;
     /// Slow path for `SetProp` / `SetPropStrict`: performs full assign and populates `Loaded.ic[fb]`.
     #[allow(clippy::too_many_arguments)]
     fn jit_set_prop_slow(
         &self,
-        loaded_id: u32,
-        pc: u32,
-        base: u32,
-        top: u32,
+        frame: JitFrame<'_>,
         o: u8,
         name: u16,
         a: u8,
@@ -342,15 +349,12 @@ pub trait JitHost {
     ) -> u32;
     /// Slow path for `GetElem`.
     #[allow(clippy::too_many_arguments)]
-    fn jit_get_elem_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, k: u8, fb: u16) -> u32;
+    fn jit_get_elem_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, k: u8, fb: u16) -> u32;
     /// Slow path for `SetElem` / `SetElemStrict`.
     #[allow(clippy::too_many_arguments)]
     fn jit_set_elem_slow(
         &self,
-        loaded_id: u32,
-        pc: u32,
-        base: u32,
-        top: u32,
+        frame: JitFrame<'_>,
         o: u8,
         k: u8,
         a: u8,
@@ -358,9 +362,9 @@ pub trait JitHost {
         strict: bool,
     ) -> u32;
     /// Executes `LoadGlobal` / `LoadGlobalOrUndefined`.
-    fn jit_load_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, name: u16, or_undef: bool) -> u32;
+    fn jit_load_global(&self, frame: JitFrame<'_>, d: u8, name: u16, or_undef: bool) -> u32;
     /// Executes `StoreGlobal` / `StoreGlobalStrict`.
-    fn jit_store_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, name: u16, a: u8, strict: bool) -> u32;
+    fn jit_store_global(&self, frame: JitFrame<'_>, name: u16, a: u8, strict: bool) -> u32;
     /// Executes `LoadEnv`.
     fn jit_load_env(&self, base: u32, d: u8, env: u8, depth: u8, slot: u16);
     /// Executes `StoreEnv`.
@@ -368,16 +372,16 @@ pub trait JitHost {
     /// Slow path for `Call` (`kind=0`), `Construct` (`kind=1`), `ConstructAs` (`kind=2`).
     /// Also populates `CallIc[fb]` when the callee is a fast-callable compiled script function.
     #[allow(clippy::too_many_arguments)]
-    fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32;
+    fn jit_call_op(&self, frame: JitFrame<'_>, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32;
     /// Fast path for `IC_PROTO_GETTER`: invokes cached accessor `getter_bits` with `this = r[o]`, storing into `r[d]`.
     #[allow(clippy::too_many_arguments)]
-    fn jit_call_getter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, getter_bits: u64) -> u32;
+    fn jit_call_getter(&self, frame: JitFrame<'_>, d: u8, o: u8, getter_bits: u64) -> u32;
     /// Fast path for `IC_PROTO_SETTER`: invokes cached accessor `setter_bits` with `this = r[o]`, arg `r[a]`.
     #[allow(clippy::too_many_arguments)]
-    fn jit_call_setter(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, a: u8, setter_bits: u64) -> u32;
+    fn jit_call_setter(&self, frame: JitFrame<'_>, o: u8, a: u8, setter_bits: u64) -> u32;
     /// Slow path for `DefineProp`: defines own data property and populates `Loaded.ic[fb]`.
     #[allow(clippy::too_many_arguments)]
-    fn jit_define_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, o: u8, name: u16, a: u8, fb: u16) -> u32;
+    fn jit_define_prop_slow(&self, frame: JitFrame<'_>, o: u8, name: u16, a: u8, fb: u16) -> u32;
     /// Fast path for `Op::NewObject`: allocates a plain `{}` in the active realm and stores into `r[d]`.
     fn jit_new_object(&self, base: u32, top: u32, d: u8) -> u32;
     /// Fast path for `Op::NewArray`: allocates an empty `[]` in the active realm and stores into `r[d]`.
@@ -392,11 +396,11 @@ pub trait JitHost {
     /// Evaluates JS `ToBoolean(val)` for non-trivial values (strings, BigInts, HtmlDda objects).
     fn jit_truthy(&self, val_bits: u64) -> bool;
     /// Slow path for comparison/equality ops: returns `0` = false, `1` = true, `2` = throw/halt.
-    fn jit_cmp_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32;
+    fn jit_cmp_slow(&self, frame: JitFrame<'_>) -> u32;
     /// Advances a `for-in` iterator; writes next key to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
-    fn jit_for_in_next(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, a: u8) -> u32;
+    fn jit_for_in_next(&self, frame: JitFrame<'_>, d: u8, a: u8) -> u32;
     /// Advances a `for-of` iterator; writes next value to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
-    fn jit_iterator_step(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, i: u8, n: u8) -> u32;
+    fn jit_iterator_step(&self, frame: JitFrame<'_>, d: u8, i: u8, n: u8) -> u32;
     /// Returns current active nursery `[start, end)` after any helper that may have triggered GC,
     /// and synchronizes any VM-wide inline-cache epochs if shapes were swept.
     fn jit_nursery_range(&self) -> (u64, u64);
@@ -411,6 +415,9 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
 /// Executes `compiled` starting at `entry_pc` (`0` for function entry, or a loop target for OSR).
 ///
 /// Safe wrapper: all raw pointers stay within the stack lifetime of this call.
+///
+/// `depth` is how many frames are under this one, `stack_limit` the address on the native stack below which compiled
+/// code no longer calls compiled code itself but asks the host.
 ///
 /// A panic of `host` goes on from here, after the machine code has left in the ordinary way.
 #[allow(clippy::too_many_arguments)]
@@ -432,6 +439,7 @@ pub fn execute<H: JitHost>(
     remaining: &mut u64,
     nursery_range: (u64, u64),
     depth: u32,
+    stack_limit: usize,
     expected_fn_tag: u32,
 ) -> JitExit {
     let Some(&byte_off) = compiled.pc_offsets.get(entry_pc as usize) else {
@@ -455,6 +463,9 @@ pub fn execute<H: JitHost>(
         loaded_id,
         fuel: *fuel,
         depth,
+        depth_limit: frames::depth_limit(depth, stack_limit),
+        entry_depth: depth,
+        entry_sp: 0,
         remaining: *remaining,
         loop_limit,
         refuels: 0,
@@ -472,11 +483,11 @@ pub fn execute<H: JitHost>(
     };
 
     // Entry signature: extern "C" fn(ctx: *mut JitCtx, entry_off_bytes: u64) -> u32
-    // SAFETY: `compiled.entry` was emitted by `compile::compile_function` into an active `JitArena`
+    // SAFETY: `compiled.host_entry` was emitted by `compile::compile_function` into an active `JitArena`
     // following AAPCS64, with prologue saving x19-x28/fp/lr and dispatching to `entry + entry_off_bytes`
     // (which is a verified instruction boundary within the same function).
     let status = unsafe {
-        let f: extern "C" fn(*mut JitCtx, u64) -> u32 = std::mem::transmute(compiled.entry);
+        let f: extern "C" fn(*mut JitCtx, u64) -> u32 = std::mem::transmute(compiled.host_entry);
         f(&mut ctx, u64::from(byte_off))
     };
 

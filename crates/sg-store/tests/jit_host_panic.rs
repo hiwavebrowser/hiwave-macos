@@ -89,10 +89,10 @@ fn a_panic_leaves_each_kind_of_helper_with_its_payload() {
     );
 }
 
-/// The library's stack capture runs while machine code looks for the handler of a throw: there the panic has to
-/// win over the page's `catch` that was about to run.
+/// The library's stack capture runs while a helper of machine code throws: there the panic has to win over the page's
+/// `catch` that was about to run.
 #[test]
-fn a_panic_while_a_handler_is_looked_up_leaves_too() {
+fn a_panic_while_a_stack_is_captured_leaves_too() {
     fn capture<S: Store>(_: &Scope<'_, S>, _: Local<'_>, _: Option<&Args<'_>>) -> Result<(), Halt> {
         panic_any(Boom("capture"))
     }

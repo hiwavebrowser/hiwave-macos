@@ -84,13 +84,13 @@ extern "C" fn h_refuel<H: JitHost>(ctx: *mut JitCtx, pc: u32) -> u32 {
 
 extern "C" fn h_exec_op<H: JitHost>(ctx: *mut JitCtx, pc: u32) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_exec_op(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top)
+        host.jit_exec_op(ctx.frame(pc))
     })
 }
 
 extern "C" fn h_get_prop_slow<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, o: u32, name: u32, fb: u32) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_get_prop_slow(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, o as u8, name as u16, fb as u16)
+        host.jit_get_prop_slow(ctx.frame(pc), d as u8, o as u8, name as u16, fb as u16)
     })
 }
 
@@ -105,10 +105,7 @@ extern "C" fn h_set_prop_slow<H: JitHost>(
 ) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
         host.jit_set_prop_slow(
-            ctx.loaded_id,
-            pc,
-            ctx.frame_base,
-            ctx.frame_top,
+            ctx.frame(pc),
             o as u8,
             name as u16,
             a as u8,
@@ -120,7 +117,7 @@ extern "C" fn h_set_prop_slow<H: JitHost>(
 
 extern "C" fn h_get_elem_slow<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, o: u32, k: u32, fb: u32) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_get_elem_slow(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, o as u8, k as u8, fb as u16)
+        host.jit_get_elem_slow(ctx.frame(pc), d as u8, o as u8, k as u8, fb as u16)
     })
 }
 
@@ -135,10 +132,7 @@ extern "C" fn h_set_elem_slow<H: JitHost>(
 ) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
         host.jit_set_elem_slow(
-            ctx.loaded_id,
-            pc,
-            ctx.frame_base,
-            ctx.frame_top,
+            ctx.frame(pc),
             o as u8,
             k as u8,
             a as u8,
@@ -150,13 +144,13 @@ extern "C" fn h_set_elem_slow<H: JitHost>(
 
 extern "C" fn h_load_global<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, name: u32, or_undef: u32) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_load_global(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, name as u16, or_undef != 0)
+        host.jit_load_global(ctx.frame(pc), d as u8, name as u16, or_undef != 0)
     })
 }
 
 extern "C" fn h_store_global<H: JitHost>(ctx: *mut JitCtx, pc: u32, name: u32, a: u32, strict: u32) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_store_global(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, name as u16, a as u8, strict != 0)
+        host.jit_store_global(ctx.frame(pc), name as u16, a as u8, strict != 0)
     })
 }
 
@@ -180,7 +174,7 @@ extern "C" fn h_call_op<H: JitHost>(ctx: *mut JitCtx, pc: u32, d_w: u32, argc_ki
     let argc = (argc_kind & 0xFF) as u8;
     let kind = ((argc_kind >> 8) & 0xFF) as u8;
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_call_op(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d, w, argc, fb as u16, kind)
+        host.jit_call_op(ctx.frame(pc), d, w, argc, fb as u16, kind)
     })
 }
 
@@ -192,7 +186,7 @@ extern "C" fn h_call_getter<H: JitHost>(
     getter_bits: u64,
 ) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_call_getter(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, o as u8, getter_bits)
+        host.jit_call_getter(ctx.frame(pc), d as u8, o as u8, getter_bits)
     })
 }
 
@@ -204,7 +198,7 @@ extern "C" fn h_call_setter<H: JitHost>(
     setter_bits: u64,
 ) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_call_setter(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, o as u8, a as u8, setter_bits)
+        host.jit_call_setter(ctx.frame(pc), o as u8, a as u8, setter_bits)
     })
 }
 
@@ -217,7 +211,7 @@ extern "C" fn h_define_prop_slow<H: JitHost>(
     fb: u32,
 ) -> u32 {
     status::<H>(ctx, pc, |ctx, host| {
-        host.jit_define_prop_slow(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, o as u8, name as u16, a as u8, fb as u16)
+        host.jit_define_prop_slow(ctx.frame(pc), o as u8, name as u16, a as u8, fb as u16)
     })
 }
 
@@ -262,19 +256,19 @@ extern "C" fn h_truthy<H: JitHost>(ctx: *mut JitCtx, val_bits: u64) -> u32 {
 
 extern "C" fn h_cmp_slow<H: JitHost>(ctx: *mut JitCtx, pc: u32) -> u32 {
     answer::<H>(ctx, pc, |ctx, host| {
-        host.jit_cmp_slow(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top)
+        host.jit_cmp_slow(ctx.frame(pc))
     })
 }
 
 extern "C" fn h_for_in_next<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, a: u32) -> u32 {
     answer::<H>(ctx, pc, |ctx, host| {
-        host.jit_for_in_next(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, a as u8)
+        host.jit_for_in_next(ctx.frame(pc), d as u8, a as u8)
     })
 }
 
 extern "C" fn h_iterator_step<H: JitHost>(ctx: *mut JitCtx, pc: u32, d: u32, i: u32, n: u32) -> u32 {
     answer::<H>(ctx, pc, |ctx, host| {
-        host.jit_iterator_step(ctx.loaded_id, pc, ctx.frame_base, ctx.frame_top, d as u8, i as u8, n as u8)
+        host.jit_iterator_step(ctx.frame(pc), d as u8, i as u8, n as u8)
     })
 }
 
