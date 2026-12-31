@@ -102,7 +102,7 @@ fn every_style_relevant_key_change_restarts_the_recording() {
             page_focus: None,
             hover: None,
             active: None,
-            fonts: 0,
+            fonts: (0, 0),
             containers: 0,
         };
         let mut changed = original.clone();
@@ -383,7 +383,7 @@ fn replay_skips_the_cascade_and_an_unrecorded_node_still_cascades() {
         page_focus: None,
         hover: None,
         active: None,
-        fonts: 0,
+        fonts: (0, 0),
         containers: 0,
     };
     let recorded_node = rustkit_dom::NodeId::new(7);
@@ -443,7 +443,7 @@ fn a_replay_the_recording_does_not_cover_cascades_without_an_index() {
             page_focus: None,
             hover: None,
             active: None,
-            fonts: 0,
+            fonts: (0, 0),
             containers: 0,
         })
         .expect("records");

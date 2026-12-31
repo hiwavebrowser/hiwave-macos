@@ -22,6 +22,10 @@ const BIG: &str = "<!doctype html><style>@font-face { font-family: A; src: url(/
     span { font: 20px/20px monospace; } #a { font-family: A; } #b { font-family: B; } #c { font-family: C; }</style>\
     <p id=t>0</p><span id=a>XXXXX</span> <span id=b>XXXXX</span> <span id=c>XXXXX</span>";
 
+/// Its font is in a linked sheet, for a script to take out and put back.
+const LINKED: &str = "<!doctype html><link id=l rel=stylesheet href=/font.css>\
+    <style>span { font: 20px/20px Linked, monospace; }</style><p id=t>0</p><span id=s>XXXXX</span>";
+
 struct Pages {
     engine: Engine,
     rt: tokio::runtime::Runtime,
@@ -34,7 +38,9 @@ impl Pages {
         let server = serve_byte_routes(vec![
             ("/small", "text/html", html(SMALL)),
             ("/big", "text/html", html(BIG)),
-            ("/none", "text/html", html("<p>none</p>")),
+            ("/linked", "text/html", html(LINKED)),
+            ("/font.css", "text/css", html("@font-face { font-family: Linked; src: url(/d.ttf); }")),
+            ("/d.ttf", "font/ttf", big_font()),
             ("/small.ttf", "font/ttf", AHEM.to_vec()),
             ("/a.ttf", "font/ttf", big_font()),
             ("/b.ttf", "font/ttf", big_font()),
@@ -54,6 +60,14 @@ impl Pages {
         let url = Url::parse(&format!("http://{host}:{}{path}", self.server.port)).unwrap();
         self.rt.block_on(self.engine.load_url(view, url)).expect("load");
         self.rt.block_on(self.engine.pump_live(view, 16));
+    }
+
+    fn run(&mut self, view: EngineViewId, script: &str) {
+        self.engine.execute_script(view, script).expect("script");
+        for _ in 0..40 {
+            self.rt.block_on(self.engine.pump_live(view, 16));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// `ids`' widths after a layout.
@@ -84,4 +98,21 @@ fn a_page_past_the_cap_keeps_every_web_font_it_shows() {
     let big = pages.view();
     pages.load(big, "127.0.0.1", "/big");
     assert_eq!(pages.widths(big, "abc"), "100,100,100");
+}
+
+/// A font no open document declares is given up past the cap, and fetched again for a sheet that
+/// declares it again.
+#[test]
+fn a_font_given_up_is_fetched_again_when_a_sheet_declares_it() {
+    let mut pages = Pages::new();
+    let (linked, big) = (pages.view(), pages.view());
+    pages.load(linked, "127.0.0.1", "/linked");
+    pages.run(linked, "");
+    assert_eq!(pages.widths(linked, "s"), "100", "the web font is there");
+    pages.run(linked, "window.l = document.getElementById('l'); l.remove();");
+    pages.load(big, "localhost", "/big");
+    let held = pages.engine.lctx.font_loader.loaded_bytes();
+    assert_eq!(held, 3 * big_font().len(), "the open view's three, not the one no document declares");
+    pages.run(linked, "document.head.appendChild(l);");
+    assert_eq!(pages.widths(linked, "s"), "100", "fetched again");
 }

@@ -32,11 +32,10 @@ pub(crate) struct StyleMemoKey {
     /// them and the elements above them.
     pub(crate) hover: Option<usize>,
     pub(crate) active: Option<usize>,
-    /// How many web faces the view's font partition has loaded (the loader
-    /// only grows a partition, so the count names the set): `ch` lengths
+    /// Which web faces the view's font partition has loaded (`FontLoader::set_version`): `ch` lengths
     /// resolve against the element's font, so a face arriving between two
     /// builds can change a cascade.
-    pub(crate) fonts: usize,
+    pub(crate) fonts: (usize, u64),
     /// CQ1: the laid-out container sizes the build answers `@container`
     /// queries with (`containers_fingerprint`).
     pub(crate) containers: u64,
