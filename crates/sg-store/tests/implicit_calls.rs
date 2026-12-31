@@ -69,7 +69,7 @@ fn a_script_that_writes_a_global_by_a_declaration_is_in_the_frames() {
         let vm = vm(jit);
         let run = |source: &str| vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies")).map(|_| ());
         assert_eq!((run(first), run(second)), (Ok(()), Err(Halt::Throw)));
-        let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| (f.function, f.line)).collect();
-        assert_eq!(frames, [("say".to_owned(), 1), ("set".to_owned(), 2), (String::new(), 2)], "compiled {jit}");
+        let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| format!("{} {}:{}", f.function, f.line, f.column)).collect();
+        assert_eq!(frames, ["say 1:18", "set 2:51", " 2:19"], "compiled {jit}");
     }
 }
