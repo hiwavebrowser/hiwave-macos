@@ -2,7 +2,7 @@
 //! (docs/diagnostics/2026-12-31/invalid_selectors: `record.mjs` asks querySelector, querySelectorAll, matches and closest).
 
 use super::*;
-use crate::selector_syntax::is_selector_list;
+use crate::selector_syntax::{is_selector_list, tokens};
 
 const RECORD: &str = include_str!("../../../../docs/diagnostics/2026-12-31/invalid_selectors/cft148.json");
 
@@ -37,10 +37,36 @@ fn the_grammar_takes_every_selector_chrome_takes() {
 fn a_selector_cut_anywhere_has_an_answer() {
     for (selector, _) in cases().iter().filter(|(s, _)| s.len() < 80) {
         for (at, _) in selector.char_indices() {
-            for end in ["", "\\", "\"", "(", "[", "/*", "|", "é", "\r\n", "\\\r\n"] {
+            for end in ["", "-->", "<!--", "\\", "\"", "(", "[", "/*", "|", "é", "\r\n", "\\\r\n"] {
                 is_selector_list(&format!("{}{end}", &selector[..at]));
                 is_selector_list(&format!("{end}{}", &selector[at..]));
             }
         }
+    }
+}
+
+/// A token goes past a character at least, so a text has no more tokens than characters, and `:is()`, which reads whatever is in
+/// it, comes to its end. The texts are random, from the pieces that mean something to the tokenizer.
+#[test]
+fn a_text_has_no_more_tokens_than_characters() {
+    const PIECES: [&str; 40] = [
+        "-->", "<!--", "--", "-", ">", "<", "!", "(", ")", "[", "]", "{", "}", ":is(", ":where(", ":not(", "a", "é", "1", ".", "+", "%", "#", "\\", "\"", "'",
+        "\n", "\r", "\r\n", "\u{c}", " ", "/*", "*/", "/", "*", ",", "|", "=", "\0", ":",
+    ];
+    let mut random = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % below as u64) as usize
+    };
+    for piece in PIECES {
+        assert!(tokens(piece) <= piece.chars().count(), "{piece:?}");
+    }
+    for _ in 0..100_000 {
+        let text: String = (0..next(12)).map(|_| PIECES[next(PIECES.len())]).collect();
+        assert!(tokens(&text) <= text.chars().count(), "{text:?}");
+        is_selector_list(&text);
+        is_selector_list(&format!(":is({text}"));
     }
 }

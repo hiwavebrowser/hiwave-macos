@@ -24,7 +24,7 @@ enum Token<'a> {
     Number(&'a str),
     Space,
     Char(char),
-    /// What no selector has in it: a string that a line's end breaks off, `-->`.
+    /// What no selector has in it: a string that a line's end breaks off, `-->` and `<!--`.
     Bad,
     End,
 }
@@ -459,6 +459,7 @@ impl<'a> Parser<'a> {
 
     // ---- tokens ----
 
+    /// The next token. Every one but `End` goes past a character at least: `forgiving` reads until the end.
     fn token(&mut self) -> Token<'a> {
         while let Some(comment) = self.rest.strip_prefix("/*") {
             self.rest = comment.find("*/").map_or("", |end| &comment[end + 2..]);
@@ -484,7 +485,8 @@ impl<'a> Parser<'a> {
             }
             return Token::Number(&all[..all.len() - self.rest.len()]);
         }
-        if all.starts_with("-->") {
+        if let Some(rest) = all.strip_prefix("-->").or_else(|| all.strip_prefix("<!--")) {
+            self.rest = rest;
             return Token::Bad;
         }
         if starts_ident(all) {
@@ -602,4 +604,12 @@ fn is_nth(text: &str) -> bool {
     let offset = offset.trim_start_matches(is_space);
     let signed = offset.strip_prefix(['+', '-']).map(|rest| digits(rest.trim_start_matches(is_space)));
     (step.is_empty() || digits(step)) && (offset.is_empty() || signed == Some(true))
+}
+
+/// How many tokens `text` has.
+#[cfg(test)]
+pub(crate) fn tokens(text: &str) -> usize {
+    let mut parser = Parser { rest: text, next: Token::End, depth: 0 };
+    // One more than there can be is enough to see that they do not end.
+    (0..=text.chars().count()).take_while(|_| parser.token() != Token::End).count()
 }

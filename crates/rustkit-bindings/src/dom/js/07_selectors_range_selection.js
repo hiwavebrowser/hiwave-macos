@@ -2,10 +2,12 @@
     // collections are static snapshots (pin §4: live HTMLCollection later).
     function invalid(o, sel, method) {
         var t = slotOf(o).t, on = t === 9 ? 'Document' : t === 11 ? 'DocumentFragment' : 'Element';
-        throw new DOMException("Failed to execute '" + method + "' on '" + on + "': " + (String(sel) === '' ?
+        throw new DOMException("Failed to execute '" + method + "' on '" + on + "': " + (sel === '' ?
             'The provided selector is empty.' : "'" + sel + "' is not a valid selector."), 'SyntaxError');
     }
+    // The argument is made a string once: an object's `toString` sees each time.
     function select(o, sel, method, kind) {
+        if (typeof sel !== 'string') sel = String(sel);
         var ids = collect(o, kind || 'selector', sel);
         if (ids === false) invalid(o, sel, method);
         return ids;
@@ -50,8 +52,9 @@
     DocumentFragment.prototype.getElementById = function (id) { return findById(this, id); };
     function matches(el, sel, method) {
         var s = slotOf(el);
+        if (typeof sel !== 'string') sel = String(sel);
         if (s.gen !== gen) return false;
-        var r = N.matches(s.gen, s.id, String(sel));
+        var r = N.matches(s.gen, s.id, sel);
         if (r === 'SyntaxError') invalid(el, sel, method);
         return r === true;
     }
@@ -60,7 +63,7 @@
         return matches(this, sel, 'webkitMatchesSelector');
     };
     Element.prototype.closest = function (sel) {
-        sel = String(sel);
+        if (typeof sel !== 'string') sel = String(sel);
         for (var el = this; el; el = el.parentElement) {
             if (matches(el, sel, 'closest')) return el;
         }

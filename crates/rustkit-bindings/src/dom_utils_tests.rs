@@ -86,6 +86,9 @@ fn a_bad_selector_s_error_says_what_chrome_s_does() {
     for selector in ["!", "", " "] {
         assert_eq!(read(&format!("say('{selector}')")), record["messages"][selector], "{selector:?}");
     }
+    // Each call asks an object for its string once.
+    let asked = ev(&b, "var n = 0; say({ toString: function () { n++; return '!'; } }); String(n)");
+    assert!(asked.contains('6'), "{asked}");
 }
 
 #[test]
