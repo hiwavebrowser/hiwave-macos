@@ -245,6 +245,9 @@ pub struct CompiledFn {
     pub(crate) pc_offsets: Box<[u32]>,
     /// True if this function is eligible for fast direct JIT-to-JIT calls.
     pub fast_callable: bool,
+    /// True if it has a `finally`, which also runs when a stop unwinds the function. The host does that, so compiled code
+    /// calls such a function through it.
+    pub has_finally: bool,
     /// True if callee is sloppy and accesses `this` (fast call requires `this` to be an object).
     pub needs_this_obj: bool,
     pub params: u16,

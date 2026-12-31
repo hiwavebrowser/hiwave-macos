@@ -205,6 +205,7 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
         feedback: usize::from(func.feedback),
         pc_offsets: pc_offsets.into_boxed_slice(),
         fast_callable: is_fast_callable(func),
+        has_finally: func.handlers.iter().any(|h| h.is_finally),
         needs_this_obj: func.flags.this && !func.flags.strict && !func.flags.arrow,
         params: u16::from(func.params),
         frame_size: func.frame_size() as u16,
