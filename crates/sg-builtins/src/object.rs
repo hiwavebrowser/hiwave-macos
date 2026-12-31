@@ -1,6 +1,6 @@
 //! `Object` and `Object.prototype`.
 use crate::iterator::Iteration;
-use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, wrong_value};
+use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, unworded, wrong_value};
 use crate::{built, constructor, create_from, is_absent, kept, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Property, Refusal, Scope, Store, Word};
 
@@ -201,7 +201,7 @@ fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, propert
             return Err(element_stays(cx, "", object));
         }
         if property.writable == Some(false) {
-            return Err(refuse(cx, ErrorKind::Type, None));
+            return Err(unworded(cx, ErrorKind::Type, "Cannot redefine property: length"));
         }
     }
     Err(match refusal {
@@ -232,7 +232,7 @@ pub(crate) fn about_key<S: Store>(cx: &Scope<'_, S>, before: &str, key: Key, aft
         Err(halt) => return halt,
     }
     text.extend(after.encode_utf16());
-    refuse(cx, ErrorKind::Type, Some(&text))
+    refuse(cx, ErrorKind::Type, &text)
 }
 
 /// Throws the `TypeError` for an array that could not be made as short as asked: its last element cannot be deleted.
