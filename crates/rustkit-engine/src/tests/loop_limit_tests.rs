@@ -48,6 +48,31 @@ fn a_twelve_million_iteration_loop_completes_in_one_turn() {
     assert!(threw(&engine, id).is_empty(), "{:?}", threw(&engine, id));
 }
 
+/// Chrome runs this loop to its end. It goes round more often than the limit of a configuration without a time budget, in
+/// far less than the time a page's script has in the app. Run it alone with `--ignored`: where scripts are interpreted it takes
+/// about 12 s. The rule itself is held by [`the_app_has_no_loop_limit_where_the_time_budget_stops_a_script`] and
+/// `rustkit-js/tests/loop_limit_in_a_turn.rs`.
+#[test]
+#[ignore = "about 12 s without machine code: run alone with --ignored"]
+fn a_loop_of_more_than_a_thousand_million_rounds_completes_in_the_app() {
+    let (mut engine, id) = view(EngineConfig::as_the_app());
+    engine
+        .load_html(id, "<html><body><script>(function () { var n = 0; while (++n < 1000000100); window.done = n; })();</script></body></html>")
+        .expect("load_html");
+    assert_eq!(engine.execute_script(id, "window.done").unwrap(), "Number(1000000100.0)", "{:?}", engine.script_log(id));
+}
+
+/// The app counts no loop's rounds while its time budget runs; script outside a turn is still held to a count.
+#[test]
+fn the_app_has_no_loop_limit_where_the_time_budget_stops_a_script() {
+    let app = EngineConfig::as_the_app();
+    assert!(app.interrupt_scripts_at_budget);
+    assert_eq!(loop_limits(&app), (1_000_000_000, u64::MAX));
+    let harness = EngineConfig::default();
+    assert!(!harness.interrupt_scripts_at_budget);
+    assert_eq!(loop_limits(&harness), (1_000_000_000, 1_000_000_000));
+}
+
 #[test]
 fn while_true_is_still_stopped_by_the_time_budget() {
     let config = EngineConfig {

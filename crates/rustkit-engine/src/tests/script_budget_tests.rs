@@ -435,6 +435,7 @@ document.createElement('burn');"#
 fn app_config(budget_ms: u64, stop_ms: u64) -> EngineConfig {
     EngineConfig {
         live_script_stop_ms: Some(stop_ms),
+        script_loop_iteration_limit: u64::MAX,
         ..config(budget_ms)
     }
 }
