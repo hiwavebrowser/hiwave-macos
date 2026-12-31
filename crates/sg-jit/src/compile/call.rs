@@ -1,7 +1,7 @@
 //! Direct polymorphic `CallIcSlot`, slow `Call`/`Construct`, and `Return` codegen.
 
 use super::{
-    emit_ic_addr, emit_sync_fuel_and_call, FUEL_RELOAD, MAX_FRAMES, OBJECT_KIND, OFF_FN_CODE, OFF_TAG, RESERVE,
+    emit_ic_addr, emit_sync_fuel_and_call, FUEL_RELOAD, OBJECT_KIND, OFF_FN_CODE, OFF_TAG, RESERVE,
     T_UNDEFINED,
 };
 use crate::arm64::*;
@@ -117,6 +117,10 @@ fn emit_probe_call_ic(a: &mut Asm, fb: u16, matched: Label, slow_call: Label) {
     a.b(probe);
 }
 
+/// `ic_ptr` and `call_ic_ptr` lie next to each other in a [`SaveArea`].
+const IC_PAIR: i32 = offset_of!(SaveArea, ic_ptr) as i32;
+const _: () = assert!(offset_of!(SaveArea, call_ic_ptr) == offset_of!(SaveArea, ic_ptr) + 8);
+
 /// Saves the caller's metadata on the stack, where `JitFrame::caller` reads it. Its depth is in W11; leaves its top
 /// in W1.
 fn emit_save_caller(a: &mut Asm, pc: usize) {
@@ -129,8 +133,7 @@ fn emit_save_caller(a: &mut Asm, pc: usize) {
     a.str_w(W1, SP, offset_of!(SaveArea, top) as u32);
     a.str_w(W2, SP, offset_of!(SaveArea, loaded_id) as u32);
     a.str_w(W3, SP, offset_of!(SaveArea, constructing) as u32);
-    a.str_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
-    a.str_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
+    a.stp_off(X22, X27, IC_PAIR);
     a.str_w(W11, SP, offset_of!(SaveArea, depth) as u32);
     a.mov_imm32(W0, pc as u32);
     a.str_w(W0, SP, offset_of!(SaveArea, pc) as u32);
@@ -189,16 +192,11 @@ fn emit_direct_call_fast(
     a.b_cond(Cond::Ne, slow_call);
     a.bind(this_ok);
 
+    // Too many frames, or past the VM's share of the native stack: the host makes the call, which ends in a RangeError.
     a.ldr_w(W11, X20, offset_of!(JitCtx, depth) as u32);
-    a.mov_imm32(W12, MAX_FRAMES);
+    a.ldr_w(W12, X20, offset_of!(JitCtx, depth_limit) as u32);
     a.cmp_w(W11, W12);
     a.b_cond(Cond::Hs, slow_call);
-
-    // Past the VM's share of the native stack the host makes the call, which ends in a RangeError.
-    a.mov_x(X0, SP);
-    a.ldr_x(X1, X20, offset_of!(JitCtx, stack_limit) as u32);
-    a.cmp_x(X0, X1);
-    a.b_cond(Cond::Lo, slow_call);
 
     a.ldr_w(W12, X20, offset_of!(JitCtx, frame_base) as u32);
     a.add_w_imm(W12, W12, u16::from(w));
@@ -283,8 +281,7 @@ fn emit_direct_call_fast(
     a.ldr_w(W2, SP, offset_of!(SaveArea, top) as u32);
     a.ldr_w(W3, SP, offset_of!(SaveArea, loaded_id) as u32);
     a.ldr_w(W4, SP, offset_of!(SaveArea, constructing) as u32);
-    a.ldr_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
-    a.ldr_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
+    a.ldp_off(X22, X27, IC_PAIR);
     a.ldr_w(W5, SP, offset_of!(SaveArea, depth) as u32);
     a.add_x_imm(SP, SP, size_of::<SaveArea>() as u16);
 

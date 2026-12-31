@@ -1,7 +1,7 @@
 //! Script provenance (`ScriptOrigin`) and throw-site tracking (`ThrowSite`) for HTML error and
 //! `unhandledrejection` reporting (`P0-3`).
 
-use super::{CompiledCall, Site, Trace, Vm, Walk};
+use super::{Site, Trace, Vm};
 use crate::store::{Store, Word};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -49,7 +49,8 @@ impl ThrowSite {
 }
 
 impl ThrowFrame {
-    fn of(site: Site<'_>) -> Self {
+    fn at<S: Store>(vm: &Vm<S>, (id, pc): Place) -> Self {
+        let site = Site { at: vm.loaded(id), pc, base: 0, construct: false };
         let ThrowSite { origin, line, column } = ThrowSite::of(site);
         ThrowFrame { origin, function: site.at.f.name.clone(), line, column }
     }
@@ -60,23 +61,33 @@ pub(crate) struct ActiveCall {
     pub(crate) base: u32,
     pub(crate) code: u32,
     pub(crate) argc: u32,
+    /// Where the caller goes on, when that is the call before this one; or [`ActiveCall::NOWHERE`].
+    from: u32,
 }
 
 impl ActiveCall {
     pub(crate) const NATIVE: u32 = u32::MAX;
+    const NOWHERE: u32 = u32::MAX;
 }
 
+/// Something that script code does and that may run other code: it says which script frames are under that, down to the
+/// first of their run. Below them is the next entry. `calls` is how many of [`OriginState::active_calls`] there are, the
+/// last being that of the function the run is in.
 enum OriginEntry {
-    /// One script frame of a call that compiled code makes.
-    Script { loaded_id: u32, pc: u32 },
+    /// In a function that the interpreter runs.
+    Script { loaded_id: u32, pc: u32, calls: u32 },
+    /// In compiled code: the frame of this number in [`Vm::jit_frames`], and those that called it straight.
+    Compiled { number: u32, calls: u32 },
     Origin { origin: ScriptOrigin },
-    Trace { immediate: ScriptOrigin, page_site: Option<ThrowSite>, frames: Vec<ThrowFrame> },
 }
+
+/// A function by its number, and an instruction of it.
+type Place = (u32, u32);
 
 #[derive(Default)]
 pub(crate) struct OriginState {
     last_throw: RefCell<Option<ThrowSite>>,
-    last_throw_frames: RefCell<Vec<ThrowFrame>>,
+    last_throw_frames: RefCell<Vec<Place>>,
     entries: RefCell<Vec<OriginEntry>>,
     active_calls: RefCell<Vec<ActiveCall>>,
 }
@@ -93,50 +104,79 @@ impl Drop for CallStackGuard<'_> {
     }
 }
 
-/// RAII guard taking back the pushed [`OriginEntry`]s on return or unwind (zero heap cloning on hot JIT paths).
+/// RAII guard taking back the pushed [`OriginEntry`] on return or unwind (zero heap cloning on hot JIT paths).
 pub(crate) struct OriginGuard<'a> {
     state: &'a OriginState,
-    saved: usize,
 }
 
 impl Drop for OriginGuard<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.state.entries.borrow_mut().truncate(self.saved);
+        self.state.entries.borrow_mut().pop();
     }
 }
 
 impl OriginState {
-    /// `None` for a trace without a frame of the interpreter: what calls has made its entries.
+    /// `None` for a trace without a frame of the interpreter: what calls has made its entry.
     pub(crate) fn enter_trace(&self, trace: Option<&Trace<'_>>) -> Option<OriginGuard<'_>> {
-        let trace = trace?;
-        let immediate = trace.current.as_ref()?.at.origin.clone();
-        let page_site = trace.walk().find(|site| site.at.origin.withheld.is_some()).map(ThrowSite::of);
-        let frames = trace.own().take(MAX_FRAMES).map(ThrowFrame::of).collect();
-        Some(self.enter(OriginEntry::Trace { immediate, page_site, frames }))
+        let site = trace?.current_site()?;
+        Some(self.enter_interpreted(site.at.id, site.pc))
     }
 
+    #[inline]
     fn enter(&self, entry: OriginEntry) -> OriginGuard<'_> {
-        let mut entries = self.entries.borrow_mut();
-        let saved = entries.len();
-        entries.push(entry);
-        OriginGuard { state: self, saved }
+        self.entries.borrow_mut().push(entry);
+        OriginGuard { state: self }
     }
 
     pub(crate) fn enter_origin(&self, origin: ScriptOrigin) -> OriginGuard<'_> {
         self.enter(OriginEntry::Origin { origin })
     }
 
-    /// Notes the innermost script frames of a call that compiled code makes, with the calling instructions and
-    /// nothing else: what a report wants of them is made only if there is one.
+    /// Notes what compiled code does, in the frame of this number in [`Vm::jit_frames`].
     #[inline]
-    pub(super) fn enter_compiled(&self, call: &CompiledCall<'_>) -> OriginGuard<'_> {
-        let mut entries = self.entries.borrow_mut();
-        let saved = entries.len();
-        let frames = Walk::of_run(call).take(MAX_FRAMES);
-        entries.extend(frames.map(|site| OriginEntry::Script { loaded_id: site.at.id, pc: site.pc }));
-        entries[saved..].reverse();
-        OriginGuard { state: self, saved }
+    pub(super) fn enter_compiled(&self, number: u32) -> OriginGuard<'_> {
+        let calls = self.active_calls.borrow().len() as u32;
+        self.enter(OriginEntry::Compiled { number, calls })
+    }
+
+    /// Notes what a function does that the interpreter runs, at the instruction `pc`.
+    pub(crate) fn enter_interpreted(&self, loaded_id: u32, pc: u32) -> OriginGuard<'_> {
+        let calls = self.active_calls.borrow().len() as u32;
+        self.enter(OriginEntry::Script { loaded_id, pc, calls })
+    }
+
+    /// Goes through the script frames of all entries, innermost first, until `stop` says so or an embedder's
+    /// [`OriginEntry::Origin`] ends them, which is returned.
+    fn walk<S: Store>(&self, vm: &Vm<S>, mut stop: impl FnMut(Site<'_>) -> bool) -> Option<ScriptOrigin> {
+        let mut at = |(id, pc): Place| stop(Site { at: vm.loaded(id), pc, base: 0, construct: false });
+        let list = self.active_calls.borrow();
+        for entry in self.entries.borrow().iter().rev() {
+            let (stopped, calls) = match entry {
+                OriginEntry::Script { loaded_id, pc, calls } => (at((*loaded_id, *pc)), *calls),
+                OriginEntry::Compiled { number, calls } => {
+                    let compiled = vm.jit_frames.read(*number, |frame| {
+                        std::iter::successors(Some(frame), |frame| frame.caller()).any(|frame| at((frame.loaded_id, frame.pc)))
+                    });
+                    (compiled.unwrap_or(false), *calls)
+                }
+                OriginEntry::Origin { origin } => return Some(origin.clone()),
+            };
+            if stopped {
+                return None;
+            }
+            // The callers of the run's function, which the interpreter runs all of.
+            for i in (1..calls as usize).rev() {
+                let (Some(call), Some(caller)) = (list.get(i), list.get(i - 1)) else { break };
+                if call.from == ActiveCall::NOWHERE {
+                    break;
+                }
+                if at((caller.code, call.from.saturating_sub(1))) {
+                    return None;
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn clear_throw(&self) {
@@ -144,21 +184,12 @@ impl OriginState {
         self.last_throw_frames.borrow_mut().clear();
     }
 
-    fn collect_active_frames<S: Store>(&self, vm: &Vm<S>, out: &mut Vec<ThrowFrame>, limit: usize) {
-        for entry in self.entries.borrow().iter().rev() {
-            if out.len() >= limit {
-                break;
-            }
-            match entry {
-                OriginEntry::Script { loaded_id, pc } => {
-                    out.push(ThrowFrame::of(Site { at: vm.loaded(*loaded_id), pc: *pc, base: 0, construct: false }));
-                }
-                OriginEntry::Trace { frames, .. } => {
-                    let room = limit - out.len();
-                    out.extend(frames.iter().take(room).cloned());
-                }
-                OriginEntry::Origin { .. } => break,
-            }
+    fn collect_active_frames<S: Store>(&self, vm: &Vm<S>, out: &mut Vec<Place>) {
+        if out.len() < MAX_FRAMES {
+            self.walk(vm, |site| {
+                out.push((site.at.id, site.pc));
+                out.len() >= MAX_FRAMES
+            });
         }
     }
 
@@ -167,8 +198,10 @@ impl OriginState {
         if self.last_throw.borrow().is_some() {
             return;
         }
-        let mut stack: Vec<ThrowFrame> = trace.own().take(MAX_FRAMES).map(ThrowFrame::of).collect();
-        self.collect_active_frames(vm, &mut stack, MAX_FRAMES);
+        let mut frames = self.last_throw_frames.borrow_mut();
+        frames.clear();
+        frames.extend(trace.own().take(MAX_FRAMES).map(|site| (site.at.id, site.pc)));
+        self.collect_active_frames(vm, &mut frames);
         // If an embedder frame (`withheld: None`) threw on behalf of a page caller (e.g. DOMException),
         // attribute the throw to the innermost page frame on the call stack (or enclosing re-entrant native call).
         let site = trace
@@ -178,7 +211,6 @@ impl OriginState {
             .or_else(|| self.active_page_site(vm))
             .or_else(|| trace.walk().next().map(ThrowSite::of));
         *self.last_throw.borrow_mut() = site;
-        *self.last_throw_frames.borrow_mut() = stack;
     }
 
     pub(crate) fn set_throw(&self, site: Option<ThrowSite>) {
@@ -193,55 +225,52 @@ impl OriginState {
         self.last_throw.borrow_mut().take()
     }
 
-    pub(crate) fn take_throw_frames(&self) -> Vec<ThrowFrame> {
-        std::mem::take(&mut *self.last_throw_frames.borrow_mut())
+    pub(crate) fn take_throw_frames<S: Store>(&self, vm: &Vm<S>) -> Vec<ThrowFrame> {
+        let places = std::mem::take(&mut *self.last_throw_frames.borrow_mut());
+        places.into_iter().map(|place| ThrowFrame::at(vm, place)).collect()
     }
 
     pub(crate) fn current_frames<S: Store>(&self, vm: &Vm<S>) -> Vec<ThrowFrame> {
-        let mut out = Vec::new();
-        self.collect_active_frames(vm, &mut out, MAX_FRAMES);
-        out
+        let mut places = Vec::new();
+        self.collect_active_frames(vm, &mut places);
+        places.into_iter().map(|place| ThrowFrame::at(vm, place)).collect()
     }
 
     pub(crate) fn active_origin<S: Store>(&self, vm: &Vm<S>) -> Option<ScriptOrigin> {
-        match self.entries.borrow().last()? {
-            OriginEntry::Script { loaded_id, .. } => Some(vm.loaded(*loaded_id).origin.clone()),
-            OriginEntry::Origin { origin } => Some(origin.clone()),
-            OriginEntry::Trace { immediate, .. } => Some(immediate.clone()),
-        }
+        let mut innermost = None;
+        let embedder = self.walk(vm, |site| {
+            innermost = Some(site.at.origin.clone());
+            true
+        });
+        innermost.or(embedder)
     }
 
+    /// Where the page's innermost code is, past any of the embedder's.
     pub(crate) fn active_page_site<S: Store>(&self, vm: &Vm<S>) -> Option<ThrowSite> {
-        for entry in self.entries.borrow().iter().rev() {
-            match entry {
-                OriginEntry::Script { loaded_id, pc } => {
-                    let at = vm.loaded(*loaded_id);
-                    if at.origin.withheld.is_some() {
-                        return Some(ThrowSite::of(Site { at, pc: *pc, base: 0, construct: false }));
-                    }
-                }
-                OriginEntry::Trace { page_site, .. } => return page_site.clone(),
-                OriginEntry::Origin { origin } => {
-                    return origin.withheld.map(|_| ThrowSite { origin: origin.clone(), line: 0, column: 0 });
-                }
+        let mut found = None;
+        let embedder = self.walk(vm, |site| {
+            if site.at.origin.withheld.is_some() {
+                found = Some(ThrowSite::of(site));
             }
-        }
-        None
+            found.is_some()
+        });
+        let named = embedder.filter(|origin| origin.withheld.is_some());
+        found.or_else(|| named.map(|origin| ThrowSite { origin, line: 0, column: 0 }))
     }
 
     pub(crate) fn enter_calls(&self, base: u32, code: u32, argc: u32, native_boundary: bool) -> CallStackGuard<'_> {
         let mut list = self.active_calls.borrow_mut();
         let saved = list.len();
         if native_boundary {
-            list.push(ActiveCall { base: 0, code: ActiveCall::NATIVE, argc: 0 });
+            list.push(ActiveCall { base: 0, code: ActiveCall::NATIVE, argc: 0, from: ActiveCall::NOWHERE });
         }
-        list.push(ActiveCall { base, code, argc });
+        list.push(ActiveCall { base, code, argc, from: ActiveCall::NOWHERE });
         CallStackGuard { state: self, saved }
     }
 
     #[inline]
-    pub(crate) fn push_call(&self, base: u32, code: u32, argc: u32) {
-        self.active_calls.borrow_mut().push(ActiveCall { base, code, argc });
+    pub(crate) fn push_call(&self, base: u32, code: u32, argc: u32, from: u32) {
+        self.active_calls.borrow_mut().push(ActiveCall { base, code, argc, from });
     }
 
     #[inline]
@@ -276,7 +305,7 @@ impl<S: Store> Vm<S> {
     }
 
     pub fn take_throw_frames(&self) -> Vec<ThrowFrame> {
-        self.origin.take_throw_frames()
+        self.origin.take_throw_frames(self)
     }
 
     pub fn current_frames(&self) -> Vec<ThrowFrame> {

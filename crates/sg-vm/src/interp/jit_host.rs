@@ -226,12 +226,14 @@ impl<S: Store> Host<'_, S> {
     fn at(&self, frame: JitFrame<'_>, f: impl FnOnce(&CompiledCall<'_>) -> Result<u32, Halt>) -> u32 {
         self.store.set_top(frame.top as usize);
         let call = CompiledCall { frame, functions: &self.vm.functions, callers: self.callers, bridge: self.bridge };
-        let _origin = self.origin.enter_compiled(&call);
-        f(&call).unwrap_or_else(|halt| {
-            if halt == Halt::Throw {
-                self.note_throw(&Trace { bridge: Bridge::Compiled(&call), current: None, callers: &[] });
-            }
-            halt_to_exit(halt)
+        self.jit_frames.with(frame, |number| {
+            let _origin = self.origin.enter_compiled(number);
+            f(&call).unwrap_or_else(|halt| {
+                if halt == Halt::Throw {
+                    self.note_throw(&Trace { bridge: Bridge::Compiled(&call), current: None, callers: &[] });
+                }
+                halt_to_exit(halt)
+            })
         })
     }
 

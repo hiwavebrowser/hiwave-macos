@@ -1,7 +1,8 @@
 //! Error and `unhandledrejection`/`rejectionhandled` event dispatch and diagnostics for the SG backend (`P0-3`).
 
 use crate::limits::ExecutionDeadline;
-use crate::types::{ErrorReport, ScriptPosition};
+use crate::limits::page_text;
+use crate::types::{ErrorReport, ScriptFrame, ScriptPosition};
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Kind, Local, Persistent, RealmId as SgRealmId, Scope, ScriptOrigin, ThrowFrame, ThrowSite, Vm};
 use std::cell::{Cell, RefCell};
@@ -14,6 +15,8 @@ const MAX_REJECTION_REPORTS: usize = 10_000;
 const MAX_REPORTED_TEXTS: usize = 1024;
 const MAX_UNSUPPORTED: usize = 64;
 const MAX_REJECTION_ROUNDS: usize = 16;
+const MAX_FRAMES: usize = 32;
+const MAX_FUNCTION_CHARS: usize = 128;
 
 struct ScriptEntry {
     realm: usize,
@@ -197,24 +200,28 @@ impl SgDiag {
         self.realm_map.borrow().get(&sg_realm).copied()
     }
 
-    fn told(&self, realm: usize, site: Option<&ThrowSite>, withheld: bool) -> Told {
-        if withheld {
+    /// What the page is told of where an error came from. A module's name is the URL it was fetched from, so its file
+    /// is known when no `<script>` named it.
+    fn told(&self, realm: usize, site: Option<&ThrowSite>, withheld: bool, module: bool) -> Told {
+        let script = site.and_then(|site| self.script(&site.origin.name, realm));
+        if withheld || script.as_ref().is_some_and(|(_, muted)| *muted) {
             return Told::Nothing;
         }
-        let doc = || self.documents.borrow().get(&realm).cloned().unwrap_or_default();
-        if let Some(site) = site {
-            if !site.origin.name.is_empty() {
-                if let Some((url, _)) = self.script(&site.origin.name, realm) {
-                    return Told::At { file: url, line: site.line, column: site.column };
-                }
-            }
+        let file = match (site, script) {
+            (Some(_), Some((url, _))) => Some(url),
+            (Some(site), None) if module && !site.origin.name.is_empty() => Some(site.origin.name.to_string()),
+            _ => None,
+        };
+        match (site, file) {
+            (Some(site), Some(file)) => Told::At { file, line: site.line, column: site.column },
+            _ => Told::At { file: self.documents.borrow().get(&realm).cloned().unwrap_or_default(), line: 0, column: 0 },
         }
-        Told::At { file: doc(), line: 0, column: 0 }
     }
 
     /// Dispatches `host.fireError(err, msg, file, line, col)` in the currently entered realm.
     /// Returns `true` if a listener canceled the event (`fireError` returned `false`).
-    pub(crate) fn announce_error(
+    #[allow(clippy::too_many_arguments)]
+    fn announce_error(
         &self,
         cx: &Scope<'_, HeapStore>,
         host: Local,
@@ -222,6 +229,7 @@ impl SgDiag {
         realm: usize,
         site: Option<&ThrowSite>,
         withheld: bool,
+        module: bool,
         deadline: &ExecutionDeadline,
     ) -> bool {
         if !self.error_events.get() || self.announcing_error.get() || deadline.hit.get() {
@@ -233,7 +241,7 @@ impl SgDiag {
         if !cx.is_callable(fire) {
             return false;
         }
-        let args = match self.told(realm, site, withheld) {
+        let args = match self.told(realm, site, withheld, module) {
             Told::Nothing => {
                 let Ok(msg) = cx.string("Script error.") else { return false };
                 let Ok(empty) = cx.string("") else { return false };
@@ -263,33 +271,85 @@ impl SgDiag {
         }
     }
 
+    /// An exception no script caught, in the entered realm: the page's `error` event, then the embedder's report.
+    /// Returns whether the page canceled the event.
+    pub(crate) fn uncaught(&self, cx: &Scope<'_, HeapStore>, value: Local, how: &Uncaught<'_>) -> bool {
+        let reports = self.error_reports_on.get();
+        let withheld = how.withheld.filter(|_| self.error_events.get());
+        if !reports && withheld.is_none() {
+            return false;
+        }
+        let mut report = build_report(cx, value, how.site, how.frames, self, false, false);
+        report.module = how.module.map(str::to_owned);
+        if let Some(withheld) = withheld {
+            let realm = self.realm_index_for_sg(cx.active_realm_id()).unwrap_or(self.current_realm.get());
+            let host = self.realm_hosts.borrow().get(&realm).copied();
+            // Chrome 148 places an error where it was made, and any other value where it was thrown.
+            let own = report.frames.first().filter(|_| report.located).map(|at| ThrowSite {
+                origin: ScriptOrigin { name: Rc::from(at.path.as_str()), withheld: Some(withheld) },
+                line: at.line,
+                column: at.column,
+            });
+            if let Some(host) = host.and_then(|host| cx.pinned(host).ok()) {
+                report.canceled =
+                    self.announce_error(cx, host, value, realm, own.as_ref().or(how.site), withheld, how.is_module, how.deadline);
+            }
+        }
+        let canceled = report.canceled;
+        if reports {
+            self.push_report(report);
+        }
+        canceled
+    }
+
+    /// The report of a listener, a timer or another host turn the engine stopped. The page hears nothing of it.
+    pub(crate) fn stopped(&self) {
+        if !self.error_reports_on.get() {
+            return;
+        }
+        const TEXT: &str = "the script was interrupted";
+        self.push_report(ErrorReport {
+            value: "error",
+            name: Some("Error"),
+            message: self.keep_text.get().then(|| TEXT.to_owned()),
+            message_len: Some(TEXT.len()),
+            frames: Vec::new(),
+            functions: Vec::new(),
+            located: false,
+            rejection: false,
+            module: None,
+            canceled: false,
+        });
+    }
+
     /// Handles `__rk.reportError(value, forThePage)` from listener/timer/reportError wrappers.
     pub(crate) fn handle_reported_error(
         &self,
         cx: &Scope<'_, HeapStore>,
-        host: Local,
         value: Local,
         site: Option<&ThrowSite>,
+        frames: &[ThrowFrame],
         deadline: &ExecutionDeadline,
     ) {
-        let realm = self.realm_index_for_sg(cx.active_realm_id()).unwrap_or(self.current_realm.get());
         let withheld = site.and_then(|s| s.origin.withheld);
-        let frames = cx.vm().take_throw_frames();
-        let report = build_report(cx, value, site, &frames, self, false, false);
-        if let Some(withheld) = withheld {
-            let canceled = self.announce_error(cx, host, value, realm, site, withheld, deadline);
-            if canceled {
-                if self.error_reports_on.get() {
-                    self.push_report(ErrorReport { canceled: true, ..report });
-                }
-                return;
-            }
-        }
-        self.push_reported_text(describe_value(cx, value));
-        if self.error_reports_on.get() {
-            self.push_report(report);
+        let canceled = self.uncaught(cx, value, &Uncaught { site, frames, withheld, module: None, is_module: false, deadline });
+        if !canceled {
+            self.push_reported_text(page_text(describe_value(cx, value)));
         }
     }
+}
+
+/// How an exception came to be uncaught.
+pub(crate) struct Uncaught<'a> {
+    pub(crate) site: Option<&'a ThrowSite>,
+    pub(crate) frames: &'a [ThrowFrame],
+    /// Whether the page is told no details; `None` when it is told nothing at all.
+    pub(crate) withheld: Option<bool>,
+    /// The module whose error it is, when it came after the step that ran it.
+    pub(crate) module: Option<&'a str>,
+    /// Some module's code threw it.
+    pub(crate) is_module: bool,
+    pub(crate) deadline: &'a ExecutionDeadline,
 }
 
 /// Formats a JS value concisely without running any page code (no `toString`, no getters, no Proxy traps).
@@ -410,6 +470,16 @@ fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> O
     None
 }
 
+/// As [`format_error_with_frames`], with the frames an error was made with.
+pub(crate) fn text_with_frames(mut text: String, frames: &[ScriptFrame]) -> String {
+    use std::fmt::Write;
+    for frame in frames {
+        let name = frame.function.as_deref().unwrap_or("<main>");
+        let _ = write!(text, "\n    at {name} ({}:{}:{})", frame.at.path, frame.at.line, frame.at.column);
+    }
+    text
+}
+
 /// Formats an uncaught value with any named page stack frames for script evaluation error text.
 pub(crate) fn format_error_with_frames(text: &str, throw_frames: &[ThrowFrame]) -> String {
     use std::fmt::Write;
@@ -424,63 +494,67 @@ pub(crate) fn format_error_with_frames(text: &str, throw_frames: &[ThrowFrame]) 
     out
 }
 
-/// Parses frames directly from an Error instance's internal `STACK` slot without running any JS getter.
-fn frames_from_error_slot(cx: &Scope<'_, HeapStore>, value: Local) -> (Vec<ScriptPosition>, bool) {
-    if !cx.is_object(value) || cx.class(value) != Class::Error {
-        return (Vec::new(), false);
+/// A function's name for a log: `None` for top-level code, and for a name that could pass for more than one.
+fn function_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || (name.starts_with('<') && name.ends_with('>')) || name.chars().any(|c| c.is_control() || "()\u{2028}\u{2029}".contains(c)) {
+        return None;
     }
-    let Ok(slot) = cx.slot(value, 0) else {
-        return (Vec::new(), false);
+    Some(name.chars().take(MAX_FUNCTION_CHARS).collect())
+}
+
+/// The page's frames in named scripts, innermost first, and whether the innermost page code is the first of them (it
+/// is not when that code is in no script of its own: `eval` code, an `on*` handler).
+pub(crate) fn page_frames(frames: &[ThrowFrame], names: bool) -> (Vec<ScriptFrame>, bool) {
+    let mut page = frames.iter().filter(|f| f.origin.withheld.is_some()).peekable();
+    let located = page.peek().is_some_and(|f| !f.origin.name.is_empty());
+    let frame = |f: &ThrowFrame| ScriptFrame {
+        function: names.then(|| function_name(&f.function)).flatten(),
+        at: ScriptPosition { path: f.origin.name.to_string(), line: f.line, column: f.column },
     };
-    if !cx.is_string(slot) {
-        return (Vec::new(), false);
-    }
-    let text = String::from_utf16_lossy(&cx.units(slot));
-    let mut frames = Vec::new();
-    let mut saw_first = false;
-    let mut located = false;
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("at ") else {
+    (page.filter(|f| !f.origin.name.is_empty()).take(MAX_FRAMES).map(frame).collect(), located)
+}
+
+/// The frames an error was made with, as [`page_frames`] gives them, from the engine's own note: nothing the page put
+/// in `stack` is read, and no code runs. `located` also when the embedder's code made it for the page's.
+pub(crate) fn error_frames(cx: &Scope<'_, HeapStore>, value: Local, names: bool, by_host: bool) -> (Vec<ScriptFrame>, bool) {
+    let text = sg_builtins::own_frames(cx, value).unwrap_or_default();
+    let mut located = None;
+    let mut out = Vec::new();
+    for line in text.split("\n    at ").skip(1) {
+        let (name, place) = match line.strip_suffix(')').and_then(|line| line.rsplit_once(" (")) {
+            Some((name, place)) => (name, place),
+            None => ("", line),
+        };
+        // A built-in between two frames of the page's.
+        if place == "<anonymous>" {
             continue;
-        };
-        let loc = if let Some(open) = rest.rfind('(') {
-            if rest.ends_with(')') {
-                &rest[open + 1..rest.len() - 1]
-            } else {
-                rest
-            }
-        } else {
-            rest
-        };
-        let Some((before_col, col_s)) = loc.rsplit_once(':') else {
-            continue;
-        };
-        let Ok(column) = col_s.parse::<u32>() else {
-            continue;
-        };
-        let Some((file, line_s)) = before_col.rsplit_once(':') else {
-            continue;
-        };
-        let Ok(line_no) = line_s.parse::<u32>() else {
-            continue;
-        };
-        let anonymous = file.is_empty() || file == "<anonymous>";
-        if !saw_first {
-            saw_first = true;
-            located = !anonymous;
         }
-        if !anonymous {
-            frames.push(ScriptPosition {
-                path: file.to_owned(),
-                line: line_no,
-                column,
-            });
-            if frames.len() >= 32 {
-                break;
-            }
+        let bare = |text: &str| {
+            let text = text.strip_prefix("async ").unwrap_or(text);
+            text.strip_prefix("new ").unwrap_or(text).to_owned()
+        };
+        let place = if name.is_empty() { bare(place) } else { place.to_owned() };
+        let mut parts = place.rsplitn(3, ':');
+        let (Some(Ok(column)), Some(Ok(line)), Some(path)) =
+            (parts.next().map(str::parse::<u32>), parts.next().map(str::parse::<u32>), parts.next())
+        else {
+            continue;
+        };
+        if path.is_empty() || path == "<anonymous>" {
+            located.get_or_insert(by_host);
+            continue;
         }
+        located.get_or_insert(true);
+        if out.len() == MAX_FRAMES {
+            break;
+        }
+        out.push(ScriptFrame {
+            function: names.then(|| function_name(&bare(name))).flatten(),
+            at: ScriptPosition { path: path.to_owned(), line, column },
+        });
     }
-    (frames, located)
+    (out, located.unwrap_or(false))
 }
 
 pub(crate) fn build_report(
@@ -521,55 +595,24 @@ pub(crate) fn build_report(
         Kind::Object if cx.class(value) == Class::Array => ("array", None, None, None),
         Kind::Object | Kind::Hole => ("object", None, None, None),
     };
-    let (frames, located) = if !throw_frames.is_empty() {
-        let mut page_frames = Vec::new();
-        let mut saw_page = false;
-        let mut is_located = false;
-        for f in throw_frames {
-            if f.origin.withheld.is_none() {
-                continue;
-            }
-            if !saw_page {
-                saw_page = true;
-                is_located = !f.origin.name.is_empty();
-            }
-            if !f.origin.name.is_empty() {
-                page_frames.push(ScriptPosition {
-                    path: f.origin.name.to_string(),
-                    line: f.line,
-                    column: f.column,
-                });
-                if page_frames.len() >= 32 {
-                    break;
-                }
-            }
-        }
-        (page_frames, is_located)
-    } else {
-        let (slot_frames, slot_located) = frames_from_error_slot(cx, value);
-        if !slot_frames.is_empty() {
-            (slot_frames, slot_located)
-        } else {
-            match site {
-                Some(site) if !site.origin.name.is_empty() => (
-                    vec![ScriptPosition {
-                        path: site.origin.name.to_string(),
-                        line: site.line,
-                        column: site.column,
-                    }],
-                    true,
-                ),
-                _ => (Vec::new(), false),
-            }
-        }
-    };
+    // An error is placed where it was made, as Chrome 148 places it.
+    let by_host = throw_frames.first().is_some_and(|f| f.origin.withheld.is_none());
+    let (mut frames, mut located) = error_frames(cx, value, keep, by_host);
+    if frames.is_empty() {
+        (frames, located) = page_frames(throw_frames, keep);
+    }
+    if let (true, Some(site)) = (frames.is_empty() && throw_frames.is_empty(), site.filter(|site| !site.origin.name.is_empty())) {
+        let at = ScriptPosition { path: site.origin.name.to_string(), line: site.line, column: site.column };
+        (frames, located) = (vec![ScriptFrame { function: None, at }], true);
+    }
+    let functions = if keep { frames.iter_mut().map(|f| f.function.take()).collect() } else { Vec::new() };
     ErrorReport {
         value: val_kind,
         name: err_name,
         message,
         message_len,
-        frames,
-        functions: Vec::new(),
+        frames: frames.into_iter().map(|f| f.at).collect(),
+        functions,
         located,
         rejection,
         module: None,

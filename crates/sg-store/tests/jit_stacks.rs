@@ -126,6 +126,28 @@ fn the_frames_of_a_throw_are_the_same_in_compiled_code() {
     }
 }
 
+/// An accessor called by an operation of a function, interpreted or compiled, has each caller below it once.
+#[test]
+fn the_frames_below_an_accessor_are_there_once() {
+    for (what, accessor) in [("read", "o.g"), ("written", "o.g = 1"), ("read by key", "o[key]"), ("written by key", "o[key] = 1")] {
+        let frames = |jit: bool| -> Vec<ThrowFrame> {
+            let vm = vm(jit, 0);
+            let source = format!(
+                "var key = 'g', end = false, o = {{ get g() {{ return t(); }}, set g(v) {{ t(); }} }};\n\
+                 function t() {{ if (end) throw 5; return 1; }}\nfunction c() {{ return {accessor}; }}\n\
+                 function b() {{ return c() + 1; }}\nfunction a() {{ return b(); }}\n\
+                 for (var i = 0; i < 40; i++) a();\nend = true; a();"
+            );
+            assert_eq!(run(&vm, &source), Err(Halt::Throw), "{what}");
+            vm.take_throw_frames()
+        };
+        let plain = frames(false);
+        let names: Vec<&str> = plain.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!((names.len(), names[0], &names[2..5]), (6, "t", &["c", "b", "a"][..]), "{what}: {names:?}");
+        assert_eq!(frames(true), plain, "{what}");
+    }
+}
+
 /// How deep `down` gets before its RangeError.
 fn depth(vm: &Vm<HeapStore>, down: &str) -> u32 {
     let source = format!(

@@ -75,6 +75,11 @@ impl<'a> Trace<'a> {
         self.current.iter().chain(self.callers.iter().rev()).map(Site::of)
     }
 
+    /// Where the interpreter's frame is that makes the call.
+    pub(super) fn current_site(&self) -> Option<Site<'a>> {
+        self.current.as_ref().map(Site::of)
+    }
+
     /// Every script frame down to a named native method or the host, the innermost first.
     pub(crate) fn walk(&self) -> Walk<'a> {
         Walk { current: self.current.as_ref().map(Site::of), compiled: None, callers: self.callers, bridge: self.bridge }
@@ -89,12 +94,6 @@ pub(crate) struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    /// The compiled frames of `call` and those of the interpreter that entered them.
-    pub(super) fn of_run(call: &CompiledCall<'a>) -> Self {
-        let compiled = Some((call.frame, call.functions));
-        Walk { current: None, compiled, callers: call.callers, bridge: Bridge::Unknown }
-    }
-
     /// The native method the walk ended at, and what it was called with.
     pub(crate) fn method(&self) -> Option<(&'static str, &'a Args<'a>)> {
         match self.bridge {

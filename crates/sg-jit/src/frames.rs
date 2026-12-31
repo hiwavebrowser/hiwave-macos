@@ -2,6 +2,7 @@
 
 use crate::compile::{FRAME_BYTES, MAX_FRAMES};
 use crate::{CallIcSlot, JitCtx, PropIcSlot};
+use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::mem::{align_of, size_of};
 
@@ -25,6 +26,18 @@ const _: () = assert!(size_of::<SaveArea>() == 48 && size_of::<SaveArea>() % 16 
 
 /// What one direct call takes on the native stack, always the same: the save area and the frame of the function called.
 pub(crate) const CALL_BYTES: usize = FRAME_BYTES + size_of::<SaveArea>();
+
+/// More than the frames of `execute` and of a prologue take, so that the depth limit is on the safe side.
+const ENTRY_BYTES: usize = 1024;
+
+/// The depth at which compiled code entered from here at `depth` stops calling compiled code itself: the VM's most
+/// frames, or as many as the native stack has room for above `stack_limit`. Every call takes the same.
+#[inline]
+pub(crate) fn depth_limit(depth: u32, stack_limit: usize) -> u32 {
+    let here = 0u8;
+    let room = (&raw const here).addr().saturating_sub(stack_limit).saturating_sub(ENTRY_BYTES) / CALL_BYTES;
+    MAX_FRAMES.min(depth.saturating_add(u32::try_from(room).unwrap_or(u32::MAX)))
+}
 
 /// A compiled function that is running, valid while the helper it was given to runs.
 #[derive(Clone, Copy)]
@@ -90,8 +103,9 @@ impl Stack {
         // in use, by machine code that waits for the helper. It is a save area that machine code has filled: every
         // direct call takes `CALL_BYTES`, its area at the lower end of its caller's frame, nothing else moves the stack
         // pointer, and `depth` counts the direct calls that have not returned. No Rust reference covers it, nothing
-        // writes it before the helper returns, and a `JitFrame` cannot outlive the helper's borrow of the context. Any
-        // bits are a valid `SaveArea`: numbers and raw pointers.
+        // writes it before the helper returns, and a `JitFrame` cannot outlive the helper's borrow of the context, nor
+        // its time in `LiveFrames`, which ends within that borrow. Any bits are a valid `SaveArea`: numbers and raw
+        // pointers.
         Some(unsafe { std::ptr::with_exposed_provenance::<SaveArea>(at).read() })
     }
 }
@@ -111,6 +125,43 @@ impl<'c> JitFrame<'c> {
             stack: Stack { calls: self.stack.calls - 1, ..self.stack },
             ctx: PhantomData,
         })
+    }
+}
+
+/// The frames whose helpers run at the moment, for reports that may be wanted while they do. Keeping one costs a copy;
+/// its callers are read only on request.
+///
+/// It holds each frame for the length of a call of [`LiveFrames::with`], during which the helper waits, and hands it out
+/// for the length of a call of [`LiveFrames::read`]. That call runs inside the other: the list is of one thread and not
+/// shared with another, and while it has the frame, `with` has not returned.
+#[derive(Default)]
+pub struct LiveFrames(RefCell<Vec<JitFrame<'static>>>);
+
+impl LiveFrames {
+    /// Runs `f` with `frame` in the list, under the number that `f` gets.
+    #[inline]
+    pub fn with<R>(&self, frame: JitFrame<'_>, f: impl FnOnce(u32) -> R) -> R {
+        /// Takes the frame back, also when `f` panics. No other code sees it, so none can forget to drop it.
+        struct Pop<'a>(&'a LiveFrames);
+        impl Drop for Pop<'_> {
+            #[inline]
+            fn drop(&mut self) {
+                self.0 .0.borrow_mut().pop();
+            }
+        }
+        let JitFrame { loaded_id, pc, base, top, constructing, depth, stack, ctx: _ } = frame;
+        let mut list = self.0.borrow_mut();
+        let number = list.len() as u32;
+        list.push(JitFrame { loaded_id, pc, base, top, constructing, depth, stack, ctx: PhantomData });
+        drop(list);
+        let _pop = Pop(self);
+        f(number)
+    }
+
+    /// Runs `f` with the frame of this number, if its helper still runs. `f` cannot keep the frame.
+    pub fn read<R>(&self, number: u32, f: impl FnOnce(JitFrame<'_>) -> R) -> Option<R> {
+        let frame = self.0.borrow().get(number as usize).copied()?;
+        Some(f(frame))
     }
 }
 
@@ -159,6 +210,35 @@ mod tests {
             .map(|f| (f.loaded_id, f.pc, f.base, f.top, f.constructing, f.depth))
             .collect();
         assert_eq!(callers, [(3, 300, 30, 35, false, 2), (2, 200, 20, 25, true, 1), (1, 100, 10, 15, false, 0)]);
+    }
+
+    #[test]
+    fn a_frame_is_live_only_while_its_helper_runs() {
+        let words = native_stack();
+        let frame = JitFrame { loaded_id: 9, pc: 0, base: 0, top: 0, constructing: false, depth: 3, stack: stack(&words), ctx: PhantomData };
+        let live = LiveFrames::default();
+        let caller = |number| live.read(number, |f| f.caller().map(|f| f.loaded_id));
+        live.with(frame, |outer| {
+            assert_eq!(caller(outer), Some(Some(3)));
+            let second = live.with(frame.caller().expect("a caller"), |inner| {
+                assert_eq!((caller(outer), caller(inner)), (Some(Some(3)), Some(Some(2))));
+                inner
+            });
+            assert_eq!((caller(outer), caller(second)), (Some(Some(3)), None));
+            let panics = std::panic::AssertUnwindSafe(|| live.with(frame, |_| std::panic::resume_unwind(Box::new(()))));
+            assert!(std::panic::catch_unwind::<_, ()>(panics).is_err());
+            assert_eq!(caller(second), None);
+        });
+        assert_eq!(caller(0), None);
+    }
+
+    #[test]
+    fn the_depth_limit_follows_the_native_stack() {
+        assert_eq!(depth_limit(5, 0), MAX_FRAMES);
+        assert_eq!(depth_limit(5, usize::MAX), 5);
+        let here = 0u8;
+        let limit = depth_limit(5, (&raw const here).addr() - 100 * CALL_BYTES);
+        assert!((55..=105).contains(&limit), "{limit}");
     }
 
     #[test]
