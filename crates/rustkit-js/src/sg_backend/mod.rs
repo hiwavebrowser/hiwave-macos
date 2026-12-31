@@ -149,6 +149,7 @@ impl SgRuntime {
         let total_parses = Rc::new(Cell::new(0u64));
         let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
         vm.set_dynamic_import(module::sg_dynamic_import);
+        vm.set_module_stop(module::stopped_by_embedder);
         let callback_sym = make_callback_sym(&vm.scope())
             .map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
         vm.set_host_state(SgHostState {
@@ -409,7 +410,9 @@ impl SgRuntime {
             &self.diag,
             &self.realms,
             self.current_realm.0,
-            &self.jobs,
+            &|| {
+                let _ = self.drain(false);
+            },
             &self.deadline,
         );
     }
