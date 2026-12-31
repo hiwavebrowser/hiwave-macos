@@ -3,12 +3,14 @@ use std::collections::VecDeque;
 
 /// A picture that only knows its size.
 #[derive(Debug, Clone, PartialEq)]
-struct Picture(usize);
+struct Sample(usize);
 
-impl Size for Picture {
+impl Picture for Sample {
     fn bytes(&self) -> usize {
         self.0
     }
+
+    fn unused(self) {}
 }
 
 const HD: usize = 1920 * 1080 * 4;
@@ -43,7 +45,7 @@ impl Decoder {
     }
 
     /// Bring `pictures` as far as it goes at `now`. Whether anything was decoded.
-    fn run(&mut self, pictures: &mut Pictures<Picture>, now: f64, ahead: Ahead) -> bool {
+    fn run(&mut self, pictures: &mut Pictures<Sample>, now: f64, ahead: Ahead) -> bool {
         let before = self.decoded;
         loop {
             match pictures.next(now, ahead) {
@@ -65,17 +67,17 @@ impl Decoder {
         }
     }
 
-    fn give(&mut self, pictures: &mut Pictures<Picture>, keep: usize, from: f64) {
+    fn give(&mut self, pictures: &mut Pictures<Sample>, keep: usize, from: f64) {
         let out: Vec<f64> = self.held.drain(..self.held.len().saturating_sub(keep)).collect();
         let size = self.size;
-        pictures.decoded(out.into_iter().filter(|t| *t >= from - SAME).map(|t| (t, Picture(size))));
+        pictures.decoded(out.into_iter().filter(|t| *t >= from - SAME).map(|t| (t, Sample(size))));
     }
 }
 
 const FEW: Ahead = Ahead { pictures: 8, bytes: 100_000_000 };
 
 /// What is shown when asked once for each of `asks` (tenths of a second).
-fn shown(pictures: &mut Pictures<Picture>, decoder: &mut Decoder, ahead: Ahead, asks: &[u32]) -> Vec<Option<u32>> {
+fn shown(pictures: &mut Pictures<Sample>, decoder: &mut Decoder, ahead: Ahead, asks: &[u32]) -> Vec<Option<u32>> {
     let one = |ask: &u32| {
         let now = f64::from(*ask) / 10.0;
         decoder.run(pictures, now, ahead);
@@ -223,16 +225,31 @@ fn a_picture_whose_frame_is_gone_is_not_shown() {
     assert_eq!(decoder.decoded - decoded, 10, "the group again, with the others in it");
 }
 
+/// Other data for a frame the last one fed refers to, which itself stays: its picture would be wrong.
+#[test]
+fn a_frame_replaced_among_those_fed_starts_the_run_again() {
+    let mut pictures = Pictures::default();
+    let mut decoder = Decoder::new(HD, 0);
+    let mut all = frames(0, &[0, 4, 2, 1, 3], &[0]);
+    pictures.hand_over(all.clone(), 0.2);
+    assert_eq!(shown(&mut pictures, &mut decoder, NONE_AHEAD, &[2]), [Some(2)]);
+    assert_eq!(decoder.decoded, 3);
+    all[1].nr = 100;
+    pictures.hand_over(all, 0.4);
+    assert_eq!(shown(&mut pictures, &mut decoder, NONE_AHEAD, &[4]), [Some(4)]);
+    assert_eq!(decoder.decoded, 3 + 2, "the first two again");
+}
+
 /// A frame that gives no picture does not hold up those after it.
 #[test]
 fn a_frame_without_a_picture_is_not_waited_for_for_ever() {
     let times: Vec<u32> = (0..30).collect();
-    let mut pictures: Pictures<Picture> = Pictures::default();
+    let mut pictures: Pictures<Sample> = Pictures::default();
     pictures.hand_over(frames(0, &times, &[0]), 0.0);
     let mut decoded = 0;
     while let Next::Decode { frames, .. } = pictures.next(0.0, NONE_AHEAD) {
         decoded += frames.len();
-        pictures.decoded(frames.iter().filter(|f| f.pts > 0.0).map(|f| (f.pts, Picture(HD))));
+        pictures.decoded(frames.iter().filter(|f| f.pts > 0.0).map(|f| (f.pts, Sample(HD))));
     }
     assert_eq!(decoded, 1 + HELD_BACK as usize);
     assert_eq!(pictures.show(0.0), None);
@@ -251,7 +268,7 @@ fn a_frame_appended_too_late_is_counted() {
     assert_eq!(shown(&mut pictures, &mut decoder, FEW, &[4, 5, 6, 7]), [None, Some(5), Some(6), Some(7)]);
     assert_eq!(pictures.counts(), Counts { shown: 7, late: 1 });
     // Nor when it never gives a picture.
-    let mut pictures: Pictures<Picture> = Pictures::default();
+    let mut pictures: Pictures<Sample> = Pictures::default();
     let all = frames(0, &[0, 2, 1, 3, 4, 5], &[0]);
     pictures.hand_over(all[..2].to_vec(), 0.2);
     decoder.run(&mut pictures, 0.2, NONE_AHEAD);

@@ -33,14 +33,21 @@ pub struct Counts {
     pub late: u64,
 }
 
-/// A decoded picture's size in memory.
-pub trait Size {
+/// A decoded picture.
+pub trait Picture {
+    /// Its size in memory.
     fn bytes(&self) -> usize;
+    /// It is not shown: its memory may serve the next one.
+    fn unused(self);
 }
 
-impl Size for crate::host::RgbaFrame {
+impl Picture for crate::host::RgbaFrame {
     fn bytes(&self) -> usize {
         self.rgba.len()
+    }
+
+    fn unused(self) {
+        crate::host::recycle_frame_buffer(self.rgba);
     }
 }
 
@@ -124,7 +131,7 @@ impl<P> Default for Pictures<P> {
     }
 }
 
-impl<P: Size> Pictures<P> {
+impl<P: Picture> Pictures<P> {
     /// The frames from the sync frame before `now` on, in the order they are decoded: what the page
     /// has now. The decoder goes on where it is when it was given nothing but these; else it starts
     /// again, and no picture that is out is shown any more.
@@ -150,6 +157,7 @@ impl<P: Size> Pictures<P> {
     }
 
     fn restart(&mut self, frames: Vec<CodedFrame>, now: f64) {
+        self.ready.drain(..).for_each(|(_, picture)| picture.unused());
         *self = Pictures {
             from: shown_at(&frames, now).unwrap_or(f64::NEG_INFINITY),
             coded: frames.into(),
@@ -234,6 +242,7 @@ impl<P: Size> Pictures<P> {
             if t < before {
                 // Out after a later one was shown.
                 self.counts.late += u64::from(self.shown.is_some());
+                picture.unused();
                 continue;
             }
             let at = self.ready.partition_point(|(other, _)| *other < t);
@@ -246,7 +255,10 @@ impl<P: Size> Pictures<P> {
             bytes <= self.room
         });
         let kept = self.ready.len().min(2) + fits.count();
-        self.let_go.extend(self.ready.drain(kept..).map(|(t, _)| t));
+        for (t, picture) in self.ready.drain(kept..) {
+            self.let_go.push(t);
+            picture.unused();
+        }
     }
 
     /// The decoder holds back nothing more.
@@ -258,8 +270,9 @@ impl<P: Size> Pictures<P> {
     /// The picture to show at `now`, when that is another one than was shown last.
     pub fn show(&mut self, now: f64) -> Option<(f64, P)> {
         let due = self.ready.partition_point(|(t, _)| *t <= now + SAME / 2.0);
-        let (t, picture) = self.ready.drain(..due).next_back()?;
+        let (t, picture) = self.ready.drain(due.checked_sub(1)?..due).next()?;
         self.counts.late += due as u64 - 1;
+        self.ready.drain(..due - 1).for_each(|(_, late)| late.unused());
         self.counts.shown += 1;
         self.shown = Some(t);
         Some((t, picture))
