@@ -11,8 +11,13 @@
     function entryList(from) {
         var list = objCreate(null);
         list.length = 0;
+        list.heard = 0;
         for (var i = 0; from && i < from.length; i++) addEntry(list, from[i]);
         return list;
+    }
+    // The list of `all[type]` to change. One a dispatch goes through (`heard`) stays as it is, and a copy takes its place.
+    function changing(all, type) {
+        return all[type].heard === 0 ? all[type] : (all[type] = entryList(all[type]));
     }
     function listenerEntry(cb, capture, once, passive) {
         var l = objCreate(null);
@@ -71,7 +76,7 @@
         // on the window, the document, its root and its body, as in Chrome.
         var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive
             : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
-        addEntry(list, listenerEntry(cb, capture, flag(opts, 'once'), passive));
+        addEntry(changing(all, type), listenerEntry(cb, capture, flag(opts, 'once'), passive));
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
         if (signal != null && typeof signal.addEventListener === 'function') {
             signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
@@ -85,14 +90,15 @@
         return !!(list && list.length > 0);
     };
     EventTarget.prototype.removeEventListener = function (type, cb, opts) {
-        var all = LISTENERS.get(thisTarget(this)), list = all && all[String(type)];
+        type = String(type);
+        var all = LISTENERS.get(thisTarget(this)), list = all && all[type];
         if (!list) return;
         var capture = flag(opts, 'capture');
         for (var i = 0; i < list.length; i++) {
             if (list[i].cb === cb && list[i].capture === capture) {
                 list[i].removed = true;
-                if (wheelType(String(type))) { wheelListeners--; if (!list[i].passive) wheelBlocking--; if (String(type) === 'mousewheel') mousewheelListeners--; noteWheel(); }
-                removeEntry(list, i);
+                if (wheelType(type)) { wheelListeners--; if (!list[i].passive) wheelBlocking--; if (type === 'mousewheel') mousewheelListeners--; noteWheel(); }
+                removeEntry(changing(all, type), i);
                 return;
             }
         }
@@ -367,16 +373,18 @@
             return;
         }
         if (list) {
-            list = entryList(list);
-            for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
-                var l = list[i];
-                if (l.removed || (capture !== null && l.capture !== capture)) continue;
-                if (only && !setHas(only.entries, l)) continue;
-                if (l.once) removeFrom(t, type, l.cb, l.capture);
-                var passiveBefore = passiveNow;
-                passiveNow = l.passive === true ? event : null;
-                try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
-            }
+            list.heard++;
+            try {
+                for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
+                    var l = list[i];
+                    if (l.removed || (capture !== null && l.capture !== capture)) continue;
+                    if (only && !setHas(only.entries, l)) continue;
+                    if (l.once) removeFrom(t, type, l.cb, l.capture);
+                    var passiveBefore = passiveNow;
+                    passiveNow = l.passive === true ? event : null;
+                    try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
+                }
+            } finally { list.heard--; }
         }
         // The on<type> handler runs with the non-capture listeners.
         var h = capture || event[STOP_NOW] ? null

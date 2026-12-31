@@ -53,6 +53,26 @@
    ]
   },
   {
+   "name": "dispatched again by a listener that added and removed others",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var deep = 0; function a() { s += 'a'; if (deep++ < 2) { n.removeEventListener('x', b); n.addEventListener('x', c); n.dispatchEvent(new Event('x')); s += '.'; n.removeEventListener('x', c); n.addEventListener('x', d); } } function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } n.addEventListener('x', a); n.addEventListener('x', b); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "aaac..|ad 0",
+    "aaac..|ad 0",
+    "aaac..|ad 0",
+    "aaac..|ad 0"
+   ]
+  },
+  {
+   "name": "a listener that stops the rest and adds one",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function a(e) { s += 'a'; e.stopImmediatePropagation(); n.addEventListener('x', b); n.removeEventListener('x', a); } function b() { s += 'b'; } n.addEventListener('x', a); n.addEventListener('x', function () { s += 'c'; }); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "a|cb 0",
+    "a|cb 0",
+    "a|cb 0",
+    "a|cb 0"
+   ]
+  },
+  {
    "name": "Object.prototype.handler",
    "js": "put('handler', function () { ran++; }, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
    "answers": [
