@@ -32,6 +32,11 @@ impl LoadedModule {
     pub fn text(&self) -> &str {
         &self.code.text
     }
+
+    /// Whether nothing but this code holds its text: a module's functions hold it, one without any has none that do.
+    pub fn alone_holds_text(&self) -> bool {
+        Rc::strong_count(&self.code.text) == 1
+    }
 }
 
 struct Made {
