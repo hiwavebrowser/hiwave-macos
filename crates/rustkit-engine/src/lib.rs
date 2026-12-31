@@ -1341,6 +1341,9 @@ mod hidden_tiles_build_tests;
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/partial_build_tests.rs"]
+mod partial_build_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
