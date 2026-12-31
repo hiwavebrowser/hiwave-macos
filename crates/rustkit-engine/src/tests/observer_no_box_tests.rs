@@ -13,7 +13,7 @@ fn check(name: &str) {
     check_in(CASES, name);
 }
 
-/// Compares the case's log; says whether the last build styled hidden parts for a read of them.
+/// Compares the case's log; says whether a hidden element was styled for a read.
 fn check_in(cases: &str, name: &str) -> bool {
     let file: serde_json::Value = serde_json::from_str(cases).unwrap();
     assert_eq!(file["chrome"], "148.0.7778.216");
@@ -29,7 +29,7 @@ fn check_in(cases: &str, name: &str) -> bool {
     let got = got.strip_prefix("String(\"").and_then(|g| g.strip_suffix("\")")).unwrap_or(&got);
     let split = |s: &str| s.split(" | ").map(str::to_string).collect::<Vec<_>>();
     assert_eq!(split(got), split(case["chrome"].as_str().unwrap()), "{name}");
-    engine.views[&view].lay.hidden_styles.walked.get()
+    engine.views[&view].lay.hidden_styles.held.get()
 }
 
 #[test]
