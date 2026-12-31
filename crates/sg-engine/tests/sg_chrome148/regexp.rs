@@ -116,3 +116,102 @@ fn literals_answer_as_chrome() {
 fn symbol_methods_answer_as_chrome() {
     as_chrome("REGEXP_METHODS", programs(METHODS));
 }
+
+/// `split`, `match`, `replace` and `search` where a regular expression, its prototype, or what `split` constructs is not
+/// what the realm made, or stops being it on the way: no shorter way of this engine may show. `ALL` uses all four and says
+/// what each gave, what `lastIndex` is then and what the constructor remembers.
+const CHANGED_HELP: &str = "function S() { return JSON.stringify([RegExp.input, RegExp.lastMatch, RegExp.lastParen, RegExp.leftContext, RegExp.rightContext, RegExp.$1, RegExp.$2, RegExp.$9]); }
+function J(v) { return JSON.stringify(v, function (k, v) { return v === undefined ? 'undefined' : v; }); }
+function ALL(make, text, by) { var on = {split: function (r) { return text.split(r); }, limited: function (r) { return text.split(r, 2); }, match: function (r) { return text.match(r); }, replace: function (r) { return text.replace(r, by === undefined ? '[$&|$1]' : by); }, called: function (r) { var seen = []; return [text.replace(r, function () { seen.push([].slice.call(arguments), S()); return seen.length; }), seen]; }, search: function (r) { return text.search(r); }, test: function (r) { return r.test(text); }};
+  for (var n in on) { /(z)/.exec('yzx'); var r = make(); print(n, T(function () { return J(on[n](r)); }), String(r.lastIndex), S()); } }
+";
+
+const CHANGED: &[&str] = &[
+    r"var log = []; ALL(function () { var r = /(b)/g; r.exec = function (s) { log.push(s); return RegExp.prototype.exec.call(this, s); }; return r; }, 'abcb'); print(log.length);",
+    r"var E = RegExp.prototype.exec, n = 0; RegExp.prototype.exec = function (s) { n++; return E.call(this, s); }; ALL(function () { return /(b)/g; }, 'abcb'); print(n); RegExp.prototype.exec = E; n = 0; ALL(function () { return /(b)/g; }, 'abcb'); print(n);",
+    r"delete RegExp.prototype.exec; ALL(function () { return /(b)/g; }, 'abcb'); RegExp.prototype.exec = 5; ALL(function () { return /(b)/; }, 'abcb');",
+    r"var E = RegExp.prototype.exec, n = 0; Object.defineProperty(RegExp.prototype, 'exec', {get: function () { n++; return E; }}); ALL(function () { return /(b)/g; }, 'abcb'); print(n);",
+    r"var E = RegExp.prototype.exec; Object.defineProperty(RegExp.prototype, 'exec', {get: E}); ALL(function () { return /(b)/g; }, 'abcb');",
+    r"var F = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get; Object.defineProperty(RegExp.prototype, 'flags', {value: F}); ALL(function () { return /(b)/g; }, 'abcb');",
+    r"for (let name of ['hasIndices', 'global', 'ignoreCase', 'multiline', 'dotAll', 'unicode', 'unicodeSets', 'sticky', 'flags']) { print(name); var was = Object.getOwnPropertyDescriptor(RegExp.prototype, name), n = 0; Object.defineProperty(RegExp.prototype, name, {get: function () { n++; return name === 'flags' ? 'g' : name === 'global'; }, configurable: true}); ALL(function () { return /(b)/g; }, 'abcb'); print(n); Object.defineProperty(RegExp.prototype, name, was); }",
+    r"for (let name of ['hasIndices', 'global', 'unicode', 'sticky', 'flags', 'constructor', Symbol.match]) { print(String(name)); var log = []; ALL(function () { var r = /(b)/g; Object.defineProperty(r, name, {get: function () { log.push(1); return name === 'flags' ? 'g' : name === 'constructor' ? undefined : true; }}); return r; }, 'abcb'); print(log.length); }",
+    r"var was = Object.getOwnPropertyDescriptor(RegExp, Symbol.species), log = []; Object.defineProperty(RegExp, Symbol.species, {get: function () { log.push('species'); return function (r, f) { log.push(f); return new RegExp('c', f); }; }, configurable: true}); ALL(function () { return /(b)/; }, 'abcb'); print(log.join()); Object.defineProperty(RegExp, Symbol.species, {value: null, configurable: true}); ALL(function () { return /(b)/; }, 'abcb'); Object.defineProperty(RegExp, Symbol.species, was); ALL(function () { return /(b)/; }, 'abcb');",
+    r"RegExp.prototype.constructor = {}; ALL(function () { return /(b)/; }, 'abcb'); RegExp.prototype.constructor = 5; ALL(function () { return /(b)/; }, 'abcb'); RegExp.prototype.constructor = {[Symbol.species]: function (r, f) { print('made', f); return new RegExp('c', f); }}; ALL(function () { return /(b)/; }, 'abcb');",
+    r"RegExp.prototype[Symbol.match] = false; print(J(RegExp.prototype[Symbol.split].call(/(b)/, 'abcb')), J('abcb'.replace(/(b)/g, '-')));",
+    r"var log = []; class A extends RegExp { constructor(p, f) { super(p, f); log.push(f); } get flags() { log.push('flags'); return super.flags; } } ALL(function () { return new A('(b)', 'g'); }, 'abcb'); class B extends RegExp { exec(s) { var m = super.exec(s); if (m) m[0] = m[0] + '!'; return m; } } ALL(function () { return new B('(b)', 'g'); }, 'abcb'); class C extends RegExp {} ALL(function () { return new C('(b)', 'y'); }, 'bbcb'); print(log.join());",
+    r"for (var proto of [{}, {__proto__: RegExp.prototype}, Array.prototype]) { for (var name of ['match', 'replace', 'search', 'split']) { var r = /(b)/g; Object.setPrototypeOf(r, proto); print(name, T(function () { return J(RegExp.prototype[Symbol[name]].call(r, 'abcb', '-')); })); } }",
+    r"for (var flags of ['', 'g', 'y', 'gy', 'gu']) for (var at of [0, 1, -0]) for (var text of ['abcb', 'xyz', 'bab']) { print(flags, at, text); ALL(function () { var r = new RegExp('(b)', flags); Object.defineProperty(r, 'lastIndex', {value: at, writable: false}); return r; }, text); }",
+    r"for (var flags of ['', 'g', 'y', 'gy']) for (var at of [1, -1, 2.9, NaN, '1', 99, Infinity, 4294967297, true, null]) { print(flags, at); ALL(function () { var r = new RegExp('(b)', flags); r.lastIndex = at; return r; }, 'bbcb'); }",
+    r"for (let flags of ['', 'g', 'y']) { print(flags); let log = []; ALL(function () { var r = new RegExp('(b)', flags); r.lastIndex = {valueOf: function () { log.push('last'); return 1; }}; return r; }, 'abcb'); print(log.join()); ALL(function () { var r = new RegExp('(b)', flags); r.lastIndex = {valueOf: function () { r.compile('(c)', 'g'); return 1; }}; return r; }, 'abcbc'); ALL(function () { var r = new RegExp('(b)', flags); r.lastIndex = {valueOf: function () { throw new TypeError('last'); }}; return r; }, 'abcbc'); }",
+    r"var r = /b/g; function Text(f) { return {toString: function () { f(); return 'abcbc'; }}; } for (let name of ['match', 'replace', 'search', 'split']) { for (let f of [function () { r.compile('(c)', 'g'); }, function () { r.lastIndex = 3; }, function () { r.exec = function () { return null; }; }, function () { Object.defineProperty(r, 'flags', {value: ''}); }]) { r = /b/g; print(name, T(function () { return J(RegExp.prototype[Symbol[name]].call(r, Text(f), '-')); }), r.lastIndex); } } r = /b/g; print('abcbc'.replace(r, {toString: function () { r.compile('c', 'g'); return '+'; }}), r.lastIndex);",
+    r"var on = [undefined, null, 0, 1, 2, 3, 4, -1, 4294967296, 4294967297, 1.9, NaN, '2', 'x', true, {valueOf: function () { return 2; }}, Symbol('s'), 2n]; for (var r of [/-/, /(-)/, /(-)(x)?/y, /(?:)/, /(?:)/u]) for (var i = 0; i < on.length; i++) print(i, T(function () { return J('a-b-c'.split(r, on[i])); })); var r = /(-)/; print(J('a-b-c'.split(r, {valueOf: function () { r.compile('b'); r.exec = function () { return null; }; /(q)/.exec('q'); return 9; }})), r + '', S()); print(T(function () { return 'a'.split(/a/, {valueOf: function () { throw new RangeError('limit'); }}); }));",
+];
+
+/// Matches, their groups and where they are, in every combination of flags; what stands for what in a replacement.
+const FOUND: &[&str] = &[
+    r"for (var p of ['(b)', '(?:)', '^', '$', '\\b', 'b*', '(b)?', '(?=(b))', '(?<=(b))', '(a)|(b)', '\n', '[^]', '.']) for (var flags of ['', 'g', 'y', 'gy', 'm', 'gm', 'gu', 'giv']) for (var text of ['', 'b', 'abcb', 'a\nb\n']) { print(p, flags, J(text)); ALL(function () { return new RegExp(p, flags); }, text); }",
+    r"for (var p of ['\\ud83d', '\\udc38', '\\ud83d\\udc38', '[\\ud83d\\udc38]', '(?:)', '.', '[^x]', 'a', '(?<=\\ud83d)', '\\udc38|a']) for (var flags of ['', 'g', 'y', 'u', 'gu', 'gv', 'uy', 'gi']) for (var text of ['\u{1f438}', 'a\u{1f438}\u{1f438}b', '\ud83d', '\udc38a', '\ud83d\ud83d\udc38\udc38']) { print(p, flags, J(text)); ALL(function () { return new RegExp(p, flags); }, text); }",
+    r"for (var flags of ['g', 'gu', 'y', 'uy']) for (var at of [1, 2, 3, 4]) { print(flags, at); ALL(function () { var r = new RegExp('(.)', flags); r.lastIndex = at; return r; }, 'a\u{1f438}b'); }",
+    r"for (var p of ['k', 's', '[k]', '\\u212a', '\\u017f', '\\u00e9', '\\u0430', '\\s', '\\w', '\\W', '[\\u00e0-\\u0110]']) for (var flags of ['g', 'gi', 'giu', 'giv']) { print(p, flags); var text = 'aKk\u212aSs\u017f\u00c9\u00e9\u0410\u0430 \u3000\u0100'; print(J(text.match(new RegExp(p, flags))), J(text.split(new RegExp(p, flags))), text.replace(new RegExp(p, flags), '-'), text.search(new RegExp(p, flags))); }",
+    r"var T1 = ['$', '$$', '$$$', '$&', '$`', '$' + '\'', '$0', '$00', '$01', '$1', '$10', '$11', '$12', '$2', '$9', '$1$2', '$<', '$<n>', '$<n', '$<x>', '$<>', '$<\ud83d>', '$x', '$\u0101', '$-1', 'a$', '$1a', '$001', '\u{1f438}$&\u{1f438}', '']; for (var p of ['b', '(b)', '(?<n>b)', '(?<n>b)(?<x>q)?', '(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)?', '(?:(?<n>a)|(?<n>b))', '()()(b)']) for (var flags of ['', 'g']) for (var t of T1) print(p, flags, J(t), J('zabcdefghijkbq'.replace(new RegExp(p, flags), t)));",
+    r"var many = '(b)' + '()'.repeat(120); print('abc'.replace(new RegExp(many), '$1|$99|$100|$121')); 'abc'.replace(new RegExp(many, 'g'), function () { print(arguments.length, arguments[1], arguments[121], arguments[122], arguments[123]); }); print(J('abc'.split(new RegExp(many))).length, S());",
+    r"var names = '(?<year>\\d+)-(?<month>\\d+)(?<rest>x)?'; 'on 2026-12 and 27-1x'.replace(new RegExp(names, 'g'), function (all, y, m, rest, at, text, groups) { print(all, y, m, rest, at, text, J(groups), Object.getPrototypeOf(groups), Reflect.ownKeys(groups).join(), D(groups, 'year')); groups.year = 5; }); 'ab'.replace(/(?:(?<n>a)|(?<n>b))/g, function () { print(J([].slice.call(arguments))); }); 'x'.replace(/(?<__proto__>x)/, function () { var g = arguments[4]; print(Object.getPrototypeOf(g), g.__proto__, Reflect.ownKeys(g).join()); });",
+    r"for (var by of [undefined, null, 5, {}, [1, 2], Symbol('s'), true, function () {}, function () { return null; }, function () { return {toString: function () { return 'own'; }}; }, function () { return Symbol(); }, class {}, new Proxy(function () { return 'p'; }, {})]) print(T(function () { return 'abcb'.replace(/(b)/g, by); }), T(function () { return 'xyz'.replace(/(b)/g, by); }));",
+];
+
+/// What a function that replaces can see and do, and where its mistakes are.
+const CALLED: &[&str] = &[
+    r"var r = /(b)(c)?/g; r.lastIndex = 3; print('abcab'.replace(r, function (all) { print(all, r.lastIndex, S()); r.lastIndex = 2; return all + all; }), r.lastIndex, S()); r = /(b)/y; r.lastIndex = 1; print('abcab'.replace(r, function (all) { print(all, r.lastIndex, S()); r.lastIndex = 4; return 'x'; }), r.lastIndex);",
+    r"var r = /b/g, n = 0; print('abcbc'.replace(r, function (all) { if (n++ === 0) { r.compile('c', 'g'); r.exec = function () { return null; }; delete RegExp.prototype.flags; } return n; }), n, r + '');",
+    r"var r = /b/g; print('abcb'.replace(r, function (all, at) { return at + ':' + 'xbyb'.replace(r, function (inner, at) { return /(y)/.exec('xy')[1] + at; }) + S(); }), S());",
+    r"var r = /(b)/g, n = 0; r.lastIndex = 7; print(T(function () { return 'abcbb'.replace(r, function () { if (++n === 2) throw new TypeError('second'); return ''; }); }), n, r.lastIndex, S()); print(T(function () { return 'abcbb'.replace(r, function () { return {toString: function () { throw new RangeError('text'); }}; }); }), r.lastIndex);",
+    r"function names(e) { return e.stack.split('\n').slice(1, 6).map(function (l) { return l.trim().replace(/ ?\(?(<anonymous>|eval|about|https?|[^ ]*:\d+:\d+).*$/, ''); }).join('|'); } function thrower() { throw new Error('x'); } for (var r of [/b/, /b/g, /b/y]) { r.lastIndex = 0; try { 'bab'.replace(r, thrower); } catch (e) { print(names(e)); } try { 'bab'.replace(r, function () { return {toString: thrower}; }); } catch (e) { print(names(e)); } try { 'bab'.replace(r, {toString: thrower}); } catch (e) { print(names(e)); } try { 'bab'.split(r, {valueOf: thrower}); } catch (e) { print(names(e)); } } var f = Object.freeze(/b/g); try { 'bab'.match(f); } catch (e) { print(names(e)); } try { 'bab'.replace(f, ''); } catch (e) { print(names(e)); }",
+    r"'use strict'; 'b'.replace(/b/, function () { print(this === undefined, typeof this, arguments.length); }); 'b'.replace(/b/, () => { print('arrow'); }); print('bbb'.replace(/b/g, String.prototype.toUpperCase.call.bind(String.prototype.toUpperCase)), 'b1b2'.replace(/b(\d)/g, Array), 'bb'.replace(/b/g, Math.max), 'abc'.replace(/b/, 'x'.concat.bind('x')));",
+    r"Object.defineProperty(Array.prototype, '0', {set: function () { print('set 0'); }, get: function () { print('get 0'); }, configurable: true}); Object.defineProperty(Array.prototype, '1', {set: function () { print('set 1'); }, configurable: true}); Object.defineProperty(Object.prototype, 'groups', {get: function () { print('groups'); }, configurable: true}); print('abcb'.replace(/(b)/g, function (a, b) { return b + 1; }), 'abcb'.replace(/(b)/g, '$1$1'), 'abcb'.split(/(b)/).length, 'abcb'.match(/b/g).length);",
+];
+
+/// Random expressions and texts: what the four methods give, and give again when `exec` is a function of the program's.
+fn random_programs() -> Vec<String> {
+    let body = r"var P = ['a', 'b', 'k', 'ab', '\\n', '.', '\\s', '\\w', '\\b', '^', '$', '[ab]', '[^a]', '\\u00e9', '\\u0100', '\\u212a', '\\ud83d', '\\udc38', '\\ud83d\\udc38', '(?=a)', '(?!a)', '(?<=a)', '(?<n>a)', '\\1'], Q = ['', '', '', '*', '+', '?', '{2}', '*?', '{0}'], X = ['a', 'a', 'b', 'k', 'K', '\n', ' ', '\u00e9', '\u0100', '\u212a', '\ud83d', '\udc38', '\u{1f438}'], F = ['', 'g', 'y', 'gy', 'gi', 'gu', 'u', 'gm', 'giv', 'gs'], R = ['-', '[$&]', '$1$2', '$`$' + '\'', '$<n>', ''];
+function dice(n) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; } function one(l) { return l[dice(l.length)]; }
+function pattern(d) { var s = ''; for (var i = dice(3); i >= 0; i--) { var p = d && !dice(4) ? (dice(2) ? '(' : '(?:') + pattern(d - 1) + ')' : one(P); s += p + (/^\(\?[=!<]|^[$^]|^\\b/.test(p) ? '' : one(Q)); } return dice(4) ? s : s + '|' + one(P); }
+var E = RegExp.prototype.exec, own = function (s) { return E.call(this, s); }, done = 0;
+while (done < 25) { var p = pattern(2), f = one(F), text = '', by = one(R), limit = one([undefined, undefined, 1, 3]), at = dice(4); for (var i = dice(12); i > 0; i--) text += one(X); try { new RegExp(p, f); } catch (e) { continue; } done++;
+  var answers = [E, own].map(function (exec) { RegExp.prototype.exec = exec; var out = [], seen = []; [function (r) { return text.split(r, limit); }, function (r) { return text.match(r); }, function (r) { return text.replace(r, by); }, function (r) { return text.replace(r, function () { seen.push([].slice.call(arguments), S()); return '+'; }); }, function (r) { return text.search(r); }].forEach(function (use) { /(z)/.exec('yzx'); var r = new RegExp(p, f); r.lastIndex = at; out.push(use(r), r.lastIndex, S()); }); RegExp.prototype.exec = E; return J([out, seen]); });
+  print(J(p), f, J(text), answers[0]); if (answers[0] !== answers[1]) print('DIFFERS', answers[1]); }";
+    (1..=16).map(|n| format!("var seed = {};\n{body}", n * 7919)).collect()
+}
+
+/// Texts that get too long: one program, too slow to run with a collection at every allocation.
+const LONG: &[&str] = &[
+    r"var a = 'a'.repeat(1 << 15), n = 0; print(T(function () { return a.replace(/a/g, a).length; }), T(function () { return a.replace(/a/g, '$`$&').length; }), T(function () { return a.replace(/a/g, function () { n++; return a; }).length; }), n); var r = /(a)/g; r.lastIndex = 5; print(T(function () { return a.replace(r, '$1' + a).length; }), r.lastIndex, RegExp.$1, RegExp.leftContext.length); print(a.split(/(?:)/).length, a.split(/(a)/).length, a.match(/a/g).length, a.replace(/a/g, '').length, a.replace(/(a)(a)/g, '$2').length);",
+];
+
+fn changed(list: &[&str]) -> Vec<String> {
+    list.iter().map(|program| format!("{HELP}{CHANGED_HELP}{program}")).collect()
+}
+
+#[test]
+fn a_changed_expression_answers_as_chrome() {
+    as_chrome("REGEXP_CHANGED", changed(CHANGED));
+}
+
+#[test]
+fn matches_and_replacements_are_chromes() {
+    as_chrome_unmoved("REGEXP_FOUND", changed(FOUND));
+}
+
+#[test]
+fn a_function_that_replaces_sees_what_chrome_shows() {
+    as_chrome("REGEXP_CALLED", changed(CALLED));
+}
+
+#[test]
+fn random_expressions_answer_as_chrome() {
+    as_chrome("REGEXP_RANDOM", random_programs().iter().map(|program| format!("{HELP}{CHANGED_HELP}{program}")).collect());
+}
+
+#[test]
+fn texts_that_get_too_long_answer_as_chrome() {
+    as_chrome_unmoved("REGEXP_LONG", changed(LONG));
+}
