@@ -38,15 +38,19 @@ pub(crate) fn active_tab_change_event(
 }
 
 /// Unload the content view to a clean blank surface when no active tab remains and
-/// reset the chrome's URL, title, and loading indicators.
+/// reset the chrome's URL, title, and loading indicators. Whether it did.
 pub(crate) fn clear_content_view(
-    content: &impl ContentWebViewOps,
+    _state: &Arc<Mutex<AppState>>,
+    content: Option<&impl ContentWebViewOps>,
     chrome: &impl ChromeUi,
-) {
-    content.unload_to_blank();
+) -> bool {
+    if let Some(content) = content {
+        content.unload_to_blank();
+    }
     chrome.send_state("url", "\"\"".to_string());
     chrome.send_state("title", "\"\"".to_string());
     chrome.send_state("loading", "false".to_string());
+    true
 }
 
 /// Run a chrome IPC command that may close/move/shelve tabs or delete a workspace,
@@ -190,5 +194,25 @@ mod tests {
         assert_eq!(before, Some(second));
         state.lock().unwrap().close_tab(first).expect("close first");
         assert!(active_tab_change_event(&state, before).is_none());
+    }
+
+    /// The event is handled later than it is sent: a tab opened in between keeps its page and its title.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_late_clear_leaves_the_tab_opened_since_alone() {
+        use crate::internal_nav_tests::{RecordingChrome, RecordingContent};
+        let (_dir, app) = fresh_app();
+        let state = Arc::new(Mutex::new(app));
+        let (content, chrome) = (RecordingContent::default(), RecordingChrome::default());
+        let last = open_tab(&state, "https://one.example");
+        state.lock().unwrap().close_tab(last).expect("close");
+        let opened = open_tab(&state, "https://two.example");
+        assert!(!clear_content_view(&state, Some(&content), &chrome));
+        assert!(content.loads.borrow().is_empty(), "{:?}", content.loads.borrow());
+        assert!(chrome.scripts.borrow().is_empty(), "{:?}", chrome.scripts.borrow());
+        state.lock().unwrap().close_tab(opened).expect("close");
+        assert!(clear_content_view(&state, Some(&content), &chrome));
+        assert_eq!(content.loads.borrow().as_slice(), ["unload"]);
+        assert!(chrome.told_url());
     }
 }
