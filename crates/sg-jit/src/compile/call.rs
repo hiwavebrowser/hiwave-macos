@@ -117,6 +117,25 @@ fn emit_probe_call_ic(a: &mut Asm, fb: u16, matched: Label, slow_call: Label) {
     a.b(probe);
 }
 
+/// Saves the caller's metadata on the stack, where `JitFrame::caller` reads it. Its depth is in W11; leaves its top
+/// in W1.
+fn emit_save_caller(a: &mut Asm, pc: usize) {
+    a.sub_x_imm(SP, SP, size_of::<SaveArea>() as u16);
+    a.ldr_w(W0, X20, offset_of!(JitCtx, frame_base) as u32);
+    a.ldr_w(W1, X20, offset_of!(JitCtx, frame_top) as u32);
+    a.ldr_w(W2, X20, offset_of!(JitCtx, loaded_id) as u32);
+    a.ldr_w(W3, X20, offset_of!(JitCtx, constructing) as u32);
+    a.str_w(W0, SP, offset_of!(SaveArea, base) as u32);
+    a.str_w(W1, SP, offset_of!(SaveArea, top) as u32);
+    a.str_w(W2, SP, offset_of!(SaveArea, loaded_id) as u32);
+    a.str_w(W3, SP, offset_of!(SaveArea, constructing) as u32);
+    a.str_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
+    a.str_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
+    a.str_w(W11, SP, offset_of!(SaveArea, depth) as u32);
+    a.mov_imm32(W0, pc as u32);
+    a.str_w(W0, SP, offset_of!(SaveArea, pc) as u32);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_direct_call_fast(
     a: &mut Asm,
@@ -228,21 +247,7 @@ fn emit_direct_call_fast(
     a.b(fill_loop);
     a.bind(fill_done);
 
-    // Save caller metadata on stack. `JitFrame::caller` reads it.
-    a.sub_x_imm(SP, SP, size_of::<SaveArea>() as u16);
-    a.ldr_w(W0, X20, offset_of!(JitCtx, frame_base) as u32);
-    a.ldr_w(W1, X20, offset_of!(JitCtx, frame_top) as u32);
-    a.ldr_w(W2, X20, offset_of!(JitCtx, loaded_id) as u32);
-    a.ldr_w(W3, X20, offset_of!(JitCtx, constructing) as u32);
-    a.str_w(W0, SP, offset_of!(SaveArea, base) as u32);
-    a.str_w(W1, SP, offset_of!(SaveArea, top) as u32);
-    a.str_w(W2, SP, offset_of!(SaveArea, loaded_id) as u32);
-    a.str_w(W3, SP, offset_of!(SaveArea, constructing) as u32);
-    a.str_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
-    a.str_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
-    a.str_w(W11, SP, offset_of!(SaveArea, depth) as u32);
-    a.mov_imm32(W0, pc as u32);
-    a.str_w(W0, SP, offset_of!(SaveArea, pc) as u32);
+    emit_save_caller(a, pc);
 
     // Install callee metadata into ctx.
     let top_ok = a.label();
