@@ -2680,6 +2680,10 @@ pub(crate) fn can_play_type(mime: &str) -> &'static str {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "tests/media_picture_room_tests.rs"]
+mod picture_room_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
