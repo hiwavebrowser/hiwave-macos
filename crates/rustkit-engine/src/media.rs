@@ -1677,7 +1677,14 @@ impl MediaElements {
                 if rate_changed {
                     self.queue(raw, "ratechange");
                 }
+            }
+            if self.after_load.contains_key(&raw) {
+                // Not for play() to start: this load does it below.
+                self.elements.get_mut(&raw).expect("there").state.network_state = 3;
                 self.apply_calls_after_load(raw);
+                if first && selected.is_none() {
+                    self.elements.get_mut(&raw).expect("there").state.network_state = 0;
+                }
             }
             let entry = self.elements.get_mut(&raw).expect("there");
             let Some((url, mut preload)) = selected else {
