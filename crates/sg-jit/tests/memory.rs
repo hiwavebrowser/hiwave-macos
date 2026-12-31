@@ -56,7 +56,7 @@ fn run((compiled, feedback): &(CompiledFn, usize), registers: usize) -> JitExit 
 #[test]
 fn an_arena_keeps_to_its_limit_and_what_it_holds_still_runs() {
     let mut arena = JitArena::with_limit(2 << 20);
-    let body = format!("{} return 7;", "g(1, 2, 3);".repeat(400));
+    let body = format!("{} return 7;", "g(1, 2, 3);".repeat(40));
     let mut all = vec![compile(&mut arena, "return 7;").expect("room for one")];
     while let Some(compiled) = compile(&mut arena, &body) {
         all.push(compiled);
