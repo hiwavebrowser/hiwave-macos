@@ -1,0 +1,78 @@
+{
+ "scrollbars": true,
+ "cases": [
+  {
+   "name": "one rule",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.t::-webkit-scrollbar{width:7px}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 7"
+  },
+  {
+   "name": "a single colon",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.t:-webkit-scrollbar{width:7px}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 0"
+  },
+  {
+   "name": "a bare rule",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}::-webkit-scrollbar{width:9px}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 9; b 9"
+  },
+  {
+   "name": "a list",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.x::-webkit-scrollbar,.t::-webkit-scrollbar{width:7px}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 7"
+  },
+  {
+   "name": "layers",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}@layer one,two;@layer two{.t::-webkit-scrollbar{width:5px}}@layer one{.s.t::-webkit-scrollbar{width:7px}}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 5"
+  },
+  {
+   "name": "layers and !important",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}@layer one,two;@layer two{.t::-webkit-scrollbar{width:5px!important}}@layer one{.t::-webkit-scrollbar{width:7px!important}}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 7"
+  },
+  {
+   "name": "!important over a later rule",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.t::-webkit-scrollbar{width:5px!important}.s.t::-webkit-scrollbar{width:7px}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 5"
+  },
+  {
+   "name": "a container query",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}#w{width:300px;container-type:inline-size}@container (min-width:200px){.t::-webkit-scrollbar{width:7px}}@container (min-width:900px){.s::-webkit-scrollbar{width:5px}}</style><div id=w><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "w 0; a 0; b 7"
+  },
+  {
+   "name": "a part alone is no scrollbar rule",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.t::-webkit-scrollbar-thumb{background:red}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 0"
+  },
+  {
+   "name": "a media query",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}@media (min-width:9000px){.s::-webkit-scrollbar{width:5px}}@media (min-width:100px){.t::-webkit-scrollbar{width:7px}}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { return e.id + ' ' + (e.offsetWidth - e.clientWidth); }).join('; ')",
+   "chrome": "a 0; b 7"
+  },
+  {
+   "name": "in a shadow tree",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}::-webkit-scrollbar{width:9px}</style><div id=h></div><div id=o class=s><p></p></div>",
+   "js": "(function () { var r = document.getElementById('h').attachShadow({mode: 'open'}); r.innerHTML = '<style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}.s::-webkit-scrollbar{width:7px}</style><div class=s><p></p></div>'; var e = r.querySelector('div'), o = document.getElementById('o'); return (e.offsetWidth - e.clientWidth) + ' ' + (o.offsetWidth - o.clientWidth); })()",
+   "chrome": "7 9"
+  },
+  {
+   "name": "a rule a script adds and takes away",
+   "html": "<!doctype html><style>.s{width:200px;height:50px;overflow-y:scroll}p{height:200px;margin:0}</style><div id=a class=s><p></p></div><div id=b class='s t'><p></p></div>",
+   "js": "(function () { var b = document.getElementById('b'), w = function () { return b.offsetWidth - b.clientWidth; }, e = document.createElement('style'); e.textContent = '.t::-webkit-scrollbar{width:7px}'; document.head.appendChild(e); var a = w(); e.remove(); return a + ' ' + (w() !== 7); })()",
+   "chrome": "7 true"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

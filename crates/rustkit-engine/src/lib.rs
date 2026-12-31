@@ -5770,6 +5770,9 @@ mod logical_property_tests;
 #[path = "tests/css_cases.rs"]
 mod css_cases;
 #[cfg(test)]
+#[path = "tests/scrollbar_rules_tests.rs"]
+mod scrollbar_rules_tests;
+#[cfg(test)]
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
 #[cfg(test)]

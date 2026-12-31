@@ -1422,6 +1422,18 @@ pub(crate) fn rule_index_sheets_for_test() -> [usize; 2] {
     RULE_INDEX_SHEETS.with(|c| c.get())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many rules were read to find the `::-webkit-scrollbar` ones on this thread.
+    pub(crate) static SCROLLBAR_RULES_READ: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(crate) fn styles_scrollbar(rule: &Rule) -> bool {
+    #[cfg(test)]
+    SCROLLBAR_RULES_READ.with(|c| c.set(c.get() + 1));
+    rule.selector.contains("-webkit-scrollbar")
+}
+
 /// Installs a rule index for the duration of one layout build. Dropping it
 /// (also on unwind) restores the previous one, so an index can never outlive
 /// the stylesheet slice it describes.
