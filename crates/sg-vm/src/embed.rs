@@ -141,9 +141,11 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind.
+    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind. All that `f` does shares one
+    /// budget of native stack, that of the script that is running if there is one.
     pub fn with_realm<R>(&self, realm: RealmId, f: impl FnOnce() -> R) -> R {
         let _guard = RealmGuard::enter(&self.store, realm.0);
+        let _stack_guard = self.enter_stack();
         f()
     }
 
