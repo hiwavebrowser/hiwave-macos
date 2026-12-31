@@ -1201,6 +1201,7 @@ mod tests {
                 frame(3.0, true),
                 frame(4.0, false),
             ],
+            cuts: Vec::new(),
             dts_index: Vec::new(),
             pts_to_dts_pos: Vec::new(),
         });
@@ -1243,6 +1244,7 @@ mod tests {
                 frame(3.0, 3.0, true),
                 frame(6.0, 6.0, false),
             ],
+            cuts: Vec::new(),
             dts_index: Vec::new(),
             pts_to_dts_pos: Vec::new(),
         });
@@ -1357,6 +1359,7 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            cuts: Vec::new(),
             dts_index: vec![],
             pts_to_dts_pos: vec![],
         });
@@ -1399,6 +1402,7 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            cuts: Vec::new(),
             dts_index: vec![],
             pts_to_dts_pos: vec![],
         });
@@ -1462,6 +1466,7 @@ mod tests {
             longest: 0.0,
             ranges: vec![],
             frames: vec![],
+            cuts: Vec::new(),
             dts_index: vec![],
             pts_to_dts_pos: vec![],
         });
@@ -1517,6 +1522,7 @@ mod tests {
             ranges: Vec::new(),
             frames: Vec::new(),
             longest: 0.0,
+            cuts: Vec::new(),
             dts_index: Vec::new(),
             pts_to_dts_pos: Vec::new(),
         });
@@ -1532,6 +1538,7 @@ mod tests {
             ranges: Vec::new(),
             frames: Vec::new(),
             longest: 0.0,
+            cuts: Vec::new(),
             dts_index: Vec::new(),
             pts_to_dts_pos: Vec::new(),
         });
@@ -1592,6 +1599,7 @@ mod tests {
             ranges: Vec::new(),
             frames: Vec::new(),
             longest: 0.0,
+            cuts: Vec::new(),
             dts_index: Vec::new(),
             pts_to_dts_pos: Vec::new(),
         });
