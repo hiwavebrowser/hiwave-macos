@@ -652,20 +652,27 @@ fn an_open_source_stays_open_while_its_element_is_out() {
 /// listeners name the element and nothing global names either. Buffering needs no decoder,
 /// so every build takes the type.
 fn page_with_a_player() -> (Page, impl Fn() -> (usize, usize)) {
+    page_with_a_player_after("")
+}
+
+/// [`page_with_a_player`], running `more` once its SourceBuffer is there.
+fn page_with_a_player_after(more: &str) -> (Page, impl Fn() -> (usize, usize)) {
     let mut page = Page::open();
     let held = {
         let bindings = page.engine.views[&page.view].live_bindings().expect("bindings");
         bindings.set_media_can_play(Some(Box::new(|_: &str| "probably")));
         bindings.mse_held_reader()
     };
-    let out = page.case_without_decoder(
+    let out = page.case_without_decoder(&format!("const MORE = () => {{ {more} }}; {}",
         "const v = document.createElement('video'), ms = new MediaSource(), url = URL.createObjectURL(ms);
-         v.muted = true;
+         v.muted = true; window.sources = () => ms;
          const opened = new Promise((r) => ms.addEventListener('sourceopen', () => { v.title = 'open'; URL.revokeObjectURL(url); r(); }));
          v.src = url;
          document.body.appendChild(v);
          await opened;
          const sb = ms.addSourceBuffer(AV);
+         MORE();
+         window.sources = null;
          for (const file of ['init.mp4', 'seg1.m4s']) {
            const data = await (await fetch('/av/' + file)).arrayBuffer();
            const done = new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
@@ -674,8 +681,8 @@ fn page_with_a_player() -> (Page, impl Fn() -> (usize, usize)) {
          }
          await sleep(100);
          window.made = new WeakRef(ms);
-         return v.readyState > 0 && sb.buffered.length;",
-    );
+         return sb.buffered.length;",
+    ));
     assert_eq!(out, 1, "one segment is buffered");
     let (bytes, sources) = held();
     assert!(bytes > 1_000 && sources == 1, "{bytes} bytes in {sources} sources");
@@ -718,6 +725,17 @@ fn an_attached_element_nothing_holds_lets_its_source_go() {
         rustkit_js::collect();
     }
     assert!(page.engine.views[&page.view].media.mse_attached().is_empty(), "the engine keeps it");
+}
+
+/// So is one dropped at readyState 0, which may hold frames too: a second SourceBuffer
+/// still waits for its initialization segment. Chrome 148 keeps neither element nor source.
+#[test]
+fn an_element_dropped_before_its_metadata_lets_its_source_go() {
+    let (mut page, held) = page_with_a_player_after("sources().addSourceBuffer(AV);");
+    assert_eq!(page.read("document.querySelector('video').readyState"), "0");
+    page.read("document.querySelector('video').remove()");
+    collect_until_let_go(&mut page, &held);
+    assert_eq!(held(), (0, 0));
 }
 
 /// A navigation lets them go whoever held them, in the document and out of it.
