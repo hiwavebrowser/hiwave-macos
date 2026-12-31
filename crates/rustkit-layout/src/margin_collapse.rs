@@ -119,7 +119,7 @@ impl CollapsibleMargin {
 /// - Inline-blocks (`display: inline-block`)
 /// - Table cells (`display: table-cell`)
 /// - Table captions (`display: table-caption`)
-/// - Elements with `overflow` other than `visible`
+/// - Elements with `overflow` other than `visible` and `clip`
 /// - Flex/grid containers
 /// - Elements with `display: flow-root`
 ///
@@ -140,8 +140,8 @@ pub fn establishes_bfc(style: &ComputedStyle, float: Float) -> bool {
         return true;
     }
 
-    // Overflow other than visible creates BFC
-    if style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible {
+    // A scroll container creates BFC; `overflow: clip` does not
+    if style.overflow_x.is_scroll_container() || style.overflow_y.is_scroll_container() {
         return true;
     }
 

@@ -375,7 +375,7 @@ impl LayoutBox {
         }
         // An inline-block with in-flow line boxes sits on its LAST line's
         // baseline (inline_block_baseline_y); one with none, or with an
-        // overflow other than visible, on its bottom margin edge. The
+        // overflow other than visible or clip, on its bottom margin edge. The
         // overflow clause is CSS2 §10.8.1's and applies to inline-block
         // ONLY: an inline-flex/grid scroll container keeps its content
         // baseline (Blink ShouldIgnoreOverflowPropertyForInlineBlockBaseline
@@ -384,9 +384,7 @@ impl LayoutBox {
         if self.children.is_empty() {
             return true;
         }
-        let clipped = self.style.overflow_x != rustkit_css::Overflow::Visible
-            || self.style.overflow_y != rustkit_css::Overflow::Visible;
-        (clipped && self.style.display == rustkit_css::Display::InlineBlock)
+        (self.is_scroll_container_style() && self.style.display == rustkit_css::Display::InlineBlock)
             || self.inline_block_baseline_y().is_none()
     }
 

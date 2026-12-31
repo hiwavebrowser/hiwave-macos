@@ -5798,6 +5798,9 @@ mod scrollbar_rules_tests;
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
 #[cfg(test)]
+#[path = "tests/chrome_small_cases_tests.rs"]
+mod chrome_small_cases_tests;
+#[cfg(test)]
 #[path = "tests/css_lists_tests.rs"]
 mod css_lists_tests;
 #[cfg(test)]
