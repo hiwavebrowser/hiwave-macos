@@ -69,7 +69,7 @@ impl EventSender for tao::event_loop::EventLoopProxy<UserEvent> {
     }
 }
 
-/// Run a chrome IPC command that may close/move/shelve tabs or delete a workspace,
+/// Run an IPC command that may close/move/shelve tabs or delete a workspace, answer with its response,
 /// emit `sync_events`, and if the active tab changed (or the last tab closed), emit
 /// `ShowSelectedTab` or `ClearContent`.
 pub(crate) fn run_tab_mutation_ipc(
@@ -79,7 +79,7 @@ pub(crate) fn run_tab_mutation_ipc(
     body: &str,
     msg: crate::ipc::IpcMessage,
     sync_events: &[UserEvent],
-) {
+) -> crate::ipc::IpcResponse {
     let before = current_active_tab(state);
     let response = crate::ipc::commands::handle_message(state, msg);
     tracing::info!("{label}: {}", crate::ipc_log_shape(body, &response));
@@ -89,28 +89,26 @@ pub(crate) fn run_tab_mutation_ipc(
     if let Some(ev) = active_tab_change_event(state, before) {
         let _ = proxy.send_event(ev);
     }
+    response
 }
 
-/// Import an export from the settings page: what the page is answered.
+/// Import an export from the settings page, whose tabs may take the shown one's place: what the page is
+/// answered. The new tabs have new ids (`TabId::new` counts up, and an export carries none).
 pub(crate) fn import_state_data(
     state: &Arc<Mutex<AppState>>,
-    _proxy: &impl EventSender,
+    proxy: &impl EventSender,
     data: String,
     replace: bool,
 ) -> serde_json::Value {
-    match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
-        Ok(import_data) => match state.lock().unwrap().import_data(&import_data, replace) {
-            Ok(result) => serde_json::json!({
-                "type": "import_data_result",
-                "success": result.success,
-                "workspaces_created": result.workspaces_created,
-                "tabs_created": result.tabs_created,
-                "errors": result.errors
-            }),
-            Err(e) => serde_json::json!({ "type": "import_data_result", "error": e.to_string() }),
-        },
-        Err(e) => serde_json::json!({ "type": "import_data_result", "error": format!("Invalid import format: {}", e) }),
-    }
+    let msg = crate::ipc::IpcMessage::ImportData { data, replace };
+    let sync = [UserEvent::SyncWorkspaces, UserEvent::SyncTabs];
+    let response = run_tab_mutation_ipc(state, proxy, "Import data response", r#"{"cmd":"import_data"}"#, msg, &sync);
+    let mut answer = match response {
+        crate::ipc::IpcResponse::Success { data } => data,
+        crate::ipc::IpcResponse::Error { message } => serde_json::json!({ "error": message }),
+    };
+    answer["type"] = "import_data_result".into();
+    answer
 }
 
 /// Auto-shelf expired tabs in Zen mode and return whether any tab was closed plus the
