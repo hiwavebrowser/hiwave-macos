@@ -256,15 +256,15 @@
    "chrome": "-10,65,100,75"
   },
   {
-   "name": "wide box 400x400",
+   "name": "wide box 480x480",
    "size": [
-    400,
-    400
+    480,
+    480
    ],
    "svg": "<svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
-   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:400px;height:400px}</style><svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
+   "html": "<!doctype html><style>body{margin:0}svg{display:block;width:480px;height:480px}</style><svg viewBox=\"0 0 48 24\"><rect x=\"2\" y=\"3\" width=\"20\" height=\"15\"/></svg>",
    "js": "(function(){var s=document.querySelector('svg').getBoundingClientRect(),r=document.querySelector('rect').getBoundingClientRect();return [r.x-s.x,r.y-s.y,r.width,r.height].map(v=>Math.round(v*100)/100).join()})()",
-   "chrome": "16.67,125,166.67,125"
+   "chrome": "20,150,200,150"
   }
  ]
 }
