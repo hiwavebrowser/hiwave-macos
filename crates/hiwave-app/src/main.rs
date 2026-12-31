@@ -1444,6 +1444,9 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
             }
             events
         }
+        "workspace_created" => vec![UserEvent::SyncWorkspaces],
+        // The command already switched it, as for `IpcMessage::ToggleFocusMode`.
+        "toggle_focus_mode" => vec![UserEvent::ToggleFocusMode],
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
@@ -2011,16 +2014,26 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
     }
 }
 
+/// The chrome asks for the shelf it shows, one workspace's or all: sent after what changes the shelf from outside.
+fn shelf_list_again() -> UserEvent {
+    UserEvent::EvaluateScript("requestShelf();".to_string())
+}
+
 /// The settings window's `window.ipc` messages. A function, not the
 /// handler closure, so the RustKit settings view (CH3.A4) can feed it the
 /// same messages.
 fn handle_settings_ipc(
     body: &str,
     settings_proxy: &impl tab_close_lifecycle::EventSender,
-    _settings_state: &Arc<Mutex<AppState>>,
+    settings_state: &Arc<Mutex<AppState>>,
 ) {
     if let Ok(ipc_msg) = serde_json::from_str::<IpcMessage>(body) {
         match ipc_msg {
+            // "View Report", the one page Settings opens: a tab as from the sidebar, and Settings out of its way.
+            IpcMessage::CreateTab { url: Some(url) } if url == REPORT_URL => {
+                handle_chrome_ipc(body, settings_proxy, settings_state);
+                let _ = settings_proxy.send_event(UserEvent::CloseSettings);
+            }
             IpcMessage::CloseSettings => {
                 let _ = settings_proxy.send_event(UserEvent::CloseSettings);
             }
@@ -2050,12 +2063,14 @@ fn handle_settings_ipc(
             }
             IpcMessage::ClearBrowsingData { history, downloads, shelf, cookies } => {
                 let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf, cookies });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::GetCellar => {
                 let _ = settings_proxy.send_event(UserEvent::GetCellar);
             }
             IpcMessage::RestoreFromCellar { id } => {
                 let _ = settings_proxy.send_event(UserEvent::RestoreFromCellar { id });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::ClearCellar => {
                 let _ = settings_proxy.send_event(UserEvent::ClearCellar);
