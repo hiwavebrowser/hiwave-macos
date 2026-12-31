@@ -15,7 +15,7 @@ use sg_bytecode::{compile_module, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{Args, ErrorKind, Halt, Local, ModuleId, Persistent, RealmId, Scope, ScriptOrigin, ThrowSite, Vm};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -37,7 +37,8 @@ pub(crate) struct SgModuleHost {
     /// Pending dynamic `import()` promises waiting for their module graph to finish loading.
     dynamic_waiters: Vec<PendingImport>,
     /// Failures recorded for dynamic imports.
-    dynamic_failures: Vec<DynamicImportFailure>,
+    /// The last [`MAX_IMPORT_FAILURES`].
+    dynamic_failures: VecDeque<DynamicImportFailure>,
     /// Realms waiting for each `(url, integrity)` request handed to the host.
     waiting_realms: HashMap<WantedModule, Vec<usize>>,
 }
@@ -413,10 +414,32 @@ fn settle_import<'s>(
     refuse_import(cx, modules, promise, asked, reason, text)
 }
 
+/// What is kept of failed `import()`s until the embedder takes it.
+const MAX_IMPORT_FAILURES: usize = 256;
+const MAX_REASON_CHARS: usize = 300;
+const MAX_ADDRESS_CHARS: usize = 2048;
+
+fn cut(text: String, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        // A copy: a shortened `String` keeps its room.
+        Some((end, _)) => text[..end].to_owned(),
+        None => text,
+    }
+}
+
 fn refuse_import(
     cx: &Scope<'_, HeapStore>, modules: &Rc<RefCell<SgModuleHost>>, promise: Local, (specifier, url): (String, String), reason: Local, text: String,
 ) -> Result<(), Halt> {
-    modules.borrow_mut().dynamic_failures.push(DynamicImportFailure { specifier, url, reason: text });
+    let failure = DynamicImportFailure {
+        specifier: cut(specifier, MAX_ADDRESS_CHARS),
+        url: cut(url, MAX_ADDRESS_CHARS),
+        reason: cut(text, MAX_REASON_CHARS),
+    };
+    let failures = &mut modules.borrow_mut().dynamic_failures;
+    if failures.len() >= MAX_IMPORT_FAILURES {
+        failures.pop_front();
+    }
+    failures.push_back(failure);
     sg_builtins::reject_promise(cx, promise, reason)
 }
 
@@ -481,6 +504,8 @@ pub(crate) fn settle(modules: &Rc<RefCell<SgModuleHost>>, vm: &Vm<HeapStore>, di
             None
         } else {
             w.begun = true;
+            // Also when it waits: what it ran up to there can leave jobs, and `import()`s of its own.
+            any = true;
             vm.with_realm(w.import.realm_id, || begin(vm, w.id))
         };
         let Some(end) = end else {

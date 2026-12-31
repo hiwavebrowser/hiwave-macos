@@ -111,3 +111,18 @@ fn an_imported_module_goes_on_after_its_await_in_the_turn_that_began_it() {
     assert_eq!(asked, ["https://site.test/next.js"]);
     assert_eq!(text(&mut rt, "typeof ready"), "number");
 }
+
+#[test]
+fn the_record_of_failed_imports_is_bounded() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_script("for (var i = 0; i < 300; i++) import('bare' + i).catch(function () {}); 0").unwrap();
+    let failures = rt.take_dynamic_import_failures();
+    assert_eq!((failures.len(), failures[0].specifier.as_str(), failures[255].specifier.as_str()), (256, "bare44", "bare299"));
+    assert!(rt.take_dynamic_import_failures().is_empty());
+
+    let mut rt = imported("throw 'é'.repeat(1000);");
+    let failures = rt.take_dynamic_import_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, "é".repeat(300));
+}
