@@ -1271,6 +1271,38 @@ mod tests {
         assert_eq!(left, [0.0, 3.0, 4.0]);
     }
 
+    /// The oracle's steps on a video with B-frames (media_mse_removed_log.mjs): `buffered` is Chrome's,
+    /// and each frame left has all that is decoded before it in its GOP.
+    #[test]
+    fn a_removal_takes_the_frames_that_refer_to_a_removed_one() {
+        let receipt: Value = serde_json::from_str(include_str!(
+            "../../../docs/diagnostics/2026-12-31/media_mse_removed_cft148.json"
+        ))
+        .unwrap();
+        for (case, c) in receipt["cases"].as_object().unwrap() {
+            let mut sb = fed("m128", &[1, 2]);
+            let whole: Vec<u64> = sb.tracks[0].dts_index.iter().map(|&i| sb.tracks[0].frames[i].nr).collect();
+            for step in c["steps"].as_array().unwrap() {
+                let b = step[2].as_f64().unwrap();
+                match step[1].as_f64() {
+                    Some(a) => sb.remove(a, b),
+                    None => {
+                        let segment = step[1].as_str().unwrap();
+                        sb.timestamp_offset = b - (segment[3..].parse::<f64>().unwrap() - 1.0);
+                        sb.append(&fixture(&format!("m128/{segment}.m4s"))).unwrap();
+                    }
+                }
+            }
+            assert_eq!(round(sb.buffered(false)), spans(&c["buffered"]), "{case}");
+            let t = &sb.tracks[0];
+            let left = |nr: &u64| t.frames.iter().any(|f| f.nr == *nr);
+            for gop in whole.chunks(10) {
+                let kept = gop.iter().take_while(|nr| left(nr)).count();
+                assert_eq!(gop.iter().filter(|nr| left(nr)).count(), kept, "{case}");
+            }
+        }
+    }
+
     /// The run to decode for a time: from the last sync frame in decode order through
     /// the frame shown, none in a gap or before the first sync frame.
     #[test]
