@@ -119,6 +119,9 @@ fn a_module_of_another_origin_is_told_in_full_as_in_chrome() {
             continue;
         }
         let mut want = want.clone();
+        // Fired at the element too, as Chrome does not.
+        let element_error = || serde_json::json!({ "element": "script error" });
+        let add = |want: &mut Value| want.as_array_mut().expect("a list").push(element_error());
         // The known differences, each asserted to be Chrome's first.
         match name.as_str() {
             // An error in a module's text has the file, and no place in it; the words are this engine's parser's.
@@ -128,6 +131,7 @@ fn a_module_of_another_origin_is_told_in_full_as_in_chrome() {
                 want[0]["column"] = 0.into();
                 want[0]["message"] = format!("Uncaught SyntaxError: {OWN_SYNTAX}").into();
                 want[0]["text"] = format!("SyntaxError: {OWN_SYNTAX}").into();
+                add(&mut want);
             }
             "dynamic_other_syntax" => {
                 assert_eq!(want[0]["reason"], "SyntaxError: Unexpected token ';'");
@@ -137,11 +141,12 @@ fn a_module_of_another_origin_is_told_in_full_as_in_chrome() {
                 assert_eq!((&want[0]["line"], &want[0]["column"]), (&1.into(), &10.into()));
                 want[0]["line"] = 0.into();
                 want[0]["column"] = 0.into();
+                add(&mut want);
             }
-            // A module that script inserts fires no `error` at the window yet.
+            // A module that script inserts fires no `error` at the window yet, only one at its element.
             "inserted_other" => {
                 assert_eq!(want[0]["message"], "Uncaught TypeError: secret");
-                want = Value::Array(Vec::new());
+                want = Value::Array(vec![element_error()]);
             }
             _ => {}
         }
@@ -154,4 +159,4 @@ fn a_module_of_another_origin_is_told_in_full_as_in_chrome() {
 }
 
 /// What `syntax.js` is refused with here.
-const OWN_SYNTAX: &str = "unexpected token ';'";
+const OWN_SYNTAX: &str = "unexpected token ';', primary expression at line 1, col 14";
