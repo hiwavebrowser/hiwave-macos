@@ -504,7 +504,7 @@ impl Engine {
         if landed.is_empty() {
             return false;
         }
-        let mut fonts_loaded = 0usize;
+        let (mut fonts_loaded, mut failed) = (0usize, false);
         for (keys, family, outcome) in landed {
             // One copy, whichever rules name the file.
             let outcome = outcome.map(std::sync::Arc::new);
@@ -514,6 +514,10 @@ impl Engine {
             for key in keys {
                 if let Some(view) = self.views.get_mut(&id) {
                     view.fonts_in_flight.remove(&key);
+                    if outcome.is_err() {
+                        view.late_fonts.failed(&key);
+                        failed = true;
+                    }
                 }
                 match &outcome {
                     Ok(bytes) => {
@@ -524,15 +528,17 @@ impl Engine {
                 }
             }
         }
+        let mut relaid_out = false;
         if fonts_loaded > 0 {
             self.trim_web_fonts();
             info!(count = fonts_loaded, "Applied remote web fonts asynchronously");
             match self.relayout_for(id, RelayoutCause::FontLoaded) {
-                Ok(()) => return true,
+                Ok(()) => relaid_out = true,
                 Err(e) => debug!(?id, error = %e, "relayout after async web fonts failed"),
             }
         }
-        false
+        // In this turn: a failure alone wakes no other.
+        relaid_out | (failed && self.ask_for_late_fonts(id))
     }
 
     /// Drain completed live image fetches and trigger a frame-coalesced relayout when due.

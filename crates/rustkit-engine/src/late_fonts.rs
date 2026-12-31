@@ -24,11 +24,11 @@ pub(crate) struct LateFonts {
     pub(crate) looks: u32,
 }
 
-/// A family's faces in the order declared, with each one's rule and state beside it.
+/// A family's faces in the order declared, with each one's rule, key and state beside it.
 #[derive(Default)]
 struct Family {
     faces: Vec<WebFontFace>,
-    rules: Vec<(FontFaceRule, State)>,
+    rules: Vec<(FontFaceRule, FontCacheKey, State)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,7 +50,17 @@ struct Tried<'a> {
 impl LateFonts {
     /// Whether some face is still to be asked for.
     fn any_missing(&self) -> bool {
-        self.families.values().any(|f| f.rules.iter().any(|(_, state)| *state == State::Missing))
+        self.families.values().any(|f| f.rules.iter().any(|(_, _, state)| *state == State::Missing))
+    }
+
+    /// The fetch of the face of `key` failed: its text goes to the next face, which a new look asks for.
+    pub(crate) fn failed(&mut self, key: &FontCacheKey) {
+        for (_, of, state) in self.families.values_mut().flat_map(|f| &mut f.rules) {
+            if of == key {
+                *state = State::Failed;
+                self.looked_at = None;
+            }
+        }
     }
 
     fn tried(&self, list: &str, asked: (u16, bool, f32)) -> Tried<'_> {
@@ -60,7 +70,7 @@ impl LateFonts {
                 faces.extend(matched_faces(&family.faces, asked).into_iter().map(|i| (name.as_str(), i)));
             }
         }
-        let missing = faces.iter().filter(|(name, i)| self.families[*name].rules[*i].1 == State::Missing);
+        let missing = faces.iter().filter(|(name, i)| self.families[*name].rules[*i].2 == State::Missing);
         let mut open: Vec<(u32, u32)> = missing
             .flat_map(|(name, i)| match self.families[*name].faces[*i].unicode_range.as_slice() {
                 [] => vec![(0, u32::MAX)],
@@ -81,7 +91,7 @@ impl LateFonts {
     /// The lowest character some `Missing` face covers.
     fn lowest_missing(&self) -> u32 {
         let faces = self.families.values().flat_map(|f| f.faces.iter().zip(&f.rules));
-        let missing = faces.filter(|(_, (_, state))| *state == State::Missing).map(|(face, _)| face);
+        let missing = faces.filter(|(_, (_, _, state))| *state == State::Missing).map(|(face, _)| face);
         missing.map(|face| face.unicode_range.iter().map(|r| r.0).min().unwrap_or(0)).min().unwrap_or(u32::MAX)
     }
 
@@ -118,9 +128,9 @@ impl LateFonts {
                 // The first face that covers the character, a failed one passed over.
                 let face = tried.faces.iter().find(|(name, i)| {
                     let family = &self.families[*name];
-                    family.rules[*i].1 != State::Failed && family.faces[*i].covers(ch)
+                    family.rules[*i].2 != State::Failed && family.faces[*i].covers(ch)
                 });
-                if let Some(&(name, i)) = face.filter(|(name, i)| self.families[*name].rules[*i].1 == State::Missing) {
+                if let Some(&(name, i)) = face.filter(|(name, i)| self.families[*name].rules[*i].2 == State::Missing) {
                     wanted.insert((name, i));
                 }
             }
@@ -198,7 +208,7 @@ impl Engine {
             let wanted = view.layout.as_ref().map(|root| late.wanted(root)).unwrap_or_default();
             let mut rules = Vec::new();
             for (name, i) in wanted {
-                if let Some((rule, state)) = late.families.get_mut(&name).and_then(|f| f.rules.get_mut(i)) {
+                if let Some((rule, _, state)) = late.families.get_mut(&name).and_then(|f| f.rules.get_mut(i)) {
                     *state = State::There;
                     rules.push(rule.clone());
                 }
@@ -234,7 +244,7 @@ impl Engine {
             };
             let family = families.entry(load_schedule::normalize_family(&rule.family)).or_default();
             family.faces.push(key.face());
-            family.rules.push((rule, state));
+            family.rules.push((rule, key, state));
         }
         families
     }
