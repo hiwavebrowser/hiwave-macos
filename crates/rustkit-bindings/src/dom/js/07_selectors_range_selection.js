@@ -1,19 +1,29 @@
     // querySelector/All, getElementsBy* on both Document and Element. The
     // collections are static snapshots (pin §4: live HTMLCollection later).
+    function failed(o, method) {
+        var t = slotOf(o).t;
+        return "Failed to execute '" + method + "' on '" + (t === 9 ? 'Document' : t === 11 ? 'DocumentFragment' : 'Element') + "': ";
+    }
+    function invalid(o, sel, method) {
+        throw new DOMException(failed(o, method) + (String(sel) === '' ?
+            'The provided selector is empty.' : "'" + sel + "' is not a valid selector."), 'SyntaxError');
+    }
+    function needsOne(o, count, method) {
+        if (count === 0) throw new TypeError(failed(o, method) + '1 argument required, but only 0 present.');
+    }
     function select(o, sel, method, kind) {
         var ids = collect(o, kind || 'selector', sel);
-        if (ids === false) {
-            throw new DOMException("Failed to execute '" + method + "': '" + sel +
-                "' is not a valid selector.", 'SyntaxError');
-        }
+        if (ids === false) invalid(o, sel, method);
         return ids;
     }
     var queries = {
         querySelector: function (sel) {
+            needsOne(this, arguments.length, 'querySelector');
             var ids = select(this, sel, 'querySelector', 'selector1');
             return ids ? wrap(Number(ids.split(' ')[0])) : null;
         },
         querySelectorAll: function (sel) {
+            needsOne(this, arguments.length, 'querySelectorAll');
             return list(NodeList.prototype, select(this, sel, 'querySelectorAll'), false);
         },
         getElementsByTagName: function (tag) {
@@ -50,17 +60,20 @@
         var s = slotOf(el);
         if (s.gen !== gen) return false;
         var r = N.matches(s.gen, s.id, String(sel));
-        if (r === 'SyntaxError') {
-            throw new DOMException("Failed to execute '" + method + "' on 'Element': '" +
-                sel + "' is not a valid selector.", 'SyntaxError');
-        }
+        if (r === 'SyntaxError') invalid(el, sel, method);
         return r === true;
     }
-    Element.prototype.matches = function (sel) { return matches(this, sel, 'matches'); };
+    Element.prototype.matches = function (sel) {
+        needsOne(this, arguments.length, 'matches');
+        return matches(this, sel, 'matches');
+    };
     Element.prototype.webkitMatchesSelector = function (sel) {
+        needsOne(this, arguments.length, 'webkitMatchesSelector');
         return matches(this, sel, 'webkitMatchesSelector');
     };
     Element.prototype.closest = function (sel) {
+        needsOne(this, arguments.length, 'closest');
+        sel = String(sel);
         for (var el = this; el; el = el.parentElement) {
             if (matches(el, sel, 'closest')) return el;
         }

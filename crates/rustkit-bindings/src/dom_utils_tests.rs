@@ -66,6 +66,31 @@ fn closest_and_matches_walk_ancestors_and_reject_bad_selectors() {
     );
 }
 
+/// The errors of a selector that is none, as Chrome 148 words them (docs/diagnostics/2026-12-31/invalid_selectors).
+#[test]
+fn a_bad_selector_s_error_says_what_chrome_s_does() {
+    let record = include_str!("../../../docs/diagnostics/2026-12-31/invalid_selectors/cft148.json");
+    let record: serde_json::Value = serde_json::from_str(record).unwrap();
+    let b = bound();
+    b.set_selector_matcher(Rc::new(|_, _, _| None));
+    ev(
+        &b,
+        "function ask(f) { try { return String(f()); } catch (e) { return e.name + '/' + e.message; } } \
+         var body = document.body, f = document.createDocumentFragment(); \
+         function say(s) { return JSON.stringify([ask(() => document.querySelector(s)), ask(() => body.querySelectorAll(s)), \
+             ask(() => body.matches(s)), ask(() => body.closest(s)), ask(() => f.querySelectorAll(s)), \
+             ask(() => body.webkitMatchesSelector(s))]); } \
+         ''",
+    );
+    let read = |script: &str| serde_json::from_str::<serde_json::Value>(&ev(&b, script)).unwrap();
+    for selector in ["!", "", " "] {
+        assert_eq!(read(&format!("say('{selector}')")), record["messages"][selector], "{selector:?}");
+    }
+    let none = "JSON.stringify([ask(() => document.querySelector()), ask(() => body.querySelectorAll()), ask(() => body.matches()), \
+                ask(() => body.closest()), ask(() => body.webkitMatchesSelector())])";
+    assert_eq!(read(none), record["none"]);
+}
+
 #[test]
 fn class_list_takes_many_tokens_and_iterates() {
     let b = bound();
