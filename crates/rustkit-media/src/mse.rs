@@ -20,6 +20,7 @@
 use crate::fmp4::{self, Codec, TrackKind};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// A time range, in seconds.
 pub type Span = (f64, f64);
@@ -37,9 +38,10 @@ pub struct CodedFrame {
     /// Which append's frame it is: no other frame of the process has this number, one put in its place at
     /// the same time neither. By it a decoder knows the frames it was fed.
     pub nr: u64,
-    /// The frame's bytes (boxed: a frame record is 56 bytes, within
-    /// [`FRAME_OVERHEAD`] with its allocation).
-    pub data: Box<[u8]>,
+    /// The frame's bytes. Shared: a copy of the record for another thread copies none of them, and
+    /// they live until the last one goes. (The record is 56 bytes, within [`FRAME_OVERHEAD`] with
+    /// its allocation.)
+    pub data: Arc<[u8]>,
 }
 
 /// The output that plays a MediaSource's audio, for the calls that act on it at once, before the
@@ -1239,7 +1241,7 @@ mod tests {
             sync,
             config: 0,
             nr: 0,
-            data: Box::default(),
+            data: Arc::default(),
         };
         let mut sb = SourceBuffer::new();
         sb.tracks.push(TrackBuffer {
