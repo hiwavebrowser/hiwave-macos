@@ -351,7 +351,7 @@
             list = list.slice();
             for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
                 var l = list[i];
-                if (l.removed || l.capture !== capture) continue;
+                if (l.removed || (capture !== null && l.capture !== capture)) continue;
                 if (only && !setHas(only.entries, l)) continue;
                 if (l.once) removeFrom(t, type, l.cb, l.capture);
                 var passiveBefore = passiveNow;
@@ -508,8 +508,12 @@
         setAdd(DISPATCHING, event);
         try {
             for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
-            if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
-            if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
+            // At its target a node's capturing listeners are first; window and other targets call theirs in order.
+            if (t === g || (t !== doc && !t[SLOT])) { if (path.length && !event[STOP]) invoke(t, event, 2, null); }
+            else {
+                if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
+                if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
+            }
             if (event.bubbles) {
                 for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
             }

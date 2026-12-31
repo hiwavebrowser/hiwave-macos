@@ -26,7 +26,7 @@ fn window_listens_as_chromes_does() {
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/window_listeners.json")).expect("json");
     let page = recorded["page"].as_str().expect("a page").to_string();
     let server = crate::script_net_tests::serve_routes(vec![("/", "text/html", page)]);
-    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).expect("address");
     rt().block_on(engine.load_url(view, url)).expect("load_url");
