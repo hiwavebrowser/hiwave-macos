@@ -957,8 +957,9 @@ impl SgRuntime {
         name: &str,
         length: usize,
         func: HostFunctionWithCaller,
+        with_caller: bool,
     ) -> Result<(), JsError> {
-        self.define_global_callback(name, length, Callback::Plain { func })
+        self.define_global_callback(name, length, if with_caller { Callback::Caller { func } } else { Callback::Plain { func } })
     }
 
     pub(crate) fn register_stack(

@@ -60,6 +60,8 @@ struct Awaited {
 struct Broken {
     url: String,
     message: String,
+    /// It never arrived, so what it says is not known.
+    unfetched: bool,
 }
 
 struct PendingImport {
@@ -271,12 +273,17 @@ impl SgModuleHost {
         self.pending = still_pending;
     }
 
+    fn broken(&self, realm: usize, url: &str, message: &str) -> Broken {
+        let unfetched = !self.refused.contains_key(&(realm, url.to_owned()));
+        Broken { url: url.to_owned(), message: message.to_owned(), unfetched }
+    }
+
     fn graph_ready(&self, realm: usize, url: &str, seen: &mut HashSet<String>) -> Result<bool, Broken> {
         if !seen.insert(url.to_owned()) {
             return Ok(true);
         }
         if let Some(failed) = self.rules.failed.borrow().get(url).and_then(|l| of_realm(l, &realm)) {
-            return Err(Broken { url: url.to_owned(), message: failed.clone() });
+            return Err(self.broken(realm, url, failed));
         }
         let Some(m) = self.modules.get(&(realm, url.to_owned())) else {
             return Ok(false);
@@ -284,7 +291,7 @@ impl SgModuleHost {
         if !m.missing.is_empty() {
             for (_, dep) in &m.missing {
                 if let Some(failed) = self.rules.failed.borrow().get(dep).and_then(|l| of_realm(l, &realm)) {
-                    return Err(Broken { url: dep.clone(), message: failed.clone() });
+                    return Err(self.broken(realm, dep, failed));
                 }
             }
             return Ok(false);
@@ -353,6 +360,15 @@ fn failure<'s>(cx: &'s Scope<'_, HeapStore>, message: &str) -> Result<Local<'s>,
     };
     let _ = cx.error(kind, text);
     cx.caught()
+}
+
+/// What an `import()` of the graph at `url` is rejected with when the graph cannot run. The page is not told how a fetch
+/// failed (Chrome 148 has the same words); the log is.
+fn import_failure<'s>(cx: &'s Scope<'_, HeapStore>, url: &str, message: &str, unfetched: bool) -> Result<Local<'s>, Halt> {
+    if unfetched {
+        return failure(cx, &format!("Failed to fetch dynamically imported module: {url}"));
+    }
+    failure(cx, message)
 }
 
 /// Links and evaluates a module up to its first `await`: how that ended, or `None` when it waits.
@@ -506,7 +522,7 @@ pub(crate) fn sg_dynamic_import<'s>(
 
     enum Action {
         Ready(ModuleId, String),
-        Failed(String, String),
+        Failed { url: String, message: String, unfetched: bool },
         Wait(String),
     }
 
@@ -525,14 +541,14 @@ pub(crate) fn sg_dynamic_import<'s>(
             .map(|o| o.name.as_ref())
             .filter(|s| !s.is_empty());
         match host.resolve(realm, referrer, &spec_str) {
-            Err(msg) => Action::Failed(String::new(), msg),
+            Err(message) => Action::Failed { url: String::new(), message, unfetched: false },
             Ok(url) => {
                 let mut seen = HashSet::new();
                 match host.graph_ready(realm, &url, &mut seen) {
-                    Err(broken) => Action::Failed(url, broken.message),
+                    Err(broken) => Action::Failed { url, message: broken.message, unfetched: broken.unfetched },
                     Ok(true) => match host.modules.get(&(realm, url.clone())).map(|m| m.id) {
                         Some(id) => Action::Ready(id, url),
-                        None => Action::Failed(url, "module not loaded".into()),
+                        None => Action::Failed { url, message: "module not loaded".into(), unfetched: false },
                     },
                     Ok(false) => {
                         host.request_if_new(realm, &url);
@@ -545,9 +561,9 @@ pub(crate) fn sg_dynamic_import<'s>(
 
     match action {
         Action::Wait(url) => modules.borrow_mut().dynamic_waiters.push(pending(url)),
-        Action::Failed(url, msg) => {
-            let reason = failure(cx, &msg)?;
-            refuse_import(cx, &modules, promise, (spec_str, url), reason, msg)?;
+        Action::Failed { url, message, unfetched } => {
+            let reason = import_failure(cx, &url, &message, unfetched)?;
+            refuse_import(cx, &modules, promise, (spec_str, url), reason, message)?;
         }
         Action::Ready(id, url) => {
             // A module's code can ask for one that has to wait for it.
@@ -603,8 +619,8 @@ pub(crate) fn supply_and_settle(
             let found = host.dynamic_waiters.iter().enumerate().filter(|(_, w)| w.realm == realm).find_map(|(i, w)| {
                 match host.graph_ready(realm, &w.url, &mut HashSet::new()) {
                     Ok(false) => None,
-                    Err(broken) => Some((i, Err(broken.message))),
-                    Ok(true) => Some((i, host.modules.get(&(realm, w.url.clone())).map(|m| m.id).ok_or_else(|| "module not loaded".to_owned()))),
+                    Err(broken) => Some((i, Err((broken.message, broken.unfetched)))),
+                    Ok(true) => Some((i, host.modules.get(&(realm, w.url.clone())).map(|m| m.id).ok_or_else(|| ("module not loaded".to_owned(), false)))),
                 }
             });
             found.map(|(i, ready)| (host.dynamic_waiters.remove(i), ready))
@@ -613,8 +629,8 @@ pub(crate) fn supply_and_settle(
         match ready {
             // The next `settle` begins it.
             Ok(id) => modules.borrow_mut().awaited.push(Awaited { import, id, begun: false }),
-            Err(message) => settle_pending(vm, import, |cx, promise, asked| {
-                let reason = failure(cx, &message)?;
+            Err((message, unfetched)) => settle_pending(vm, import, |cx, promise, asked| {
+                let reason = import_failure(cx, &asked.1, &message, unfetched)?;
                 refuse_import(cx, modules, promise, asked, reason, message)
             }),
         }

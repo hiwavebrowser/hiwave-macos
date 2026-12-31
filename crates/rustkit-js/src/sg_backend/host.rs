@@ -25,6 +25,8 @@ const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
 
 pub(crate) enum Callback {
     Plain { func: HostFunctionWithCaller },
+    /// As `Plain`, for a function that asks where the page called it from.
+    Caller { func: HostFunctionWithCaller },
     Stack { func: HostFunctionWithStack },
     Handle { func: HandleFunction },
     Group { func: GroupFunction },
@@ -88,6 +90,12 @@ pub(crate) fn attach_global_callback(
     cx.define(global, key, f, Attrs::HIDDEN)
 }
 
+/// Where the page's innermost code stands, if it is in a named script.
+fn page_position(cx: &Scope<'_, HeapStore>) -> Option<ScriptPosition> {
+    let site = cx.current_page_site().filter(|site| !site.origin.name.is_empty())?;
+    Some(ScriptPosition { path: site.origin.name.to_string(), line: site.line, column: site.column })
+}
+
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
 /// / `register_group_function` using the GC-owned `Rc<Callback>` attached to the callee under `callback_sym`.
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -108,6 +116,11 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
         Callback::Plain { func } => {
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
             let out = func(&given, None);
+            to_sg_value(cx, out)
+        }
+        Callback::Caller { func } => {
+            let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
+            let out = func(&given, page_position(cx));
             to_sg_value(cx, out)
         }
         Callback::Stack { func } => {
@@ -754,12 +767,7 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
     if cx.is_string(args.get(0)) && cx.is_string(args.get(1)) {
         let iface = String::from_utf16_lossy(&cx.units(args.get(0)));
         let member = String::from_utf16_lossy(&cx.units(args.get(1)));
-        let pos = cx.current_page_site().filter(|s| !s.origin.name.is_empty()).map(|s| ScriptPosition {
-            path: s.origin.name.to_string(),
-            line: s.line,
-            column: s.column,
-        });
-        state.diag.record_unsupported(&iface, &member, pos);
+        state.diag.record_unsupported(&iface, &member, page_position(cx));
     }
     Ok(cx.undefined())
 }

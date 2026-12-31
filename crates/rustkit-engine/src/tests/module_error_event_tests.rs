@@ -136,9 +136,16 @@ fn a_failed_import_rejects_with_what_went_wrong() {
     for row in &mut want {
         *row = row.replace(CHROME_SYNTAX, OWN_SYNTAX);
     }
-    // The wording for a name the import map cannot place, and for a file that is not there, is the engine's own.
+    // The recording has no origin in its URLs.
+    let at = "imported module: ";
+    for row in &mut got {
+        if let Some((head, url)) = row.split_once(at) {
+            *row = format!("{head}{at}{}", Url::parse(url).unwrap_or_else(|e| panic!("{e}: {url}")).path());
+        }
+    }
+    // The wording for a name the import map cannot place is the engine's own.
     let kind = |rows: &[String]| -> Vec<String> {
-        let own = ["import bare: ", "import ./not_there.js: "];
+        let own = ["import bare: "];
         rows.iter()
             .map(|row| match own.iter().find(|own| row.starts_with(**own)) {
                 Some(own) => format!("{own}{}", row[own.len()..].split(':').next().unwrap_or("")),
