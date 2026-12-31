@@ -1098,7 +1098,7 @@ mod tests {
         assert_eq!(reads("#x + [Data-y='.z]:lang(q)' i]~p::before").as_deref(), Some("data-y id"));
         assert_eq!(reads("a:link:not(.b, :disabled):nth-child(2n+1 of .c)").as_deref(), Some(".b .c disabled href"));
         assert_eq!(reads(".a:hover:has(> .b:checked) *").as_deref(), Some(".a .b checked selected type"));
-        for selector in [":lang(en) + p", "p:valid", ".a\\:b + p", "[*|x] + p", "[lang|=en] + p", ":target ~ svg", "[x='"] {
+        for selector in ["[data\\-x] + p", "[\\64 ata] + p", ":lang(en) + p", "p:valid", ".a\\:b + p", "[*|x] + p", "[lang|=en] + p", ":target ~ svg", "[x='"] {
             assert_eq!(reads(selector), None, "{selector}");
         }
     }
