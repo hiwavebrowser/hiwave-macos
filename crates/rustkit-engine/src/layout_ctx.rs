@@ -53,6 +53,8 @@ pub(crate) struct LayoutCtx {
     /// format") and are spliced into the display list as vector commands at
     /// build time.
     pub(crate) svg_cache: RefCell<HashMap<String, rustkit_svg::SvgDocument>>,
+    /// `Engine::trim_svg_cache` runs past this many parsed svgs.
+    pub(crate) svg_trim_at: Cell<usize>,
     /// The `data:` SVG images of `svg_cache`, shared with the canvas image loader: a canvas
     /// `drawImage` of an SVG `<img>` rasterizes its path list (STR-7
     /// slice 3).
@@ -88,6 +90,7 @@ impl Default for LayoutCtx {
             style_trace: RefCell::default(),
             building: RefCell::default(),
             svg_cache: RefCell::default(),
+            svg_trim_at: Cell::default(),
             canvas_svgs: Default::default(),
             svg_images: std::cell::Cell::new(0),
             svg_paint_styles: RefCell::default(),

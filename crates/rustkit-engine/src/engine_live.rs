@@ -1212,15 +1212,9 @@ impl Engine {
         let child = self.views.remove(&frame.view).and_then(|mut v| {
             let mut svgs = self.lctx.svg_cache.borrow_mut();
             v.lay.svg_transient_keys.take().iter().for_each(|k| drop(svgs.remove(k)));
-            if svgs.len() > 256 {
-                svgs.clear();
-                svgs.shrink_to_fit();
-                if let Ok(mut map) = self.lctx.canvas_svgs.lock() {
-                    map.clear();
-                }
-            }
             v.doc.bindings.take()
         });
+        self.trim_svg_cache();
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }

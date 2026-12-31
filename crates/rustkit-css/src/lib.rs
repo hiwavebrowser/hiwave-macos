@@ -2453,6 +2453,13 @@ impl Overflow {
         matches!(self, Overflow::Scroll | Overflow::Auto)
     }
 
+    /// Neither `visible` nor `clip`: the box is a scroll container (css-overflow-3 §3.1), so its
+    /// automatic minimum size is zero. `overflow: clip` keeps the content-based one, and Chrome's
+    /// own sheet gives it to `img`, `video`, `canvas`, `iframe` and text fields.
+    pub fn is_scroll_container(self) -> bool {
+        !matches!(self, Overflow::Visible | Overflow::Clip)
+    }
+
     /// Check if content is clipped.
     pub fn clips_content(self) -> bool {
         !matches!(self, Overflow::Visible)
