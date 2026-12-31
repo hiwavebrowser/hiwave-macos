@@ -16,7 +16,7 @@ const NOT_YET: [&str; 3] = ["array pattern", "rest of an array pattern", "field 
 
 /// As [`NOT_YET`], for the text: names that ours does not have as Chrome has them. They are those of
 /// methods and accessors with a symbol or an index for a key and of a class's fields, and an async function's before it waits.
-const TEXT_NOT_YET: [&str; 11] = [
+const TEXT_NOT_YET: [&str; 12] = [
     "field initialiser",
     "toPrimitive",
     "hasInstance",
@@ -26,6 +26,7 @@ const TEXT_NOT_YET: [&str; 11] = [
     "symbol read",
     "symbol written",
     "field of a proxy",
+    "field of a typed array",
     "await of a getter then",
     "return of a getter then",
 ];
@@ -80,7 +81,7 @@ fn thrown(jit: bool, turns: u32, declared: &str, does: &str) -> (Vec<u32>, Vec<S
 #[test]
 fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
     let mut wrong = Vec::new();
-    assert_eq!(cases(CHROME).len(), 77);
+    assert_eq!(cases(CHROME).len(), 81);
     for [name, declared, does, stack] in cases(CHROME) {
         // A native method has no line, and is no frame of a report.
         let chrome: Vec<u32> = stack
@@ -95,6 +96,35 @@ fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
         }
     }
     assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// `Array.fromAsync` closes its iterator with code of its own. Chrome's answer is in pairs148.json.
+#[test]
+fn an_error_in_a_callback_of_from_async_keeps_its_frames() {
+    let first = "function say() { throw new Error(\"m\"); }\nvar it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { try { JSON.parse(\"{\"); } catch (e) {} return {}; } };";
+    let second = "\nArray.fromAsync(it, function cb() { say(); });";
+    for jit in [false, true] {
+        let vm = vm(jit);
+        for source in [first, second] {
+            let ended = vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies")).map(|_| ());
+            assert_eq!(ended, Ok(()));
+        }
+        assert_eq!(vm.run_jobs(), Ok(()));
+        let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| format!("{} {}:{}", f.function, f.line, f.column)).collect();
+        assert_eq!(frames, ["say 1:18", "cb 2:37"], "compiled {jit}");
+    }
+}
+
+/// The `length` of an array is converted as the language says. Chrome refuses the field before that, so the interpreter is
+/// compared with machine code here.
+#[test]
+fn a_field_that_is_the_length_of_an_array_is_in_the_frames() {
+    let declared = "var P = new Proxy({}, { defineProperty: function trap() { say(); } }); function plain() { Reflect.defineProperty(P, 'x', { value: 1 }); } \
+         class T extends (function R() { return []; }) { length = { valueOf: function vo() { plain(); return 0; } }; }";
+    let (_, compiled) = thrown(true, 40, declared, "new T();");
+    let names: Vec<&str> = compiled.iter().filter_map(|frame| frame.split(' ').next()).collect();
+    assert_eq!(names[..4], ["say", "trap", "plain", "vo"], "{compiled:?}");
+    assert_eq!(thrown(false, 0, declared, "new T();").1, compiled);
 }
 
 /// A function in a block of a script writes the global `var` of its name, which may have a setter by then. Chrome's
