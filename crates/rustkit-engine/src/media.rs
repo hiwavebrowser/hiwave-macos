@@ -62,6 +62,7 @@ use rustkit_dom::{Document, Node, NodeType};
 use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
 use rustkit_media::mse::CodedFrame;
+use rustkit_media::page_sound::PageSound;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -256,7 +257,7 @@ impl MseAudio {
 impl Drop for MseAudio {
     fn drop(&mut self) {
         // No sound after the element lets go of its MediaSource.
-        self.out.set_rate(0.0);
+        self.out.pause();
     }
 }
 
@@ -1026,6 +1027,7 @@ impl MediaElements {
     #[cfg(target_os = "macos")]
     pub(crate) fn feed_mse_audio(
         &mut self,
+        page: &Arc<PageSound>,
         cut: impl Fn(u32, f64) -> Option<f64>,
         with_audio: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
     ) -> NewSounds {
@@ -1057,7 +1059,7 @@ impl MediaElements {
             };
             if !moving {
                 if let Some(a) = audio.as_mut().filter(|a| a.running) {
-                    a.out.set_rate(0.0);
+                    a.out.pause();
                     a.running = false;
                     // The restart on play sets its own wait (R2 6296962305, nit 1).
                     a.starting = None;
@@ -1090,7 +1092,7 @@ impl MediaElements {
                 let hold =
                     audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05);
                 if !hold && audio.as_ref().is_none_or(|a| a.asc != *asc) {
-                    match rustkit_media::audio_sync::AacOutput::new(asc) {
+                    match rustkit_media::audio_sync::AacOutput::of_page(asc, page) {
                         Ok(out) => {
                             let out = Rc::new(out);
                             let sound: Rc<dyn rustkit_media::mse::Sound> = out.clone();
@@ -1147,14 +1149,13 @@ impl MediaElements {
                 if a.unheard && a.running && a.starting.is_none() && a.out.time() > a.anchored + 1e-3 {
                     a.unheard = false;
                 }
-                if !a.running || rate_changed || (a.out.time() - t).abs() > 0.25 {
-                    #[cfg(all(test, feature = "headless"))]
-                    let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
-                    #[cfg(not(all(test, feature = "headless")))]
-                    let frozen = false;
-                    if !frozen {
-                        a.out.set_rate_at(rate, t);
-                    }
+                #[cfg(all(test, feature = "headless"))]
+                let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
+                #[cfg(not(all(test, feature = "headless")))]
+                let frozen = false;
+                let start = !a.running || rate_changed || (a.out.time() - t).abs() > 0.25;
+                // Refused while the window keeps the page silent: tried again each turn.
+                if start && (frozen || a.out.set_rate_at(rate, t)) {
                     a.anchored = t;
                     // A start waits for the output (`MseAudio::start`), and so does a rate
                     // change: the synchronizer holds its clock at the new anchor for a
@@ -1191,6 +1192,7 @@ impl MediaElements {
     #[cfg(not(target_os = "macos"))]
     pub(crate) fn feed_mse_audio(
         &mut self,
+        _: &Arc<PageSound>,
         _: impl Fn(u32, f64) -> Option<f64>,
         _: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
     ) -> NewSounds {
