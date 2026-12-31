@@ -415,13 +415,14 @@ fn the_relayout_line_counts_the_svgs_looked_at_and_the_ones_serialized() {
 }
 
 /// 300 icons, each its own drawing.
-const ICONS: &str = "<!DOCTYPE html><body><div id=w></div><iframe id=f width=50 height=50></iframe><script>\
+const ICONS: &str = "<!DOCTYPE html><body><p id=t>0</p><div id=w></div><iframe id=f width=50 height=50></iframe><script>\
     var h = ''; for (var i = 1; i <= 300; i++) h += '<svg width=10 height=10><path d=\"M0 0h' + i + 'v5H0z\"/></svg>';\
     document.getElementById('w').innerHTML = h;</script></body>";
 
 /// The parsed svgs are shared by every view, and past 256 some are given up when a frame goes or a
 /// view navigates: none that a page still shows. The icons of a page whose iframe was removed went
-/// missing at its next layout, and so did those of a page beside one that navigated.
+/// missing at the next layout for a change away from them (no svg to look at, so none was parsed
+/// again), hence the write to `#t`: one to an ancestor of the icons has them all looked at.
 #[test]
 fn icons_stay_when_a_frame_goes_and_when_another_view_navigates() {
     let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
@@ -435,9 +436,9 @@ fn icons_stay_when_a_frame_goes_and_when_another_view_navigates() {
         rt.block_on(engine.pump_live(page, 20));
     }
     assert_eq!(engine.views[&page].frames.len(), 1, "the page has its frame");
-    let painted = |engine: &mut Engine, width: u32| {
+    let painted = |engine: &mut Engine, text: u32| {
         engine
-            .execute_script(page, &format!("document.getElementById('w').style.width = '{width}px'"))
+            .execute_script(page, &format!("document.getElementById('t').textContent = '{text}'"))
             .expect("script");
         engine.relayout(page).expect("relayout");
         engine.views[&page].display_list.as_ref().map_or(0, |list| list.commands.len())
