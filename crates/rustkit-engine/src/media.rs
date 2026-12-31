@@ -1726,6 +1726,14 @@ impl MediaElements {
             .any(|(n, e)| !e.connected && document.get_node(rustkit_dom::NodeId::new(*n)).is_none())
     }
 
+    /// The elements that left `document` with a load to come. It comes first, then their pause steps, as in
+    /// Chrome 148 (media_mse_autoplay_cft148 left_*): a play() called after it is the new resource's.
+    fn leaving_with_a_load(&self, document: &Document, in_tree: &std::collections::HashSet<usize>) -> Vec<Rc<Node>> {
+        let left = |raw: &&usize| !in_tree.contains(raw) && self.elements.get(raw).is_some_and(|e| e.connected);
+        let nodes = self.after_load.keys().filter(left);
+        nodes.filter_map(|raw| document.get_node(rustkit_dom::NodeId::new(*raw))).collect()
+    }
+
     /// Bring the host in line with `document`: forget elements that left it, and run
     /// the load algorithm for each one whose selected resource changed or whose
     /// `load()` script called (`reload`). `resolve` makes a URL absolute against the
@@ -1739,7 +1747,6 @@ impl MediaElements {
         can_play: &dyn Fn(&str) -> &'static str,
         attach: &dyn Fn(usize, &str) -> MseAttach,
     ) {
-        let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
         let in_tree: std::collections::HashSet<usize> =
             connected.iter().map(|n| n.id.raw()).collect();
@@ -1752,9 +1759,11 @@ impl MediaElements {
             .filter_map(|(raw, _)| document.get_node(rustkit_dom::NodeId::new(*raw)))
             .filter(|n| is_tag(n, "video") || is_tag(n, "audio"))
             .collect();
-        for node in connected.into_iter().chain(detached) {
+        let leaving = self.leaving_with_a_load(document, &in_tree);
+        let alive: std::collections::HashSet<usize> =
+            connected.iter().chain(&detached).map(|n| n.id.raw()).collect();
+        for node in connected.into_iter().chain(detached).chain(leaving) {
             let raw = node.id.raw();
-            alive.insert(raw);
             let video = is_tag(&node, "video");
             let selected = Self::select(&node, resolve, can_play);
             let entry = self.element(raw, video);
@@ -1879,7 +1888,7 @@ impl MediaElements {
             if self.after_load.contains_key(&raw) {
                 // Not for play() to start: this load does it below.
                 self.elements.get_mut(&raw).expect("there").state.network_state = 3;
-                self.apply_calls_after_load(raw);
+                self.apply_calls_after_load(raw, true);
                 if first && selected.is_none() {
                     self.elements.get_mut(&raw).expect("there").state.network_state = 0;
                 }
@@ -1961,6 +1970,8 @@ impl MediaElements {
             .collect();
         for node in gone {
             self.pause(node);
+            // Calls whose load did not come: the element stays paused, and a play() is refused.
+            self.apply_calls_after_load(node, false);
             if document.get_node(rustkit_dom::NodeId::new(node)).is_some() {
                 let e = self.elements.get_mut(&node).expect("listed");
                 if matches!(e.stage, Stage::Mse { .. }) {
@@ -2329,7 +2340,7 @@ impl MediaElements {
             } else if let Some(later) = self.after_load.get_mut(&node) {
                 later.push(call);
             } else {
-                self.apply_call(node, call);
+                self.apply_call(node, call, true);
             }
         }
         self.enforce_autoplay();
@@ -2339,9 +2350,15 @@ impl MediaElements {
     pub(crate) fn apply_left_calls(&mut self) {
         let nodes: Vec<usize> = self.after_load.keys().copied().collect();
         for node in nodes {
-            self.apply_calls_after_load(node);
+            self.apply_calls_after_load(node, true);
         }
         self.enforce_autoplay();
+    }
+
+    /// There is an element for `node`.
+    #[cfg(all(test, feature = "headless"))]
+    pub(crate) fn knows(&self, node: usize) -> bool {
+        self.elements.contains_key(&node)
     }
 
     /// Calls wait for a load: [`Self::sync`] is due.
@@ -2349,25 +2366,26 @@ impl MediaElements {
         !self.after_load.is_empty()
     }
 
-    fn apply_calls_after_load(&mut self, node: usize) {
+    /// `may_play`: not for an element that left the document.
+    fn apply_calls_after_load(&mut self, node: usize, may_play: bool) {
         for call in self.after_load.remove(&node).unwrap_or_default() {
-            self.apply_call(node, call);
+            self.apply_call(node, call, may_play);
         }
     }
 
-    fn apply_call(&mut self, node: usize, call: MediaCall) {
+    fn apply_call(&mut self, node: usize, call: MediaCall, may_play: bool) {
         let e = self.element(node, false);
         e.state.seq += 1;
         match call {
             MediaCall::Load => {}
             MediaCall::Play(muted) => {
                 e.play.muted.get_or_insert(muted);
-                if e.muted() || self.activated {
+                if may_play && (e.muted() || self.activated) {
                     self.play(node);
                 } else {
                     // Script's check let it through but the engine's state says it
-                    // would be audible with no activation: it runs as a play() the
-                    // policy then pauses, so a pending promise is rejected.
+                    // would be audible with no activation (or the element is gone): it
+                    // runs as a play() that is paused, so a pending promise is rejected.
                     self.refuse_play(node);
                 }
             }

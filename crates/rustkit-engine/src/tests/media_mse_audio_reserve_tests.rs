@@ -304,3 +304,19 @@ fn a_download_leaves_the_sound() {
     assert!(runs(&page), "plays on");
     in_step();
 }
+
+/// A video that leaves the page in the task that gives it another source and calls play() is silent, also
+/// where the new source is taken back and the one it has stays.
+#[test]
+fn a_play_for_a_later_load_does_not_sound_out_of_the_page() {
+    let mut page = playing(3);
+    script(&mut page, "r.v.src = URL.createObjectURL(new MediaSource()); r.v.play().catch(() => {}); r.v.remove()");
+    run(&mut page, 200);
+    assert_eq!(queue(&page), None, "the old source's output is there");
+
+    let mut page = playing(3);
+    script(&mut page, "var was = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play().catch(() => {}); r.v.src = was; r.v.remove()");
+    run(&mut page, 200);
+    assert!(!queue(&page).is_some_and(|(_, runs, _)| runs), "the clock runs");
+    assert!(!page.engine.views[&page.view].media.audible());
+}

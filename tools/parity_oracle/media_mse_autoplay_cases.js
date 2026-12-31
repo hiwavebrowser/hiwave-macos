@@ -53,7 +53,42 @@ window.AUTOPLAY_CASES = (() => {
     const order = r.log.filter((l) => /^(v:(abort|emptied|loadstart|play|waiting|playing|pause|loadeddata|canplay):|<(play|data))/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
     return { order, paused: r.v.paused, rs: r.v.readyState, moved: r.v.currentTime > t && t > 0 };
   };
+  // One that plays: script changes it and takes it out of the page in one task, and puts it back in that
+  // task or later (`back`).
+  const left = async (change, back) => {
+    const r = new Rig();
+    window.__rig = r;
+    await r.open();
+    r.add(AV);
+    await fill(r);
+    await r.v.play();
+    await sleep(200);
+    const v = r.v, play = (name) => v.play().then(() => r.mark(`${name} resolved`), (e) => r.mark(`${name} ${e.name}`));
+    const state = () => ({ paused: v.paused, rs: v.readyState, ns: v.networkState, at: v.currentTime, volume: v.volume, defaultRate: v.defaultPlaybackRate, first: r.ms.readyState });
+    r.mark('play it');
+    change(r, play);
+    v.remove();
+    if (back === 'at once') document.body.append(v);
+    await sleep(400);
+    const out = { state: state() };
+    if (back === 'later') {
+      r.mark('play back');
+      document.body.append(v);
+      await sleep(300);
+      out.back = state();
+    }
+    const all = r.log.slice(r.log.indexOf('<play it>') + 1);
+    out.order = all.filter((l) => /^(v:(abort|emptied|loadstart|error|play|waiting|playing|pause):|<play)/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
+    return out;
+  };
+  const another = (r) => { r.v.src = URL.createObjectURL(new MediaSource()); };
   return {
+    left_after_another_source_and_play: () => left((r, play) => { another(r); play('play'); }),
+    left_after_a_load_and_play: () => left((r, play) => { r.v.load(); play('play'); }),
+    left_after_what_a_player_sets: () => left((r, play) => { another(r); r.v.volume = 0.5; r.v.defaultPlaybackRate = 1.5; play('play'); r.v.volume = 0.25; }),
+    left_after_a_source_taken_back: () => left((r, play) => { const url = r.v.src; another(r); play('play'); r.v.src = url; }),
+    left_and_put_back_at_once: () => left((r, play) => { another(r); play('play'); }, 'at once'),
+    left_and_put_back_later: () => left((r, play) => { another(r); play('play'); }, 'later'),
     play_with_the_source: () => early((r, url, play) => { r.v.src = url; play('play'); }),
     play_before_the_source: () => early(async (r, url, play) => { play('play'); await sleep(150); r.v.src = url; }),
     play_when_open: () => early(async (r, url, play, open) => { r.v.src = url; await open; play('play'); await sleep(50); }),
