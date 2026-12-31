@@ -263,12 +263,21 @@ pub(crate) fn page_text(text: String) -> String {
 
 /// Why the engine stopped a script: the embedder's deadline or interrupt, or else the loop-iteration limit.
 pub(crate) fn stopped_text(deadline: &ExecutionDeadline) -> String {
-    if deadline.hit.get() || deadline.interrupted() {
+    stop_text(stopped_by_embedder(deadline)).to_owned()
+}
+
+/// Whether what stopped a script now was the embedder, which is noted.
+pub(crate) fn stopped_by_embedder(deadline: &ExecutionDeadline) -> bool {
+    let stopped = deadline.hit.get() || deadline.interrupted();
+    if stopped {
         deadline.hit.set(true);
         note_deadline_trip();
-        return STOPPED.to_owned();
     }
-    LOOP_LIMIT.to_owned()
+    stopped
+}
+
+pub(crate) fn stop_text(by_embedder: bool) -> &'static str {
+    if by_embedder { STOPPED } else { LOOP_LIMIT }
 }
 
 #[cfg(test)]

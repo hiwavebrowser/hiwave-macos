@@ -312,6 +312,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().with_string(self.peek(string), <[u16]>::to_vec)
     }
 
+    /// The first `count` of them, or all. Panics if it is not a string.
+    pub fn first_units(&self, string: Local, count: usize) -> Vec<u16> {
+        self.store().with_string(self.peek(string), |units| units[..units.len().min(count)].to_vec())
+    }
+
     pub fn class(&self, object: Local) -> Class {
         self.store().class(self.peek(object))
     }
