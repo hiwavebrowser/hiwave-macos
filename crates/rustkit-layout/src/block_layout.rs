@@ -1,7 +1,7 @@
 use crate::inline_layout::SeamEdge;
 use crate::positioned::{ContainingBlockWalk, RootWalks};
 use crate::{
-    count_layout_visit, count_margin_walk, establishes_bfc, flex, grid, incremental,
+    count_layout_visit, count_margin_walk, flex, grid, incremental,
     is_inline_level_oof, is_margin_collapsible_through, layout_memo, line_advance, multicol,
     open_line_advance, should_collapse_with_first_child, should_collapse_with_last_child, table,
     BoxType, Dimensions, FloatContext, FloatExclusion, InlineFlow, LayoutBox,
