@@ -124,28 +124,30 @@ fn close_and_reject<S: Store>(cx: &Scope<'_, S>, state: Local, reason: Local) ->
     if mode == ARRAY_LIKE {
         return reject_direct(cx, state, reason);
     }
-    let place = cx.vm().keep_throw();
-    let closed = close(cx, cx.slot(state, SOURCE)?);
-    cx.vm().put_throw(place);
-    match closed? {
-        Some(called) if mode == ASYNC_ITER => {
-            cx.set_slot(state, REASON, reason);
-            let done = handler(cx, state, on_close_settled::<S>)?;
-            promise::when(cx, called, done, done)
+    let iterator = cx.slot(state, SOURCE)?;
+    let ret = match cx.get(iterator, names::RETURN) {
+        Ok(v) if !cx.is_nullish(v) && cx.is_callable(v) => v,
+        Ok(_) => return reject_direct(cx, state, reason),
+        Err(Halt::Throw) => {
+            let _ = cx.caught()?;
+            return reject_direct(cx, state, reason);
         }
-        _ => reject_direct(cx, state, reason),
-    }
-}
-
-/// What the iterator's `return()` gives, if it has one and nothing is thrown there: that is left out.
-fn close<'s, S: Store>(cx: &'s Scope<'_, S>, iterator: Local) -> Result<Option<Local<'s>>, Halt> {
-    let called = cx.get(iterator, names::RETURN).and_then(|method| match cx.is_callable(method) {
-        true => cx.call(method, iterator, &[]).map(Some),
-        false => Ok(None),
-    });
-    match called {
-        Err(Halt::Throw) => cx.caught().map(|_| None),
-        called => called,
+        Err(halt) => return Err(halt),
+    };
+    let called = match cx.call(ret, iterator, &[]) {
+        Ok(v) => v,
+        Err(Halt::Throw) => {
+            let _ = cx.caught()?;
+            return reject_direct(cx, state, reason);
+        }
+        Err(halt) => return Err(halt),
+    };
+    if mode == ASYNC_ITER {
+        cx.set_slot(state, REASON, reason);
+        let done = handler(cx, state, on_close_settled::<S>)?;
+        promise::when(cx, called, done, done)
+    } else {
+        reject_direct(cx, state, reason)
     }
 }
 
