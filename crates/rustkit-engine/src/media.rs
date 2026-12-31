@@ -236,6 +236,8 @@ thread_local! {
     /// turn (the last feed of a running output). A test that reads the position after a
     /// turn and the clock later sees the clock run on by the time between, times the rate.
     pub(crate) static MSE_AUDIO_TURN: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// Tests: how often what an output had queued was thrown away and queued again.
+    pub(crate) static AUDIO_FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// What an element's audio output says about its position this tick.
@@ -1142,6 +1144,16 @@ impl MediaElements {
         })
     }
 
+    /// Up to where the first output has sound queued, whether its clock runs, and whether it is
+    /// muted.
+    #[cfg(all(test, feature = "headless", target_os = "macos"))]
+    pub(crate) fn mse_audio_queue(&self) -> Option<(f64, bool, bool)> {
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some((a.fed_to, a.out.rate() != 0.0, a.out.muted())),
+            _ => None,
+        })
+    }
+
     /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
     /// an audio quality switch is heard).
     #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -1250,6 +1262,8 @@ impl MediaElements {
                     return;
                 };
                 if jumped {
+                    #[cfg(all(test, feature = "headless"))]
+                    AUDIO_FLUSHES.with(|c| c.set(c.get() + 1));
                     a.out.seek(t);
                     a.fed_to = from;
                     a.running = false;
