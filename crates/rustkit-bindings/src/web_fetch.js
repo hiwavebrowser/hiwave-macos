@@ -389,7 +389,7 @@
                 headers.append('content-type', init.body.type);
             }
         } else if (inputBody) {
-            body = { bytes: inputBody.bytes, type: inputBody.type, used: false, ready: null, stream: null };
+            body = { bytes: inputBody.bytes, type: inputBody.type, used: false, ready: null, stream: null, shared: inputBody.shared };
             if (inputBody.ready) {
                 // The source body is still being read: the copy follows it.
                 body.ready = inputBody.ready.then(function () { body.bytes = inputBody.bytes; body.type = inputBody.type; body.ready = null; });

@@ -103,9 +103,13 @@ const _: () = assert!(std::mem::size_of::<PropIcSlot>() == 80);
 pub const EXIT_RETURN: u32 = 0;
 pub const EXIT_THROW: u32 = 1;
 pub const EXIT_INTERRUPTED: u32 = 2;
+/// The function has an instruction that machine code does not do; nothing of it has been done.
 pub const EXIT_BAILOUT: u32 = 3;
 /// A host method panicked. Never a [`JitExit`]: [`execute`] raises the panic again.
 pub(crate) const EXIT_PANIC: u32 = 4;
+/// The host stops the run for good, for a reason that it keeps. The instruction may have been done in part, so nobody
+/// does it again.
+pub const EXIT_STOPPED: u32 = 5;
 
 /// Returns whether the ARM64 JIT is enabled for this process.
 ///
@@ -136,24 +140,48 @@ pub const CALL_IC_WAYS: usize = 4;
 #[repr(C)]
 pub struct CallIc {
     /// Expected script function code ID (`u32::MAX` = empty / uncached).
-    pub code_id: u32,
+    pub(crate) code_id: u32,
     /// Callee `Function::frame_size()` (number of near registers; always <= 256 for fast calls).
-    pub frame_size: u16,
+    pub(crate) frame_size: u16,
     /// Callee `Function::params` count (`Function::params` is `u8`).
-    pub params: u8,
+    pub(crate) params: u8,
     /// Bit 0 (`CALL_IC_LEXICAL`): read receiver from closure; bit 1 (`CALL_IC_NEEDS_THIS_OBJ`): sloppy `this` must be object.
-    pub flags: u8,
+    pub(crate) flags: u8,
     /// Compiled native entry pointer for `pc = 0`.
-    pub entry: *const u8,
+    pub(crate) entry: *const u8,
     /// Pointer to callee's `PropIcSlot` slice (`Loaded.ic.as_ptr()`).
-    pub ic_ptr: *const PropIcSlot,
+    pub(crate) ic_ptr: *const PropIcSlot,
     /// Pointer to callee's `CallIcSlot` slice (`Loaded.call_ic.as_ptr()`).
-    pub call_ic_ptr: *const CallIcSlot,
+    pub(crate) call_ic_ptr: *const CallIcSlot,
 }
 
 const _: () = assert!(std::mem::size_of::<CallIc>() == 32);
 
 impl CallIc {
+    /// The entry for calls of `compiled`, a function with the number `code_id` and these caches; `lexical` if it takes
+    /// its receiver from the closure. The function and its caches have to stay where they are as long as the slot this
+    /// goes into is in use: the host never unloads a function.
+    pub fn new(
+        code_id: u32,
+        compiled: &CompiledFn,
+        ic: &[Cell<PropIcSlot>],
+        call_ic: &[Cell<CallIcSlot>],
+        lexical: bool,
+    ) -> Self {
+        compiled.check_caches(ic, call_ic);
+        let lexical = if lexical { CALL_IC_LEXICAL } else { 0 };
+        let needs_this_obj = if compiled.needs_this_obj { CALL_IC_NEEDS_THIS_OBJ } else { 0 };
+        Self {
+            code_id,
+            frame_size: compiled.frame_size,
+            params: compiled.params as u8,
+            flags: lexical | needs_this_obj,
+            entry: compiled.entry,
+            ic_ptr: ic.as_ptr().cast(),
+            call_ic_ptr: call_ic.as_ptr().cast(),
+        }
+    }
+
     pub const fn empty() -> Self {
         Self {
             code_id: u32::MAX,
@@ -207,10 +235,12 @@ impl CallIcSlot {
 /// Metadata for a compiled function residing in a [`JitArena`].
 #[derive(Clone, Debug)]
 pub struct CompiledFn {
-    /// Where compiled code enters it, inside the owning [`JitArena`].
+    /// Where [`execute`] enters it: with the instructions that note the stack pointer.
+    pub(crate) code: mem::Code,
+    /// Where compiled code enters it, after those.
     pub(crate) entry: *const u8,
-    /// Where [`execute`] enters it: the instructions before `entry`, which note the stack pointer.
-    pub(crate) host_entry: *const u8,
+    /// How many cache slots of each kind its instructions name.
+    pub(crate) feedback: usize,
     /// Byte offset from `entry` for each bytecode `pc` (`u32::MAX` if not an OSR entry).
     pub(crate) pc_offsets: Box<[u32]>,
     /// True if this function is eligible for fast direct JIT-to-JIT calls.
@@ -225,10 +255,10 @@ pub struct CompiledFn {
 }
 
 impl CompiledFn {
-    /// Raw entry pointer for `pc = 0` (used by `CallIc`).
+    /// Machine code reads its caches without a look at their length: this is it.
     #[inline]
-    pub fn entry_ptr(&self) -> *const u8 {
-        self.entry
+    fn check_caches(&self, ic: &[Cell<PropIcSlot>], call_ic: &[Cell<CallIcSlot>]) {
+        assert!(ic.len() >= self.feedback && call_ic.len() >= self.feedback, "too few cache slots");
     }
 
     /// Returns true if `pc` has a valid compiled code offset (suitable for OSR entry).
@@ -255,6 +285,8 @@ pub enum JitExit {
     Interrupted { pc: u32 },
     /// JIT bailed out cleanly; interpreter should resume execution at bytecode `pc`.
     Bailout { pc: u32 },
+    /// The host stopped the run.
+    Stopped,
 }
 
 /// Runtime context shared between `sg-jit` ARM64 code and `extern "C"` slow-path trampolines.
@@ -332,7 +364,7 @@ pub trait JitHost {
     /// Refuels execution (interrupt check). Returns `0` to continue or `EXIT_INTERRUPTED`.
     fn jit_refuel(&self) -> u32;
     /// Syncs `store.set_top(top)` and executes the single bytecode instruction that `frame` is at.
-    /// Returns `0` on success, `EXIT_THROW`, `EXIT_INTERRUPTED`, or `EXIT_BAILOUT`.
+    /// Returns `0` on success, `EXIT_THROW`, `EXIT_INTERRUPTED`, or `EXIT_STOPPED`, as every helper with a status.
     fn jit_exec_op(&self, frame: JitFrame<'_>) -> u32;
     /// Slow path for `GetProp`: performs full lookup and populates `Loaded.ic[fb]`.
     fn jit_get_prop_slow(&self, frame: JitFrame<'_>, d: u8, o: u8, name: u16, fb: u16) -> u32;
@@ -395,11 +427,11 @@ pub trait JitHost {
     fn jit_write_barrier(&self, obj_bits: u64, slot: u32, val_bits: u64);
     /// Evaluates JS `ToBoolean(val)` for non-trivial values (strings, BigInts, HtmlDda objects).
     fn jit_truthy(&self, val_bits: u64) -> bool;
-    /// Slow path for comparison/equality ops: returns `0` = false, `1` = true, `2` = throw/halt.
+    /// Slow path for comparison/equality ops: returns `0` = false, `1` = true, `2` (throw), `3` (interrupted), `4` (stopped).
     fn jit_cmp_slow(&self, frame: JitFrame<'_>) -> u32;
-    /// Advances a `for-in` iterator; writes next key to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
+    /// Advances a `for-in` iterator; writes next key to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted), `4` (stopped).
     fn jit_for_in_next(&self, frame: JitFrame<'_>, d: u8, a: u8) -> u32;
-    /// Advances a `for-of` iterator; writes next value to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted).
+    /// Advances a `for-of` iterator; writes next value to `r[d]` and returns `0`, or `1` (done), `2` (throw), `3` (interrupted), `4` (stopped).
     fn jit_iterator_step(&self, frame: JitFrame<'_>, d: u8, i: u8, n: u8) -> u32;
     /// Returns current active nursery `[start, end)` after any helper that may have triggered GC,
     /// and synchronizes any VM-wide inline-cache epochs if shapes were swept.
@@ -414,7 +446,8 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
 
 /// Executes `compiled` starting at `entry_pc` (`0` for function entry, or a loop target for OSR).
 ///
-/// Safe wrapper: all raw pointers stay within the stack lifetime of this call.
+/// Safe wrapper: all raw pointers stay within the stack lifetime of this call, `compiled` keeps its code mapped, and the
+/// lengths that machine code relies on are checked here, once.
 ///
 /// `depth` is how many frames are under this one, `stack_limit` the address on the native stack below which compiled
 /// code no longer calls compiled code itself but asks the host.
@@ -448,6 +481,10 @@ pub fn execute<H: JitHost>(
     if byte_off == u32::MAX {
         return JitExit::Bailout { pc: entry_pc };
     }
+    // Registers have 8-bit numbers from `base`, or are below the end of the frame. A direct call checks its own frame.
+    let end = base as usize + usize::from(compiled.frame_size).max(sg_bytecode::NEAR);
+    assert!(end <= registers.len() && top as usize <= registers.len(), "a frame outside the registers");
+    compiled.check_caches(ic, call_ic);
     const { assert!(std::mem::size_of::<Cell<Value>>() == 8) };
     const { assert!(std::mem::size_of::<Cell<PropIcSlot>>() == std::mem::size_of::<PropIcSlot>()) };
     const { assert!(std::mem::size_of::<Cell<CallIcSlot>>() == std::mem::size_of::<CallIcSlot>()) };
@@ -483,11 +520,11 @@ pub fn execute<H: JitHost>(
     };
 
     // Entry signature: extern "C" fn(ctx: *mut JitCtx, entry_off_bytes: u64) -> u32
-    // SAFETY: `compiled.host_entry` was emitted by `compile::compile_function` into an active `JitArena`
+    // SAFETY: `compiled.code` was emitted by `compile::compile_function` into `JitArena` memory that it keeps mapped,
     // following AAPCS64, with prologue saving x19-x28/fp/lr and dispatching to `entry + entry_off_bytes`
     // (which is a verified instruction boundary within the same function).
     let status = unsafe {
-        let f: extern "C" fn(*mut JitCtx, u64) -> u32 = std::mem::transmute(compiled.host_entry);
+        let f: extern "C" fn(*mut JitCtx, u64) -> u32 = std::mem::transmute(compiled.code.start());
         f(&mut ctx, u64::from(byte_off))
     };
 
@@ -506,6 +543,7 @@ pub fn execute<H: JitHost>(
         EXIT_RETURN => JitExit::Return(ctx.return_value),
         EXIT_THROW => JitExit::Throw { pc: ctx.exit_pc },
         EXIT_INTERRUPTED => JitExit::Interrupted { pc: ctx.exit_pc },
-        _ => JitExit::Bailout { pc: ctx.exit_pc },
+        EXIT_BAILOUT => JitExit::Bailout { pc: ctx.exit_pc },
+        _ => JitExit::Stopped,
     }
 }

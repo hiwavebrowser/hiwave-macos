@@ -4,7 +4,7 @@
 //
 // Every rendition is 4 s long, cut into 1 s segments (seg1.m4s .. seg4.m4s, segment n
 // covering [n-1, n) s) after an initialization segment (init.mp4). Video is 10 fps, every
-// frame a sync frame, frame n a solid colour from COLOURS (index n % 10), as in
+// frame a sync frame except in the b* renditions, frame n a solid colour from COLOURS (index n % 10), as in
 // color-steps.mp4, so one pixel names the frame. Audio is AAC-LC, 44.1 kHz mono, a
 // 440 Hz sine at -12 dBFS.
 //
@@ -12,12 +12,16 @@
 //                               HLS fMP4 profile, CMAF allows one track)
 //   fixtures/media/mse/v64/     64x48 H.264, video only
 //   fixtures/media/mse/v128/    128x96 H.264, video only (the quality switch)
+//   fixtures/media/mse/b1080/, b2160/
+//                               1920x1080 and 3840x2160 H.264 with B-frames, video only, a
+//                               sync frame only where a segment starts; the first two
+//                               segments are committed
 //   fixtures/media/mse/a/       AAC, audio only (YouTube's split: one buffer each)
 //   fixtures/media/mse/a22s/    AAC, audio only, 22.05 kHz stereo (an audio quality switch:
 //                               another sample rate and channel count than a/)
 //
 // usage: swift tools/media_fixtures/make_mse_fixtures.swift fixtures/media/mse [dir]
-// With [dir] (av, v64, v128, a, a22s) only that rendition is written.
+// With [dir] (av, v64, v128, b1080, b2160, a, a22s) only that rendition is written.
 // The files are committed; rerun only to change them (bytes differ run to run, the
 // decoded frames, sizes and segment times do not).
 import AVFoundation
@@ -95,7 +99,7 @@ final class Segments: NSObject, AVAssetWriterDelegate {
     }
 }
 
-func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44100, channels: Int = 1) {
+func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44100, channels: Int = 1, reordered: Bool = false) {
     let writer = AVAssetWriter(contentType: UTType(AVFileType.mp4.rawValue)!)
     // CMAF allows one track; the muxed rendition uses Apple's HLS fMP4 profile (the
     // same moof/mdat boxes, both tracks in each fragment).
@@ -109,8 +113,11 @@ func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44
     if let (w, h) = size {
         let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: AVVideoProfileLevelH264BaselineAutoLevel,
-                                              AVVideoMaxKeyFrameIntervalKey: 1],
+            AVVideoCompressionPropertiesKey: reordered
+                ? [AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                   AVVideoMaxKeyFrameIntervalKey: SECONDS * Int(FPS), AVVideoAllowFrameReorderingKey: true]
+                : [AVVideoProfileLevelKey: AVVideoProfileLevelH264BaselineAutoLevel,
+                   AVVideoMaxKeyFrameIntervalKey: 1],
         ])
         v.expectsMediaDataInRealTime = false
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: nil)
@@ -171,6 +178,8 @@ let all: [(String, () -> Void)] = [
     ("av", { write(out.appendingPathComponent("av"), video: (64, 48), audio: true) }),
     ("v64", { write(out.appendingPathComponent("v64"), video: (64, 48), audio: false) }),
     ("v128", { write(out.appendingPathComponent("v128"), video: (128, 96), audio: false) }),
+    ("b1080", { write(out.appendingPathComponent("b1080"), video: (1920, 1080), audio: false, reordered: true) }),
+    ("b2160", { write(out.appendingPathComponent("b2160"), video: (3840, 2160), audio: false, reordered: true) }),
     ("a", { write(out.appendingPathComponent("a"), video: nil, audio: true) }),
     ("a22s", { write(out.appendingPathComponent("a22s"), video: nil, audio: true, audioRate: 22050, channels: 2) }),
 ]

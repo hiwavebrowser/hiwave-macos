@@ -149,6 +149,37 @@ for (var i = 0; i < 40; i++) [b1, b2, b3, b4, b5, b6, b7, b8, b9, b10].forEach(f
     }
 }
 
+/// A native method can be the callback of another: each has its line and counts. The lines are V8's (Chrome
+/// 148.0.7778.216), with `c` for its `Number.c`.
+#[test]
+fn a_stack_has_every_native_method() {
+    const SCRIPT: &str = "function say() { if (loud) print(new Error('m').stack); }
+function one() { [function c() { say(); }].forEach(Array.prototype.map, [1]); }
+function two() { [function c() { say(); return true; }].some(Array.prototype.filter, [1]); }
+function three() { [[1]].forEach(function d(a) { [function c() { say(); }].map(Array.prototype.forEach, a); }); }
+function limit(n) { Error.stackTraceLimit = n; one(); Error.stackTraceLimit = 10; }
+for (var i = 0; i < 40; i++) { var loud = i % 39 === 0; one(); two(); three(); limit(3); limit(4); }
+";
+    let expected: [&[&str]; 5] = [
+        &["say 1:34", "c 2:34", "Array.map", "Array.forEach", "one 2:44", "6:57"],
+        &["say 1:34", "c 3:34", "Array.filter", "Array.some", "two 3:57", "6:64"],
+        &["say 1:34", "c 4:66", "Array.forEach", "Array.map", "d 4:76", "Array.forEach", "three 4:26", "6:71"],
+        &["say 1:34", "c 2:34", "Array.map"],
+        &["say 1:34", "c 2:34", "Array.map", "Array.forEach"],
+    ];
+    for jit in [false, true] {
+        let vm = vm(jit, 0);
+        run(&vm, SCRIPT).expect("runs");
+        let output = vm.output();
+        assert_eq!(output.len(), 2 * expected.len(), "the first and the last turn");
+        for (i, stack) in output.iter().enumerate() {
+            let line = |l: &str| l.trim().trim_start_matches("at ").replace(" (<anonymous>)", "").replace("(<anonymous>:", "").replace("<anonymous>:", "").replace(')', "");
+            let lines: Vec<String> = stack.lines().skip(1).map(line).collect();
+            assert_eq!(lines, expected[i % expected.len()], "compiled {jit}, stack {i}");
+        }
+    }
+}
+
 /// The frames of an uncaught exception, for a page's error report.
 #[test]
 fn the_frames_of_a_throw_are_the_same_in_compiled_code() {

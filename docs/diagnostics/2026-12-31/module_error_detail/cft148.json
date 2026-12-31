@@ -1,0 +1,234 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "own": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OWN/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "other": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "other_credentials": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/credentials/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "other_value": [
+   {
+    "type": "error",
+    "message": "Uncaught secret",
+    "file": "OWN/other_value",
+    "line": 0,
+    "column": 0,
+    "error": "string",
+    "text": "secret"
+   }
+  ],
+  "other_later": [
+   {
+    "type": "error",
+    "message": "Uncaught Error: secret later",
+    "file": "OTHER/later.js",
+    "line": 3,
+    "column": 9,
+    "error": "object",
+    "text": "Error: secret later"
+   }
+  ],
+  "other_await": [
+   {
+    "type": "error",
+    "message": "Uncaught Error: secret await",
+    "file": "OTHER/await.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "Error: secret await"
+   }
+  ],
+  "other_syntax": [
+   {
+    "type": "error",
+    "message": "Uncaught SyntaxError: Unexpected token ';'",
+    "file": "OTHER/syntax.js",
+    "line": 1,
+    "column": 14,
+    "error": "object",
+    "text": "SyntaxError: Unexpected token ';'"
+   }
+  ],
+  "other_noname": [
+   {
+    "type": "error",
+    "message": "Uncaught SyntaxError: The requested module './empty.js' does not provide an export named 'none'",
+    "file": "OTHER/noname.js",
+    "line": 1,
+    "column": 10,
+    "error": "object",
+    "text": "SyntaxError: The requested module './empty.js' does not provide an export named 'none'"
+   }
+  ],
+  "other_dependency": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "other_reject": [
+   {
+    "type": "unhandledrejection",
+    "reason": "Error: secret reason"
+   }
+  ],
+  "other_nocors": [
+   {
+    "element": "script error"
+   }
+  ],
+  "redirected_to_other": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "own_by_way_of_other": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OWN/cors/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "inline_imports_other": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "inline_calls_other": [
+   {
+    "type": "error",
+    "message": "Uncaught Error: secret call",
+    "file": "OTHER/call.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "Error: secret call"
+   }
+  ],
+  "dynamic_other": [
+   {
+    "type": "unhandledrejection",
+    "reason": "TypeError: secret"
+   }
+  ],
+  "dynamic_other_syntax": [
+   {
+    "type": "unhandledrejection",
+    "reason": "SyntaxError: Unexpected token ';'"
+   }
+  ],
+  "inserted_other": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "data_url": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "data:text/javascript,throw new TypeError('secret')",
+    "line": 1,
+    "column": 7,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "classic_other": [
+   {
+    "type": "error",
+    "message": "Script error.",
+    "file": "",
+    "line": 0,
+    "column": 0,
+    "error": "null",
+    "text": "null"
+   }
+  ],
+  "classic_other_cors": [
+   {
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OTHER/classic.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ],
+  "classic_other_reject": [],
+  "classic_other_cors_reject": [
+   {
+    "type": "unhandledrejection",
+    "reason": "Error: secret reason"
+   }
+  ],
+  "sandboxed": [
+   {
+    "frame": true,
+    "type": "error",
+    "message": "Uncaught TypeError: secret",
+    "file": "OWN/cors/throw.js",
+    "line": 2,
+    "column": 9,
+    "error": "object",
+    "text": "TypeError: secret"
+   }
+  ]
+ }
+}

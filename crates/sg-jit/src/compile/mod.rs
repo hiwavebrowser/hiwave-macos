@@ -198,10 +198,11 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     a.ret();
 
     let words = a.finish().ok()?;
-    let host_entry = arena.emit(&words).ok()?;
+    let code = arena.emit(&words).ok()?;
     Some(CompiledFn {
-        entry: host_entry.wrapping_add(direct_entry),
-        host_entry,
+        entry: code.start().wrapping_add(direct_entry),
+        code,
+        feedback: usize::from(func.feedback),
         pc_offsets: pc_offsets.into_boxed_slice(),
         fast_callable: is_fast_callable(func),
         has_finally: func.handlers.iter().any(|h| h.is_finally),

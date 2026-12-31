@@ -8,10 +8,11 @@
 //! (`DomBindings::register_script`). The runtime reports a script it was
 //! never told about the same way.
 //!
-//! A script is reported in full only when the document has an origin of its
-//! own and every URL of the script's fetch (each redirect and the final
-//! response) is of that origin. There is no `crossorigin` (CORS) case yet:
-//! such a script is reported without detail too.
+//! A classic script is reported in full only when the document has an origin
+//! of its own and every URL of the script's fetch (each redirect and the final
+//! response) is of that origin, or when it was fetched with CORS
+//! (`crossorigin`). A module that the page's fetch policy gave had to pass CORS and is reported in
+//! full; neither of the two is asked about here.
 
 use url::Url;
 

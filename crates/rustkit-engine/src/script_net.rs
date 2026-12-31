@@ -1098,7 +1098,7 @@ pub(crate) async fn pump_modules(
 
         for (url, outcome) in urls.iter().zip(outcomes) {
             let (supplied, _) = super::with_script_js(bindings, || {
-                catch_unwind(AssertUnwindSafe(|| bindings.supply_module(url, outcome)))
+                catch_unwind(AssertUnwindSafe(|| bindings.supply_cors_module(url, outcome)))
             });
             if supplied.is_err() {
                 out.poisoned = true;
