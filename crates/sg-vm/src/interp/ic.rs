@@ -408,7 +408,10 @@ impl<S: Store> Vm<S> {
         if let Some(v) = self.own_element(object.get(), key.get()) {
             return Ok(v);
         }
-        let _frame = self.accessor_frame(at, op);
+        // Nor does a unit of a string run code; what is past its end may be found in the prototype.
+        let index = key.get().as_int32().filter(|_| object.get().kind() == crate::store::Kind::String);
+        let unit = index.is_some_and(|i| self.store.with_string(object.get(), |s| usize::try_from(i).is_ok_and(|i| i < s.len())));
+        let _frame = (!unit).then(|| self.accessor_frame(at, op));
         self.get_element(object, key)
     }
 

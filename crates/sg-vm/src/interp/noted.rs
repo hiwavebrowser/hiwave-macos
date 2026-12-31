@@ -77,12 +77,15 @@ impl<S: Store> Vm<S> {
     }
 
     /// `==`, which converts an object only against a primitive that is there.
-    #[inline(never)]
+    #[inline(always)]
     pub(super) fn loose_equal_at(&self, at: At<'_>, a: S::V, b: S::V) -> R<bool> {
-        if a.is_object() != b.is_object() && !a.is_nullish() && !b.is_nullish() {
-            return self.noted(at, move || self.loose_equal(a, b));
-        }
-        self.loose_equal(a, b)
+        let converts = a.is_object() != b.is_object() && !a.is_nullish() && !b.is_nullish();
+        if converts { self.loose_equal_noted(at, a, b) } else { self.loose_equal(a, b) }
+    }
+
+    #[inline(never)]
+    fn loose_equal_noted(&self, at: At<'_>, a: S::V, b: S::V) -> R<bool> {
+        self.noted(at, move || self.loose_equal(a, b))
     }
 
     /// `===`, which converts nothing. It has the form of the other for the loop's sake.
@@ -105,15 +108,16 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(super) fn private_op(&self, at: At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
         let (Op::GetPrivate { o, k, .. } | Op::SetPrivate { o, k, .. }) = *op else { return self.object_op(op, r, at.0) };
-        let object = r[usize::from(o)].get();
-        let found = if object.is_object() { self.store.own(object, Self::private_key(r[usize::from(k)].get())) } else { None };
+        let (object, key) = (r[usize::from(o)].get(), Self::private_key(r[usize::from(k)].get()));
+        let found = if object.is_object() { self.store.own(object, key) } else { None };
         match (*op, found) {
-            (_, Some(p)) if p.attrs.accessor() => self.object_op_noted(at, op, r),
-            (Op::GetPrivate { d, .. }, Some(p)) => {
-                r[usize::from(d)].set(p.value);
-                Ok(())
+            (_, Some(p)) if p.attrs.accessor() => return self.object_op_noted(at, op, r),
+            (Op::GetPrivate { d, .. }, Some(p)) => r[usize::from(d)].set(p.value),
+            (Op::SetPrivate { a, .. }, Some(p)) if p.attrs.writable() => {
+                self.store.put(object, key, r[usize::from(a)].get());
             }
-            _ => self.object_op(op, r, at.0),
+            _ => return self.object_op(op, r, at.0),
         }
+        Ok(())
     }
 }
