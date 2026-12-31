@@ -1350,6 +1350,9 @@ mod retained_style_tests;
 #[path = "tests/global_names_tests.rs"]
 mod global_names_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/partial_transition_tests.rs"]
+mod partial_transition_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/partial_build_tests.rs"]
 mod partial_build_tests;
 #[cfg(all(test, feature = "headless"))]

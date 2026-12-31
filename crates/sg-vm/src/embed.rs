@@ -133,7 +133,7 @@ impl<S: Store> Vm<S> {
     /// Creates a new realm in the same heap with its own global object and intrinsic prototypes.
     /// Call `vm.with_realm(id, || sg_builtins::install(&vm))` to populate the standard library in it.
     pub fn new_realm(&self) -> Result<RealmId, Halt> {
-        let id = self.store.new_realm();
+        let id = self.store.new_realm().ok_or(Halt::Unsupported("another realm after 65536"))?;
         let result = {
             let _guard = RealmGuard::enter(&self.store, id);
             self.init_realm(id, false)

@@ -780,8 +780,9 @@ pub trait Store {
     fn function_realm(&self, function: Self::V) -> u32;
     /// The realm currently loaded in registers `0..intrinsic::FLOOR`.
     fn active_realm(&self) -> u32;
-    /// Allocates a new realm slot with empty per-realm registers and globals, returning its ID.
-    fn new_realm(&self) -> u32;
+    /// Allocates a new realm slot with empty per-realm registers and globals, returning its ID. An ID is never used
+    /// again, and a function has 16 bits for its own: `None` when they are used up.
+    fn new_realm(&self) -> Option<u32>;
     /// Swaps per-realm registers and active globals to `realm`.
     fn switch_realm(&self, realm: u32);
     /// Releases `realm`'s registers and globals so GC can reclaim them. Must not be 0 or active.
