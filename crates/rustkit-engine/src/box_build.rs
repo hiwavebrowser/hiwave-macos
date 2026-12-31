@@ -1689,7 +1689,7 @@ impl layout_ctx::LayoutCtx {
         let candidates: Vec<&Rule> = stylesheets
             .iter()
             .flat_map(|s| s.rules.iter())
-            .filter(|r| r.selector.contains("-webkit-scrollbar"))
+            .filter(|r| styles_scrollbar(r))
             .collect();
         if candidates.is_empty() {
             return None;
