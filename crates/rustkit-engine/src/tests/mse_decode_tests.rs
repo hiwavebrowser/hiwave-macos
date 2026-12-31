@@ -88,3 +88,62 @@ fn a_picture_let_go_is_decoded_again() {
     assert_eq!(pictures, asked(times));
     assert!((11..=20).contains(&decoded), "{decoded} frames decoded for 10 shown");
 }
+
+/// The frames of both segments of `dir` as one GOP, the n-th decoded the `times[n]`-th shown, asked
+/// for in the order `asks`. For each what it shows and what it should, and the frames decoded so far.
+fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Option<usize>, Option<usize>, usize)> {
+    let buffer = stream(dir);
+    let codec = buffer.codec(true).expect("a codec");
+    let mut frames: Vec<CodedFrame> = Vec::new();
+    for t in [0.05, 1.05] {
+        frames.extend(buffer.video_gop(t).expect("a GOP").1.into_iter().cloned());
+    }
+    frames.truncate(times.len());
+    let drawn: Vec<usize> = frames.iter().map(|f| (f.pts * 10.0).round() as usize % 10).collect();
+    for (frame, time) in frames.iter_mut().zip(times) {
+        frame.pts = *time as f64 / 10.0;
+    }
+    let gop: Vec<&CodedFrame> = frames.iter().collect();
+    let mut decoder = None;
+    let mut seen = Vec::new();
+    for ask in asks {
+        let at = times.iter().position(|t| t == ask).unwrap();
+        let picture = decode_shown(&mut decoder, codec, &gop, at, gop[at].pts).expect("decodes");
+        seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().decoded));
+    }
+    seen
+}
+
+/// As many pictures are out as are kept, and the video jumps past them all, then back.
+#[test]
+fn a_jump_past_the_pictures_that_are_out_shows_the_asked_frame() {
+    // Five 4K pictures, 2 to 6, are out when 1 is shown.
+    let uhd = [0, 6, 5, 4, 3, 2, 1, 7, 8, 9];
+    let seen = asked_in_turn("b2160", &uhd, &[0, 1, 7, 8, 9, 3, 4]);
+    // Back to 3, the fifth decoded: from the sync frame again.
+    let decoded = [1, 7, 8, 9, 10, 15, 15];
+    for ((ask, picture, drawn, count), expected) in seen.into_iter().zip(decoded) {
+        assert_eq!((ask, picture, count), (ask, drawn, expected), "4K");
+    }
+    // Sixteen 1080p pictures, 2 to 17.
+    let mut hd: Vec<usize> = (0..20).collect();
+    hd[1..18].reverse();
+    let seen = asked_in_turn("b1080", &hd, &[0, 1, 18, 19, 5, 6]);
+    let decoded = [1, 18, 19, 20, 34, 34];
+    for ((ask, picture, drawn, count), expected) in seen.into_iter().zip(decoded) {
+        assert_eq!((ask, picture, count), (ask, drawn, expected), "1080p");
+    }
+}
+
+/// The frames passed over on the way to a time that shows nothing are there after a seek back.
+#[test]
+fn a_seek_back_from_a_time_without_a_picture_shows_the_asked_frame() {
+    let buffer = stream("b1080");
+    let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
+    let mut decoder = None;
+    let mut show = |at: usize, pts: f64| shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
+    let index = |n: usize| gop.iter().position(|f| (f.pts * 10.0).round() as usize == n).unwrap();
+    assert_eq!(show(index(0), gop[index(0)].pts), Some(0));
+    assert_eq!(show(gop.len() - 1, 0.95), None);
+    assert_eq!(show(index(4), gop[index(4)].pts), Some(4));
+}
