@@ -1267,6 +1267,9 @@ mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_autoplay_tests.rs"]
 mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_audio_reserve_tests.rs"]
+mod media_mse_audio_reserve_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;

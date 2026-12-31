@@ -328,6 +328,17 @@ impl AacOutput {
         unsafe { self.sync.setRate(rate) };
     }
 
+    /// The rate the clock runs at (0: stopped).
+    pub fn rate(&self) -> f32 {
+        // SAFETY: plain getter.
+        unsafe { self.sync.rate() }
+    }
+
+    pub fn muted(&self) -> bool {
+        // SAFETY: plain getter.
+        unsafe { self.renderer.isMuted() }
+    }
+
     /// The media clock, in seconds.
     pub fn time(&self) -> f64 {
         // SAFETY: plain getter.
