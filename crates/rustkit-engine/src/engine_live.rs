@@ -1065,7 +1065,6 @@ impl Engine {
             }
             if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {

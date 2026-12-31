@@ -1367,9 +1367,6 @@ impl Engine {
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
-                    .map_err(strip)?;
-                bindings
-                    .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded")
                     .map_err(strip)
             }),
             ("event:load", &|| {
@@ -1863,9 +1860,6 @@ impl Engine {
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
-                    .map_err(strip)?;
-                bindings
-                    .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded")
                     .map_err(strip)
             }),
             ("event:load", &|| {

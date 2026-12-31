@@ -22,8 +22,19 @@ fn a_page_has_no_global_name_that_chrome_lacks() {
 
 #[test]
 fn window_listens_as_chromes_does() {
-    let recorded: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tools/parity_oracle/window_listeners.json")).expect("json");
+    answers_are_chromes(include_str!("../../../../tools/parity_oracle/window_listeners.json"));
+}
+
+/// The `on…` attributes of the window, the document and elements, `window.event`, and what `DOMContentLoaded` and
+/// `load` are at the window.
+#[test]
+fn event_handlers_are_chromes() {
+    answers_are_chromes(include_str!("../../../../tools/parity_oracle/event_handlers.json"));
+}
+
+/// A recorded page's lines (`done`), each as Chrome answered it.
+fn answers_are_chromes(recorded: &str) {
+    let recorded: serde_json::Value = serde_json::from_str(recorded).expect("json");
     let page = recorded["page"].as_str().expect("a page").to_string();
     let server = crate::script_net_tests::serve_routes(vec![("/", "text/html", page)]);
     let mut engine = Engine::new(EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() }).expect("engine");

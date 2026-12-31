@@ -19,16 +19,20 @@
     // How many wheel and mousewheel listeners there are, and how many of
     // them are not passive, plus whether a handler was ever set; the
     // engine is told when either answer changes (`noteWheel`).
-    var wheelListeners = 0, wheelBlocking = 0, wheelHandler = false, wheelSaid = '';
+    var wheelListeners = 0, wheelBlocking = 0, wheelHandler = false, wheelHandlerBlocks = false, wheelSaid = '';
     // Whether anything could hear the legacy `mousewheel`: only then does a
     // wheel carry the legacy type, so a page without one pays nothing for
     // it at each node of the path.
     var mousewheelListeners = 0, mousewheelHandler = false;
     function noteWheel() {
-        var now = (wheelListeners > 0 || wheelHandler) + ':' + (wheelBlocking > 0 || wheelHandler);
+        var now = (wheelListeners > 0 || wheelHandler) + ':' + (wheelBlocking > 0 || wheelHandlerBlocks);
         if (now === wheelSaid) return;
         wheelSaid = now;
-        N.noteWheel(wheelListeners > 0 || wheelHandler, wheelBlocking > 0 || wheelHandler);
+        N.noteWheel(wheelListeners > 0 || wheelHandler, wheelBlocking > 0 || wheelHandlerBlocks);
+    }
+    // On the window, the document, its root and its body, as in Chrome.
+    function passiveByDefault(t, type) {
+        return PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
     }
     function wheelType(type) { return type === 'wheel' || type === 'mousewheel'; }
     // The frame tree's, as the type map is: the window that dispatches an
@@ -48,10 +52,8 @@
             if (list[i].cb === cb && list[i].capture === capture) return;
         }
         // `passive` (DOM §2.7): such a listener cannot cancel the event.
-        // Left out, it is on for `wheel`, `mousewheel` and the touch moves
-        // on the window, the document, its root and its body, as in Chrome.
-        var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive
-            : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
+        // Left out, it is on for some types (`passiveByDefault`).
+        var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive : passiveByDefault(t, type);
         list.push({ cb: cb, capture: capture, once: flag(opts, 'once'), passive: passive, removed: false });
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
         if (signal != null && typeof signal.addEventListener === 'function') {
@@ -190,7 +192,9 @@
         if (WINDOW_HANDLER_TYPES[type] && isBodyOrFrameset(t)) return undefined;
         var a = ASSIGNED.get(t);
         if (a && type in a) return a[type];
-        if (t === g) return windowProperty('on' + type);
+        // Its own record, as in Chrome: a page's `function onload() {}` is a property in the accessor's
+        // place, and no handler.
+        if (t === g) return HANDLER_TYPES[type] || WINDOW_HANDLER_TYPES[type] ? windowHandlerGet(g, type) : windowProperty('on' + type);
         if (!t[SLOT] || t.nodeType !== 1) return t['on' + type];
         // A type with no accessor (a custom event) is still a data property.
         if (!HANDLER_TYPES[type]) {
@@ -248,16 +252,22 @@
      'pointerout pointerover pointerrawupdate pointerup progress ratechange reset resize scroll ' +
      'scrollend securitypolicyviolation seeked seeking select selectionchange selectstart ' +
      'slotchange stalled submit suspend timeupdate toggle transitioncancel transitionend transitionrun transitionstart volumechange ' +
-     'waiting wheel').split(' ').forEach(function (type) {
+     'waiting mousewheel wheel').split(' ').forEach(function (type) {
         HANDLER_TYPES[type] = true;
-        var desc = {
-            configurable: true, enumerable: true,
-            get: function () { return elementHandlerGet(this, type); },
-            set: function (v) { elementHandlerSet(this, type, v); }
-        };
+        var desc = handlerDesc(type, elementHandlerGet, elementHandlerSet);
+        Object.defineProperty(Document.prototype, 'on' + type, desc);
         Object.defineProperty(HTMLElement.prototype, 'on' + type, desc);
         Object.defineProperty(g.SVGElement.prototype, 'on' + type, desc);
     });
+    // The document's own two: the other names Chrome has here are for events this engine does not fire.
+    ['readystatechange', 'visibilitychange'].forEach(function (type) {
+        Object.defineProperty(Document.prototype, 'on' + type, handlerDesc(type, elementHandlerGet, elementHandlerSet));
+    });
+    // The accessor `on<type>`, over `get(object, type)` and `set(object, type, value)`.
+    function handlerDesc(type, get, set) {
+        var name = 'on' + type;
+        return winOwnDesc({ get [name]() { return get(this, type); }, set [name](v) { set(this, type, v); } }, name);
+    }
     function elementHandlerGet(t, type) {
         var a = ASSIGNED.get(t);
         if (a && type in a) return a[type];
@@ -267,10 +277,17 @@
         return typeof v === 'function' || (typeof v === 'object' && v !== null) ? v : null;
     }
     function elementHandlerSet(t, type, v) {
-        if (wheelType(type) && typeof v === 'function') { wheelHandler = true; if (type === 'mousewheel') mousewheelHandler = true; noteWheel(); }
+        noteWheelHandler(t, type, v);
         var a = ASSIGNED.get(t);
         if (!a) { a = Object.create(null); ASSIGNED.set(t, a); }
         a[type] = handlerValue(v);
+    }
+    function noteWheelHandler(t, type, v) {
+        if (!wheelType(type) || typeof v !== 'function') return;
+        wheelHandler = true;
+        if (!passiveByDefault(t, type)) wheelHandlerBlocks = true;
+        if (type === 'mousewheel') mousewheelHandler = true;
+        noteWheel();
     }
     // HTML §8.1.8.2.1, event handlers on body and frameset elements: the
     // WindowEventHandlers set (onhashchange, onpopstate, onstorage, ...) and
@@ -290,39 +307,48 @@
     // one slot: the value assigned (through the Window or the body), else
     // the body element's compiled content attribute, else null. Setting or
     // removing the body element's attribute drops the assigned value, as
-    // on elements. The Window's dispatch reads `window['on' + type]`, so it
-    // sees the slot. The other on<type> on the Window stay data properties.
+    // on elements. The Window's dispatch reads the slot. The Window's other handlers (GlobalEventHandlers) are
+    // its alone: `<body onclick>` is the body's.
     var WINDOW_HANDLER_TYPES = Object.create(null), WINDOW_ASSIGNED = Object.create(null);
     ('afterprint beforeprint beforeunload blur error focus hashchange languagechange load message ' +
      'messageerror offline online pagehide pagereveal pageshow pageswap popstate rejectionhandled ' +
      'resize scroll storage unhandledrejection unload').split(' ').forEach(function (type) {
         WINDOW_HANDLER_TYPES[type] = true;
         var name = 'on' + type;
-        Object.defineProperty(g, name, {
-            configurable: true, enumerable: true,
-            get: function () {
-                if (type in WINDOW_ASSIGNED) return WINDOW_ASSIGNED[type];
-                var body = doc.body;
-                return body ? inlineHandler(body, type) : null;
-            },
-            set: function (v) { WINDOW_ASSIGNED[type] = handlerValue(v); }
-        });
+        Object.defineProperty(g, name, handlerDesc(type, windowHandlerGet, windowHandlerSet));
         // §8.1.8.2 getter step 2 / setter step 2: a null target answers
         // null and takes no assignment.
-        var desc = {
-            configurable: true, enumerable: true,
-            get: function () {
-                var target = windowHandlerTarget(this);
-                return target === g ? g[name] : target === null ? null : elementHandlerGet(this, type);
-            },
-            set: function (v) {
-                var target = windowHandlerTarget(this);
-                if (target === g) g[name] = v; else if (target !== null) elementHandlerSet(this, type, v);
-            }
-        };
+        var desc = handlerDesc(type, function (t, type) {
+            var target = windowHandlerTarget(t);
+            return target === g ? g[name] : target === null ? null : elementHandlerGet(t, type);
+        }, function (t, type, v) {
+            var target = windowHandlerTarget(t);
+            if (target === g) g[name] = v; else if (target !== null) elementHandlerSet(t, type, v);
+        });
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
+    function windowHandlerGet(_, type) {
+        if (type in WINDOW_ASSIGNED) return WINDOW_ASSIGNED[type];
+        var body = WINDOW_HANDLER_TYPES[type] ? doc.body : null;
+        return body ? inlineHandler(body, type) : null;
+    }
+    function windowHandlerSet(_, type, v) {
+        noteWheelHandler(g, type, v);
+        WINDOW_ASSIGNED[type] = handlerValue(v);
+    }
+    Object.keys(HANDLER_TYPES).forEach(function (type) {
+        // Not on the Window in Chrome either.
+        if (WINDOW_HANDLER_TYPES[type] || type === 'copy' || type === 'cut' || type === 'paste') return;
+        Object.defineProperty(g, 'on' + type, handlerDesc(type, windowHandlerGet, windowHandlerSet));
+    });
+    // `window.event` (DOM §2.3): the event a listener is hearing now, unless the listener is in a shadow
+    // tree. An assignment puts a plain property in its place.
+    var hearing;
+    Object.defineProperty(g, 'event', winOwnDesc({
+        get event() { return hearing; },
+        set event(v) { own(g, 'event', v); }
+    }, 'event'));
     function invoke(t, event, phase, capture, at) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
@@ -347,6 +373,7 @@
             try { invoke(t, event, phase, capture, at); } finally { mapSet(EVTYPE, event, type); }
             return;
         }
+        var heardBefore = hearing, inShadow = pinfo && pinfo.shadowed[at];
         if (list) {
             list = list.slice();
             for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
@@ -356,7 +383,8 @@
                 if (l.once) removeFrom(t, type, l.cb, l.capture);
                 var passiveBefore = passiveNow;
                 passiveNow = l.passive === true ? event : null;
-                try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
+                hearing = inShadow ? undefined : event;
+                try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; hearing = heardBefore; }
             }
         }
         // The on<type> handler runs with the non-capture listeners.
@@ -367,8 +395,12 @@
         // ErrorEvent at the Window it is called with the event's message,
         // filename, lineno, colno and error, and `true` back cancels.
         var special = t === g && type === 'error' && PROTOS.ErrorEvent !== undefined && isProto(PROTOS.ErrorEvent, event);
-        var back = special ? callOnError(t, h, event) : callListener(t, h, event);
-        if (back === (special ? true : false) && setHas(CANCELABLE, event)) {
+        var passive = passiveByDefault(t, type), passiveOuter = passiveNow, back;
+        passiveNow = passive ? event : null;
+        hearing = inShadow ? undefined : event;
+        try { back = special ? callOnError(t, h, event) : callListener(t, h, event); }
+        finally { passiveNow = passiveOuter; hearing = heardBefore; }
+        if (back === (special ? true : false) && !passive && setHas(CANCELABLE, event)) {
             if (isRealEvent(event)) setAdd(CANCELED, event); else event.defaultPrevented = true;
         }
     }
@@ -478,7 +510,11 @@
         if (!event[SYNTHETIC_CLICK] && !isMouseClick(event)) return null;
         return activation(t, event);
     }
+    // The target the engine's next dispatch shows, where it is not the object dispatched at.
+    var shownNext = null;
     EventTarget.prototype.dispatchEvent = function (event) {
+        var shown = shownNext;
+        shownNext = null;
         // An Event: made by one of the Event constructors or by the engine
         // (both stamp it). Anything else, a look-alike or a Proxy of an
         // event included, is a TypeError, as in Chrome.
@@ -501,8 +537,9 @@
         if (!pinfo) {
             for (var n = t; n; n = eventParent(n, event)) path.push(n);
         }
-        mapSet(EV_TARGET, event, t);
-        event[ORIGIN] = t;
+        if (shown === null) shown = t;
+        mapSet(EV_TARGET, event, shown);
+        event[ORIGIN] = shown;
         event[PATH] = path;
         var activated = path.length ? activationFor(t, event) : null;
         setAdd(DISPATCHING, event);
@@ -537,7 +574,7 @@
                     if (pinfo.rt0) setRelated(event, null);
                 } else mapSet(EV_TARGET, event, pinfo.adj[last]);
                 mapSet(PINFO, event, null);
-            } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
+            } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(shown, g) : shown);
             event[ORIGIN] = null;
             event[PATH] = null;
         }
@@ -551,6 +588,11 @@
     // in place of `dispatchEvent` since.
     var dispatchTo = uncurry(EventTarget.prototype.dispatchEvent);
     __rk.dispatchTo = dispatchTo;
+    // The page's `load` at the Window: its target is the document (HTML's "legacy target override flag").
+    __rk.dispatchAtWindow = function (event) {
+        shownNext = doc;
+        return dispatchTo(g, event);
+    };
     // Promise rejection events (HTML §8.1.7.4 "unhandled promise
     // rejections"). The runtime calls this when a turn's microtasks have
     // run (`JsRuntime::set_rejection_events`): once for each promise

@@ -970,9 +970,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         };
         // With the DOM wrappers installed, trust is theirs to give (dom.rs).
         if (typeof __rk.make === 'function') {
-            event = __rk.make('Event', type);
+            // One event for the document and, bubbling, the window.
+            event = __rk.make('Event', type, { bubbles: type === 'DOMContentLoaded' });
             __rk.trust(event);
-            __rk.dispatchTo(target, event);
+            if (type === 'load' && target === window) __rk.dispatchAtWindow(event); else __rk.dispatchTo(target, event);
             return;
         }
         target.dispatchEvent(event);
@@ -5460,8 +5461,8 @@ impl DomBindings {
         Ok(())
     }
 
-    /// Fire a lifecycle event (`DOMContentLoaded`, `load`) at `window` or
-    /// `document`. Listener exceptions are queued, not returned; see
+    /// Fire a lifecycle event (`load`, `resize`) at `window` or (`DOMContentLoaded`, which bubbles to
+    /// `window`) at `document`. Listener exceptions are queued, not returned; see
     /// [`Self::take_reported_errors`].
     pub fn fire_lifecycle_event(
         &self,
