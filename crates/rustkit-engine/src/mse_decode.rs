@@ -20,24 +20,60 @@ pub(crate) struct MseDecoder {
     /// Pictures out and not shown yet (presentation time, picture): with frames
     /// reordered, a picture comes out before the frames shown ahead of it.
     pictures: Vec<(f64, RgbaFrame)>,
+    /// The times of pictures let go before they were shown.
+    dropped: Vec<f64>,
     /// How many frames were decoded.
     #[cfg(test)]
     decoded: usize,
 }
 
+#[cfg(target_os = "macos")]
+impl MseDecoder {
+    /// Decode the GOP from its sync frame again.
+    fn restart(&mut self) {
+        self.fed = 0;
+        self.dropped.clear();
+        for (_, old) in self.pictures.drain(..) {
+            rustkit_media::host::recycle_frame_buffer(old.rgba);
+        }
+    }
+
+    /// Keep the pictures shown soonest, within the limits. The one for `pts`, where it is out, is
+    /// not ahead and does not count.
+    fn keep_soonest(&mut self, pts: f64) {
+        self.pictures.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let shown = usize::from(self.pictures.first().is_some_and(|(t, _)| (t - pts).abs() < 1e-3));
+        let mut bytes = 0usize;
+        let fits = self.pictures.iter().skip(shown).enumerate().take(MSE_PICTURES_KEPT).take_while(|(n, (_, picture))| {
+            bytes = bytes.saturating_add(picture.rgba.len());
+            *n < 2 || bytes <= MSE_PICTURES_BUDGET
+        });
+        let kept = shown + fits.count();
+        for (t, old) in self.pictures.drain(kept..) {
+            self.dropped.push(t);
+            rustkit_media::host::recycle_frame_buffer(old.rgba);
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) struct MseDecoder;
 
-/// How many decoded pictures and RGBA bytes a [`MseDecoder`] keeps ahead of the shown frame.
+/// How many decoded pictures and RGBA bytes a [`MseDecoder`] keeps ahead of the shown frame. A
+/// reordered stream needs each of them later, and one let go costs decoding its GOP again. So:
+/// the most a decoder may hold in H.264 and HEVC, and at 4 bytes a pixel H.264 level 5.1's
+/// picture buffer (184,320 macroblocks: five 4K pictures).
 #[cfg(target_os = "macos")]
-const MSE_PICTURES_KEPT: usize = 6;
+const MSE_PICTURES_KEPT: usize = 16;
 #[cfg(target_os = "macos")]
-const MSE_PICTURES_BUDGET: usize = 32 << 20;
+const MSE_PICTURES_BUDGET: usize = 184_320 * 256 * 4;
 
 /// Maximum extra frames to feed ahead of `shown_idx` to flush a reordered P-frame
 /// out of VideoToolbox's B-frame DPB before reaching the end of the GOP.
 #[cfg(target_os = "macos")]
 const MSE_REORDER_AHEAD: usize = 8;
+#[cfg(target_os = "macos")]
+const _: () = assert!(MSE_PICTURES_KEPT >= MSE_REORDER_AHEAD);
 
 /// The stream does not decode: `MEDIA_ERR_DECODE`.
 #[derive(Debug)]
@@ -76,6 +112,7 @@ pub(crate) fn decode_shown(
             fed: 0,
             last_pts: f64::NEG_INFINITY,
             pictures: Vec::new(),
+            dropped: Vec::new(),
             #[cfg(test)]
             decoded: 0,
         });
@@ -86,28 +123,23 @@ pub(crate) fn decode_shown(
     let near = |t: f64| (t - pts).abs() < 1e-3;
     if d.sync_dts != sync_dts {
         d.sync_dts = sync_dts;
-        d.fed = 0;
         d.last_pts = f64::NEG_INFINITY;
-        for (_, old) in d.pictures.drain(..) {
-            rustkit_media::host::recycle_frame_buffer(old.rgba);
-        }
-    } else if (pts + 1e-3 < d.last_pts || d.fed > gop.len())
+        d.restart();
+    } else if (pts + 1e-3 < d.last_pts || d.fed > gop.len() || d.dropped.iter().any(|t| near(*t)))
         && !d.pictures.iter().any(|(t, _)| near(*t))
     {
-        // Seek backwards within the same GOP or evicted frames: restart from the sync frame.
-        d.fed = 0;
-        for (_, old) in d.pictures.drain(..) {
-            rustkit_media::host::recycle_frame_buffer(old.rgba);
-        }
+        // Seek backwards within the same GOP, evicted frames, or a picture let go: restart from
+        // the sync frame.
+        d.restart();
     }
     // Fast hit: already decoded and buffered from a prior B-frame reorder.
     let min_pts = Some(pts - 1e-3);
     if !d.pictures.iter().any(|(t, _)| near(*t)) {
         let need = (shown_idx + 1).min(gop.len());
         let limit = (shown_idx + 1 + MSE_REORDER_AHEAD).min(gop.len());
-        if d.fed < need {
-            let batch = &gop[d.fed..need];
-            d.fed = need;
+        while d.fed < need {
+            let batch = &gop[d.fed..need.min(d.fed + MSE_PICTURES_KEPT)];
+            d.fed += batch.len();
             #[cfg(test)]
             {
                 d.decoded += batch.len();
@@ -124,6 +156,7 @@ pub(crate) fn decode_shown(
                     return Err(Undecodable);
                 }
             }
+            d.keep_soonest(pts);
         }
         while d.fed < limit && !d.pictures.iter().any(|(t, _)| near(*t)) {
             let frame = gop[d.fed];
@@ -151,12 +184,8 @@ pub(crate) fn decode_shown(
             }
         }
     }
-    let Some(at) = d
-        .pictures
-        .iter()
-        .position(|(t, _)| near(*t))
-        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))
-    else {
+    // A frame that gave no picture shows nothing: a later one stays for its own time.
+    let Some(at) = d.pictures.iter().position(|(t, _)| near(*t)) else {
         return Ok(None);
     };
     let picture = d.pictures.swap_remove(at).1;
@@ -170,24 +199,7 @@ pub(crate) fn decode_shown(
             i += 1;
         }
     }
-    if d.pictures.len() > 1 {
-        d.pictures.sort_by(|a, b| a.0.total_cmp(&b.0));
-    }
-    let mut kept_bytes = 0usize;
-    let mut keep_n = 0usize;
-    for (_, pic) in &d.pictures {
-        let bytes = pic.rgba.len();
-        if keep_n >= MSE_PICTURES_KEPT
-            || (keep_n >= 2 && kept_bytes.saturating_add(bytes) > MSE_PICTURES_BUDGET)
-        {
-            break;
-        }
-        kept_bytes = kept_bytes.saturating_add(bytes);
-        keep_n += 1;
-    }
-    for (_, old) in d.pictures.drain(keep_n..) {
-        rustkit_media::host::recycle_frame_buffer(old.rgba);
-    }
+    d.keep_soonest(pts);
     Ok(Some(picture))
 }
 
