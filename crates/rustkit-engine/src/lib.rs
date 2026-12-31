@@ -532,6 +532,9 @@ mod form_submit_entries_engine_tests;
 #[path = "tests/form_data_form_engine_tests.rs"]
 mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_error_event_tests.rs"]
+mod module_error_event_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/module_rejection_engine_tests.rs"]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]

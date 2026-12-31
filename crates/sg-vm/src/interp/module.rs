@@ -152,9 +152,31 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-    /// Runs what has not run yet of `root` and of all it needs, dependencies first. A module that failed fails again the
-    /// same way without running: with the same exception, or stopped as it was.
+    /// Runs what has not run yet of `root` and of all it needs, dependencies first, and the jobs a top-level `await`
+    /// waits for. A module that failed fails again the same way without running: with the same exception, or stopped as
+    /// it was.
     pub fn evaluate(&self, root: ModuleId) -> Result<(), Halt> {
+        self.start_evaluation(root)?;
+        if self.modules.borrow().graph.is_evaluating_async(root) {
+            self.run_jobs()?;
+        }
+        self.module_outcome(root).unwrap_or(Ok(()))
+    }
+
+    /// How the evaluation of `module` ended: with the exception pending when it threw. `None` while a top-level `await`
+    /// waits, and before it was evaluated.
+    pub fn module_outcome(&self, module: ModuleId) -> Option<Result<(), Halt>> {
+        let result = self.modules.borrow().graph.state_result(module)?;
+        Some(self.finish_eval(result))
+    }
+
+    /// Whether a module's code is running now, so that [`Vm::start_evaluation`] would be refused.
+    pub fn is_evaluating(&self) -> bool {
+        self.modules.borrow().running
+    }
+
+    /// [`Vm::evaluate`] up to the first `await`: runs no job. [`Vm::module_outcome`] says how it ends.
+    pub fn start_evaluation(&self, root: ModuleId) -> Result<(), Halt> {
         let mut walk = {
             let mut modules = self.modules.borrow_mut();
             if modules.running {
@@ -183,14 +205,7 @@ impl<S: Store> Vm<S> {
             }
         };
         self.modules.borrow_mut().running = false;
-        self.finish_eval(end)?;
-        if self.modules.borrow().graph.is_evaluating_async(root) {
-            self.run_jobs()?;
-            if let Some(res) = self.modules.borrow().graph.state_result(root) {
-                self.finish_eval(res)?;
-            }
-        }
-        Ok(())
+        self.finish_eval(end)
     }
 
     fn finish_eval(&self, end: Result<(), Ended>) -> Result<(), Halt> {
