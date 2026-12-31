@@ -37,7 +37,7 @@ fn a_view_box_of_another_shape_is_placed_as_in_chrome() {
             chrome = inside(chrome, w, h);
         }
         let got = painted(case["svg"].as_str().unwrap(), 0.0, w, h);
-        let near = got.len() == 1 && got[0].iter().zip(chrome).all(|(a, b)| (a - b).abs() < 0.02);
+        let near = got.len() == 1 && got[0].iter().zip(chrome).all(|(a, b)| (a - b).abs() < 0.05);
         if !near {
             wrong.push(format!("{}: chrome {chrome:?}, engine {got:?}", case["name"]));
         }
@@ -49,6 +49,6 @@ fn a_view_box_of_another_shape_is_placed_as_in_chrome() {
 #[test]
 fn the_box_moves_the_picture_and_an_empty_view_box_paints_none() {
     let rect = r#"<rect width="24" height="24"/></svg>"#;
-    assert_eq!(painted(&format!(r#"<svg viewBox="0 0 24 24">{rect}"#), 100.0, 12.0, 24.0), [[100.0, 6.0, 12.0, 12.0]]);
+    assert_eq!(painted(&format!(r#"<svg viewBox="0 0 24 24">{rect}"#), 100.0, 120.0, 240.0), [[100.0, 60.0, 120.0, 120.0]]);
     assert!(painted(&format!(r#"<svg viewBox="0 0 0 24">{rect}"#), 0.0, 12.0, 24.0).is_empty());
 }

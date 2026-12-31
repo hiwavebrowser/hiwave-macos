@@ -4116,7 +4116,8 @@ mod tests {
         // leaves the counters and the gaps empty, and covers the rings' area.
         let scale = 9.0 / 400.0;
         let doc = SvgDocument::parse(&glyph_line_svg()).expect("parse");
-        let commands = doc.render(0.0, 0.0, 139.0, 9.0);
+        // As wide as the drawing: in a wider box it is in the middle.
+        let commands = doc.render(0.0, 0.0, doc.view_box.expect("a viewBox").width * scale, 9.0);
         let polys = fill_polygons(&commands);
 
         // Area: every piece is convex and they don't overlap, so their sum
