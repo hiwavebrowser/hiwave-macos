@@ -262,6 +262,7 @@ pub struct Vm<S: Store> {
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
     pub(crate) private_names: Cell<u32>,
+    jit_helper_calls: Cell<u64>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
@@ -323,6 +324,7 @@ impl<S: Store> Vm<S> {
             joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
+            jit_helper_calls: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
@@ -470,6 +472,17 @@ impl<S: Store> Vm<S> {
     pub fn seen(&self, name: &str, fb: u16) -> Option<Seen> {
         let f = self.functions.iter().find(|l| l.f.name == name)?;
         f.feedback.get(usize::from(fb)).map(|c| Seen(c.get()))
+    }
+
+    /// How many inline-cache slots of the function called `name` hold an entry, for tests.
+    pub fn ics_filled(&self, name: &str) -> Option<usize> {
+        let f = self.functions.iter().find(|l| l.f.name == name)?;
+        Some(f.ic.get().map_or(0, |ic| ic.iter().filter(|slot| slot.get().entries[0].kind != sg_jit::IC_EMPTY).count()))
+    }
+
+    /// How many calls compiled code has made through the VM and not straight into compiled code, for tests.
+    pub fn jit_helper_calls(&self) -> u64 {
+        self.jit_helper_calls.get()
     }
 
     pub fn output(&self) -> Vec<String> {
