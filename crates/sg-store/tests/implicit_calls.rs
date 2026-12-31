@@ -240,10 +240,11 @@ fn the_embedder_s_functions_under_an_operation_are_left_out() {
 fn a_bound_function_as_new_target_is_asked_for_its_prototype() {
     let source = "function K() {} class P {} class Q extends P {} var o = {}, n = 0;
         var B = function () {}.bind(); Object.defineProperty(B, 'prototype', { get() { n++; return o; } });
+        var N = function () {}.bind(); Object.defineProperty(N, 'prototype', { get() { return null; } });
         function proto(f, target) { return Object.getPrototypeOf(Reflect.construct(f, [], target)); }
         for (var i = 1; i <= 40; i++) {
             var all = [proto(K, B) === o, proto(class extends P {}, B) === o, n === 2 * i, proto(K, Q.bind()) === P.prototype,
-                proto(K, K.bind()) === Object.prototype];
+                proto(K, K.bind()) === Object.prototype, proto(K, N) === Object.prototype];
             if (all.includes(false)) throw all.join();
         }";
     for jit in [false, true] {
