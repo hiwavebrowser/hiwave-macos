@@ -1334,6 +1334,9 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_file_rules_tests.rs"]
+mod font_file_rules_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/font_budget_tests.rs"]
 mod font_budget_tests;
 #[cfg(all(test, feature = "headless"))]
