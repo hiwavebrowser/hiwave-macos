@@ -879,6 +879,11 @@ fn jit_element_read_into_its_own_object_register_fills_the_cache() {
 
 /// The output, how the program ended, and how many calls compiled code made through the VM.
 fn run_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vec<String>, Result<(), Halt>, u64) {
+    let (vm, end) = vm_under_limit(source, limit, jit);
+    (vm.output(), end, vm.jit_helper_calls())
+}
+
+fn vm_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vm<HeapStore>, Result<(), Halt>) {
     let mut vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
     vm.set_jit_enabled(jit);
     if let Some(limit) = limit {
@@ -887,7 +892,7 @@ fn run_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vec<String>,
     sg_builtins::install(&vm).expect("builtins");
     let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
     let end = vm.run(id).map(|_| ());
-    (vm.output(), end, vm.jit_helper_calls())
+    (vm, end)
 }
 
 /// Under a loop limit every call gets the limit anew and leaves its caller's count alone, also when machine code
@@ -934,5 +939,53 @@ fn jit_calls_go_straight_to_compiled_code_under_the_apps_loop_limit() {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         assert!((1..500).contains(&through_the_vm), "{through_the_vm} of 20,200 calls went through the VM");
         assert_eq!(through_the_vm, run_under_limit(source, None, true).2, "as without a limit");
+    }
+}
+
+/// Ways in which native code calls a program's function: `each(f)` calls it once with 1.
+const FROM_NATIVE: &[(&str, &str)] = &[
+    ("forEach", "function each(f) { [1].forEach(f); }"),
+    ("map", "function each(f) { [1].map(f); }"),
+    ("getter", "function each(f) { Reflect.get({ get x() { return f(1); } }, 'x'); }"),
+    ("replace", "function each(f) { 'a'.replace(/a/, function () { return f(1); }); }"),
+    ("call", "function each(f) { Reflect.apply(f, undefined, [1]); }"),
+];
+
+/// Native code calls compiled code straight under the loop limit that the app always sets.
+#[test]
+fn jit_native_code_calls_compiled_code_straight_under_the_apps_loop_limit() {
+    for (name, each) in FROM_NATIVE {
+        let source = format!("{each} var n = 0; function f(v) {{ n += v; }} for (var i = 0; i < 1000; i++) each(f); print(n);");
+        let (vm, end) = vm_under_limit(&source, Some(1_000_000_000), true);
+        assert_eq!((vm.output(), end), (vec!["1000".to_string()], Ok(())), "{name}");
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert!(vm.jit_windows() > 900, "{name}: {} of 1,000 calls", vm.jit_windows());
+            assert_eq!(vm.jit_windows(), vm_under_limit(&source, None, true).0.jit_windows(), "{name}: as without a limit");
+        }
+    }
+}
+
+/// Such a call counts its loops from the limit, and a function that goes past it runs its `finally` with nothing left
+/// to it, as in the interpreter.
+#[test]
+fn jit_calls_from_native_code_count_like_the_interpreter() {
+    const LIMIT: u64 = 32;
+    for (name, each) in FROM_NATIVE {
+        for own in LIMIT - 2..=LIMIT + 2 {
+            for (kind, body) in [
+                ("plain", "for (var k = 0; k < own; k++) {}"),
+                ("finally", "try { for (var k = 0; k < own; k++) {} } finally { print('ended', k); }"),
+                ("a loop in finally", "try { for (var k = 0; k < own; k++) {} } finally { for (var j = 0; j < 3; j++) print('round', j); }"),
+                ("catch", "try { for (var k = 0; k < own; k++) {} throw 1; } catch (e) { for (var j = 0; j < 2; j++) {} }"),
+            ] {
+                let source = format!(
+                    "{each} var own = 1; function f() {{ {body} }} for (var i = 0; i < 20; i++) each(f); \
+                     print('warm'); own = {own}; each(f); each(f); print('done');"
+                );
+                let (jit, plain) = (run_under_limit(&source, Some(LIMIT), true), run_under_limit(&source, Some(LIMIT), false));
+                assert_eq!((jit.0, &jit.1), (plain.0, &plain.1), "{name}, {kind}, {own} rounds");
+                assert_eq!(jit.1.is_ok(), own <= LIMIT, "{name}, {kind}, {own} rounds");
+            }
+        }
     }
 }
