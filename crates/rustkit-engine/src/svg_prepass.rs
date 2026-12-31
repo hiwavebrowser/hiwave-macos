@@ -1076,8 +1076,9 @@ mod tests {
     //! LAT4b pure helpers: id index referability and `<use>` part collection.
     //! The headless cost/correctness suite is `inline_svg_prepass_tests`.
 
-    use super::{id_index, svg_parts, tree_root, REFERABLE};
+    use super::{id_index, selector_reads, svg_parts, tree_root, REFERABLE};
     use rustkit_dom::Document;
+    use std::collections::HashSet;
     use std::rc::Rc;
 
     fn doc(html: &str) -> rustkit_dom::Document {
