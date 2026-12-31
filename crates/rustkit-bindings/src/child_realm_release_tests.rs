@@ -116,7 +116,7 @@ fn a_dropped_childs_listeners_do_not_hold_it() {
             let got = parent
                 .evaluate(
                     "addEventListener.call(child, 'a', heard); addEventListener.call(child.document.body, 'a', heard);\
-                     child.addEventListener.call(window, 'b', heard); n = 0;\
+                     child.addEventListener.call(window, 'b', heard); child.addEventListener.call(window, 'stays', heard); n = 0;\
                      child.dispatchEvent(new child.Event('a')); child.document.body.dispatchEvent(new child.Event('a'));\
                      dispatchEvent(new Event('b')); removeEventListener('b', heard); var all = n + ':' + child.own; child = null; all",
                 )

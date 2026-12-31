@@ -5,6 +5,12 @@
     // this is what page script registers and fires itself.
     // One for the frame tree: a window's functions may be called on another's window or nodes.
     var LISTENERS = SHARED.listeners || (SHARED.listeners = new WeakMap());
+    // What is in it is made in the first window: an array or object of a frame would hold that frame in a list of
+    // another window's listeners.
+    var newList = SHARED.newList || (SHARED.newList = function () { return []; });
+    var newListener = SHARED.newListener || (SHARED.newListener = function (cb, capture, once, passive) {
+        return { cb: cb, capture: capture, once: once, passive: passive, removed: false };
+    });
     function thisTarget(o) { return o == null ? g : o; }
     function flag(opts, key) {
         return typeof opts === 'boolean' ? key === 'capture' && opts : !!(opts && opts[key]);
@@ -43,7 +49,7 @@
         var t = thisTarget(this), all = LISTENERS.get(t);
         if (!all) { all = objCreate(null); LISTENERS.set(t, all); }
         type = String(type);
-        var list = all[type] || (all[type] = []), capture = flag(opts, 'capture');
+        var list = all[type] || (all[type] = newList()), capture = flag(opts, 'capture');
         // The `signal` option: an aborted signal adds nothing, and a later
         // abort removes the listener.
         var signal = opts && typeof opts === 'object' ? opts.signal : undefined;
@@ -54,7 +60,7 @@
         // `passive` (DOM §2.7): such a listener cannot cancel the event.
         // Left out, it is on for some types (`passiveByDefault`).
         var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive : passiveByDefault(t, type);
-        list.push({ cb: cb, capture: capture, once: flag(opts, 'once'), passive: passive, removed: false });
+        list.push(newListener(cb, capture, flag(opts, 'once'), passive));
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
         if (signal != null && typeof signal.addEventListener === 'function') {
             signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
