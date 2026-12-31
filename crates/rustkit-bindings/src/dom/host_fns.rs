@@ -422,7 +422,7 @@ pub(crate) fn install(
                 (Some("offsetWidth" | "offsetHeight"), _) | (Some("geom"), Some("offset")) => Some("offset"),
                 (Some("geom"), Some("client")) => Some("client"),
                 (Some("geom"), Some("scroll_size")) => Some("scroll_size"),
-                (Some("geom"), _) => Some("rect"),
+                (Some("geom" | "observed"), _) => Some("rect"),
                 (Some("laidout"), _) => Some("laid_out"),
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
@@ -511,6 +511,7 @@ pub(crate) fn install(
                     let laid = !host.geometry.is_empty() || host.geometry_source.is_some();
                     JsValue::String(if laid { "1".into() } else { String::new() })
                 }
+                (Some(node), Some("observed")) => JsValue::String(host.observed_box(&node)),
                 (Some(node), Some("cstyle")) => JsValue::String(host.style_of(fresh, node.id.raw()).unwrap_or_default()),
                 (Some(_), Some("laidout")) => {
                     JsValue::String(if host.geometry.is_empty() { String::new() } else { "1".into() })
