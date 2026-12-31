@@ -648,47 +648,83 @@ fn an_open_source_stays_open_while_its_element_is_out() {
     assert_eq!(out, want);
 }
 
-/// The other side of keeping it: a player the page removed and dropped is freed, and its
-/// MediaSource with it, though the MediaSource's own listeners name the element, with no
-/// navigation and no layout.
-#[test]
-fn an_attached_element_nothing_holds_lets_its_source_go() {
+/// A page whose player has one segment buffered, as pages write one: the MediaSource's
+/// listeners name the element and nothing global names either. Buffering needs no decoder,
+/// so every build takes the type.
+fn page_with_a_player() -> (Page, impl Fn() -> (usize, usize)) {
     let mut page = Page::open();
+    let held = {
+        let bindings = page.engine.views[&page.view].live_bindings().expect("bindings");
+        bindings.set_media_can_play(Some(Box::new(|_: &str| "probably")));
+        bindings.mse_held_reader()
+    };
     let out = page.case_without_decoder(
-        "const start = () => new Promise((opened) => {
-           const v = document.createElement('video'), ms = new MediaSource(), url = URL.createObjectURL(ms);
-           v.muted = true;
-           ms.addEventListener('sourceopen', () => { v.title = 'open'; URL.revokeObjectURL(url); opened(); });
-           v.src = url;
-           document.body.appendChild(v);
-           window.made = new WeakRef(ms);
-         });
-         await start();
+        "const v = document.createElement('video'), ms = new MediaSource(), url = URL.createObjectURL(ms);
+         v.muted = true;
+         const opened = new Promise((r) => ms.addEventListener('sourceopen', () => { v.title = 'open'; URL.revokeObjectURL(url); r(); }));
+         v.src = url;
+         document.body.appendChild(v);
+         await opened;
+         const sb = ms.addSourceBuffer(AV);
+         for (const file of ['init.mp4', 'seg1.m4s']) {
+           const data = await (await fetch('/av/' + file)).arrayBuffer();
+           const done = new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
+           sb.appendBuffer(data);
+           await done;
+         }
          await sleep(100);
-         document.querySelector('video').remove();
-         await sleep(100);
-         return made.deref().readyState;",
+         window.made = new WeakRef(ms);
+         return v.readyState > 0 && sb.buffered.length;",
     );
-    assert_eq!(out, "open");
-    // It has its metadata (with no decoder here, no init segment could bring it).
-    let attached = |page: &Page| page.engine.views[&page.view].media.mse_attached();
-    let node = attached(&page)[0].0;
-    page.engine
-        .views
-        .get_mut(&page.view)
-        .unwrap()
-        .media
-        .mse_metadata_for_test(node);
+    assert_eq!(out, 1, "one segment is buffered");
+    let (bytes, sources) = held();
+    assert!(bytes > 1_000 && sources == 1, "{bytes} bytes in {sources} sources");
+    (page, held)
+}
+
+/// Turns and collections until the page's MediaSources hold nothing, 50 at most.
+fn collect_until_let_go(page: &mut Page, held: &impl Fn() -> (usize, usize)) {
     for _ in 0..50 {
+        if held() == (0, 0) {
+            break;
+        }
         page.rt.block_on(page.engine.pump_live(page.view, 16));
         page.read("0");
         rustkit_js::collect();
-        if attached(&page).is_empty() {
-            break;
-        }
     }
-    assert!(attached(&page).is_empty(), "the element nothing holds is kept");
-    page.read("0");
-    rustkit_js::collect();
-    assert_eq!(page.read("made.deref() === undefined"), "true");
+}
+
+/// The other side of keeping it: a player the page removed and dropped is freed, and its
+/// MediaSource and coded frames with it, with no navigation and no layout. One in the
+/// document stays, though script holds neither.
+#[test]
+fn an_attached_element_nothing_holds_lets_its_source_go() {
+    let (mut page, held) = page_with_a_player();
+    let whole = held();
+    collect_until_let_go(&mut page, &held);
+    assert_eq!(held(), whole, "in the document it is kept");
+
+    page.read("window.kept = document.querySelector('video'), kept.remove()");
+    collect_until_let_go(&mut page, &held);
+    assert_eq!(held(), whole, "held by script it is kept");
+    assert_eq!(page.read("made.deref().readyState"), "open");
+
+    page.read("window.kept = null");
+    collect_until_let_go(&mut page, &held);
+    assert_eq!(held(), (0, 0), "its coded frames are kept");
+    assert!(page.engine.views[&page.view].media.mse_attached().is_empty());
+}
+
+/// A navigation lets them go whoever held them, in the document and out of it.
+#[test]
+fn a_navigation_lets_an_attached_source_go() {
+    for script in ["window.kept = made.deref()", "window.kept = document.querySelector('video'), kept.remove()"] {
+        let (mut page, held) = page_with_a_player();
+        page.read(script);
+        page.rt.block_on(page.engine.pump_live(page.view, 16));
+        assert!(held().0 > 1_000, "{script}");
+        page.engine.load_html(page.view, "<p>next</p>").expect("navigate");
+        collect_until_let_go(&mut page, &held);
+        assert_eq!(held(), (0, 0), "{script}");
+    }
 }

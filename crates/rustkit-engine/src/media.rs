@@ -968,12 +968,6 @@ impl MediaElements {
         std::mem::take(&mut self.detaches)
     }
 
-    /// `node`'s attached MediaSource has given it its metadata.
-    #[cfg(test)]
-    pub(crate) fn mse_metadata_for_test(&mut self, node: usize) {
-        self.elements.get_mut(&node).expect("there").state.ready_state = 1;
-    }
-
     /// The elements attached to a MediaSource: (node, its id, the playback position, whether
     /// it is kept though script held neither: in the document, playing, seeking, or with
     /// no metadata yet).
