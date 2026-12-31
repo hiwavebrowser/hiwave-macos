@@ -130,14 +130,14 @@ fn a_read_styles_an_element_as_a_build_of_every_hidden_element_does() {
                 eval(&mut whole, whole_view, &run);
                 eval(&mut single, single_view, &run);
                 let count: usize = eval(&mut single, single_view, &format!("{READ}; String(e.length)")).parse().unwrap();
-                whole.views[&whole_view].lay.hidden_reads.set(READS_ONE_BY_ONE);
+                whole.views[&whole_view].lay.hidden_reads.one_by_one.set(READS_ONE_BY_ONE);
                 eval(&mut whole, whole_view, "getComputedStyle(document.head).color");
                 let all = notes(&whole, whole_view);
                 let mut one = BTreeMap::new();
                 for i in 0..count {
                     let i = if order == Order::Backwards { count - 1 - i } else { i };
                     let lay = &single.views[&single_view].lay;
-                    lay.hidden_reads.set(0);
+                    lay.hidden_reads.one_by_one.set(0);
                     if order == Order::Alone {
                         // A build of the page forgets the element read before.
                         one.extend(notes(&single, single_view));

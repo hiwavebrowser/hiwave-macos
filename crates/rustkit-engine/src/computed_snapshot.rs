@@ -1116,8 +1116,12 @@ pub(crate) fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
-                    if style.svg {
-                        lay.svg_style_reads.set(lay.svg_style_reads.get().saturating_add(1));
+                    let reads = match style.svg {
+                        true => &lay.svg_style_reads,
+                        false => &lay.hidden_reads.elements,
+                    };
+                    if style.hidden {
+                        reads.set(reads.get().saturating_add(1));
                     }
                     let mut lines = boxless_style_lines(style);
                     if style.own_vars {

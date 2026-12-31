@@ -7,7 +7,8 @@ use super::*;
 
 /// How many reads of hidden elements are answered one by one after a build of the page. The next one
 /// has every hidden element styled in one build: a page that reads thousands of them (`getComputedStyle`
-/// over `querySelectorAll('*')`) pays for one walk, not for thousands of restyles.
+/// over `querySelectorAll('*')`) pays for one walk, not for thousands of restyles. A build that a read
+/// asks for does so at once while the page goes on reading as many (`HiddenReads::many`).
 pub(crate) const READS_ONE_BY_ONE: u32 = 16;
 
 #[cfg(test)]
@@ -53,20 +54,50 @@ impl HiddenScope {
     }
 }
 
+/// How a page reads its hidden elements.
+#[derive(Debug, Default)]
+pub(crate) struct HiddenReads {
+    /// Reads answered one by one (`style_hidden_reads`) since the last build of the page.
+    pub(crate) one_by_one: Cell<u32>,
+    /// The hidden elements read since then, also those that had a style.
+    pub(crate) elements: Cell<u32>,
+    /// Between the last two builds with reads after them, more than `READS_ONE_BY_ONE` were read.
+    many: Cell<bool>,
+}
+
+impl HiddenReads {
+    /// A build of the page starts, `asked` for by a read or not: whether it styles every hidden element.
+    /// A build with no read after it says nothing about the page (the one at a task's end).
+    fn at_build(&self, asked: bool) -> bool {
+        let limit = self.one_by_one.replace(0) >= READS_ONE_BY_ONE;
+        let read = self.elements.get();
+        if limit || read > 0 {
+            self.many.set(limit || self.many.get() && read >= READS_ONE_BY_ONE);
+        }
+        // The read after the last one by one asks for a build with nothing written: its reads go on.
+        if !(limit && asked) {
+            self.elements.set(0);
+        }
+        asked && self.many.get()
+    }
+}
+
 impl layout_ctx::ViewLayout {
-    /// Forget the styles that reads left of the hidden elements under `node`: a read of one has it
-    /// styled again. For whatever builds a part of the page and keeps the rest.
+    /// Forget the style of every element under `node`, which has no box: what reads left of them, and what
+    /// builds left while they were shown. A read of one has it styled again. For whatever builds a part
+    /// of the page and keeps the rest.
     pub(crate) fn forget_hidden_notes(&self, node: &Rc<Node>) {
-        if !self.hidden_styles.held.get() {
+        let mut notes = self.boxless_styles.borrow_mut();
+        if notes.is_empty() {
             return;
         }
-        let mut notes = self.boxless_styles.borrow_mut();
-        let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
+        let mut stack = vec![node.clone()];
         while let Some(n) = stack.pop() {
-            if notes.get(&n.id.raw()).is_some_and(|b| b.hidden) {
+            if !Rc::ptr_eq(&n, node) {
                 notes.remove(&n.id.raw());
             }
             stack.extend(n.children().iter().cloned());
+            stack.extend(n.shadow_root());
         }
         self.hidden_styles.held.set(notes.values().any(|n| n.hidden));
     }
@@ -92,8 +123,8 @@ pub(crate) fn style_hidden_reads(
     if reads.is_empty() {
         return false;
     }
-    if lay.hidden_reads.get() >= READS_ONE_BY_ONE {
-        info!(reads = lay.hidden_reads.get(), "Many reads of hidden elements: a build styles every one");
+    if lay.hidden_reads.one_by_one.get() >= READS_ONE_BY_ONE {
+        info!(reads = lay.hidden_reads.one_by_one.get(), "Many reads of hidden elements: a build styles every one");
         return false;
     }
     let started = std::time::Instant::now();
@@ -122,7 +153,7 @@ pub(crate) fn style_hidden_reads(
         debug!(why, "Style of hidden elements: restyle missed, a build of the page");
         return false;
     }
-    lay.hidden_reads.set(lay.hidden_reads.get() + 1);
+    lay.hidden_reads.one_by_one.set(lay.hidden_reads.one_by_one.get() + 1);
     debug!(reads = reads.len(), ms = started.elapsed().as_secs_f64() * 1000.0, "Styled hidden elements for a read");
     true
 }
@@ -133,15 +164,13 @@ impl layout_ctx::LayoutCtx {
         self.with_building_lay(|lay| {
             let reads = lay.hidden_styles.wanted.take();
             let in_place = lay.styles_in_place.get();
+            let everything = !in_place && lay.hidden_reads.at_build(!reads.is_empty());
             let scope = match reads.is_empty() {
                 true => HiddenScope::Nothing,
-                false if !in_place && lay.hidden_reads.get() >= READS_ONE_BY_ONE => HiddenScope::Everything,
+                false if everything => HiddenScope::Everything,
                 false => HiddenScope::of_reads(document, &reads),
             };
             *lay.hidden_scope.borrow_mut() = Rc::new(scope);
-            if !in_place {
-                lay.hidden_reads.set(0);
-            }
             // A restyle keeps the notes outside what it builds; `held` tells `under_hidden` they
             // exist (#1670 R1).
             let held = lay.boxless_styles.borrow().values().any(|n| n.hidden);
@@ -188,8 +217,11 @@ impl layout_ctx::LayoutCtx {
         };
         if !in_place {
             self.with_building_lay(|lay| {
-                lay.boxless_styles.borrow_mut().remove(&head.id.raw());
-                lay.forget_hidden_notes(head);
+                // Only reads leave styles here.
+                if lay.hidden_styles.held.get() {
+                    lay.boxless_styles.borrow_mut().remove(&head.id.raw());
+                    lay.forget_hidden_notes(head);
+                }
             });
         }
         if !scope.wants(head.id.raw()) {
