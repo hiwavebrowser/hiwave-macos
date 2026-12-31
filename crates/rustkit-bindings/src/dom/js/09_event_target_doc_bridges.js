@@ -5,8 +5,8 @@
     // this is what page script registers and fires itself.
     // One for the frame tree: a window's functions may be called on another's window or nodes.
     var LISTENERS = SHARED.listeners || (SHARED.listeners = new WeakMap());
-    // Its lists and entries inherit from nothing: an array of a frame would hold that frame in a list of another
-    // window's listeners, and one of another window would run what that page put on `Array.prototype`.
+    // Its lists and entries, and the path of an event, inherit from nothing: an array of a frame would hold that frame
+    // in a list of another window's listeners, and any array would run what a page put on `Array.prototype`.
     function addEntry(list, entry) { list[list.length] = entry; list.length++; }
     function entryList(from) {
         var list = objCreate(null);
@@ -15,6 +15,8 @@
         for (var i = 0; from && i < from.length; i++) addEntry(list, from[i]);
         return list;
     }
+    // As the array a page is given.
+    var arrayOf = uncurry(Array.prototype.slice);
     // The list of `all[type]` to change. One a dispatch goes through (`heard`) stays as it is, and a copy takes its place.
     function changing(all, type) {
         return all[type].heard === 0 ? all[type] : (all[type] = entryList(all[type]));
@@ -520,13 +522,14 @@
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = [], i, pinfo = null;
+        var t = thisTarget(this), path = null, i, pinfo = null;
         if (HOOKS.shadowEvent) {
             var built = shadowPath(t, event);
             if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
         }
         if (!pinfo) {
-            for (var n = t; n; n = eventParent(n, event)) path.push(n);
+            path = entryList(null);
+            for (var n = t; n; n = eventParent(n, event)) addEntry(path, n);
         }
         mapSet(EV_TARGET, event, t);
         event[ORIGIN] = t;
@@ -691,7 +694,7 @@
         var path = this[PATH];
         if (!path) return [];
         var pi = mapGet(PINFO, this);
-        if (!pi) return path.slice();
+        if (!pi) return arrayOf(path);
         var current = mapGet(EV_CURRENT, this);
         if (!current || !path.length) return [];
         var out = [current], level = 0, at = 0, idx;

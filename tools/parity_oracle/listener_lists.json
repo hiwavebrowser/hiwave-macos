@@ -73,6 +73,16 @@
    ]
   },
   {
+   "name": "composedPath() while it runs and after",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var m = T.createElement('b'); n.appendChild(m); var seen; n.addEventListener('x', function (e) { seen = e; var p = e.composedPath(); s += p.length + (p[0] === m) + (p[1] === n) + (p.constructor.name); }); m.dispatchEvent(new Event('x', { bubbles: true })); s += '|' + seen.composedPath().length; return s + ' ' + ran; })()",
+   "answers": [
+    "4Array|0 0",
+    "4Array|0 0",
+    "4Array|0 0",
+    "4Array|0 0"
+   ]
+  },
+  {
    "name": "Object.prototype.handler",
    "js": "put('handler', function () { ran++; }, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
    "answers": [
