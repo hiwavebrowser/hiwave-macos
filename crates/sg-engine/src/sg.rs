@@ -58,7 +58,8 @@ impl SgEngine {
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(crate::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         vm.set_host(Box::new(SystemClock));
-        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        let installed = sg_builtins::install(&vm).and_then(|()| sg_builtins::install_shadow_realm(&vm));
+        assert!(installed.is_ok(), "the library fits an empty heap");
         sg_intl::install(&vm);
         SgEngine { vm }
     }

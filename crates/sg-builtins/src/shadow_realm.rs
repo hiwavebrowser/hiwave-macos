@@ -1,6 +1,6 @@
 //! `ShadowRealm` (TC39 Stage 3 ShadowRealm API).
 use crate::{built, global, link, members, Out};
-use sg_vm::{kept, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, RealmId, Scope, Store};
+use sg_vm::{kept, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, RealmId, Scope, Store, Vm};
 
 const SLOT_REALM: u8 = 0;
 
@@ -9,8 +9,9 @@ const WF_TARGET: u8 = 0;
 const WF_TARGET_REALM: u8 = 1;
 const WF_CALLER_REALM: u8 = 2;
 
-pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
-    let cx = outer.child();
+/// Puts `ShadowRealm` on `globalThis`. [`crate::install`] does not: Chrome has none, so it is for the engine alone.
+pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
+    let cx = vm.scope();
     let proto = cx.object()?;
     cx.keep(kept::SHADOW_REALM, proto);
     let ctor = cx.constructor("ShadowRealm", 0, construct::<S>)?;
@@ -42,7 +43,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     };
     let vm = cx.vm();
     let target_realm = vm.new_realm()?;
-    vm.with_realm(target_realm, || crate::install(vm))?;
+    vm.with_realm(target_realm, || crate::install(vm).and_then(|()| install(vm)))?;
     let obj = cx.object_with(proto, Class::ShadowRealm, 1)?;
     cx.set_slot(obj, SLOT_REALM, cx.int(target_realm.raw() as i32));
     Ok(obj)
