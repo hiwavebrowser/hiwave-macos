@@ -1,4 +1,4 @@
-//! What a page sees of a `DOMException`, against Chrome 148 (docs/diagnostics/2026-12-31/dom_exception).
+//! What a page sees of a `DOMException`, and of the `SuppressedError` of a `using` block, against Chrome 148 (docs/diagnostics/2026-12-31/dom_exception).
 
 use rustkit_bindings::DomBindings;
 use rustkit_dom::Document;

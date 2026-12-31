@@ -260,6 +260,7 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry]) -> Result<Reache
         let global = cx.at(intrinsic::GLOBAL);
         // `eval` is the runtime's, not the engine's (sg_backend/host.rs): a script may keep it, and a call stops by name.
         cx.define(global, cx.key("eval")?, cx.function("eval", 1, stops::<S>)?, Attrs::HIDDEN)?;
+        sg_builtins::install_dom_exception(&cx)?;
         let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
         for entry in host_names.split(',') {
             let e = cx.child();

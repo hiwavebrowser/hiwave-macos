@@ -195,7 +195,7 @@ pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden:
     let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
     let text = cx.string("An error was suppressed during disposal")?;
     set_message(cx, made, text)?;
-    capture(cx, made, Calls::None)?;
+    capture(cx, made, Calls::All)?;
     hide(cx, made, error, hidden)?;
     Ok(made)
 }

@@ -2,7 +2,7 @@
 use crate::interp::{truthy, Halt, Vm};
 use crate::registers::kept;
 use crate::scope::{Local, Scope};
-use crate::store::{names, Attrs, Class, ErrorKind, Key, Store, Word};
+use crate::store::{names, Attrs, ErrorKind, Key, Store, Word};
 use std::cell::Cell;
 
 const EACH: u32 = 3;
@@ -132,11 +132,8 @@ fn push_triple<S: Store>(cx: &Scope<'_, S>, stack: Local, method: Local, value: 
 fn make_suppressed<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden: Local) -> R<Local<'s>> {
     let proto = cx.at(kept::SUPPRESSED_ERROR_PROTO);
     let is_error = cx.is_object(proto);
-    let made = if is_error {
-        cx.object_with(proto, Class::Error, Class::ERROR_SLOTS)?
-    } else {
-        cx.object()?
-    };
+    // The throw that follows gives it its stack.
+    let made = if is_error { cx.error_object(proto)? } else { cx.object()? };
     let text = cx.string("An error was suppressed during disposal")?;
     cx.define(made, names::MESSAGE, text, Attrs::HIDDEN)?;
     if is_error {

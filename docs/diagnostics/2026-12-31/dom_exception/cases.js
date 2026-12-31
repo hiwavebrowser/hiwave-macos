@@ -1,6 +1,6 @@
-// What a page can see of a DOMException, one line for each case. record.mjs runs it in Chrome.
+// What a page can see of a DOMException, and of the SuppressedError of a `using` block: one line for each case. record.mjs runs it in Chrome.
 function caught(f) { try { f(); } catch (e) { return e; } }
-function select() { return caught(function q() { document.querySelector('['); }); }
+function select() { return caught(function q() { document.querySelector('!'); }); }
 function make() { return new DOMException('m', 'AbortError'); }
 function shape(o, k) {
   var d = Object.getOwnPropertyDescriptor(o, k);
@@ -10,14 +10,16 @@ function all(e) {
   return [e.name, e.message, e.code, String(e), Object.prototype.toString.call(e), JSON.stringify(e), Object.getOwnPropertyNames(e), e instanceof Error,
     e instanceof DOMException, Error.isError(e), Object.getPrototypeOf(e) === DOMException.prototype, String(e.stack)].join(' ; ');
 }
+// Without the message, which is not Chrome's here.
+function unsaid(e) { return all(e).split(e.message).join('(message)'); }
 var cases = {
   'made': function () { return all(make()); },
   'made of nothing': function () { return all(new DOMException()); },
   'made by Reflect.construct': function () { return all(Reflect.construct(DOMException, ['m', 'AbortError'])); },
   'querySelector': function () { return all(select()); },
-  'structuredClone': function () { return all(caught(function c() { structuredClone(function () {}); })); },
-  'appendChild': function () { return all(caught(function a() { document.body.appendChild(document.documentElement); })); },
-  'removeChild': function () { return all(caught(function r() { document.body.removeChild(document.documentElement); })); },
+  'structuredClone': function () { return unsaid(caught(function c() { structuredClone(function () {}); })); },
+  'appendChild': function () { return unsaid(caught(function a() { document.body.appendChild(document.documentElement); })); },
+  'removeChild': function () { return unsaid(caught(function r() { document.body.removeChild(document.documentElement); })); },
   'classList': function () { return all(caught(function l() { document.body.classList.add(''); })); },
   'abort': function () { var c = new AbortController(); (function stop() { c.abort(); })(); return all(c.signal.reason); },
   'under a native method': function () { return [1].map(function m() { return select(); })[0].stack; },
@@ -40,6 +42,17 @@ var cases = {
   'a symbol': function () { return String(caught(function () { new DOMException(Symbol('s')); })); },
   'codes': function () { return ['IndexSizeError', 'NotFoundError', 'SyntaxError', 'DataCloneError', 'NotAllowedError', 'EncodingError', 'toString', '', 'Mine'].map(function (n) { return new DOMException('m', n).code; }).join(); },
   'subclass': function () { class D extends DOMException { constructor() { super('m', 'AbortError'); } } var e = new D; return [e instanceof D, e.name, e.code, String(e.stack), Object.prototype.toString.call(e)].join(); },
+  'using': function () {
+    var e = caught(function u() {
+      using a = { [Symbol.dispose]: function () { throw 1; } };
+      throw 2;
+    });
+    return Object.getOwnPropertyNames(e) + e.stack;
+  },
+  'using, two': function () {
+    var e = caught(function u() { using a = { [Symbol.dispose]: function () { throw 1; } }, b = { [Symbol.dispose]: function () { throw 2; } }; });
+    return Object.getOwnPropertyNames(e) + e.stack;
+  },
   'cloned': function () { return all(structuredClone(select())); },
   'cloned, made': function () { return all(structuredClone(make())); }
 };
