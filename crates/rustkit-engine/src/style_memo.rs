@@ -551,10 +551,11 @@ impl layout_ctx::LayoutCtx {
     /// on shared `LayoutStyle`s when no animations/transitions apply.
     pub(crate) fn animate_style_layout(
         &self,
-        node: usize,
+        element: &Node,
         style: &mut LayoutStyle,
         stylesheets: &[rustkit_css::Stylesheet],
     ) -> bool {
+        let node = element.id.raw();
         let lay = self.building.borrow().as_ref().and_then(|view| view.lay.clone());
         let Some(lay) = lay else { return false };
         let s: &ComputedStyle = style;
@@ -574,7 +575,7 @@ impl layout_ctx::LayoutCtx {
             lay.animations.borrow_mut().on_plain_style(node);
             return false;
         }
-        self.animate_style(node, style, stylesheets)
+        self.animate_style(element, node, style, stylesheets)
     }
 
     /// Runs `resolve_computed_values` on `style` only when at least one field will actually change,
