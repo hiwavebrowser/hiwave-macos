@@ -24,6 +24,12 @@ import bundle  # noqa: E402
 BUILD_SH = (REPO / "scripts/package/build_app.sh").read_text()
 
 
+def typed_versions(html):
+    """The version numbers a page has typed into it, anywhere but in an SVG path's data ("9.504.5" is two coordinates)."""
+    text = re.sub(r"""(<path\b[^>]*?\sd=)("[^"]*"|'[^']*')""", r"\1", html)
+    return re.findall(r"\bv?\d+\.\d+\.\d+\b", text)
+
+
 class Version(unittest.TestCase):
     def test_the_newest_release_in_a_changelog(self):
         text = "# Changelog\n\n## [Unreleased]\n\nstuff\n\n## [V1.7.0] - 2026-12-12\n\n## [V1.6.0] - 2026-11-21\n"
@@ -52,8 +58,17 @@ class Version(unittest.TestCase):
         self.assertIn("settings.html", pages)
         for page in pages:
             text = (REPO / "crates/hiwave-app/src/ui" / page).read_text()
-            self.assertEqual(re.findall(r"\bv?\d+\.\d+\.\d+\b", text), [], page)
+            self.assertEqual(typed_versions(text), [], page)
         self.assertIn("{{HIWAVE_VERSION}}", (REPO / "crates/hiwave-app/src/ui/settings.html").read_text())
+
+    def test_a_version_typed_into_a_page_is_found_beside_path_data(self):
+        icon = '<svg><path class="i"\n d="M0 9.504.5C5 1.003.07 1 2z" fill="none"/></svg>'
+        self.assertEqual(typed_versions(icon), [])
+        for planted in ("<b>HiWave 1.7.0</b>", '<i title="v1.7.0"></i>', "<script>var v = '1.7.0';</script>",
+                        '<path data-v="1.7.0" d="M0 0"/>'):
+            self.assertEqual([v.lstrip("v") for v in typed_versions(icon + planted + icon)], ["1.7.0"], planted)
+        page = (REPO / "crates/hiwave-app/src/ui/about.html").read_text()
+        self.assertEqual(typed_versions(page.replace("</body>", "<p>Version 1.7.0</p></body>")), ["1.7.0"])
 
     def test_an_untracked_file_refuses_the_build(self):
         # R2: SOURCE names the commit, so a file the commit lacks (untracked, not ignored) could be
