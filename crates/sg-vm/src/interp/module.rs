@@ -179,7 +179,7 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    fn stopped(&self, halt: Halt) -> Ended {
+    fn ended_with(&self, halt: Halt) -> Ended {
         let by_host = halt == Halt::Interrupted && self.module_stop.get().is_some_and(|by_host| by_host(self));
         Ended::Stopped { halt, by_host }
     }
@@ -237,28 +237,28 @@ impl<S: Store> Vm<S> {
 
     fn run_module(&self, module: ModuleId) -> Result<(), Ended> {
         let cx = Scope::open(self);
-        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.stopped(halt))?;
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.ended_with(halt))?;
         match cx.call(code, cx.undefined(), &[]) {
             Ok(_) => Ok(()),
             Err(Halt::Throw) => {
                 let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
-                Err(kept.map_or_else(|halt| self.stopped(halt), |()| Ended::Threw(module)))
+                Err(kept.map_or_else(|halt| self.ended_with(halt), |()| Ended::Threw(module)))
             }
-            Err(halt) => Err(self.stopped(halt)),
+            Err(halt) => Err(self.ended_with(halt)),
         }
     }
 
     /// Starts a top-level-`await` module and attaches a waiter notified via [`Vm::on_module_settled`].
     fn start_async_module(&self, module: ModuleId) -> Result<(), Ended> {
         let cx = Scope::open(self);
-        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.stopped(halt))?;
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.ended_with(halt))?;
         let promise = match cx.call(code, cx.undefined(), &[]) {
             Ok(p) => p,
             Err(Halt::Throw) => {
                 let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
-                return Err(kept.map_or_else(|halt| self.stopped(halt), |()| Ended::Threw(module)));
+                return Err(kept.map_or_else(|halt| self.ended_with(halt), |()| Ended::Threw(module)));
             }
-            Err(halt) => return Err(self.stopped(halt)),
+            Err(halt) => return Err(self.ended_with(halt)),
         };
         let attach = || -> Result<(), Halt> {
             let waiter = cx.object_with(cx.null(), Class::Ordinary, 5)?;
@@ -266,7 +266,7 @@ impl<S: Store> Vm<S> {
             cx.set_slot(waiter, crate::generator::VALUE, cx.int(module.0 as i32));
             (self.promises.get().wait)(&cx, promise, waiter)
         };
-        attach().map_err(|halt| self.stopped(halt))
+        attach().map_err(|halt| self.ended_with(halt))
     }
 
     /// Called from the promise job queue when a top-level-`await` module's Promise settles.
