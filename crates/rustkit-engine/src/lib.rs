@@ -1270,6 +1270,12 @@ mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_autoplay_tests.rs"]
 mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_audio_reserve_tests.rs"]
+mod media_mse_audio_reserve_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/page_sound_tests.rs"]
+mod page_sound_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
@@ -4057,6 +4063,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The page's MediaSource sound, for the window's thread.
+    pub(crate) page_sound: Arc<rustkit_media::page_sound::PageSound>,
     /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
     script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
@@ -4567,6 +4575,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            page_sound: Arc::default(),
             script_filter: None,
             dialogs: Rc::default(),
             nav_seq,

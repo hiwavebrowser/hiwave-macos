@@ -3129,6 +3129,20 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// `sound` plays element `node`'s MediaSource from now on: script's `pause()`, a seek and
+    /// muting reach it at once.
+    pub fn set_media_sound(&self, node: usize, sound: std::rc::Weak<dyn rustkit_media::mse::Sound>) {
+        let sounds = &mut self.media.borrow_mut().sounds;
+        sounds.retain(|_, s| s.strong_count() > 0);
+        sounds.insert(node, sound);
+    }
+
+    /// The first time at or after `t` whose audio left MediaSource `id`'s buffers since the last
+    /// call.
+    pub fn take_mse_audio_cut(&self, id: u32, t: f64) -> Option<f64> {
+        self.media.borrow_mut().take_mse_audio_cut(id, t)
+    }
+
     /// MSE-M2 audio: `f` over attached MediaSource `id`'s audio codec and its coded frames
     /// starting in [from, to). `f` runs while the buffers are borrowed: it must not call
     /// into script.

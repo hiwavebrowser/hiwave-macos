@@ -528,7 +528,7 @@ fn decode_all(sb: &SourceBuffer, audio: bool) -> Decoded {
                 for frame in sb.frames(false).iter().take(MAX_AUDIO) {
                     let _ = out.enqueue(frame);
                 }
-                out.set_rate(0.0);
+                out.pause();
             }
         }
     }

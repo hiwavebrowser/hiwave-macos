@@ -65,6 +65,10 @@ pub(crate) struct MediaStore {
     /// leaves `None` so the others keep their index.
     sources: HashMap<u32, Vec<Option<mse::SourceBuffer>>>,
     next_source: u32,
+    /// The outputs that play the elements' MediaSources.
+    pub(crate) sounds: HashMap<usize, std::rc::Weak<dyn mse::Sound>>,
+    /// The MediaSources a SourceBuffer with audio was taken from ([`Self::take_mse_audio_cut`]).
+    lost_audio: Vec<u32>,
     /// Playback calls, in call order, by element.
     pub(crate) calls: Vec<(usize, MediaCall)>,
     /// The engine has a player host: media can play.
@@ -86,6 +90,16 @@ impl MediaStore {
             .map(mse::SourceBuffer::held_bytes)
             .sum();
         (bytes, self.sources.len())
+    }
+
+    /// [`mse::SourceBuffer::take_audio_cut`] of MediaSource `id`; `t` when a SourceBuffer with
+    /// audio was taken from it.
+    pub(crate) fn take_mse_audio_cut(&mut self, id: u32, t: f64) -> Option<f64> {
+        let lost = self.lost_audio.contains(&id);
+        self.lost_audio.retain(|of| *of != id);
+        let buffers = self.sources.get_mut(&id).into_iter().flatten().flatten();
+        let cut = buffers.filter_map(|b| b.take_audio_cut(t)).reduce(f64::min);
+        if lost { Some(t) } else { cut }
     }
 
     /// `f` over MediaSource `id`'s audio: the codec the frames were coded with and the
@@ -166,6 +180,7 @@ impl Drop for SourceGuard {
         if let Some(store) = self.0.upgrade() {
             if let Ok(mut store) = store.try_borrow_mut() {
                 store.sources.remove(&self.1);
+                store.lost_audio.retain(|of| *of != self.1);
             }
         }
     }
@@ -231,7 +246,10 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                     .get_mut(&(id as u32))
                     .and_then(|l| l.get_mut(i as usize))
                 {
-                    *slot = None;
+                    let had = slot.take();
+                    if had.is_some_and(|b| b.codec(false).is_some()) && !store.lost_audio.contains(&(id as u32)) {
+                        store.lost_audio.push(id as u32);
+                    }
                 }
             }
             JsValue::Undefined
@@ -437,6 +455,13 @@ pub(crate) fn install(
                             _ => return JsValue::Undefined,
                         },
                     };
+                    if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
+                        match call {
+                            MediaCall::Pause | MediaCall::Seek(_) => sound.stop_now(),
+                            MediaCall::Volume(_, true) => sound.mute_now(),
+                            _ => {}
+                        }
+                    }
                     store.calls.push((node, call));
                     JsValue::String("ok".into())
                 }
