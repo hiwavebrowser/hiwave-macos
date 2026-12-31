@@ -62,11 +62,16 @@ def source_text(ver: str, commit: str) -> str:
             "Licences: LICENSE, NOTICE and THIRD_PARTY_NOTICES.md in this folder.\n" % (ver, SOURCE_URL, commit))
 
 
+# What a Mac is called when nobody named it: such a word names no one, and an app for macOS is full of "mac".
+GENERIC_HOSTS = {"mac", "macbook", "imac", "macmini", "localhost"}
+
+
 def personal_terms(paths: list[str]) -> list[str]:
     """What a shipped file must not name: the builder's user name, host name, home folder and the
     given build paths, each as written and as the file system resolves it (a linked folder's real
     path is what the compiler records). Read here, at build time; never written to the repo."""
-    terms = [getpass.getuser(), socket.gethostname(), socket.gethostname().split(".")[0]]
+    host = socket.gethostname()
+    terms = [getpass.getuser()] + [h for h in (host, host.split(".")[0]) if h.lower() not in GENERIC_HOSTS]
     for p in [str(Path.home())] + list(paths):
         terms += [p.rstrip("/"), os.path.realpath(p)]
     out = []
