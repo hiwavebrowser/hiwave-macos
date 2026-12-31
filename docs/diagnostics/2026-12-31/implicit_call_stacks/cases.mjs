@@ -131,4 +131,5 @@ export const own = [
 // Two scripts, one after the other: [name, the first, the second].
 export const pairs = [
   ['a function in a block, declared as a setter', 'function say() { throw new Error("m"); }\nObject.defineProperty(globalThis, "gs", { set() { say(); }, configurable: true });', '\n{ function gs() {} }'],
+  ['a callback of Array.fromAsync, whose iterator catches an error of its own while it is closed', 'function say() { throw new Error("m"); }\nvar it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { try { JSON.parse("{"); } catch (e) {} return {}; } };', '\nArray.fromAsync(it, function cb() { say(); });'],
 ];

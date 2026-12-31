@@ -14,7 +14,9 @@ impl<S: Store> Vm<S> {
     /// The namespace object of a linked module, which is the same one every time. It is made when it is first asked for,
     /// together with those it leads to.
     pub(crate) fn namespace(&self, root: ModuleId) -> Result<S::V, Halt> {
-        let _realm_guard = self.enter_realm_of(root)?;
+        let Ok(_realm_guard) = self.enter_realm_of(root) else {
+            return Err(self.unworded(ErrorKind::Type, "the module's document was removed"));
+        };
         let made = self.kept(root, Kept::Namespace)?;
         if made.is_object() {
             return Ok(made);

@@ -98,6 +98,23 @@ fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
     assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// `Array.fromAsync` closes its iterator with code of its own. Chrome's answer is in pairs148.json.
+#[test]
+fn an_error_in_a_callback_of_from_async_keeps_its_frames() {
+    let first = "function say() { throw new Error(\"m\"); }\nvar it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { try { JSON.parse(\"{\"); } catch (e) {} return {}; } };";
+    let second = "\nArray.fromAsync(it, function cb() { say(); });";
+    for jit in [false, true] {
+        let vm = vm(jit);
+        for source in [first, second] {
+            let ended = vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies")).map(|_| ());
+            assert_eq!(ended, Ok(()));
+        }
+        assert_eq!(vm.run_jobs(), Ok(()));
+        let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| format!("{} {}:{}", f.function, f.line, f.column)).collect();
+        assert_eq!(frames, ["say 1:18", "cb 2:37"], "compiled {jit}");
+    }
+}
+
 /// The `length` of an array is converted as the language says. Chrome refuses the field before that, so the interpreter is
 /// compared with machine code here.
 #[test]
