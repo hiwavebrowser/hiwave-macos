@@ -34,8 +34,8 @@ mod with;
 use realm::sync_realm;
 pub use module::{LoadedModule, ModuleId};
 pub use origin::{ScriptOrigin, ThrowFrame, ThrowSite};
-pub(crate) use origin::ActiveCall;
-pub(crate) use trace::{Bridge, CompiledCall, Site, Trace, Walk};
+pub(crate) use origin::{ActiveCall, OriginGuard};
+pub(crate) use trace::{Bridge, Site, Step};
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -205,7 +205,7 @@ impl Drop for StackGuard<'_> {
 }
 
 /// Captures a stack trace on a VM-created `Error` at the throw site (`Vm::set_error_capture`).
-pub type ErrorCapture<S> = for<'v> fn(&Scope<'v, S>, Local<'_>, Option<&Args<'_>>) -> Result<(), Halt>;
+pub type ErrorCapture<S> = for<'v> fn(&Scope<'v, S>, Local<'_>) -> Result<(), Halt>;
 
 /// A function in native code. The arguments are the registers of the call window, so they are rooted; everything it
 /// makes is rooted in `scope`, which ends when it returns.
@@ -534,12 +534,12 @@ impl<S: Store> Vm<S> {
         self.call_window_from(base, argc, construct, Bridge::Unknown)
     }
 
-    pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+    pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge) -> Result<S::V, Halt> {
         let _stack_guard = self.enter_stack();
         self.dispatch_window(base, argc, construct, bridge, None)
     }
 
-    fn dispatch_window(&self, mut base: usize, mut argc: usize, construct: bool, bridge: Bridge<'_>, mut site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
+    fn dispatch_window(&self, mut base: usize, mut argc: usize, construct: bool, bridge: Bridge, mut site: Option<(&Loaded, u16)>) -> Result<S::V, Halt> {
         loop {
             if self.too_deep() {
                 return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
@@ -579,9 +579,7 @@ impl<S: Store> Vm<S> {
                             }
                         }
                     }
-                    let trace = Trace { bridge, current: None, callers: &[] };
-                    let trace = (!matches!(bridge, Bridge::Unknown)).then_some(&trace);
-                    return self.invoke_native(n, base, argc, construct, trace);
+                    return self.invoke_native(n, base, argc, construct, None);
                 }
                 None => {
                     let what = if construct { "not a constructor" } else { "not a function" };
@@ -606,45 +604,47 @@ impl<S: Store> Vm<S> {
         self.execute_from(entry, this, base, argc, construct, Bridge::Unknown)
     }
 
-    fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+    fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, matches!(bridge, Bridge::Method(..)));
+        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, construct, bridge == Bridge::Method);
         let result = match (self.counting.get(), self.loop_limit != u64::MAX) {
             (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
             (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
             (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
             (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
         };
-        // Any other caller has its own frames to show and takes the stack itself.
+        // Compiled code, and the call of a native method that calls back, take the stack themselves.
         if matches!((result, bridge), (Err(Halt::Throw), Bridge::Unknown)) && self.pending_needs_stack() {
-            self.capture_pending_stack(None);
+            self.capture_pending_stack();
         }
         result
     }
 
-    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, trace: Option<&Trace<'_>>) -> Result<S::V, Halt> {
+    /// `place`: the function of the interpreter that calls, by its number, and at which instruction. Any other caller has
+    /// noted itself.
+    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, place: Option<(u32, u32)>) -> Result<S::V, Halt> {
         let (function, constructor) = {
             let natives = self.natives.borrow();
             let native = &natives[n as usize];
             (native.function, native.constructor)
         };
+        let _frame = place.map(|(id, pc)| self.origin.enter_interpreted(id, pc));
         if construct && !constructor {
             let halt = self.unworded(ErrorKind::Type, "not a constructor");
             if halt == Halt::Throw && self.pending_needs_stack() {
-                self.capture_pending_stack(trace);
+                self.capture_pending_stack();
             }
             return Err(halt);
         }
         let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
-        let _origin_guard = self.origin.enter_trace(trace);
         let scope = Scope::open(self);
-        match function(&scope, Args::new(window, argc, construct, trace)) {
+        match function(&scope, Args::new(window, argc, construct)) {
             Ok(result) => Ok(scope.peek(result)),
             Err(Halt::Throw) => {
                 drop(scope);
                 if self.pending_needs_stack() {
-                    self.capture_pending_stack(trace);
+                    self.capture_pending_stack();
                 }
                 Err(Halt::Throw)
             }
@@ -753,6 +753,8 @@ impl<S: Store> Vm<S> {
             } else {
                 self.receiver(f, from, true)?;
             }
+            // What fails before this leaves it to the handler of the interpreter's loop: no plain call looks here.
+            self.origin.aside.set(None);
         } else if let Some(this) = this {
             registers[from + 1].set(this);
         } else if f.flags.this && !f.flags.strict && !registers[from + 1].get().is_object() {
@@ -1114,7 +1116,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool, bridge: Bridge) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -1438,15 +1440,10 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let depth = under + frames.len();
-                                let made = if construct && self.is_proxy(registers[from + 1].get()) {
-                                    self.prepare_construct_noted((at, pc), realm, next, this, from, top, usize::from(argc), depth)
-                                } else {
-                                    self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, depth)
-                                };
-                                let (call_base, end, caller_realm) = ok!(made);
+                                if construct { self.origin.aside.set(Some((at.id, (pc as u32).wrapping_sub(1)))); }
+                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, under + frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
-                                self.origin.push_call(call_base as u32, number, u32::from(argc), pc as u32);
+                                self.origin.push_call(call_base as u32, number, u32::from(argc), construct, pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing, cur_argc) = (0, call_base, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
@@ -1454,9 +1451,7 @@ impl<S: Store> Vm<S> {
                                 try_jit_entry = !COUNT && jit_regs.is_some();
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc };
-                                let trace = Trace { bridge, current: Some(current), callers: &frames };
-                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
+                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some((at.id, (pc as u32).wrapping_sub(1))))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
@@ -1525,9 +1520,9 @@ impl<S: Store> Vm<S> {
                     | Op::MapArgument { .. } | Op::CheckIterResult { .. } | Op::SuppressError { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::EvalVarEnv { .. }
                     | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, at)),
                     Op::GetPrivate { .. } | Op::SetPrivate { .. } => ok!(self.private_op((at, pc), op, r)),
+                    Op::DefineMember { .. } => ok!(self.member_op((at, pc), op, r)),
                     Op::ToKey { a, .. } if !get!(a).is_object() => ok!(self.object_op(op, r, at)),
-                    Op::DefineMember { o, .. } if !self.is_proxy(get!(o)) => ok!(self.object_op(op, r, at)),
-                    Op::ToKey { .. } | Op::DefineMember { .. } | Op::StoreGlobalVar { .. } | Op::Inherit { .. } | Op::GetWith { .. } | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::Spread { .. }
+                    Op::ToKey { .. } | Op::StoreGlobalVar { .. } | Op::Inherit { .. } | Op::GetWith { .. } | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::Spread { .. }
                     | Op::CopyProps { .. } | Op::CallList { .. } | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. }
                     | Op::DeletePropStrict { .. } | Op::DeleteElem { .. } | Op::DeleteElemStrict { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ForInStart { .. }
                     | Op::GetIterator { .. } | Op::GetAsyncIterator { .. } | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. }
@@ -1538,7 +1533,7 @@ impl<S: Store> Vm<S> {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare_eval_frame(next, eval_base, top, under + frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
-                            self.origin.push_call(eval_base as u32, number, 0, pc as u32);
+                            self.origin.push_call(eval_base as u32, number, 0, false, pc as u32);
                             if BOUNDED { remaining = self.loop_limit; }
                             (pc, base, constructing, cur_argc) = (0, eval_base, false, 0);
                             (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
@@ -1555,14 +1550,14 @@ impl<S: Store> Vm<S> {
                 continue 'run;
             };
 
+            self.origin.aside.set(None);
             let interrupted = halt == Halt::Interrupted;
             if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
                 leave!();
                 return Err(halt);
             }
             if !interrupted {
-                let current = Frame { remaining: u64::MAX, at, pc: pc as u32, base: base as u32, top: top as u32, d: 0, construct: constructing, realm: 0, argc: cur_argc };
-                self.note_throw(&Trace { bridge, current: Some(current), callers: &frames });
+                self.note_throw(Some((at.id, (pc as u32).saturating_sub(1))));
             }
             loop {
                 if let Some(h) = if interrupted { at.f.finally_handler(pc - 1) } else { at.f.handler(pc - 1) } {
