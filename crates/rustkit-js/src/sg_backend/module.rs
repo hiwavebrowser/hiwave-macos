@@ -435,11 +435,12 @@ fn refuse_import(
         url: cut(url, MAX_ADDRESS_CHARS),
         reason: cut(text, MAX_REASON_CHARS),
     };
-    let failures = &mut modules.borrow_mut().dynamic_failures;
-    if failures.len() >= MAX_IMPORT_FAILURES {
-        failures.pop_front();
+    let mut host = modules.borrow_mut();
+    if host.dynamic_failures.len() >= MAX_IMPORT_FAILURES {
+        host.dynamic_failures.pop_front();
     }
-    failures.push_back(failure);
+    host.dynamic_failures.push_back(failure);
+    drop(host);
     sg_builtins::reject_promise(cx, promise, reason)
 }
 
