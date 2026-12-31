@@ -1036,6 +1036,7 @@ impl MediaElements {
         let mut made = NewSounds::new();
         let Some(host) = &self.clock else { return made };
         let silent = !host.audible();
+        let _sound = crate::wgate::bucket(crate::wgate::HoldBucket::Sound);
         for (node, e) in self.elements.iter_mut() {
             let moving = !e.state.paused
                 && !e.state.seeking
