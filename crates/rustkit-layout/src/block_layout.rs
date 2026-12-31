@@ -2104,6 +2104,7 @@ impl LayoutBox {
         }
 
         self.dimensions.content.height = cursor_y;
+        self.note_content_height(cursor_y);
         if shares_context {
             self.context_floats =
                 Some(floats.translated(self.dimensions.content.x, self.dimensions.content.y));
