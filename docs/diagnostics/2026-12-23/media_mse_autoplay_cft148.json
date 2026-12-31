@@ -121,6 +121,37 @@
    "rs": 4,
    "moved": true
   },
+  "load_then_the_source_and_play": {
+   "order": [
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "the_source_and_play_on_an_empty_element": {
+   "order": [
+    "play",
+    "waiting",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
   "another_source_before_the_first_play": {
    "order": [
     "loadstart",
