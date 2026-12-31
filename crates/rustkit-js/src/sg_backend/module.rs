@@ -639,6 +639,8 @@ impl JsRuntime {
     }
 
     pub fn register_module_script_function(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        crate::tape::note(|| crate::tape::Entry::Function { name: name.to_owned(), length: 2, kind: "runner" });
         self.sg.register_module_script(name)
     }
 

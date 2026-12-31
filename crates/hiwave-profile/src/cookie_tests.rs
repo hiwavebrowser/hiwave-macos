@@ -41,6 +41,11 @@ fn set(jar: &CookieJar, header: &str) {
     jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
 }
 
+/// One of 25 registrable sites: 3,001 cookies over them stay under the cap of 180 a site (cookies.rs).
+fn one_of_many_sites(i: u64) -> String {
+    format!("site{}.test", i % 25)
+}
+
 fn flush(profile: &Option<CookieProfile>) {
     assert!(profile.as_ref().expect("profile").flush(FLUSH), "the writer did not flush");
 }
@@ -156,10 +161,32 @@ fn eviction_past_the_cap_deletes_the_evicted_rows() {
     let dir = tempfile::tempdir().unwrap();
     let (jar, profile) = start(dir.path(), &key());
     for i in 0..3001 {
-        set(&jar, &format!("c{i}=1; Max-Age=3600"));
+        let url = Url::parse(&format!("https://{}/", one_of_many_sites(i))).unwrap();
+        jar.set(&url, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
     }
     flush(&profile);
     assert_eq!(rows(dir.path()), 3000);
+}
+
+/// A site past its own cap of 180 keeps its 150 newest (Chrome 148), on disk too; another site keeps its cookie.
+#[test]
+fn eviction_past_the_cap_of_one_site_deletes_the_evicted_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    let other = Url::parse("https://other.test/").unwrap();
+    jar.set(&other, "old=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    for i in 0..180 {
+        set(&jar, &format!("c{i}=1; Max-Age=3600"));
+    }
+    flush(&profile);
+    assert_eq!(rows(dir.path()), 181, "at the cap nothing goes");
+    set(&jar, "c180=1; Max-Age=3600");
+    flush(&profile);
+    assert_eq!(rows(dir.path()), 151);
+    let kept = jar.header_for(&site(), false, SiteAccess::SameSite).unwrap();
+    let kept: Vec<&str> = kept.split("; ").collect();
+    assert!(kept.contains(&"c31=1") && kept.contains(&"c180=1") && !kept.contains(&"c30=1"), "{kept:?}");
+    assert_eq!(jar.header_for(&other, false, SiteAccess::SameSite).as_deref(), Some("old=1"));
 }
 
 /// No Keychain: nothing is written at all (no plaintext fallback), and the
@@ -319,7 +346,7 @@ fn rows_past_the_cap_at_restore_are_deleted() {
                 rustkit_http::CookieChange::Upsert(rustkit_http::PersistentCookie {
                     name: format!("c{i}"),
                     value: "1".into(),
-                    domain: "example.com".into(),
+                    domain: one_of_many_sites(i),
                     host_only: true,
                     path: "/".into(),
                     expires: later,
@@ -335,7 +362,10 @@ fn rows_past_the_cap_at_restore_are_deleted() {
     assert_eq!(rows(dir.path()), 3001);
     let (jar, _profile) = start(dir.path(), &key());
     assert_eq!(rows(dir.path()), 3000, "the evicted row was deleted");
-    assert!(!jar.header_for(&site(), false, SiteAccess::SameSite).unwrap().split("; ").any(|c| c == "c0=1"));
+    let oldest = Url::parse(&format!("https://{}/", one_of_many_sites(0))).unwrap();
+    let kept = jar.header_for(&oldest, false, SiteAccess::SameSite).unwrap();
+    assert!(!kept.split("; ").any(|c| c == "c0=1"), "the oldest went: {kept}");
+    assert!(kept.split("; ").any(|c| c == "c25=1"), "the site's next one stays: {kept}");
 }
 
 /// #1844 R2 nit: SQLite's side files are private too.

@@ -75,6 +75,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 ENGINE_SRC_DIR = REPO_ROOT / "crates" / "rustkit-engine" / "src"
 ENGINE_SOURCE = ENGINE_SRC_DIR / "lib.rs"
+CSS_SRC_DIR = REPO_ROOT / "crates" / "rustkit-css" / "src"
 LEDGER_PATH = REPO_ROOT / "cases" / "declaration_gaps.json"
 
 
@@ -84,6 +85,13 @@ def read_engine_source() -> str:
     # Prefer style_apply.rs first so `extract_fn_body` lands directly on the style dispatcher.
     files.sort(key=lambda p: (0 if p.name == "style_apply.rs" else 1, p.name))
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
+def read_css_source() -> str:
+    """rustkit-css: where the functions a guard arm asks (`_ if f(property) =>`) live."""
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(CSS_SRC_DIR.rglob("*.rs")))
+
+
 REGISTRY_PATH = REPO_ROOT / "cases" / "registry.json"
 
 APPLY_FN = "fn apply_style_property"
@@ -119,7 +127,6 @@ STACKING_ONLY_ARMS = frozenset(
         "mix-blend-mode",
         "perspective",
         "transform-style",
-        "backdrop-filter",
         "content-visibility",
         "view-transition-name",
     }
@@ -199,8 +206,34 @@ def extract_fn_body(source: str, signature: str) -> str:
     raise CensusRefusal(f"{signature} never closes — brace walk ran off the end")
 
 
-def handled_properties(source: str) -> Set[str]:
-    """Property names `apply_style_property` has a match arm for.
+# `_ if f(property)... =>` or `property if f(property)... =>` at the match's own indentation.
+GUARD_RE = re.compile(r"\n[ ]{8,12}(?:_|property) if ([^\n]*)")
+
+
+def guard_names(condition: str, helpers: str) -> Set[str]:
+    """The names a guard arm accepts, read out of the function its condition calls with `property`.
+
+    That function lists them as match arms or in one `matches!`, with or without a prefix it strips first. A
+    guard that cannot be read is refused: its properties would be reported as dropped though the engine has them.
+    """
+    call = re.search(r"([\w:]+)\(property\)", condition)
+    if not call:
+        raise CensusRefusal(f"the guard arm `{condition.strip()}` calls no function with the property")
+    name = call.group(1).split("::")[-1]
+    body = extract_fn_body(helpers, f"fn {name}(")
+    names = set(re.findall(r'"([A-Za-z-]+)"\s*(?:\|[^=]*)?=>', body))
+    for listed in re.findall(r'matches!\(\s*\w+,([\s"|A-Za-z-]*)\)', body):
+        names.update(re.findall(r'"([A-Za-z-]+)"', listed))
+    prefix = re.search(r'strip_prefix\("([^"]+)"\)', body)
+    if prefix:
+        names |= {prefix.group(1) + n for n in names}
+    if not names:
+        raise CensusRefusal(f"no property names found in `{name}`, which a guard arm asks")
+    return {n.lower() for n in names}
+
+
+def handled_properties(source: str, helpers: str = "") -> Set[str]:
+    """Property names `apply_style_property` has a match arm for, those its guard arms accept included.
 
     An arm is one or more string literals separated by `|` and followed by
     `=>`; the nested matches inside an arm body (on VALUES: "flex", "none",
@@ -214,6 +247,8 @@ def handled_properties(source: str) -> Set[str]:
     props: Set[str] = set()
     for arm in arms:
         props.update(name.lower() for name in re.findall(r'"([A-Za-z-]+)"', arm))
+    for condition in GUARD_RE.findall(body):
+        props |= guard_names(condition, helpers)
     return props - STACKING_ONLY_ARMS
 
 
@@ -302,9 +337,10 @@ def run_census(
     cases: Iterable[Tuple[str, Dict[str, Any]]],
     ledger: Dict[str, str],
     read_case: Optional[Any] = None,
+    helpers: str = "",
 ) -> Dict[str, Any]:
     """Score one tree. Raises CensusRefusal where it cannot measure."""
-    handled = handled_properties(engine_source)
+    handled = handled_properties(engine_source, helpers)
     if len(handled) < MIN_PLAUSIBLE_ARMS:
         raise CensusRefusal(
             f"only {len(handled)} match arms extracted "
@@ -508,6 +544,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             read_engine_source(),
             load_registry(args.include_holdout),
             load_ledger(),
+            helpers=read_css_source(),
         )
     except CensusRefusal as refusal:
         print(f"Declaration census REFUSED: {refusal}", file=sys.stderr)

@@ -1,31 +1,33 @@
 {
-  "timestamp": "2026-07-09T22:59:59.925Z",
+  "timestamp": "2026-12-31T01:07:52.795Z",
   "viewport": {
     "width": 1024,
     "height": 768
   },
-  "elementCount": 189,
+  "elementCount": 217,
   "elements": [
     {
       "selector": "html > body",
       "tag": "body",
+      "id": null,
+      "className": null,
       "rect": {
         "x": 0,
         "y": 0,
         "width": 1024,
-        "height": 3087.578125,
+        "height": 3409.34375,
         "top": 0,
         "right": 1024,
-        "bottom": 3087.578125,
+        "bottom": 3409.34375,
         "left": 0
       },
       "client": {
         "width": 1024,
-        "height": 3088
+        "height": 3409
       },
       "scroll": {
         "width": 1024,
-        "height": 3088,
+        "height": 3409,
         "top": 0,
         "left": 0
       }
@@ -33,207 +35,121 @@
     {
       "selector": "body > div.container",
       "tag": "div",
+      "id": null,
+      "className": "container",
       "rect": {
         "x": 162,
         "y": 32,
         "width": 700,
-        "height": 3023.578125,
+        "height": 3345.34375,
         "top": 32,
         "right": 862,
-        "bottom": 3055.578125,
+        "bottom": 3377.34375,
         "left": 162
       },
       "client": {
         "width": 700,
-        "height": 3024
+        "height": 3345
       },
       "scroll": {
         "width": 700,
-        "height": 3024,
+        "height": 3345,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > h1",
-      "tag": "h1",
+      "selector": "body > div.container > div.settings-header:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "settings-header",
       "rect": {
         "x": 162,
         "y": 32,
         "width": 700,
-        "height": 33,
+        "height": 54,
         "top": 32,
         "right": 862,
-        "bottom": 65,
+        "bottom": 86,
         "left": 162
       },
       "client": {
         "width": 700,
-        "height": 33
+        "height": 54
       },
       "scroll": {
         "width": 700,
-        "height": 33,
+        "height": 54,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > p.subtitle",
-      "tag": "p",
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div.settings-mark:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "settings-mark",
       "rect": {
         "x": 162,
-        "y": 79.390625,
-        "width": 700,
-        "height": 17,
-        "top": 79.390625,
-        "right": 862,
-        "bottom": 96.390625,
+        "y": 37,
+        "width": 44,
+        "height": 44,
+        "top": 37,
+        "right": 206,
+        "bottom": 81,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 17
+        "width": 42,
+        "height": 42
       },
       "scroll": {
-        "width": 700,
-        "height": 17,
+        "width": 42,
+        "height": 42,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(1)",
-      "tag": "div",
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div.settings-mark:nth-of-type(1) > svg",
+      "tag": "svg",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 162,
-        "y": 120.390625,
-        "width": 700,
-        "height": 259.5625,
-        "top": 120.390625,
-        "right": 862,
-        "bottom": 379.953125,
-        "left": 162
+        "x": 170,
+        "y": 45,
+        "width": 28,
+        "height": 28,
+        "top": 45,
+        "right": 198,
+        "bottom": 73,
+        "left": 170
       },
       "client": {
-        "width": 700,
-        "height": 260
+        "width": 28,
+        "height": 28
       },
       "scroll": {
-        "width": 700,
-        "height": 260,
+        "width": 28,
+        "height": 28,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.section-title:nth-of-type(1)",
-      "tag": "div",
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div.settings-mark:nth-of-type(1) > svg > path:nth-of-type(1)",
+      "tag": "path",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 140.390625,
-        "width": 660,
-        "height": 15,
-        "top": 140.390625,
-        "right": 842,
-        "bottom": 155.390625,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 15
-      },
-      "scroll": {
-        "width": 660,
-        "height": 15,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 171.390625,
-        "width": 660,
-        "height": 63.1875,
-        "top": 171.390625,
-        "right": 842,
-        "bottom": 234.578125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 62
-      },
-      "scroll": {
-        "width": 660,
-        "height": 62,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 183.390625,
-        "width": 520,
-        "height": 38.1875,
-        "top": 183.390625,
-        "right": 702,
-        "bottom": 221.578125,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 38
-      },
-      "scroll": {
-        "width": 520,
-        "height": 38,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
-      "tag": "strong",
-      "rect": {
-        "x": 182,
-        "y": 183.390625,
-        "width": 520,
-        "height": 17,
-        "top": 183.390625,
-        "right": 702,
-        "bottom": 200.390625,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 17
-      },
-      "scroll": {
-        "width": 520,
-        "height": 17,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
-      "tag": "span",
-      "rect": {
-        "x": 182,
-        "y": 206.578125,
-        "width": 208.609375,
-        "height": 15,
-        "top": 206.578125,
-        "right": 390.609375,
-        "bottom": 221.578125,
-        "left": 182
+        "x": 173.5,
+        "y": 49.66666793823242,
+        "width": 21,
+        "height": 19.220767974853516,
+        "top": 49.66666793823242,
+        "right": 194.5,
+        "bottom": 68.88743591308594,
+        "left": 173.5
       },
       "client": {
         "width": 0,
@@ -247,17 +163,279 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2)",
-      "tag": "div",
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div.settings-mark:nth-of-type(1) > svg > path:nth-of-type(2)",
+      "tag": "path",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 702,
-        "y": 184.984375,
+        "x": 174.6666717529297,
+        "y": 65.76666259765625,
+        "width": 18.375,
+        "height": 4.309303283691406,
+        "top": 65.76666259765625,
+        "right": 193.0416717529297,
+        "bottom": 70.07596588134766,
+        "left": 174.6666717529297
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 220,
+        "y": 32,
+        "width": 280.328125,
+        "height": 54,
+        "top": 32,
+        "right": 500.328125,
+        "bottom": 86,
+        "left": 220
+      },
+      "client": {
+        "width": 280,
+        "height": 54
+      },
+      "scroll": {
+        "width": 280,
+        "height": 54,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div:nth-of-type(2) > h1",
+      "tag": "h1",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 220,
+        "y": 32,
+        "width": 280.328125,
+        "height": 33,
+        "top": 32,
+        "right": 500.328125,
+        "bottom": 65,
+        "left": 220
+      },
+      "client": {
+        "width": 280,
+        "height": 33
+      },
+      "scroll": {
+        "width": 280,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.settings-header:nth-of-type(1) > div:nth-of-type(2) > p.subtitle",
+      "tag": "p",
+      "id": null,
+      "className": "subtitle",
+      "rect": {
+        "x": 220,
+        "y": 69,
+        "width": 280.328125,
+        "height": 17,
+        "top": 69,
+        "right": 500.328125,
+        "bottom": 86,
+        "left": 220
+      },
+      "client": {
+        "width": 280,
+        "height": 17
+      },
+      "scroll": {
+        "width": 280,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "section",
+      "rect": {
+        "x": 162,
+        "y": 110,
+        "width": 700,
+        "height": 258.15625,
+        "top": 110,
+        "right": 862,
+        "bottom": 368.15625,
+        "left": 162
+      },
+      "client": {
+        "width": 698,
+        "height": 256
+      },
+      "scroll": {
+        "width": 698,
+        "height": 256,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.section-title:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "section-title",
+      "rect": {
+        "x": 183,
+        "y": 131,
+        "width": 658,
+        "height": 14,
+        "top": 131,
+        "right": 841,
+        "bottom": 145,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 14
+      },
+      "scroll": {
+        "width": 658,
+        "height": 14,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 158.59375,
+        "width": 658,
+        "height": 63.1875,
+        "top": 158.59375,
+        "right": 841,
+        "bottom": 221.78125,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 170.59375,
+        "width": 518,
+        "height": 38.1875,
+        "top": 170.59375,
+        "right": 701,
+        "bottom": 208.78125,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 38
+      },
+      "scroll": {
+        "width": 518,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 170.59375,
+        "width": 518,
+        "height": 17,
+        "top": 170.59375,
+        "right": 701,
+        "bottom": 187.59375,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 17
+      },
+      "scroll": {
+        "width": 518,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 193.78125,
+        "width": 208.609375,
+        "height": 15,
+        "top": 193.78125,
+        "right": 391.609375,
+        "bottom": 208.78125,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 701,
+        "y": 172.1875,
         "width": 140,
         "height": 35,
-        "top": 184.984375,
-        "right": 842,
-        "bottom": 219.984375,
-        "left": 702
+        "top": 172.1875,
+        "right": 841,
+        "bottom": 207.1875,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -273,15 +451,17 @@
     {
       "selector": "#theme",
       "tag": "select",
+      "id": "theme",
+      "className": null,
       "rect": {
-        "x": 750,
-        "y": 184.984375,
+        "x": 749,
+        "y": 172.1875,
         "width": 92,
         "height": 35,
-        "top": 184.984375,
-        "right": 842,
-        "bottom": 219.984375,
-        "left": 750
+        "top": 172.1875,
+        "right": 841,
+        "bottom": 207.1875,
+        "left": 749
       },
       "client": {
         "width": 90,
@@ -289,534 +469,6 @@
       },
       "scroll": {
         "width": 90,
-        "height": 33,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(3)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 234.578125,
-        "width": 660,
-        "height": 63.1875,
-        "top": 234.578125,
-        "right": 842,
-        "bottom": 297.765625,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 62
-      },
-      "scroll": {
-        "width": 660,
-        "height": 62,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 246.578125,
-        "width": 520,
-        "height": 38.1875,
-        "top": 246.578125,
-        "right": 702,
-        "bottom": 284.765625,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 38
-      },
-      "scroll": {
-        "width": 520,
-        "height": 38,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
-      "tag": "strong",
-      "rect": {
-        "x": 182,
-        "y": 246.578125,
-        "width": 520,
-        "height": 17,
-        "top": 246.578125,
-        "right": 702,
-        "bottom": 263.578125,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 17
-      },
-      "scroll": {
-        "width": 520,
-        "height": 17,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
-      "tag": "span",
-      "rect": {
-        "x": 182,
-        "y": 269.765625,
-        "width": 164.109375,
-        "height": 15,
-        "top": 269.765625,
-        "right": 346.109375,
-        "bottom": 284.765625,
-        "left": 182
-      },
-      "client": {
-        "width": 0,
-        "height": 0
-      },
-      "scroll": {
-        "width": 0,
-        "height": 0,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 702,
-        "y": 248.171875,
-        "width": 140,
-        "height": 35,
-        "top": 248.171875,
-        "right": 842,
-        "bottom": 283.171875,
-        "left": 702
-      },
-      "client": {
-        "width": 140,
-        "height": 35
-      },
-      "scroll": {
-        "width": 140,
-        "height": 35,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#defaultMode",
-      "tag": "select",
-      "rect": {
-        "x": 734,
-        "y": 248.171875,
-        "width": 108,
-        "height": 35,
-        "top": 248.171875,
-        "right": 842,
-        "bottom": 283.171875,
-        "left": 734
-      },
-      "client": {
-        "width": 106,
-        "height": 33
-      },
-      "scroll": {
-        "width": 106,
-        "height": 33,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 297.765625,
-        "width": 660,
-        "height": 62.1875,
-        "top": 297.765625,
-        "right": 842,
-        "bottom": 359.953125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 62
-      },
-      "scroll": {
-        "width": 660,
-        "height": 62,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 309.765625,
-        "width": 520,
-        "height": 38.1875,
-        "top": 309.765625,
-        "right": 702,
-        "bottom": 347.953125,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 38
-      },
-      "scroll": {
-        "width": 520,
-        "height": 38,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
-      "tag": "strong",
-      "rect": {
-        "x": 182,
-        "y": 309.765625,
-        "width": 520,
-        "height": 17,
-        "top": 309.765625,
-        "right": 702,
-        "bottom": 326.765625,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 17
-      },
-      "scroll": {
-        "width": 520,
-        "height": 17,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
-      "tag": "span",
-      "rect": {
-        "x": 182,
-        "y": 332.953125,
-        "width": 202.328125,
-        "height": 15,
-        "top": 332.953125,
-        "right": 384.328125,
-        "bottom": 347.953125,
-        "left": 182
-      },
-      "client": {
-        "width": 0,
-        "height": 0
-      },
-      "scroll": {
-        "width": 0,
-        "height": 0,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 702,
-        "y": 315.859375,
-        "width": 140,
-        "height": 26,
-        "top": 315.859375,
-        "right": 842,
-        "bottom": 341.859375,
-        "left": 702
-      },
-      "client": {
-        "width": 140,
-        "height": 26
-      },
-      "scroll": {
-        "width": 140,
-        "height": 26,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle",
-      "tag": "label",
-      "rect": {
-        "x": 794,
-        "y": 315.859375,
-        "width": 48,
-        "height": 26,
-        "top": 315.859375,
-        "right": 842,
-        "bottom": 341.859375,
-        "left": 794
-      },
-      "client": {
-        "width": 48,
-        "height": 26
-      },
-      "scroll": {
-        "width": 48,
-        "height": 26,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(1) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
-      "tag": "span",
-      "rect": {
-        "x": 794,
-        "y": 315.859375,
-        "width": 48,
-        "height": 26,
-        "top": 315.859375,
-        "right": 842,
-        "bottom": 341.859375,
-        "left": 794
-      },
-      "client": {
-        "width": 46,
-        "height": 24
-      },
-      "scroll": {
-        "width": 46,
-        "height": 24,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 162,
-        "y": 395.953125,
-        "width": 700,
-        "height": 259.5625,
-        "top": 395.953125,
-        "right": 862,
-        "bottom": 655.515625,
-        "left": 162
-      },
-      "client": {
-        "width": 700,
-        "height": 260
-      },
-      "scroll": {
-        "width": 700,
-        "height": 260,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.section-title:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 415.953125,
-        "width": 660,
-        "height": 15,
-        "top": 415.953125,
-        "right": 842,
-        "bottom": 430.953125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 15
-      },
-      "scroll": {
-        "width": 660,
-        "height": 15,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 446.953125,
-        "width": 660,
-        "height": 63.1875,
-        "top": 446.953125,
-        "right": 842,
-        "bottom": 510.140625,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 62
-      },
-      "scroll": {
-        "width": 660,
-        "height": 62,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 458.953125,
-        "width": 513,
-        "height": 38.1875,
-        "top": 458.953125,
-        "right": 695,
-        "bottom": 497.140625,
-        "left": 182
-      },
-      "client": {
-        "width": 513,
-        "height": 38
-      },
-      "scroll": {
-        "width": 513,
-        "height": 38,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
-      "tag": "strong",
-      "rect": {
-        "x": 182,
-        "y": 458.953125,
-        "width": 513,
-        "height": 17,
-        "top": 458.953125,
-        "right": 695,
-        "bottom": 475.953125,
-        "left": 182
-      },
-      "client": {
-        "width": 513,
-        "height": 17
-      },
-      "scroll": {
-        "width": 513,
-        "height": 17,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
-      "tag": "span",
-      "rect": {
-        "x": 182,
-        "y": 482.140625,
-        "width": 173.4375,
-        "height": 15,
-        "top": 482.140625,
-        "right": 355.4375,
-        "bottom": 497.140625,
-        "left": 182
-      },
-      "client": {
-        "width": 0,
-        "height": 0
-      },
-      "scroll": {
-        "width": 0,
-        "height": 0,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(2) > div.setting-control decay-control:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 695,
-        "y": 460.546875,
-        "width": 147,
-        "height": 35,
-        "top": 460.546875,
-        "right": 842,
-        "bottom": 495.546875,
-        "left": 695
-      },
-      "client": {
-        "width": 147,
-        "height": 35
-      },
-      "scroll": {
-        "width": 147,
-        "height": 35,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#tabDecayValue",
-      "tag": "input",
-      "rect": {
-        "x": 695,
-        "y": 461.546875,
-        "width": 60,
-        "height": 33,
-        "top": 461.546875,
-        "right": 755,
-        "bottom": 494.546875,
-        "left": 695
-      },
-      "client": {
-        "width": 58,
-        "height": 31
-      },
-      "scroll": {
-        "width": 58,
-        "height": 31,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#tabDecayUnit",
-      "tag": "select",
-      "rect": {
-        "x": 761,
-        "y": 460.546875,
-        "width": 81,
-        "height": 35,
-        "top": 460.546875,
-        "right": 842,
-        "bottom": 495.546875,
-        "left": 761
-      },
-      "client": {
-        "width": 79,
-        "height": 33
-      },
-      "scroll": {
-        "width": 79,
         "height": 33,
         "top": 0,
         "left": 0
@@ -825,22 +477,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(3)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 510.140625,
-        "width": 660,
+        "x": 183,
+        "y": 221.78125,
+        "width": 658,
         "height": 63.1875,
-        "top": 510.140625,
-        "right": 842,
-        "bottom": 573.328125,
-        "left": 182
+        "top": 221.78125,
+        "right": 841,
+        "bottom": 284.96875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
@@ -849,22 +503,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 522.140625,
-        "width": 520,
+        "x": 183,
+        "y": 233.78125,
+        "width": 518,
         "height": 38.1875,
-        "top": 522.140625,
-        "right": 702,
-        "bottom": 560.328125,
-        "left": 182
+        "top": 233.78125,
+        "right": 701,
+        "bottom": 271.96875,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
@@ -873,22 +529,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 522.140625,
-        "width": 520,
+        "x": 183,
+        "y": 233.78125,
+        "width": 518,
         "height": 17,
-        "top": 522.140625,
-        "right": 702,
-        "bottom": 539.140625,
-        "left": 182
+        "top": 233.78125,
+        "right": 701,
+        "bottom": 250.78125,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
@@ -897,15 +555,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 545.328125,
-        "width": 304.375,
+        "x": 183,
+        "y": 256.96875,
+        "width": 164.109375,
         "height": 15,
-        "top": 545.328125,
-        "right": 486.375,
-        "bottom": 560.328125,
-        "left": 182
+        "top": 256.96875,
+        "right": 347.109375,
+        "bottom": 271.96875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -921,47 +581,51 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 702,
-        "y": 524.734375,
+        "x": 701,
+        "y": 235.375,
         "width": 140,
-        "height": 33,
-        "top": 524.734375,
-        "right": 842,
-        "bottom": 557.734375,
-        "left": 702
+        "height": 35,
+        "top": 235.375,
+        "right": 841,
+        "bottom": 270.375,
+        "left": 701
       },
       "client": {
         "width": 140,
-        "height": 33
+        "height": 35
       },
       "scroll": {
         "width": 140,
-        "height": 33,
+        "height": 35,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "#autoShelfDays",
-      "tag": "input",
+      "selector": "#defaultMode",
+      "tag": "select",
+      "id": "defaultMode",
+      "className": null,
       "rect": {
-        "x": 762,
-        "y": 524.734375,
-        "width": 80,
-        "height": 33,
-        "top": 524.734375,
-        "right": 842,
-        "bottom": 557.734375,
-        "left": 762
+        "x": 733,
+        "y": 235.375,
+        "width": 108,
+        "height": 35,
+        "top": 235.375,
+        "right": 841,
+        "bottom": 270.375,
+        "left": 733
       },
       "client": {
-        "width": 78,
-        "height": 31
+        "width": 106,
+        "height": 33
       },
       "scroll": {
-        "width": 78,
-        "height": 31,
+        "width": 106,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -969,22 +633,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 573.328125,
-        "width": 660,
+        "x": 183,
+        "y": 284.96875,
+        "width": 658,
         "height": 62.1875,
-        "top": 573.328125,
-        "right": 842,
-        "bottom": 635.515625,
-        "left": 182
+        "top": 284.96875,
+        "right": 841,
+        "bottom": 347.15625,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
@@ -993,22 +659,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 585.328125,
-        "width": 460,
+        "x": 183,
+        "y": 296.96875,
+        "width": 518,
         "height": 38.1875,
-        "top": 585.328125,
-        "right": 642,
-        "bottom": 623.515625,
-        "left": 182
+        "top": 296.96875,
+        "right": 701,
+        "bottom": 335.15625,
+        "left": 183
       },
       "client": {
-        "width": 460,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 460,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
@@ -1017,22 +685,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 585.328125,
-        "width": 460,
+        "x": 183,
+        "y": 296.96875,
+        "width": 518,
         "height": 17,
-        "top": 585.328125,
-        "right": 642,
-        "bottom": 602.328125,
-        "left": 182
+        "top": 296.96875,
+        "right": 701,
+        "bottom": 313.96875,
+        "left": 183
       },
       "client": {
-        "width": 460,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 460,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
@@ -1041,15 +711,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 608.515625,
-        "width": 225.46875,
+        "x": 183,
+        "y": 320.15625,
+        "width": 202.328125,
         "height": 15,
-        "top": 608.515625,
-        "right": 407.46875,
-        "bottom": 623.515625,
-        "left": 182
+        "top": 320.15625,
+        "right": 385.328125,
+        "bottom": 335.15625,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -1065,15 +737,589 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 642,
-        "y": 587.921875,
+        "x": 701,
+        "y": 303.0625,
+        "width": 140,
+        "height": 26,
+        "top": 303.0625,
+        "right": 841,
+        "bottom": 329.0625,
+        "left": 701
+      },
+      "client": {
+        "width": 140,
+        "height": 26
+      },
+      "scroll": {
+        "width": 140,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle",
+      "tag": "label",
+      "id": null,
+      "className": "toggle",
+      "rect": {
+        "x": 793,
+        "y": 303.0625,
+        "width": 48,
+        "height": 26,
+        "top": 303.0625,
+        "right": 841,
+        "bottom": 329.0625,
+        "left": 793
+      },
+      "client": {
+        "width": 48,
+        "height": 26
+      },
+      "scroll": {
+        "width": 48,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(2) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
+      "rect": {
+        "x": 793,
+        "y": 303.0625,
+        "width": 48,
+        "height": 26,
+        "top": 303.0625,
+        "right": 841,
+        "bottom": 329.0625,
+        "left": 793
+      },
+      "client": {
+        "width": 46,
+        "height": 24
+      },
+      "scroll": {
+        "width": 46,
+        "height": 24,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3)",
+      "tag": "div",
+      "id": null,
+      "className": "section",
+      "rect": {
+        "x": 162,
+        "y": 384.15625,
+        "width": 700,
+        "height": 258.15625,
+        "top": 384.15625,
+        "right": 862,
+        "bottom": 642.3125,
+        "left": 162
+      },
+      "client": {
+        "width": 698,
+        "height": 256
+      },
+      "scroll": {
+        "width": 698,
+        "height": 256,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.section-title:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "section-title",
+      "rect": {
+        "x": 183,
+        "y": 405.15625,
+        "width": 658,
+        "height": 14,
+        "top": 405.15625,
+        "right": 841,
+        "bottom": 419.15625,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 14
+      },
+      "scroll": {
+        "width": 658,
+        "height": 14,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 432.75,
+        "width": 658,
+        "height": 63.1875,
+        "top": 432.75,
+        "right": 841,
+        "bottom": 495.9375,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 444.75,
+        "width": 511,
+        "height": 38.1875,
+        "top": 444.75,
+        "right": 694,
+        "bottom": 482.9375,
+        "left": 183
+      },
+      "client": {
+        "width": 511,
+        "height": 38
+      },
+      "scroll": {
+        "width": 511,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 444.75,
+        "width": 511,
+        "height": 17,
+        "top": 444.75,
+        "right": 694,
+        "bottom": 461.75,
+        "left": 183
+      },
+      "client": {
+        "width": 511,
+        "height": 17
+      },
+      "scroll": {
+        "width": 511,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 467.9375,
+        "width": 173.4375,
+        "height": 15,
+        "top": 467.9375,
+        "right": 356.4375,
+        "bottom": 482.9375,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-control decay-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control decay-control",
+      "rect": {
+        "x": 694,
+        "y": 446.34375,
+        "width": 147,
+        "height": 35,
+        "top": 446.34375,
+        "right": 841,
+        "bottom": 481.34375,
+        "left": 694
+      },
+      "client": {
+        "width": 147,
+        "height": 35
+      },
+      "scroll": {
+        "width": 147,
+        "height": 35,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#tabDecayValue",
+      "tag": "input",
+      "id": "tabDecayValue",
+      "className": null,
+      "rect": {
+        "x": 694,
+        "y": 447.34375,
+        "width": 60,
+        "height": 33,
+        "top": 447.34375,
+        "right": 754,
+        "bottom": 480.34375,
+        "left": 694
+      },
+      "client": {
+        "width": 58,
+        "height": 31
+      },
+      "scroll": {
+        "width": 58,
+        "height": 31,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#tabDecayUnit",
+      "tag": "select",
+      "id": "tabDecayUnit",
+      "className": null,
+      "rect": {
+        "x": 760,
+        "y": 446.34375,
+        "width": 81,
+        "height": 35,
+        "top": 446.34375,
+        "right": 841,
+        "bottom": 481.34375,
+        "left": 760
+      },
+      "client": {
+        "width": 79,
+        "height": 33
+      },
+      "scroll": {
+        "width": 79,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(3)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 495.9375,
+        "width": 658,
+        "height": 63.1875,
+        "top": 495.9375,
+        "right": 841,
+        "bottom": 559.125,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 507.9375,
+        "width": 518,
+        "height": 38.1875,
+        "top": 507.9375,
+        "right": 701,
+        "bottom": 546.125,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 38
+      },
+      "scroll": {
+        "width": 518,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 507.9375,
+        "width": 518,
+        "height": 17,
+        "top": 507.9375,
+        "right": 701,
+        "bottom": 524.9375,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 17
+      },
+      "scroll": {
+        "width": 518,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 531.125,
+        "width": 304.375,
+        "height": 15,
+        "top": 531.125,
+        "right": 487.375,
+        "bottom": 546.125,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 701,
+        "y": 510.53125,
+        "width": 140,
+        "height": 33,
+        "top": 510.53125,
+        "right": 841,
+        "bottom": 543.53125,
+        "left": 701
+      },
+      "client": {
+        "width": 140,
+        "height": 33
+      },
+      "scroll": {
+        "width": 140,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#autoShelfDays",
+      "tag": "input",
+      "id": "autoShelfDays",
+      "className": null,
+      "rect": {
+        "x": 761,
+        "y": 510.53125,
+        "width": 80,
+        "height": 33,
+        "top": 510.53125,
+        "right": 841,
+        "bottom": 543.53125,
+        "left": 761
+      },
+      "client": {
+        "width": 78,
+        "height": 31
+      },
+      "scroll": {
+        "width": 78,
+        "height": 31,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(4)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 559.125,
+        "width": 658,
+        "height": 62.1875,
+        "top": 559.125,
+        "right": 841,
+        "bottom": 621.3125,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 571.125,
+        "width": 458,
+        "height": 38.1875,
+        "top": 571.125,
+        "right": 641,
+        "bottom": 609.3125,
+        "left": 183
+      },
+      "client": {
+        "width": 458,
+        "height": 38
+      },
+      "scroll": {
+        "width": 458,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 571.125,
+        "width": 458,
+        "height": 17,
+        "top": 571.125,
+        "right": 641,
+        "bottom": 588.125,
+        "left": 183
+      },
+      "client": {
+        "width": 458,
+        "height": 17
+      },
+      "scroll": {
+        "width": 458,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 594.3125,
+        "width": 225.46875,
+        "height": 15,
+        "top": 594.3125,
+        "right": 408.46875,
+        "bottom": 609.3125,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 641,
+        "y": 573.71875,
         "width": 200,
         "height": 33,
-        "top": 587.921875,
-        "right": 842,
-        "bottom": 620.921875,
-        "left": 642
+        "top": 573.71875,
+        "right": 841,
+        "bottom": 606.71875,
+        "left": 641
       },
       "client": {
         "width": 200,
@@ -1089,15 +1335,17 @@
     {
       "selector": "#newTabUrl",
       "tag": "input",
+      "id": "newTabUrl",
+      "className": null,
       "rect": {
-        "x": 642,
-        "y": 587.921875,
+        "x": 641,
+        "y": 573.71875,
         "width": 200,
         "height": 33,
-        "top": 587.921875,
-        "right": 842,
-        "bottom": 620.921875,
-        "left": 642
+        "top": 573.71875,
+        "right": 841,
+        "bottom": 606.71875,
+        "left": 641
       },
       "client": {
         "width": 198,
@@ -1111,241 +1359,27 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(3)",
-      "tag": "div",
-      "rect": {
-        "x": 162,
-        "y": 671.515625,
-        "width": 700,
-        "height": 133.1875,
-        "top": 671.515625,
-        "right": 862,
-        "bottom": 804.703125,
-        "left": 162
-      },
-      "client": {
-        "width": 700,
-        "height": 133
-      },
-      "scroll": {
-        "width": 700,
-        "height": 133,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.section-title:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 691.515625,
-        "width": 660,
-        "height": 15,
-        "top": 691.515625,
-        "right": 842,
-        "bottom": 706.515625,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 15
-      },
-      "scroll": {
-        "width": 660,
-        "height": 15,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 722.515625,
-        "width": 660,
-        "height": 62.1875,
-        "top": 722.515625,
-        "right": 842,
-        "bottom": 784.703125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 62
-      },
-      "scroll": {
-        "width": 660,
-        "height": 62,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 734.515625,
-        "width": 520,
-        "height": 38.1875,
-        "top": 734.515625,
-        "right": 702,
-        "bottom": 772.703125,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 38
-      },
-      "scroll": {
-        "width": 520,
-        "height": 38,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
-      "tag": "strong",
-      "rect": {
-        "x": 182,
-        "y": 734.515625,
-        "width": 520,
-        "height": 17,
-        "top": 734.515625,
-        "right": 702,
-        "bottom": 751.515625,
-        "left": 182
-      },
-      "client": {
-        "width": 520,
-        "height": 17
-      },
-      "scroll": {
-        "width": 520,
-        "height": 17,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
-      "tag": "span",
-      "rect": {
-        "x": 182,
-        "y": 757.703125,
-        "width": 219.046875,
-        "height": 15,
-        "top": 757.703125,
-        "right": 401.046875,
-        "bottom": 772.703125,
-        "left": 182
-      },
-      "client": {
-        "width": 0,
-        "height": 0
-      },
-      "scroll": {
-        "width": 0,
-        "height": 0,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 702,
-        "y": 740.609375,
-        "width": 140,
-        "height": 26,
-        "top": 740.609375,
-        "right": 842,
-        "bottom": 766.609375,
-        "left": 702
-      },
-      "client": {
-        "width": 140,
-        "height": 26
-      },
-      "scroll": {
-        "width": 140,
-        "height": 26,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle",
-      "tag": "label",
-      "rect": {
-        "x": 794,
-        "y": 740.609375,
-        "width": 48,
-        "height": 26,
-        "top": 740.609375,
-        "right": 842,
-        "bottom": 766.609375,
-        "left": 794
-      },
-      "client": {
-        "width": 48,
-        "height": 26
-      },
-      "scroll": {
-        "width": 48,
-        "height": 26,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(3) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
-      "tag": "span",
-      "rect": {
-        "x": 794,
-        "y": 740.609375,
-        "width": 48,
-        "height": 26,
-        "top": 740.609375,
-        "right": 842,
-        "bottom": 766.609375,
-        "left": 794
-      },
-      "client": {
-        "width": 46,
-        "height": 24
-      },
-      "scroll": {
-        "width": 46,
-        "height": 24,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
       "selector": "body > div.container > div.section:nth-of-type(4)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 820.703125,
+        "y": 658.3125,
         "width": 700,
-        "height": 541.3125,
-        "top": 820.703125,
+        "height": 360.15625,
+        "top": 658.3125,
         "right": 862,
-        "bottom": 1362.015625,
+        "bottom": 1018.46875,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 541
+        "width": 698,
+        "height": 358
       },
       "scroll": {
-        "width": 700,
-        "height": 541,
+        "width": 698,
+        "height": 358,
         "top": 0,
         "left": 0
       }
@@ -1353,23 +1387,25 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 840.703125,
-        "width": 660,
-        "height": 15,
-        "top": 840.703125,
-        "right": 842,
-        "bottom": 855.703125,
-        "left": 182
+        "x": 183,
+        "y": 679.3125,
+        "width": 658,
+        "height": 14,
+        "top": 679.3125,
+        "right": 841,
+        "bottom": 693.3125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 15
+        "width": 658,
+        "height": 14
       },
       "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 658,
+        "height": 14,
         "top": 0,
         "left": 0
       }
@@ -1377,22 +1413,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 871.703125,
-        "width": 660,
+        "x": 183,
+        "y": 706.90625,
+        "width": 658,
         "height": 63.1875,
-        "top": 871.703125,
-        "right": 842,
-        "bottom": 934.890625,
-        "left": 182
+        "top": 706.90625,
+        "right": 841,
+        "bottom": 770.09375,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
@@ -1401,22 +1439,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 883.703125,
-        "width": 520,
+        "x": 183,
+        "y": 718.90625,
+        "width": 518,
         "height": 38.1875,
-        "top": 883.703125,
-        "right": 702,
-        "bottom": 921.890625,
-        "left": 182
+        "top": 718.90625,
+        "right": 701,
+        "bottom": 757.09375,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
@@ -1425,22 +1465,24 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 883.703125,
-        "width": 520,
+        "x": 183,
+        "y": 718.90625,
+        "width": 518,
         "height": 17,
-        "top": 883.703125,
-        "right": 702,
-        "bottom": 900.703125,
-        "left": 182
+        "top": 718.90625,
+        "right": 701,
+        "bottom": 735.90625,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
@@ -1449,15 +1491,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 906.890625,
-        "width": 302.1875,
+        "x": 183,
+        "y": 742.09375,
+        "width": 219.046875,
         "height": 15,
-        "top": 906.890625,
-        "right": 484.1875,
-        "bottom": 921.890625,
-        "left": 182
+        "top": 742.09375,
+        "right": 402.046875,
+        "bottom": 757.09375,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -1473,15 +1517,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 702,
-        "y": 889.796875,
+        "x": 701,
+        "y": 725,
         "width": 140,
         "height": 26,
-        "top": 889.796875,
-        "right": 842,
-        "bottom": 915.796875,
-        "left": 702
+        "top": 725,
+        "right": 841,
+        "bottom": 751,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -1497,15 +1543,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle",
       "tag": "label",
+      "id": null,
+      "className": "toggle",
       "rect": {
-        "x": 794,
-        "y": 889.796875,
+        "x": 793,
+        "y": 725,
         "width": 48,
         "height": 26,
-        "top": 889.796875,
-        "right": 842,
-        "bottom": 915.796875,
-        "left": 794
+        "top": 725,
+        "right": 841,
+        "bottom": 751,
+        "left": 793
       },
       "client": {
         "width": 48,
@@ -1521,15 +1569,17 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
       "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
       "rect": {
-        "x": 794,
-        "y": 889.796875,
+        "x": 793,
+        "y": 725,
         "width": 48,
         "height": 26,
-        "top": 889.796875,
-        "right": 842,
-        "bottom": 915.796875,
-        "left": 794
+        "top": 725,
+        "right": 841,
+        "bottom": 751,
+        "left": 793
       },
       "client": {
         "width": 46,
@@ -1545,87 +1595,95 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 934.890625,
-        "width": 660,
-        "height": 63.1875,
-        "top": 934.890625,
-        "right": 842,
-        "bottom": 998.078125,
-        "left": 182
+        "x": 183,
+        "y": 770.09375,
+        "width": 658,
+        "height": 117.1875,
+        "top": 770.09375,
+        "right": 841,
+        "bottom": 887.28125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 62
+        "width": 658,
+        "height": 116
       },
       "scroll": {
-        "width": 660,
-        "height": 62,
+        "width": 658,
+        "height": 116,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 946.890625,
-        "width": 520,
-        "height": 38.1875,
-        "top": 946.890625,
-        "right": 702,
-        "bottom": 985.078125,
-        "left": 182
+        "x": 183,
+        "y": 782.09375,
+        "width": 658,
+        "height": 92.1875,
+        "top": 782.09375,
+        "right": 841,
+        "bottom": 874.28125,
+        "left": 183
       },
       "client": {
-        "width": 520,
-        "height": 38
+        "width": 658,
+        "height": 92
       },
       "scroll": {
-        "width": 520,
-        "height": 38,
+        "width": 658,
+        "height": 92,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 946.890625,
-        "width": 520,
+        "x": 183,
+        "y": 782.09375,
+        "width": 658,
         "height": 17,
-        "top": 946.890625,
-        "right": 702,
-        "bottom": 963.890625,
-        "left": 182
+        "top": 782.09375,
+        "right": 841,
+        "bottom": 799.09375,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 658,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 658,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > span:nth-of-type(1)",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 970.078125,
-        "width": 304.875,
-        "height": 15,
-        "top": 970.078125,
-        "right": 486.875,
-        "bottom": 985.078125,
-        "left": 182
+        "x": 183,
+        "y": 805.28125,
+        "width": 640.984375,
+        "height": 51,
+        "top": 805.28125,
+        "right": 823.984375,
+        "bottom": 856.28125,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -1639,17 +1697,591 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2)",
-      "tag": "div",
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > span:nth-of-type(2)",
+      "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 702,
-        "y": 949.484375,
+        "x": 247.140625,
+        "y": 841.28125,
+        "width": 351.453125,
+        "height": 15,
+        "top": 841.28125,
+        "right": 598.59375,
+        "bottom": 856.28125,
+        "left": 247.140625
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > span:nth-of-type(2) > code",
+      "tag": "code",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 247.140625,
+        "y": 841.28125,
+        "width": 69.140625,
+        "height": 15,
+        "top": 841.28125,
+        "right": 316.28125,
+        "bottom": 856.28125,
+        "left": 247.140625
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > span:nth-of-type(3)",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 841.28125,
+        "width": 645.953125,
+        "height": 33,
+        "top": 841.28125,
+        "right": 828.953125,
+        "bottom": 874.28125,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-label > span:nth-of-type(3) > code",
+      "tag": "code",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 602.78125,
+        "y": 841.28125,
+        "width": 84.5,
+        "height": 15,
+        "top": 841.28125,
+        "right": 687.28125,
+        "bottom": 856.28125,
+        "left": 602.78125
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 887.28125,
+        "width": 658,
+        "height": 110.1875,
+        "top": 887.28125,
+        "right": 841,
+        "bottom": 997.46875,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 110
+      },
+      "scroll": {
+        "width": 658,
+        "height": 110,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 899.28125,
+        "width": 436.234375,
+        "height": 38.1875,
+        "top": 899.28125,
+        "right": 619.234375,
+        "bottom": 937.46875,
+        "left": 183
+      },
+      "client": {
+        "width": 436,
+        "height": 38
+      },
+      "scroll": {
+        "width": 436,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 899.28125,
+        "width": 436.234375,
+        "height": 17,
+        "top": 899.28125,
+        "right": 619.234375,
+        "bottom": 916.28125,
+        "left": 183
+      },
+      "client": {
+        "width": 436,
+        "height": 17
+      },
+      "scroll": {
+        "width": 436,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 922.46875,
+        "width": 436.234375,
+        "height": 15,
+        "top": 922.46875,
+        "right": 619.234375,
+        "bottom": 937.46875,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#shieldExceptions",
+      "tag": "div",
+      "id": "shieldExceptions",
+      "className": "blocklist-container",
+      "rect": {
+        "x": 183,
+        "y": 949.46875,
+        "width": 658,
+        "height": 36,
+        "top": 949.46875,
+        "right": 841,
+        "bottom": 985.46875,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 36
+      },
+      "scroll": {
+        "width": 658,
+        "height": 36,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5)",
+      "tag": "div",
+      "id": null,
+      "className": "section",
+      "rect": {
+        "x": 162,
+        "y": 1034.46875,
+        "width": 700,
+        "height": 538.3125,
+        "top": 1034.46875,
+        "right": 862,
+        "bottom": 1572.78125,
+        "left": 162
+      },
+      "client": {
+        "width": 698,
+        "height": 536
+      },
+      "scroll": {
+        "width": 698,
+        "height": 536,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.section-title:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "section-title",
+      "rect": {
+        "x": 183,
+        "y": 1055.46875,
+        "width": 658,
+        "height": 14,
+        "top": 1055.46875,
+        "right": 841,
+        "bottom": 1069.46875,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 14
+      },
+      "scroll": {
+        "width": 658,
+        "height": 14,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 1083.0625,
+        "width": 658,
+        "height": 63.1875,
+        "top": 1083.0625,
+        "right": 841,
+        "bottom": 1146.25,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 1095.0625,
+        "width": 518,
+        "height": 38.1875,
+        "top": 1095.0625,
+        "right": 701,
+        "bottom": 1133.25,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 38
+      },
+      "scroll": {
+        "width": 518,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 1095.0625,
+        "width": 518,
+        "height": 17,
+        "top": 1095.0625,
+        "right": 701,
+        "bottom": 1112.0625,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 17
+      },
+      "scroll": {
+        "width": 518,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 1118.25,
+        "width": 302.1875,
+        "height": 15,
+        "top": 1118.25,
+        "right": 485.1875,
+        "bottom": 1133.25,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 701,
+        "y": 1101.15625,
+        "width": 140,
+        "height": 26,
+        "top": 1101.15625,
+        "right": 841,
+        "bottom": 1127.15625,
+        "left": 701
+      },
+      "client": {
+        "width": 140,
+        "height": 26
+      },
+      "scroll": {
+        "width": 140,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle",
+      "tag": "label",
+      "id": null,
+      "className": "toggle",
+      "rect": {
+        "x": 793,
+        "y": 1101.15625,
+        "width": 48,
+        "height": 26,
+        "top": 1101.15625,
+        "right": 841,
+        "bottom": 1127.15625,
+        "left": 793
+      },
+      "client": {
+        "width": 48,
+        "height": 26
+      },
+      "scroll": {
+        "width": 48,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(2) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
+      "rect": {
+        "x": 793,
+        "y": 1101.15625,
+        "width": 48,
+        "height": 26,
+        "top": 1101.15625,
+        "right": 841,
+        "bottom": 1127.15625,
+        "left": 793
+      },
+      "client": {
+        "width": 46,
+        "height": 24
+      },
+      "scroll": {
+        "width": 46,
+        "height": 24,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 1146.25,
+        "width": 658,
+        "height": 63.1875,
+        "top": 1146.25,
+        "right": 841,
+        "bottom": 1209.4375,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 62
+      },
+      "scroll": {
+        "width": 658,
+        "height": 62,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 1158.25,
+        "width": 518,
+        "height": 38.1875,
+        "top": 1158.25,
+        "right": 701,
+        "bottom": 1196.4375,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 38
+      },
+      "scroll": {
+        "width": 518,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 1158.25,
+        "width": 518,
+        "height": 17,
+        "top": 1158.25,
+        "right": 701,
+        "bottom": 1175.25,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 17
+      },
+      "scroll": {
+        "width": 518,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 1181.4375,
+        "width": 304.875,
+        "height": 15,
+        "top": 1181.4375,
+        "right": 487.875,
+        "bottom": 1196.4375,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 701,
+        "y": 1160.84375,
         "width": 140,
         "height": 33,
-        "top": 949.484375,
-        "right": 842,
-        "bottom": 982.484375,
-        "left": 702
+        "top": 1160.84375,
+        "right": 841,
+        "bottom": 1193.84375,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -1665,15 +2297,17 @@
     {
       "selector": "#focusActivationDelay",
       "tag": "input",
+      "id": "focusActivationDelay",
+      "className": null,
       "rect": {
-        "x": 730.46875,
-        "y": 949.484375,
+        "x": 729.46875,
+        "y": 1160.84375,
         "width": 80,
         "height": 33,
-        "top": 949.484375,
-        "right": 810.46875,
-        "bottom": 982.484375,
-        "left": 730.46875
+        "top": 1160.84375,
+        "right": 809.46875,
+        "bottom": 1193.84375,
+        "left": 729.46875
       },
       "client": {
         "width": 78,
@@ -1687,17 +2321,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2) > span",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(3) > div.setting-control:nth-of-type(2) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 816.46875,
-        "y": 956.984375,
+        "x": 815.46875,
+        "y": 1168.34375,
         "width": 25.53125,
         "height": 18,
-        "top": 956.984375,
-        "right": 842,
-        "bottom": 974.984375,
-        "left": 816.46875
+        "top": 1168.34375,
+        "right": 841,
+        "bottom": 1186.34375,
+        "left": 815.46875
       },
       "client": {
         "width": 26,
@@ -1711,89 +2347,97 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 998.078125,
-        "width": 660,
+        "x": 183,
+        "y": 1209.4375,
+        "width": 658,
         "height": 63.1875,
-        "top": 998.078125,
-        "right": 842,
-        "bottom": 1061.265625,
-        "left": 182
+        "top": 1209.4375,
+        "right": 841,
+        "bottom": 1272.625,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 1010.078125,
-        "width": 520,
+        "x": 183,
+        "y": 1221.4375,
+        "width": 518,
         "height": 38.1875,
-        "top": 1010.078125,
-        "right": 702,
-        "bottom": 1048.265625,
-        "left": 182
+        "top": 1221.4375,
+        "right": 701,
+        "bottom": 1259.625,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1010.078125,
-        "width": 520,
+        "x": 183,
+        "y": 1221.4375,
+        "width": 518,
         "height": 17,
-        "top": 1010.078125,
-        "right": 702,
-        "bottom": 1027.078125,
-        "left": 182
+        "top": 1221.4375,
+        "right": 701,
+        "bottom": 1238.4375,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1033.265625,
+        "x": 183,
+        "y": 1244.625,
         "width": 314.640625,
         "height": 15,
-        "top": 1033.265625,
-        "right": 496.640625,
-        "bottom": 1048.265625,
-        "left": 182
+        "top": 1244.625,
+        "right": 497.640625,
+        "bottom": 1259.625,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -1807,17 +2451,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 702,
-        "y": 1016.171875,
+        "x": 701,
+        "y": 1227.53125,
         "width": 140,
         "height": 26,
-        "top": 1016.171875,
-        "right": 842,
-        "bottom": 1042.171875,
-        "left": 702
+        "top": 1227.53125,
+        "right": 841,
+        "bottom": 1253.53125,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -1831,17 +2477,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle",
       "tag": "label",
+      "id": null,
+      "className": "toggle",
       "rect": {
-        "x": 794,
-        "y": 1016.171875,
+        "x": 793,
+        "y": 1227.53125,
         "width": 48,
         "height": 26,
-        "top": 1016.171875,
-        "right": 842,
-        "bottom": 1042.171875,
-        "left": 794
+        "top": 1227.53125,
+        "right": 841,
+        "bottom": 1253.53125,
+        "left": 793
       },
       "client": {
         "width": 48,
@@ -1855,17 +2503,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
       "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
       "rect": {
-        "x": 794,
-        "y": 1016.171875,
+        "x": 793,
+        "y": 1227.53125,
         "width": 48,
         "height": 26,
-        "top": 1016.171875,
-        "right": 842,
-        "bottom": 1042.171875,
-        "left": 794
+        "top": 1227.53125,
+        "right": 841,
+        "bottom": 1253.53125,
+        "left": 793
       },
       "client": {
         "width": 46,
@@ -1879,89 +2529,97 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 1061.265625,
-        "width": 660,
+        "x": 183,
+        "y": 1272.625,
+        "width": 658,
         "height": 63.1875,
-        "top": 1061.265625,
-        "right": 842,
-        "bottom": 1124.453125,
-        "left": 182
+        "top": 1272.625,
+        "right": 841,
+        "bottom": 1335.8125,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 1073.265625,
-        "width": 520,
+        "x": 183,
+        "y": 1284.625,
+        "width": 518,
         "height": 38.1875,
-        "top": 1073.265625,
-        "right": 702,
-        "bottom": 1111.453125,
-        "left": 182
+        "top": 1284.625,
+        "right": 701,
+        "bottom": 1322.8125,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1073.265625,
-        "width": 520,
+        "x": 183,
+        "y": 1284.625,
+        "width": 518,
         "height": 17,
-        "top": 1073.265625,
-        "right": 702,
-        "bottom": 1090.265625,
-        "left": 182
+        "top": 1284.625,
+        "right": 701,
+        "bottom": 1301.625,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1096.453125,
+        "x": 183,
+        "y": 1307.8125,
         "width": 328.484375,
         "height": 15,
-        "top": 1096.453125,
-        "right": 510.484375,
-        "bottom": 1111.453125,
-        "left": 182
+        "top": 1307.8125,
+        "right": 511.484375,
+        "bottom": 1322.8125,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -1975,17 +2633,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 702,
-        "y": 1079.359375,
+        "x": 701,
+        "y": 1290.71875,
         "width": 140,
         "height": 26,
-        "top": 1079.359375,
-        "right": 842,
-        "bottom": 1105.359375,
-        "left": 702
+        "top": 1290.71875,
+        "right": 841,
+        "bottom": 1316.71875,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -1999,17 +2659,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2) > label.toggle",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2) > label.toggle",
       "tag": "label",
+      "id": null,
+      "className": "toggle",
       "rect": {
-        "x": 794,
-        "y": 1079.359375,
+        "x": 793,
+        "y": 1290.71875,
         "width": 48,
         "height": 26,
-        "top": 1079.359375,
-        "right": 842,
-        "bottom": 1105.359375,
-        "left": 794
+        "top": 1290.71875,
+        "right": 841,
+        "bottom": 1316.71875,
+        "left": 793
       },
       "client": {
         "width": 48,
@@ -2023,17 +2685,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(5) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
       "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
       "rect": {
-        "x": 794,
-        "y": 1079.359375,
+        "x": 793,
+        "y": 1290.71875,
         "width": 48,
         "height": 26,
-        "top": 1079.359375,
-        "right": 842,
-        "bottom": 1105.359375,
-        "left": 794
+        "top": 1290.71875,
+        "right": 841,
+        "bottom": 1316.71875,
+        "left": 793
       },
       "client": {
         "width": 46,
@@ -2047,72 +2711,78 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(6)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(6)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 1124.453125,
-        "width": 660,
+        "x": 183,
+        "y": 1335.8125,
+        "width": 658,
         "height": 63.1875,
-        "top": 1124.453125,
-        "right": 842,
-        "bottom": 1187.640625,
-        "left": 182
+        "top": 1335.8125,
+        "right": 841,
+        "bottom": 1399,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(6) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(6) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 1136.453125,
-        "width": 520,
+        "x": 183,
+        "y": 1347.8125,
+        "width": 518,
         "height": 38.1875,
-        "top": 1136.453125,
-        "right": 702,
-        "bottom": 1174.640625,
-        "left": 182
+        "top": 1347.8125,
+        "right": 701,
+        "bottom": 1386,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(6) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(6) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1136.453125,
-        "width": 520,
+        "x": 183,
+        "y": 1347.8125,
+        "width": 518,
         "height": 17,
-        "top": 1136.453125,
-        "right": 702,
-        "bottom": 1153.453125,
-        "left": 182
+        "top": 1347.8125,
+        "right": 701,
+        "bottom": 1364.8125,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
@@ -2121,15 +2791,17 @@
     {
       "selector": "#focusShortcutDesc",
       "tag": "span",
+      "id": "focusShortcutDesc",
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1159.640625,
+        "x": 183,
+        "y": 1371,
         "width": 279.234375,
         "height": 15,
-        "top": 1159.640625,
-        "right": 461.234375,
-        "bottom": 1174.640625,
-        "left": 182
+        "top": 1371,
+        "right": 462.234375,
+        "bottom": 1386,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -2143,17 +2815,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(6) > div.setting-control:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(6) > div.setting-control:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-control",
       "rect": {
-        "x": 702,
-        "y": 1148.046875,
+        "x": 701,
+        "y": 1359.40625,
         "width": 140,
         "height": 15,
-        "top": 1148.046875,
-        "right": 842,
-        "bottom": 1163.046875,
-        "left": 702
+        "top": 1359.40625,
+        "right": 841,
+        "bottom": 1374.40625,
+        "left": 701
       },
       "client": {
         "width": 140,
@@ -2169,15 +2843,17 @@
     {
       "selector": "#focusShortcutKey",
       "tag": "span",
+      "id": "focusShortcutKey",
+      "className": null,
       "rect": {
-        "x": 818.515625,
-        "y": 1148.046875,
+        "x": 817.515625,
+        "y": 1359.40625,
         "width": 23.484375,
         "height": 15,
-        "top": 1148.046875,
-        "right": 842,
-        "bottom": 1163.046875,
-        "left": 818.515625
+        "top": 1359.40625,
+        "right": 841,
+        "bottom": 1374.40625,
+        "left": 817.515625
       },
       "client": {
         "width": 23,
@@ -2191,41 +2867,45 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(7)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(7)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 1187.640625,
-        "width": 660,
-        "height": 154.375,
-        "top": 1187.640625,
-        "right": 842,
-        "bottom": 1342.015625,
-        "left": 182
+        "x": 183,
+        "y": 1399,
+        "width": 658,
+        "height": 152.78125,
+        "top": 1399,
+        "right": 841,
+        "bottom": 1551.78125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 154
+        "width": 658,
+        "height": 153
       },
       "scroll": {
-        "width": 660,
-        "height": 154,
+        "width": 658,
+        "height": 153,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 1199.640625,
+        "x": 183,
+        "y": 1411,
         "width": 265.796875,
         "height": 38.1875,
-        "top": 1199.640625,
-        "right": 447.796875,
-        "bottom": 1237.828125,
-        "left": 182
+        "top": 1411,
+        "right": 448.796875,
+        "bottom": 1449.1875,
+        "left": 183
       },
       "client": {
         "width": 266,
@@ -2239,17 +2919,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1199.640625,
+        "x": 183,
+        "y": 1411,
         "width": 265.796875,
         "height": 17,
-        "top": 1199.640625,
-        "right": 447.796875,
-        "bottom": 1216.640625,
-        "left": 182
+        "top": 1411,
+        "right": 448.796875,
+        "bottom": 1428,
+        "left": 183
       },
       "client": {
         "width": 266,
@@ -2263,17 +2945,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(7) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1222.828125,
+        "x": 183,
+        "y": 1434.1875,
         "width": 265.796875,
         "height": 15,
-        "top": 1222.828125,
-        "right": 447.796875,
-        "bottom": 1237.828125,
-        "left": 182
+        "top": 1434.1875,
+        "right": 448.796875,
+        "bottom": 1449.1875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -2289,47 +2973,51 @@
     {
       "selector": "#focusBlocklist",
       "tag": "div",
+      "id": "focusBlocklist",
+      "className": "blocklist-container",
       "rect": {
-        "x": 182,
-        "y": 1249.828125,
-        "width": 660,
+        "x": 183,
+        "y": 1461.1875,
+        "width": 658,
         "height": 36,
-        "top": 1249.828125,
-        "right": 842,
-        "bottom": 1285.828125,
-        "left": 182
+        "top": 1461.1875,
+        "right": 841,
+        "bottom": 1497.1875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 36
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 36,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(4) > div.setting-row:nth-of-type(7) > div.blocklist-add:nth-of-type(3)",
+      "selector": "body > div.container > div.section:nth-of-type(5) > div.setting-row:nth-of-type(7) > div.blocklist-add:nth-of-type(3)",
       "tag": "div",
+      "id": null,
+      "className": "blocklist-add",
       "rect": {
-        "x": 182,
-        "y": 1293.828125,
-        "width": 660,
-        "height": 36.1875,
-        "top": 1293.828125,
-        "right": 842,
-        "bottom": 1330.015625,
-        "left": 182
+        "x": 183,
+        "y": 1505.1875,
+        "width": 658,
+        "height": 34.59375,
+        "top": 1505.1875,
+        "right": 841,
+        "bottom": 1539.78125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 36
+        "width": 658,
+        "height": 35
       },
       "scroll": {
-        "width": 660,
-        "height": 36,
+        "width": 658,
+        "height": 35,
         "top": 0,
         "left": 0
       }
@@ -2337,23 +3025,25 @@
     {
       "selector": "#focusBlocklistInput",
       "tag": "input",
+      "id": "focusBlocklistInput",
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1293.828125,
-        "width": 593.796875,
-        "height": 36.1875,
-        "top": 1293.828125,
-        "right": 775.796875,
-        "bottom": 1330.015625,
-        "left": 182
+        "x": 183,
+        "y": 1505.1875,
+        "width": 587.96875,
+        "height": 34.59375,
+        "top": 1505.1875,
+        "right": 770.96875,
+        "bottom": 1539.78125,
+        "left": 183
       },
       "client": {
-        "width": 592,
-        "height": 34
+        "width": 586,
+        "height": 33
       },
       "scroll": {
-        "width": 592,
-        "height": 34,
+        "width": 586,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -2361,191 +3051,25 @@
     {
       "selector": "#focusBlocklistAddBtn",
       "tag": "button",
+      "id": "focusBlocklistAddBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 783.796875,
-        "y": 1293.828125,
-        "width": 58.203125,
-        "height": 36.1875,
-        "top": 1293.828125,
-        "right": 842,
-        "bottom": 1330.015625,
-        "left": 783.796875
+        "x": 778.96875,
+        "y": 1505.1875,
+        "width": 62.03125,
+        "height": 34.59375,
+        "top": 1505.1875,
+        "right": 841,
+        "bottom": 1539.78125,
+        "left": 778.96875
       },
       "client": {
-        "width": 56,
-        "height": 34
+        "width": 60,
+        "height": 33
       },
       "scroll": {
-        "width": 56,
-        "height": 34,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(5)",
-      "tag": "div",
-      "rect": {
-        "x": 162,
-        "y": 1378.015625,
-        "width": 700,
-        "height": 134.1875,
-        "top": 1378.015625,
-        "right": 862,
-        "bottom": 1512.203125,
-        "left": 162
-      },
-      "client": {
-        "width": 700,
-        "height": 134
-      },
-      "scroll": {
-        "width": 700,
-        "height": 134,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(5) > div.section-title:nth-of-type(1)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 1398.015625,
-        "width": 660,
-        "height": 15,
-        "top": 1398.015625,
-        "right": 842,
-        "bottom": 1413.015625,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 15
-      },
-      "scroll": {
-        "width": 660,
-        "height": 15,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(5) > div.import-row:nth-of-type(2)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 1429.015625,
-        "width": 660,
-        "height": 36.1875,
-        "top": 1429.015625,
-        "right": 842,
-        "bottom": 1465.203125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 36
-      },
-      "scroll": {
-        "width": 660,
-        "height": 36,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#browserSelect",
-      "tag": "select",
-      "rect": {
-        "x": 182,
-        "y": 1429.015625,
-        "width": 281.734375,
-        "height": 36.1875,
-        "top": 1429.015625,
-        "right": 463.734375,
-        "bottom": 1465.203125,
-        "left": 182
-      },
-      "client": {
-        "width": 280,
-        "height": 34
-      },
-      "scroll": {
-        "width": 280,
-        "height": 34,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#profileSelect",
-      "tag": "select",
-      "rect": {
-        "x": 475.734375,
-        "y": 1429.015625,
-        "width": 281.734375,
-        "height": 36.1875,
-        "top": 1429.015625,
-        "right": 757.46875,
-        "bottom": 1465.203125,
-        "left": 475.734375
-      },
-      "client": {
-        "width": 280,
-        "height": 34
-      },
-      "scroll": {
-        "width": 280,
-        "height": 34,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "#importBtn",
-      "tag": "button",
-      "rect": {
-        "x": 769.46875,
-        "y": 1429.015625,
-        "width": 72.546875,
-        "height": 36.1875,
-        "top": 1429.015625,
-        "right": 842.015625,
-        "bottom": 1465.203125,
-        "left": 769.46875
-      },
-      "client": {
-        "width": 71,
-        "height": 34
-      },
-      "scroll": {
-        "width": 71,
-        "height": 34,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(5) > div.import-info:nth-of-type(4)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 1477.203125,
-        "width": 660,
-        "height": 15,
-        "top": 1477.203125,
-        "right": 842,
-        "bottom": 1492.203125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 15
-      },
-      "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 60,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -2553,23 +3077,25 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(6)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 1528.203125,
+        "y": 1588.78125,
         "width": 700,
-        "height": 361.75,
-        "top": 1528.203125,
+        "height": 131.59375,
+        "top": 1588.78125,
         "right": 862,
-        "bottom": 1889.953125,
+        "bottom": 1720.375,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 362
+        "width": 698,
+        "height": 130
       },
       "scroll": {
-        "width": 700,
-        "height": 362,
+        "width": 698,
+        "height": 130,
         "top": 0,
         "left": 0
       }
@@ -2577,63 +3103,251 @@
     {
       "selector": "body > div.container > div.section:nth-of-type(6) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 1548.203125,
-        "width": 660,
-        "height": 15,
-        "top": 1548.203125,
-        "right": 842,
-        "bottom": 1563.203125,
-        "left": 182
+        "x": 183,
+        "y": 1609.78125,
+        "width": 658,
+        "height": 14,
+        "top": 1609.78125,
+        "right": 841,
+        "bottom": 1623.78125,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
+        "height": 14
+      },
+      "scroll": {
+        "width": 658,
+        "height": 14,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(6) > div.import-row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "import-row",
+      "rect": {
+        "x": 183,
+        "y": 1637.375,
+        "width": 658,
+        "height": 35,
+        "top": 1637.375,
+        "right": 841,
+        "bottom": 1672.375,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 35
+      },
+      "scroll": {
+        "width": 658,
+        "height": 35,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#browserSelect",
+      "tag": "select",
+      "id": "browserSelect",
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 1637.375,
+        "width": 278.046875,
+        "height": 35,
+        "top": 1637.375,
+        "right": 461.046875,
+        "bottom": 1672.375,
+        "left": 183
+      },
+      "client": {
+        "width": 276,
+        "height": 33
+      },
+      "scroll": {
+        "width": 276,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#profileSelect",
+      "tag": "select",
+      "id": "profileSelect",
+      "className": null,
+      "rect": {
+        "x": 473.046875,
+        "y": 1637.375,
+        "width": 278.046875,
+        "height": 35,
+        "top": 1637.375,
+        "right": 751.09375,
+        "bottom": 1672.375,
+        "left": 473.046875
+      },
+      "client": {
+        "width": 276,
+        "height": 33
+      },
+      "scroll": {
+        "width": 276,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#importBtn",
+      "tag": "button",
+      "id": "importBtn",
+      "className": "btn btn-secondary",
+      "rect": {
+        "x": 763.09375,
+        "y": 1637.375,
+        "width": 77.90625,
+        "height": 35,
+        "top": 1637.375,
+        "right": 841,
+        "bottom": 1672.375,
+        "left": 763.09375
+      },
+      "client": {
+        "width": 76,
+        "height": 33
+      },
+      "scroll": {
+        "width": 76,
+        "height": 33,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(6) > div.import-info:nth-of-type(4)",
+      "tag": "div",
+      "id": null,
+      "className": "import-info",
+      "rect": {
+        "x": 183,
+        "y": 1684.375,
+        "width": 658,
+        "height": 15,
+        "top": 1684.375,
+        "right": 841,
+        "bottom": 1699.375,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
         "height": 15
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 15,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(7)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
-        "x": 182,
-        "y": 1579.203125,
-        "width": 660,
-        "height": 145.375,
-        "top": 1579.203125,
-        "right": 842,
-        "bottom": 1724.578125,
-        "left": 182
+        "x": 162,
+        "y": 1736.375,
+        "width": 700,
+        "height": 357.15625,
+        "top": 1736.375,
+        "right": 862,
+        "bottom": 2093.53125,
+        "left": 162
       },
       "client": {
-        "width": 660,
-        "height": 144
+        "width": 698,
+        "height": 355
       },
       "scroll": {
-        "width": 660,
-        "height": 144,
+        "width": 698,
+        "height": 355,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 1591.203125,
+        "x": 183,
+        "y": 1757.375,
+        "width": 658,
+        "height": 14,
+        "top": 1757.375,
+        "right": 841,
+        "bottom": 1771.375,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 14
+      },
+      "scroll": {
+        "width": 658,
+        "height": 14,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 1784.96875,
+        "width": 658,
+        "height": 143.78125,
+        "top": 1784.96875,
+        "right": 841,
+        "bottom": 1928.75,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 143
+      },
+      "scroll": {
+        "width": 658,
+        "height": 143,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 1796.96875,
         "width": 314.5625,
         "height": 38.1875,
-        "top": 1591.203125,
-        "right": 496.5625,
-        "bottom": 1629.390625,
-        "left": 182
+        "top": 1796.96875,
+        "right": 497.5625,
+        "bottom": 1835.15625,
+        "left": 183
       },
       "client": {
         "width": 315,
@@ -2647,17 +3361,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1591.203125,
+        "x": 183,
+        "y": 1796.96875,
         "width": 314.5625,
         "height": 17,
-        "top": 1591.203125,
-        "right": 496.5625,
-        "bottom": 1608.203125,
-        "left": 182
+        "top": 1796.96875,
+        "right": 497.5625,
+        "bottom": 1813.96875,
+        "left": 183
       },
       "client": {
         "width": 315,
@@ -2671,17 +3387,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1614.390625,
+        "x": 183,
+        "y": 1820.15625,
         "width": 314.5625,
         "height": 15,
-        "top": 1614.390625,
-        "right": 496.5625,
-        "bottom": 1629.390625,
-        "left": 182
+        "top": 1820.15625,
+        "right": 497.5625,
+        "bottom": 1835.15625,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -2695,17 +3413,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "checkbox-group",
       "rect": {
-        "x": 182,
-        "y": 1641.390625,
+        "x": 183,
+        "y": 1847.15625,
         "width": 317.75,
         "height": 22,
-        "top": 1641.390625,
-        "right": 499.75,
-        "bottom": 1663.390625,
-        "left": 182
+        "top": 1847.15625,
+        "right": 500.75,
+        "bottom": 1869.15625,
+        "left": 183
       },
       "client": {
         "width": 318,
@@ -2719,17 +3439,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2) > label.checkbox-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2) > label.checkbox-label:nth-of-type(1)",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 182,
-        "y": 1641.390625,
+        "x": 183,
+        "y": 1847.15625,
         "width": 137.703125,
         "height": 22,
-        "top": 1641.390625,
-        "right": 319.703125,
-        "bottom": 1663.390625,
-        "left": 182
+        "top": 1847.15625,
+        "right": 320.703125,
+        "bottom": 1869.15625,
+        "left": 183
       },
       "client": {
         "width": 138,
@@ -2745,15 +3467,17 @@
     {
       "selector": "#exportSettings",
       "tag": "input",
+      "id": "exportSettings",
+      "className": null,
       "rect": {
-        "x": 186,
-        "y": 1644.390625,
+        "x": 187,
+        "y": 1850.15625,
         "width": 16,
         "height": 16,
-        "top": 1644.390625,
-        "right": 202,
-        "bottom": 1660.390625,
-        "left": 186
+        "top": 1850.15625,
+        "right": 203,
+        "bottom": 1866.15625,
+        "left": 187
       },
       "client": {
         "width": 16,
@@ -2767,17 +3491,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2) > label.checkbox-label:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(2) > div.checkbox-group:nth-of-type(2) > label.checkbox-label:nth-of-type(2)",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 335.703125,
-        "y": 1641.390625,
+        "x": 336.703125,
+        "y": 1847.15625,
         "width": 164.046875,
         "height": 22,
-        "top": 1641.390625,
-        "right": 499.75,
-        "bottom": 1663.390625,
-        "left": 335.703125
+        "top": 1847.15625,
+        "right": 500.75,
+        "bottom": 1869.15625,
+        "left": 336.703125
       },
       "client": {
         "width": 164,
@@ -2793,15 +3519,17 @@
     {
       "selector": "#exportWorkspaces",
       "tag": "input",
+      "id": "exportWorkspaces",
+      "className": null,
       "rect": {
-        "x": 339.703125,
-        "y": 1644.390625,
+        "x": 340.703125,
+        "y": 1850.15625,
         "width": 16,
         "height": 16,
-        "top": 1644.390625,
-        "right": 355.703125,
-        "bottom": 1660.390625,
-        "left": 339.703125
+        "top": 1850.15625,
+        "right": 356.703125,
+        "bottom": 1866.15625,
+        "left": 340.703125
       },
       "client": {
         "width": 16,
@@ -2817,63 +3545,69 @@
     {
       "selector": "#exportBtn",
       "tag": "button",
+      "id": "exportBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 182,
-        "y": 1675.390625,
-        "width": 114.125,
-        "height": 36.1875,
-        "top": 1675.390625,
-        "right": 296.125,
-        "bottom": 1711.578125,
-        "left": 182
+        "x": 183,
+        "y": 1881.15625,
+        "width": 122.5,
+        "height": 34.59375,
+        "top": 1881.15625,
+        "right": 305.5,
+        "bottom": 1915.75,
+        "left": 183
       },
       "client": {
-        "width": 112,
-        "height": 34
+        "width": 121,
+        "height": 33
       },
       "scroll": {
-        "width": 112,
-        "height": 34,
+        "width": 121,
+        "height": 33,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 1724.578125,
-        "width": 660,
-        "height": 145.375,
-        "top": 1724.578125,
-        "right": 842,
-        "bottom": 1869.953125,
-        "left": 182
+        "x": 183,
+        "y": 1928.75,
+        "width": 658,
+        "height": 143.78125,
+        "top": 1928.75,
+        "right": 841,
+        "bottom": 2072.53125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 144
+        "width": 658,
+        "height": 143
       },
       "scroll": {
-        "width": 660,
-        "height": 144,
+        "width": 658,
+        "height": 143,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 1736.578125,
+        "x": 183,
+        "y": 1940.75,
         "width": 205.25,
         "height": 38.1875,
-        "top": 1736.578125,
-        "right": 387.25,
-        "bottom": 1774.765625,
-        "left": 182
+        "top": 1940.75,
+        "right": 388.25,
+        "bottom": 1978.9375,
+        "left": 183
       },
       "client": {
         "width": 205,
@@ -2887,17 +3621,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1736.578125,
+        "x": 183,
+        "y": 1940.75,
         "width": 205.25,
         "height": 17,
-        "top": 1736.578125,
-        "right": 387.25,
-        "bottom": 1753.578125,
-        "left": 182
+        "top": 1940.75,
+        "right": 388.25,
+        "bottom": 1957.75,
+        "left": 183
       },
       "client": {
         "width": 205,
@@ -2911,17 +3647,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3) > div.setting-label:nth-of-type(1) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 1759.765625,
+        "x": 183,
+        "y": 1963.9375,
         "width": 205.25,
         "height": 15,
-        "top": 1759.765625,
-        "right": 387.25,
-        "bottom": 1774.765625,
-        "left": 182
+        "top": 1963.9375,
+        "right": 388.25,
+        "bottom": 1978.9375,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -2935,17 +3673,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3) > div.checkbox-group:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3) > div.checkbox-group:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "checkbox-group",
       "rect": {
-        "x": 182,
-        "y": 1786.765625,
+        "x": 183,
+        "y": 1990.9375,
         "width": 221.234375,
         "height": 22,
-        "top": 1786.765625,
-        "right": 403.234375,
-        "bottom": 1808.765625,
-        "left": 182
+        "top": 1990.9375,
+        "right": 404.234375,
+        "bottom": 2012.9375,
+        "left": 183
       },
       "client": {
         "width": 221,
@@ -2959,17 +3699,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(6) > div.setting-row:nth-of-type(3) > div.checkbox-group:nth-of-type(2) > label.checkbox-label",
+      "selector": "body > div.container > div.section:nth-of-type(7) > div.setting-row:nth-of-type(3) > div.checkbox-group:nth-of-type(2) > label.checkbox-label",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 182,
-        "y": 1786.765625,
+        "x": 183,
+        "y": 1990.9375,
         "width": 221.234375,
         "height": 22,
-        "top": 1786.765625,
-        "right": 403.234375,
-        "bottom": 1808.765625,
-        "left": 182
+        "top": 1990.9375,
+        "right": 404.234375,
+        "bottom": 2012.9375,
+        "left": 183
       },
       "client": {
         "width": 221,
@@ -2985,15 +3727,17 @@
     {
       "selector": "#importReplace",
       "tag": "input",
+      "id": "importReplace",
+      "className": null,
       "rect": {
-        "x": 186,
-        "y": 1789.765625,
+        "x": 187,
+        "y": 1993.9375,
         "width": 16,
         "height": 16,
-        "top": 1789.765625,
-        "right": 202,
-        "bottom": 1805.765625,
-        "left": 186
+        "top": 1993.9375,
+        "right": 203,
+        "bottom": 2009.9375,
+        "left": 187
       },
       "client": {
         "width": 16,
@@ -3009,111 +3753,121 @@
     {
       "selector": "#importDataBtn",
       "tag": "button",
+      "id": "importDataBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 182,
-        "y": 1820.765625,
-        "width": 129.21875,
-        "height": 36.1875,
-        "top": 1820.765625,
-        "right": 311.21875,
-        "bottom": 1856.953125,
-        "left": 182
+        "x": 183,
+        "y": 2024.9375,
+        "width": 139.109375,
+        "height": 34.59375,
+        "top": 2024.9375,
+        "right": 322.109375,
+        "bottom": 2059.53125,
+        "left": 183
       },
       "client": {
-        "width": 127,
-        "height": 34
+        "width": 137,
+        "height": 33
       },
       "scroll": {
-        "width": 127,
-        "height": 34,
+        "width": 137,
+        "height": 33,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7)",
+      "selector": "body > div.container > div.section:nth-of-type(8)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 1905.953125,
+        "y": 2109.53125,
         "width": 700,
-        "height": 145.1875,
-        "top": 1905.953125,
+        "height": 272.375,
+        "top": 2109.53125,
         "right": 862,
-        "bottom": 2051.140625,
+        "bottom": 2381.90625,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 145
+        "width": 698,
+        "height": 270
       },
       "scroll": {
-        "width": 700,
-        "height": 145,
+        "width": 698,
+        "height": 270,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7) > div.section-title:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 1925.953125,
-        "width": 660,
-        "height": 15,
-        "top": 1925.953125,
-        "right": 842,
-        "bottom": 1940.953125,
-        "left": 182
+        "x": 183,
+        "y": 2130.53125,
+        "width": 658,
+        "height": 14,
+        "top": 2130.53125,
+        "right": 841,
+        "bottom": 2144.53125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 15
+        "width": 658,
+        "height": 14
       },
       "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 658,
+        "height": 14,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7) > div.clear-options:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.clear-options:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "clear-options",
       "rect": {
-        "x": 182,
-        "y": 1956.953125,
-        "width": 660,
-        "height": 22,
-        "top": 1956.953125,
-        "right": 842,
-        "bottom": 1978.953125,
-        "left": 182
+        "x": 183,
+        "y": 2158.125,
+        "width": 658,
+        "height": 56,
+        "top": 2158.125,
+        "right": 841,
+        "bottom": 2214.125,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 22
+        "width": 658,
+        "height": 56
       },
       "scroll": {
-        "width": 660,
-        "height": 22,
+        "width": 658,
+        "height": 56,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(1)",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 182,
-        "y": 1956.953125,
+        "x": 183,
+        "y": 2158.125,
         "width": 110.984375,
         "height": 22,
-        "top": 1956.953125,
-        "right": 292.984375,
-        "bottom": 1978.953125,
-        "left": 182
+        "top": 2158.125,
+        "right": 293.984375,
+        "bottom": 2180.125,
+        "left": 183
       },
       "client": {
         "width": 111,
@@ -3129,15 +3883,17 @@
     {
       "selector": "#clearHistory",
       "tag": "input",
+      "id": "clearHistory",
+      "className": null,
       "rect": {
-        "x": 186,
-        "y": 1959.953125,
+        "x": 187,
+        "y": 2161.125,
         "width": 16,
         "height": 16,
-        "top": 1959.953125,
-        "right": 202,
-        "bottom": 1975.953125,
-        "left": 186
+        "top": 2161.125,
+        "right": 203,
+        "bottom": 2177.125,
+        "left": 187
       },
       "client": {
         "width": 16,
@@ -3151,17 +3907,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(2)",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 304.984375,
-        "y": 1956.953125,
+        "x": 305.984375,
+        "y": 2158.125,
         "width": 148.03125,
         "height": 22,
-        "top": 1956.953125,
-        "right": 453.015625,
-        "bottom": 1978.953125,
-        "left": 304.984375
+        "top": 2158.125,
+        "right": 454.015625,
+        "bottom": 2180.125,
+        "left": 305.984375
       },
       "client": {
         "width": 148,
@@ -3177,15 +3935,17 @@
     {
       "selector": "#clearDownloads",
       "tag": "input",
+      "id": "clearDownloads",
+      "className": null,
       "rect": {
-        "x": 308.984375,
-        "y": 1959.953125,
+        "x": 309.984375,
+        "y": 2161.125,
         "width": 16,
         "height": 16,
-        "top": 1959.953125,
-        "right": 324.984375,
-        "bottom": 1975.953125,
-        "left": 308.984375
+        "top": 2161.125,
+        "right": 325.984375,
+        "bottom": 2177.125,
+        "left": 309.984375
       },
       "client": {
         "width": 16,
@@ -3199,17 +3959,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(7) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(3)",
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(3)",
       "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
       "rect": {
-        "x": 465.015625,
-        "y": 1956.953125,
+        "x": 466.015625,
+        "y": 2158.125,
         "width": 105.046875,
         "height": 22,
-        "top": 1956.953125,
-        "right": 570.0625,
-        "bottom": 1978.953125,
-        "left": 465.015625
+        "top": 2158.125,
+        "right": 571.0625,
+        "bottom": 2180.125,
+        "left": 466.015625
       },
       "client": {
         "width": 105,
@@ -3225,15 +3987,69 @@
     {
       "selector": "#clearShelf",
       "tag": "input",
+      "id": "clearShelf",
+      "className": null,
       "rect": {
-        "x": 469.015625,
-        "y": 1959.953125,
+        "x": 470.015625,
+        "y": 2161.125,
         "width": 16,
         "height": 16,
-        "top": 1959.953125,
-        "right": 485.015625,
-        "bottom": 1975.953125,
-        "left": 469.015625
+        "top": 2161.125,
+        "right": 486.015625,
+        "bottom": 2177.125,
+        "left": 470.015625
+      },
+      "client": {
+        "width": 16,
+        "height": 16
+      },
+      "scroll": {
+        "width": 16,
+        "height": 16,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.clear-options:nth-of-type(2) > label.checkbox-label:nth-of-type(4)",
+      "tag": "label",
+      "id": null,
+      "className": "checkbox-label",
+      "rect": {
+        "x": 183,
+        "y": 2192.125,
+        "width": 328.171875,
+        "height": 22,
+        "top": 2192.125,
+        "right": 511.171875,
+        "bottom": 2214.125,
+        "left": 183
+      },
+      "client": {
+        "width": 328,
+        "height": 22
+      },
+      "scroll": {
+        "width": 328,
+        "height": 22,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#clearCookies",
+      "tag": "input",
+      "id": "clearCookies",
+      "className": null,
+      "rect": {
+        "x": 187,
+        "y": 2195.125,
+        "width": 16,
+        "height": 16,
+        "top": 2195.125,
+        "right": 203,
+        "bottom": 2211.125,
+        "left": 187
       },
       "client": {
         "width": 16,
@@ -3249,135 +4065,329 @@
     {
       "selector": "#clearDataBtn",
       "tag": "button",
+      "id": "clearDataBtn",
+      "className": "btn btn-danger",
       "rect": {
-        "x": 182,
-        "y": 1994.953125,
-        "width": 155.71875,
-        "height": 36.1875,
-        "top": 1994.953125,
-        "right": 337.71875,
-        "bottom": 2031.140625,
-        "left": 182
+        "x": 183,
+        "y": 2230.125,
+        "width": 162.59375,
+        "height": 34.59375,
+        "top": 2230.125,
+        "right": 345.59375,
+        "bottom": 2264.71875,
+        "left": 183
       },
       "client": {
-        "width": 154,
-        "height": 34
+        "width": 161,
+        "height": 33
       },
       "scroll": {
-        "width": 154,
-        "height": 34,
+        "width": 161,
+        "height": 33,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(8)",
+      "selector": "#persistCookiesRow",
       "tag": "div",
+      "id": "persistCookiesRow",
+      "className": "setting-row",
+      "rect": {
+        "x": 183,
+        "y": 2280.71875,
+        "width": 658,
+        "height": 80.1875,
+        "top": 2280.71875,
+        "right": 841,
+        "bottom": 2360.90625,
+        "left": 183
+      },
+      "client": {
+        "width": 658,
+        "height": 80
+      },
+      "scroll": {
+        "width": 658,
+        "height": 80,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-label",
+      "rect": {
+        "x": 183,
+        "y": 2292.71875,
+        "width": 518,
+        "height": 56.1875,
+        "top": 2292.71875,
+        "right": 701,
+        "bottom": 2348.90625,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 56
+      },
+      "scroll": {
+        "width": 518,
+        "height": 56,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > strong",
+      "tag": "strong",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 2292.71875,
+        "width": 518,
+        "height": 17,
+        "top": 2292.71875,
+        "right": 701,
+        "bottom": 2309.71875,
+        "left": 183
+      },
+      "client": {
+        "width": 518,
+        "height": 17
+      },
+      "scroll": {
+        "width": 518,
+        "height": 17,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-label:nth-of-type(1) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 183,
+        "y": 2315.90625,
+        "width": 486.6875,
+        "height": 33,
+        "top": 2315.90625,
+        "right": 669.6875,
+        "bottom": 2348.90625,
+        "left": 183
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "setting-control",
+      "rect": {
+        "x": 701,
+        "y": 2307.8125,
+        "width": 140,
+        "height": 26,
+        "top": 2307.8125,
+        "right": 841,
+        "bottom": 2333.8125,
+        "left": 701
+      },
+      "client": {
+        "width": 140,
+        "height": 26
+      },
+      "scroll": {
+        "width": 140,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle",
+      "tag": "label",
+      "id": null,
+      "className": "toggle",
+      "rect": {
+        "x": 793,
+        "y": 2307.8125,
+        "width": 48,
+        "height": 26,
+        "top": 2307.8125,
+        "right": 841,
+        "bottom": 2333.8125,
+        "left": 793
+      },
+      "client": {
+        "width": 48,
+        "height": 26
+      },
+      "scroll": {
+        "width": 48,
+        "height": 26,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-row:nth-of-type(4) > div.setting-control:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
+      "rect": {
+        "x": 793,
+        "y": 2307.8125,
+        "width": 48,
+        "height": 26,
+        "top": 2307.8125,
+        "right": 841,
+        "bottom": 2333.8125,
+        "left": 793
+      },
+      "client": {
+        "width": 46,
+        "height": 24
+      },
+      "scroll": {
+        "width": 46,
+        "height": 24,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(9)",
+      "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 2067.140625,
+        "y": 2397.90625,
         "width": 700,
-        "height": 180.1875,
-        "top": 2067.140625,
+        "height": 178.78125,
+        "top": 2397.90625,
         "right": 862,
-        "bottom": 2247.328125,
+        "bottom": 2576.6875,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 180
+        "width": 698,
+        "height": 177
       },
       "scroll": {
-        "width": 700,
-        "height": 180,
+        "width": 698,
+        "height": 177,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(8) > div.section-title:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(9) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 2087.140625,
-        "width": 660,
-        "height": 15,
-        "top": 2087.140625,
-        "right": 842,
-        "bottom": 2102.140625,
-        "left": 182
+        "x": 183,
+        "y": 2418.90625,
+        "width": 658,
+        "height": 14,
+        "top": 2418.90625,
+        "right": 841,
+        "bottom": 2432.90625,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 15
+        "width": 658,
+        "height": 14
       },
       "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 658,
+        "height": 14,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-label:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2118.140625,
-        "width": 660,
+        "x": 183,
+        "y": 2446.5,
+        "width": 658,
         "height": 38.1875,
-        "top": 2118.140625,
-        "right": 842,
-        "bottom": 2156.328125,
-        "left": 182
+        "top": 2446.5,
+        "right": 841,
+        "bottom": 2484.6875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 38
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-label:nth-of-type(2) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2118.140625,
-        "width": 660,
+        "x": 183,
+        "y": 2446.5,
+        "width": 658,
         "height": 17,
-        "top": 2118.140625,
-        "right": 842,
-        "bottom": 2135.140625,
-        "left": 182
+        "top": 2446.5,
+        "right": 841,
+        "bottom": 2463.5,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 17
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(8) > div.setting-label:nth-of-type(2) > span",
+      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2141.328125,
+        "x": 183,
+        "y": 2469.6875,
         "width": 287.484375,
         "height": 15,
-        "top": 2141.328125,
-        "right": 469.484375,
-        "bottom": 2156.328125,
-        "left": 182
+        "top": 2469.6875,
+        "right": 470.484375,
+        "bottom": 2484.6875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -3393,22 +4403,24 @@
     {
       "selector": "#vaultStatus",
       "tag": "div",
+      "id": "vaultStatus",
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 2168.328125,
-        "width": 660,
+        "x": 183,
+        "y": 2496.6875,
+        "width": 658,
         "height": 43,
-        "top": 2168.328125,
-        "right": 842,
-        "bottom": 2211.328125,
-        "left": 182
+        "top": 2496.6875,
+        "right": 841,
+        "bottom": 2539.6875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 42
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 42,
         "top": 0,
         "left": 0
@@ -3417,15 +4429,17 @@
     {
       "selector": "#vaultStatusText",
       "tag": "span",
+      "id": "vaultStatusText",
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2180.328125,
+        "x": 183,
+        "y": 2508.6875,
         "width": 169.28125,
         "height": 18,
-        "top": 2180.328125,
-        "right": 351.28125,
-        "bottom": 2198.328125,
-        "left": 182
+        "top": 2508.6875,
+        "right": 352.28125,
+        "bottom": 2526.6875,
+        "left": 183
       },
       "client": {
         "width": 169,
@@ -3439,113 +4453,123 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9)",
+      "selector": "body > div.container > div.section:nth-of-type(10)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 2263.328125,
+        "y": 2592.6875,
         "width": 700,
-        "height": 235.375,
-        "top": 2263.328125,
+        "height": 232.375,
+        "top": 2592.6875,
         "right": 862,
-        "bottom": 2498.703125,
+        "bottom": 2825.0625,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 235
+        "width": 698,
+        "height": 230
       },
       "scroll": {
-        "width": 700,
-        "height": 235,
+        "width": 698,
+        "height": 230,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.section-title:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 2283.328125,
-        "width": 660,
-        "height": 15,
-        "top": 2283.328125,
-        "right": 842,
-        "bottom": 2298.328125,
-        "left": 182
+        "x": 183,
+        "y": 2613.6875,
+        "width": 658,
+        "height": 14,
+        "top": 2613.6875,
+        "right": 841,
+        "bottom": 2627.6875,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 15
+        "width": 658,
+        "height": 14
       },
       "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 658,
+        "height": 14,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2314.328125,
-        "width": 660,
+        "x": 183,
+        "y": 2641.28125,
+        "width": 658,
         "height": 38.1875,
-        "top": 2314.328125,
-        "right": 842,
-        "bottom": 2352.515625,
-        "left": 182
+        "top": 2641.28125,
+        "right": 841,
+        "bottom": 2679.46875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 38
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(2) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2314.328125,
-        "width": 660,
+        "x": 183,
+        "y": 2641.28125,
+        "width": 658,
         "height": 17,
-        "top": 2314.328125,
-        "right": 842,
-        "bottom": 2331.328125,
-        "left": 182
+        "top": 2641.28125,
+        "right": 841,
+        "bottom": 2658.28125,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 17
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.setting-label:nth-of-type(2) > span",
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(2) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2337.515625,
+        "x": 183,
+        "y": 2664.46875,
         "width": 320.1875,
         "height": 15,
-        "top": 2337.515625,
-        "right": 502.1875,
-        "bottom": 2352.515625,
-        "left": 182
+        "top": 2664.46875,
+        "right": 503.1875,
+        "bottom": 2679.46875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -3561,71 +4585,77 @@
     {
       "selector": "#cellarList",
       "tag": "div",
+      "id": "cellarList",
+      "className": "cellar-list",
       "rect": {
-        "x": 182,
-        "y": 2364.515625,
-        "width": 660,
+        "x": 183,
+        "y": 2691.46875,
+        "width": 658,
         "height": 66,
-        "top": 2364.515625,
-        "right": 842,
-        "bottom": 2430.515625,
-        "left": 182
+        "top": 2691.46875,
+        "right": 841,
+        "bottom": 2757.46875,
+        "left": 183
       },
       "client": {
-        "width": 658,
+        "width": 656,
         "height": 64
       },
       "scroll": {
-        "width": 658,
+        "width": 656,
         "height": 64,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.cellar-list:nth-of-type(3) > div.cellar-empty",
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.cellar-list:nth-of-type(3) > div.cellar-empty",
       "tag": "div",
+      "id": null,
+      "className": "cellar-empty",
+      "rect": {
+        "x": 184,
+        "y": 2692.46875,
+        "width": 656,
+        "height": 64,
+        "top": 2692.46875,
+        "right": 840,
+        "bottom": 2756.46875,
+        "left": 184
+      },
+      "client": {
+        "width": 656,
+        "height": 64
+      },
+      "scroll": {
+        "width": 656,
+        "height": 64,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.container > div.section:nth-of-type(10) > div.btn-group:nth-of-type(4)",
+      "tag": "div",
+      "id": null,
+      "className": "btn-group",
       "rect": {
         "x": 183,
-        "y": 2365.515625,
+        "y": 2769.46875,
         "width": 658,
-        "height": 64,
-        "top": 2365.515625,
+        "height": 34.59375,
+        "top": 2769.46875,
         "right": 841,
-        "bottom": 2429.515625,
+        "bottom": 2804.0625,
         "left": 183
       },
       "client": {
         "width": 658,
-        "height": 64
+        "height": 35
       },
       "scroll": {
         "width": 658,
-        "height": 64,
-        "top": 0,
-        "left": 0
-      }
-    },
-    {
-      "selector": "body > div.container > div.section:nth-of-type(9) > div.btn-group:nth-of-type(4)",
-      "tag": "div",
-      "rect": {
-        "x": 182,
-        "y": 2442.515625,
-        "width": 660,
-        "height": 36.1875,
-        "top": 2442.515625,
-        "right": 842,
-        "bottom": 2478.703125,
-        "left": 182
-      },
-      "client": {
-        "width": 660,
-        "height": 36
-      },
-      "scroll": {
-        "width": 660,
-        "height": 36,
+        "height": 35,
         "top": 0,
         "left": 0
       }
@@ -3633,23 +4663,25 @@
     {
       "selector": "#refreshCellarBtn",
       "tag": "button",
+      "id": "refreshCellarBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 182,
-        "y": 2442.515625,
-        "width": 81.625,
-        "height": 36.1875,
-        "top": 2442.515625,
-        "right": 263.625,
-        "bottom": 2478.703125,
-        "left": 182
+        "x": 183,
+        "y": 2769.46875,
+        "width": 86.25,
+        "height": 34.59375,
+        "top": 2769.46875,
+        "right": 269.25,
+        "bottom": 2804.0625,
+        "left": 183
       },
       "client": {
-        "width": 80,
-        "height": 34
+        "width": 84,
+        "height": 33
       },
       "scroll": {
-        "width": 80,
-        "height": 34,
+        "width": 84,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -3657,159 +4689,173 @@
     {
       "selector": "#clearCellarBtn",
       "tag": "button",
+      "id": "clearCellarBtn",
+      "className": "btn btn-danger",
       "rect": {
-        "x": 271.625,
-        "y": 2442.515625,
-        "width": 105.8125,
-        "height": 36.1875,
-        "top": 2442.515625,
-        "right": 377.4375,
-        "bottom": 2478.703125,
-        "left": 271.625
+        "x": 277.25,
+        "y": 2769.46875,
+        "width": 111.203125,
+        "height": 34.59375,
+        "top": 2769.46875,
+        "right": 388.453125,
+        "bottom": 2804.0625,
+        "left": 277.25
       },
       "client": {
-        "width": 104,
-        "height": 34
+        "width": 109,
+        "height": 33
       },
       "scroll": {
-        "width": 104,
-        "height": 34,
+        "width": 109,
+        "height": 33,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10)",
+      "selector": "body > div.container > div.section:nth-of-type(11)",
       "tag": "div",
+      "id": null,
+      "className": "section",
       "rect": {
         "x": 162,
-        "y": 2514.703125,
+        "y": 2841.0625,
         "width": 700,
-        "height": 472.6875,
-        "top": 2514.703125,
+        "height": 469.6875,
+        "top": 2841.0625,
         "right": 862,
-        "bottom": 2987.390625,
+        "bottom": 3310.75,
         "left": 162
       },
       "client": {
-        "width": 700,
-        "height": 473
+        "width": 698,
+        "height": 468
       },
       "scroll": {
-        "width": 700,
-        "height": 473,
+        "width": 698,
+        "height": 468,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.section-title:nth-of-type(1)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.section-title:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "section-title",
       "rect": {
-        "x": 182,
-        "y": 2534.703125,
-        "width": 660,
-        "height": 15,
-        "top": 2534.703125,
-        "right": 842,
-        "bottom": 2549.703125,
-        "left": 182
+        "x": 183,
+        "y": 2862.0625,
+        "width": 658,
+        "height": 14,
+        "top": 2862.0625,
+        "right": 841,
+        "bottom": 2876.0625,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 15
+        "width": 658,
+        "height": 14
       },
       "scroll": {
-        "width": 660,
-        "height": 15,
+        "width": 658,
+        "height": 14,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 2565.703125,
-        "width": 660,
+        "x": 183,
+        "y": 2889.65625,
+        "width": 658,
         "height": 63.1875,
-        "top": 2565.703125,
-        "right": 842,
-        "bottom": 2628.890625,
-        "left": 182
+        "top": 2889.65625,
+        "right": 841,
+        "bottom": 2952.84375,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2) > div.setting-label",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2) > div.setting-label",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2577.703125,
-        "width": 612,
+        "x": 183,
+        "y": 2901.65625,
+        "width": 610,
         "height": 38.1875,
-        "top": 2577.703125,
-        "right": 794,
-        "bottom": 2615.890625,
-        "left": 182
+        "top": 2901.65625,
+        "right": 793,
+        "bottom": 2939.84375,
+        "left": 183
       },
       "client": {
-        "width": 612,
+        "width": 610,
         "height": 38
       },
       "scroll": {
-        "width": 612,
+        "width": 610,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2) > div.setting-label > strong",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2) > div.setting-label > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2577.703125,
-        "width": 612,
+        "x": 183,
+        "y": 2901.65625,
+        "width": 610,
         "height": 17,
-        "top": 2577.703125,
-        "right": 794,
-        "bottom": 2594.703125,
-        "left": 182
+        "top": 2901.65625,
+        "right": 793,
+        "bottom": 2918.65625,
+        "left": 183
       },
       "client": {
-        "width": 612,
+        "width": 610,
         "height": 17
       },
       "scroll": {
-        "width": 612,
+        "width": 610,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2) > div.setting-label > span",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2) > div.setting-label > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2600.890625,
+        "x": 183,
+        "y": 2924.84375,
         "width": 532.796875,
         "height": 15,
-        "top": 2600.890625,
-        "right": 714.796875,
-        "bottom": 2615.890625,
-        "left": 182
+        "top": 2924.84375,
+        "right": 715.796875,
+        "bottom": 2939.84375,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -3823,17 +4869,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2) > label.toggle",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2) > label.toggle",
       "tag": "label",
+      "id": null,
+      "className": "toggle",
       "rect": {
-        "x": 794,
-        "y": 2583.796875,
+        "x": 793,
+        "y": 2907.75,
         "width": 48,
         "height": 26,
-        "top": 2583.796875,
-        "right": 842,
-        "bottom": 2609.796875,
-        "left": 794
+        "top": 2907.75,
+        "right": 841,
+        "bottom": 2933.75,
+        "left": 793
       },
       "client": {
         "width": 48,
@@ -3847,17 +4895,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(2) > label.toggle > span.toggle-slider",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(2) > label.toggle > span.toggle-slider",
       "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
       "rect": {
-        "x": 794,
-        "y": 2583.796875,
+        "x": 793,
+        "y": 2907.75,
         "width": 48,
         "height": 26,
-        "top": 2583.796875,
-        "right": 842,
-        "bottom": 2609.796875,
-        "left": 794
+        "top": 2907.75,
+        "right": 841,
+        "bottom": 2933.75,
+        "left": 793
       },
       "client": {
         "width": 46,
@@ -3871,89 +4921,97 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(3)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(3)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 2628.890625,
-        "width": 660,
+        "x": 183,
+        "y": 2952.84375,
+        "width": 658,
         "height": 63.1875,
-        "top": 2628.890625,
-        "right": 842,
-        "bottom": 2692.078125,
-        "left": 182
+        "top": 2952.84375,
+        "right": 841,
+        "bottom": 3016.03125,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(3) > div.setting-label",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(3) > div.setting-label",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2640.890625,
-        "width": 520,
+        "x": 183,
+        "y": 2964.84375,
+        "width": 518,
         "height": 38.1875,
-        "top": 2640.890625,
-        "right": 702,
-        "bottom": 2679.078125,
-        "left": 182
+        "top": 2964.84375,
+        "right": 701,
+        "bottom": 3003.03125,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(3) > div.setting-label > strong",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(3) > div.setting-label > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2640.890625,
-        "width": 520,
+        "x": 183,
+        "y": 2964.84375,
+        "width": 518,
         "height": 17,
-        "top": 2640.890625,
-        "right": 702,
-        "bottom": 2657.890625,
-        "left": 182
+        "top": 2964.84375,
+        "right": 701,
+        "bottom": 2981.84375,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(3) > div.setting-label > span",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(3) > div.setting-label > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2664.078125,
+        "x": 183,
+        "y": 2988.03125,
         "width": 345.96875,
         "height": 15,
-        "top": 2664.078125,
-        "right": 527.96875,
-        "bottom": 2679.078125,
-        "left": 182
+        "top": 2988.03125,
+        "right": 528.96875,
+        "bottom": 3003.03125,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -3969,15 +5027,17 @@
     {
       "selector": "#analyticsRetention",
       "tag": "select",
+      "id": "analyticsRetention",
+      "className": null,
       "rect": {
-        "x": 702,
-        "y": 2642.484375,
+        "x": 701,
+        "y": 2966.4375,
         "width": 140,
         "height": 35,
-        "top": 2642.484375,
-        "right": 842,
-        "bottom": 2677.484375,
-        "left": 702
+        "top": 2966.4375,
+        "right": 841,
+        "bottom": 3001.4375,
+        "left": 701
       },
       "client": {
         "width": 138,
@@ -3991,89 +5051,97 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 2692.078125,
-        "width": 660,
+        "x": 183,
+        "y": 3016.03125,
+        "width": 658,
         "height": 63.1875,
-        "top": 2692.078125,
-        "right": 842,
-        "bottom": 2755.265625,
-        "left": 182
+        "top": 3016.03125,
+        "right": 841,
+        "bottom": 3079.21875,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4) > div.setting-label",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4) > div.setting-label",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2704.078125,
-        "width": 612,
+        "x": 183,
+        "y": 3028.03125,
+        "width": 610,
         "height": 38.1875,
-        "top": 2704.078125,
-        "right": 794,
-        "bottom": 2742.265625,
-        "left": 182
+        "top": 3028.03125,
+        "right": 793,
+        "bottom": 3066.21875,
+        "left": 183
       },
       "client": {
-        "width": 612,
+        "width": 610,
         "height": 38
       },
       "scroll": {
-        "width": 612,
+        "width": 610,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4) > div.setting-label > strong",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4) > div.setting-label > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2704.078125,
-        "width": 612,
+        "x": 183,
+        "y": 3028.03125,
+        "width": 610,
         "height": 17,
-        "top": 2704.078125,
-        "right": 794,
-        "bottom": 2721.078125,
-        "left": 182
+        "top": 3028.03125,
+        "right": 793,
+        "bottom": 3045.03125,
+        "left": 183
       },
       "client": {
-        "width": 612,
+        "width": 610,
         "height": 17
       },
       "scroll": {
-        "width": 612,
+        "width": 610,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4) > div.setting-label > span",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4) > div.setting-label > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2727.265625,
+        "x": 183,
+        "y": 3051.21875,
         "width": 280.265625,
         "height": 15,
-        "top": 2727.265625,
-        "right": 462.265625,
-        "bottom": 2742.265625,
-        "left": 182
+        "top": 3051.21875,
+        "right": 463.265625,
+        "bottom": 3066.21875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -4087,17 +5155,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4) > label.toggle",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4) > label.toggle",
       "tag": "label",
+      "id": null,
+      "className": "toggle",
       "rect": {
-        "x": 794,
-        "y": 2710.171875,
+        "x": 793,
+        "y": 3034.125,
         "width": 48,
         "height": 26,
-        "top": 2710.171875,
-        "right": 842,
-        "bottom": 2736.171875,
-        "left": 794
+        "top": 3034.125,
+        "right": 841,
+        "bottom": 3060.125,
+        "left": 793
       },
       "client": {
         "width": 48,
@@ -4111,17 +5181,19 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(4) > label.toggle > span.toggle-slider",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(4) > label.toggle > span.toggle-slider",
       "tag": "span",
+      "id": null,
+      "className": "toggle-slider",
       "rect": {
-        "x": 794,
-        "y": 2710.171875,
+        "x": 793,
+        "y": 3034.125,
         "width": 48,
         "height": 26,
-        "top": 2710.171875,
-        "right": 842,
-        "bottom": 2736.171875,
-        "left": 794
+        "top": 3034.125,
+        "right": 841,
+        "bottom": 3060.125,
+        "left": 793
       },
       "client": {
         "width": 46,
@@ -4135,89 +5207,97 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(5)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(5)",
       "tag": "div",
+      "id": null,
+      "className": "setting-row",
       "rect": {
-        "x": 182,
-        "y": 2755.265625,
-        "width": 660,
+        "x": 183,
+        "y": 3079.21875,
+        "width": 658,
         "height": 63.1875,
-        "top": 2755.265625,
-        "right": 842,
-        "bottom": 2818.453125,
-        "left": 182
+        "top": 3079.21875,
+        "right": 841,
+        "bottom": 3142.40625,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 62
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 62,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(5) > div.setting-label",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(5) > div.setting-label",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2767.265625,
-        "width": 520,
+        "x": 183,
+        "y": 3091.21875,
+        "width": 518,
         "height": 38.1875,
-        "top": 2767.265625,
-        "right": 702,
-        "bottom": 2805.453125,
-        "left": 182
+        "top": 3091.21875,
+        "right": 701,
+        "bottom": 3129.40625,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 38
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 38,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(5) > div.setting-label > strong",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(5) > div.setting-label > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2767.265625,
-        "width": 520,
+        "x": 183,
+        "y": 3091.21875,
+        "width": 518,
         "height": 17,
-        "top": 2767.265625,
-        "right": 702,
-        "bottom": 2784.265625,
-        "left": 182
+        "top": 3091.21875,
+        "right": 701,
+        "bottom": 3108.21875,
+        "left": 183
       },
       "client": {
-        "width": 520,
+        "width": 518,
         "height": 17
       },
       "scroll": {
-        "width": 520,
+        "width": 518,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-row:nth-of-type(5) > div.setting-label > span",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-row:nth-of-type(5) > div.setting-label > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2790.453125,
+        "x": 183,
+        "y": 3114.40625,
         "width": 259.515625,
         "height": 15,
-        "top": 2790.453125,
-        "right": 441.515625,
-        "bottom": 2805.453125,
-        "left": 182
+        "top": 3114.40625,
+        "right": 442.515625,
+        "bottom": 3129.40625,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -4233,15 +5313,17 @@
     {
       "selector": "#analyticsReportDay",
       "tag": "select",
+      "id": "analyticsReportDay",
+      "className": null,
       "rect": {
-        "x": 702,
-        "y": 2768.859375,
+        "x": 701,
+        "y": 3092.8125,
         "width": 140,
         "height": 35,
-        "top": 2768.859375,
-        "right": 842,
-        "bottom": 2803.859375,
-        "left": 702
+        "top": 3092.8125,
+        "right": 841,
+        "bottom": 3127.8125,
+        "left": 701
       },
       "client": {
         "width": 138,
@@ -4255,65 +5337,71 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(6)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-label:nth-of-type(6)",
       "tag": "div",
+      "id": null,
+      "className": "setting-label",
       "rect": {
-        "x": 182,
-        "y": 2834.453125,
-        "width": 660,
+        "x": 183,
+        "y": 3158.40625,
+        "width": 658,
         "height": 80.75,
-        "top": 2834.453125,
-        "right": 842,
-        "bottom": 2915.203125,
-        "left": 182
+        "top": 3158.40625,
+        "right": 841,
+        "bottom": 3239.15625,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 81
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 81,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(6) > strong",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-label:nth-of-type(6) > strong",
       "tag": "strong",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2834.453125,
-        "width": 660,
+        "x": 183,
+        "y": 3158.40625,
+        "width": 658,
         "height": 17,
-        "top": 2834.453125,
-        "right": 842,
-        "bottom": 2851.453125,
-        "left": 182
+        "top": 3158.40625,
+        "right": 841,
+        "bottom": 3175.40625,
+        "left": 183
       },
       "client": {
-        "width": 660,
+        "width": 658,
         "height": 17
       },
       "scroll": {
-        "width": 660,
+        "width": 658,
         "height": 17,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.setting-label:nth-of-type(6) > span",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.setting-label:nth-of-type(6) > span",
       "tag": "span",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 182,
-        "y": 2857.640625,
+        "x": 183,
+        "y": 3181.59375,
         "width": 630.609375,
         "height": 55.375,
-        "top": 2857.640625,
-        "right": 812.609375,
-        "bottom": 2913.015625,
-        "left": 182
+        "top": 3181.59375,
+        "right": 813.609375,
+        "bottom": 3236.96875,
+        "left": 183
       },
       "client": {
         "width": 0,
@@ -4327,25 +5415,27 @@
       }
     },
     {
-      "selector": "body > div.container > div.section:nth-of-type(10) > div.btn-group:nth-of-type(7)",
+      "selector": "body > div.container > div.section:nth-of-type(11) > div.btn-group:nth-of-type(7)",
       "tag": "div",
+      "id": null,
+      "className": "btn-group",
       "rect": {
-        "x": 182,
-        "y": 2931.203125,
-        "width": 660,
-        "height": 36.1875,
-        "top": 2931.203125,
-        "right": 842,
-        "bottom": 2967.390625,
-        "left": 182
+        "x": 183,
+        "y": 3255.15625,
+        "width": 658,
+        "height": 34.59375,
+        "top": 3255.15625,
+        "right": 841,
+        "bottom": 3289.75,
+        "left": 183
       },
       "client": {
-        "width": 660,
-        "height": 36
+        "width": 658,
+        "height": 35
       },
       "scroll": {
-        "width": 660,
-        "height": 36,
+        "width": 658,
+        "height": 35,
         "top": 0,
         "left": 0
       }
@@ -4353,23 +5443,25 @@
     {
       "selector": "#viewReportBtn",
       "tag": "button",
+      "id": "viewReportBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 182,
-        "y": 2931.203125,
-        "width": 107.84375,
-        "height": 36.1875,
-        "top": 2931.203125,
-        "right": 289.84375,
-        "bottom": 2967.390625,
-        "left": 182
+        "x": 183,
+        "y": 3255.15625,
+        "width": 113.953125,
+        "height": 34.59375,
+        "top": 3255.15625,
+        "right": 296.953125,
+        "bottom": 3289.75,
+        "left": 183
       },
       "client": {
-        "width": 106,
-        "height": 34
+        "width": 112,
+        "height": 33
       },
       "scroll": {
-        "width": 106,
-        "height": 34,
+        "width": 112,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -4377,23 +5469,25 @@
     {
       "selector": "#exportAnalyticsBtn",
       "tag": "button",
+      "id": "exportAnalyticsBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 297.84375,
-        "y": 2931.203125,
-        "width": 105.8125,
-        "height": 36.1875,
-        "top": 2931.203125,
-        "right": 403.65625,
-        "bottom": 2967.390625,
-        "left": 297.84375
+        "x": 304.953125,
+        "y": 3255.15625,
+        "width": 111.921875,
+        "height": 34.59375,
+        "top": 3255.15625,
+        "right": 416.875,
+        "bottom": 3289.75,
+        "left": 304.953125
       },
       "client": {
-        "width": 104,
-        "height": 34
+        "width": 110,
+        "height": 33
       },
       "scroll": {
-        "width": 104,
-        "height": 34,
+        "width": 110,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -4401,95 +5495,103 @@
     {
       "selector": "#clearAnalyticsBtn",
       "tag": "button",
+      "id": "clearAnalyticsBtn",
+      "className": "btn btn-danger",
       "rect": {
-        "x": 411.65625,
-        "y": 2931.203125,
-        "width": 117.15625,
-        "height": 36.1875,
-        "top": 2931.203125,
-        "right": 528.8125,
-        "bottom": 2967.390625,
-        "left": 411.65625
+        "x": 424.875,
+        "y": 3255.15625,
+        "width": 123.53125,
+        "height": 34.59375,
+        "top": 3255.15625,
+        "right": 548.40625,
+        "bottom": 3289.75,
+        "left": 424.875
       },
       "client": {
-        "width": 115,
-        "height": 34
+        "width": 122,
+        "height": 33
       },
       "scroll": {
-        "width": 115,
-        "height": 34,
+        "width": 122,
+        "height": 33,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.footer:nth-of-type(11)",
+      "selector": "body > div.container > div.footer:nth-of-type(12)",
       "tag": "div",
+      "id": null,
+      "className": "footer",
       "rect": {
         "x": 162,
-        "y": 3011.390625,
+        "y": 3334.75,
         "width": 700,
-        "height": 44.1875,
-        "top": 3011.390625,
+        "height": 42.59375,
+        "top": 3334.75,
         "right": 862,
-        "bottom": 3055.578125,
+        "bottom": 3377.34375,
         "left": 162
       },
       "client": {
         "width": 700,
-        "height": 44
+        "height": 43
       },
       "scroll": {
         "width": 700,
-        "height": 44,
+        "height": 43,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.footer:nth-of-type(11) > span.version",
+      "selector": "body > div.container > div.footer:nth-of-type(12) > span.version",
       "tag": "span",
+      "id": null,
+      "className": "version",
       "rect": {
         "x": 162,
-        "y": 3025.984375,
-        "width": 78.40625,
+        "y": 3348.546875,
+        "width": 167.921875,
         "height": 15,
-        "top": 3025.984375,
-        "right": 240.40625,
-        "bottom": 3040.984375,
+        "top": 3348.546875,
+        "right": 329.921875,
+        "bottom": 3363.546875,
         "left": 162
       },
       "client": {
-        "width": 78,
+        "width": 168,
         "height": 15
       },
       "scroll": {
-        "width": 78,
+        "width": 168,
         "height": 15,
         "top": 0,
         "left": 0
       }
     },
     {
-      "selector": "body > div.container > div.footer:nth-of-type(11) > div.btn-group",
+      "selector": "body > div.container > div.footer:nth-of-type(12) > div.btn-group",
       "tag": "div",
+      "id": null,
+      "className": "btn-group",
       "rect": {
-        "x": 667.296875,
-        "y": 3019.390625,
-        "width": 194.703125,
-        "height": 36.1875,
-        "top": 3019.390625,
+        "x": 656.5625,
+        "y": 3342.75,
+        "width": 205.4375,
+        "height": 34.59375,
+        "top": 3342.75,
         "right": 862,
-        "bottom": 3055.578125,
-        "left": 667.296875
+        "bottom": 3377.34375,
+        "left": 656.5625
       },
       "client": {
-        "width": 195,
-        "height": 36
+        "width": 205,
+        "height": 35
       },
       "scroll": {
-        "width": 195,
-        "height": 36,
+        "width": 205,
+        "height": 35,
         "top": 0,
         "left": 0
       }
@@ -4497,23 +5599,25 @@
     {
       "selector": "#saveBtn",
       "tag": "button",
+      "id": "saveBtn",
+      "className": "btn btn-secondary",
       "rect": {
-        "x": 667.296875,
-        "y": 3019.390625,
-        "width": 117.921875,
-        "height": 36.1875,
-        "top": 3019.390625,
-        "right": 785.21875,
-        "bottom": 3055.578125,
-        "left": 667.296875
+        "x": 656.5625,
+        "y": 3342.75,
+        "width": 124.796875,
+        "height": 34.59375,
+        "top": 3342.75,
+        "right": 781.359375,
+        "bottom": 3377.34375,
+        "left": 656.5625
       },
       "client": {
-        "width": 116,
-        "height": 34
+        "width": 123,
+        "height": 33
       },
       "scroll": {
-        "width": 116,
-        "height": 34,
+        "width": 123,
+        "height": 33,
         "top": 0,
         "left": 0
       }
@@ -4521,23 +5625,25 @@
     {
       "selector": "#closeBtn",
       "tag": "button",
+      "id": "closeBtn",
+      "className": "btn btn-primary",
       "rect": {
-        "x": 793.21875,
-        "y": 3019.390625,
-        "width": 68.78125,
-        "height": 36.1875,
-        "top": 3019.390625,
+        "x": 789.359375,
+        "y": 3342.75,
+        "width": 72.640625,
+        "height": 34.59375,
+        "top": 3342.75,
         "right": 862,
-        "bottom": 3055.578125,
-        "left": 793.21875
+        "bottom": 3377.34375,
+        "left": 789.359375
       },
       "client": {
-        "width": 67,
-        "height": 34
+        "width": 71,
+        "height": 33
       },
       "scroll": {
-        "width": 67,
-        "height": 34,
+        "width": 71,
+        "height": 33,
         "top": 0,
         "left": 0
       }

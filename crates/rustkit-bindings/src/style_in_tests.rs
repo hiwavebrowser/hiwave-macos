@@ -60,13 +60,13 @@ fn css_supports_and_in_agree_on_property_names() {
     let page = cases()["page"].as_str().unwrap().to_string();
     let js = "var s = document.getElementById('d').style; \
               ['transform', 'background-color', 'float', '-webkit-line-clamp', 'fill', 'mask-image', 'contain', \
-               '-webkit-transform', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
+               '-webkit-transform', 'background-position-x', 'background-position-y', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
                  return n + ':' + CSS.supports(n, 'inherit') + '/' + (n in s); }).join(' ')";
     assert_eq!(
         answer(&page, js),
         "transform:true/true background-color:true/true float:true/true -webkit-line-clamp:true/true \
          fill:true/true mask-image:false/false contain:false/false -webkit-transform:true/true \
-         perspective:false/false mask-mode:false/false frob:false/false"
+         background-position-x:true/true background-position-y:true/true perspective:false/false mask-mode:false/false frob:false/false"
     );
 }
 
