@@ -2697,6 +2697,31 @@ mod node_write_tests {
         );
     }
 
+    /// Out of a parent that was itself moved, into one that never was: another place, and another sheet.
+    #[test]
+    fn a_move_is_seen_whatever_the_parents_went_through() {
+        let html = "<html><body><div id=p><div id=q><style id=s>p{}</style></div></div><div id=o></div></body></html>";
+        for (parent_moves, moved) in [(0, "s"), (1, "s"), (2, "s"), (3, "s"), (1, "q"), (2, "q")] {
+            let doc = Document::parse_html(html).unwrap();
+            let node = |id| doc.get_element_by_id(id).unwrap();
+            let (style, parent, moving) = (node("s"), node("p"), node(moved));
+            for _ in 0..parent_moves {
+                parent.remove_from_parent();
+                doc.body().unwrap().append_child(parent.clone());
+            }
+            let mut seen = vec![(style.place_generation(), style.sheet_generation())];
+            moving.remove_from_parent();
+            seen.push((style.place_generation(), style.sheet_generation()));
+            node("o").append_child(moving);
+            seen.push((style.place_generation(), style.sheet_generation()));
+            for (i, now) in seen.iter().enumerate() {
+                for before in &seen[..i] {
+                    assert!(now.0 != before.0 && now.1 != before.1, "{moved} after {parent_moves}: {seen:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn replacing_data_keeps_the_nodes_listeners() {
         let doc = Document::parse_html("<html><body><a id=a>x</a></body></html>").unwrap();
