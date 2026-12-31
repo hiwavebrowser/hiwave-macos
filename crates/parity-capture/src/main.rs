@@ -151,6 +151,12 @@ struct Args {
     #[arg(long)]
     interrupt_scripts: bool,
 
+    /// Give the engine a media host, as the app does, that plays no sound: `play()` on an element
+    /// whose MediaSource comes later waits for it (without a host it is refused), and its video
+    /// plays. A `src` file does not load.
+    #[arg(long)]
+    silent_media: bool,
+
     /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
     /// stops a script still running where the app does (`LIVE_SCRIPT_STOP_MS`, 30 s, with the
     /// app's live turn budget), while its load budget stays in units of work. The machine is
@@ -1502,6 +1508,9 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     };
 
     // Create headless view
+    if args.silent_media {
+        engine.set_media_backend(Some(std::sync::Arc::new(rustkit_engine::SilentHost)));
+    }
     let bounds = Bounds {
         x: 0,
         y: 0,

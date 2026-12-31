@@ -43,6 +43,9 @@ pub enum MediaCall {
     /// holds the autoplay policy too (#1766 R1).
     Play(bool),
     Pause,
+    /// A load starts here: `load()`, or a new `src` that a later `play()` found. The element's calls
+    /// after it belong to the new resource.
+    Load,
     /// `currentTime = t`.
     Seek(f64),
     /// `playbackRate = r`.
@@ -411,11 +414,20 @@ pub(crate) fn install(
                 _ => return JsValue::Undefined,
             };
             match op {
-                "load" => {
-                    if let Some(node) = DomHost::node_of(&h, args) {
-                        s.borrow_mut().loads.push(node);
+                "load" | "newSource" => {
+                    let Some(node) = DomHost::node_of(&h, args) else {
+                        return JsValue::Undefined;
+                    };
+                    let mut store = s.borrow_mut();
+                    // The old resource is silent at once. Where no load comes, the turn starts it again.
+                    if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
+                        sound.stop_now();
                     }
-                    JsValue::Undefined
+                    if op == "load" {
+                        store.loads.push(node);
+                    }
+                    store.calls.push((node, MediaCall::Load));
+                    JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
                     let Some(node) = DomHost::node_of(&h, args) else {
