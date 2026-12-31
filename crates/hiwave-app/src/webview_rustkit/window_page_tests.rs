@@ -623,34 +623,21 @@ fn an_unloaded_view_does_not_go_back_to_the_closed_tabs_pages() {
     }
 }
 
-/// The page's thread is asked for `/panic`, says so, and breaks once it is let go.
-#[derive(Default)]
-struct Breaks {
-    asked: std::sync::atomic::AtomicBool,
-    go: std::sync::atomic::AtomicBool,
-}
+/// Page code that panics, for the page `/panic`.
+struct Breaks;
 
 impl rustkit_net::InterceptHandler for Breaks {
     fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
-        use std::sync::atomic::Ordering::SeqCst;
-        if request.url.path() == "/panic" {
-            self.asked.store(true, SeqCst);
-            while !self.go.load(SeqCst) {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            panic!("page code panics (test)");
-        }
+        assert!(request.url.path() != "/panic", "page code panics (test)");
         rustkit_net::InterceptAction::Allow
     }
 }
 
-/// The page of a closed last tab breaks: its view stays empty, and the next page has a new thread.
+/// The page broke and its tab closed before the window saw it: the view stays empty, and the next page has a new thread.
 #[test]
-fn a_page_that_breaks_once_it_is_unloaded_shows_no_error_page() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let breaks = Arc::new(Breaks::default());
+fn a_page_that_broke_as_it_was_unloaded_shows_no_error_page() {
     let mut interceptor = rustkit_net::RequestInterceptor::new();
-    interceptor.add_handler(breaks.clone());
+    interceptor.add_handler(Arc::new(Breaks));
     let view = RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300));
     let base = server();
     let wait_for = |what: &str, done: &dyn Fn() -> bool| {
@@ -661,15 +648,14 @@ fn a_page_that_breaks_once_it_is_unloaded_shows_no_error_page() {
         }
     };
     view.wry_load_url(&format!("{base}/panic")).unwrap();
-    wait_for("the page was asked for", &|| breaks.asked.load(SeqCst));
-    view.unload_to_blank();
-    breaks.go.store(true, SeqCst);
     wait_for("the page broke", &|| view.content.as_ref().unwrap().failure().is_some());
+    view.unload_to_blank();
     for _ in 0..40 {
         view.process_events();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!((view.current_url.borrow().clone(), view.recovery.failed_url.borrow().clone()), (None, None));
+    assert!(view.recovery.restarts.borrow().is_empty(), "an error page was made");
     assert!(!view.nav_reload(), "Reload has no page");
     view.wry_load_url(&format!("{base}/b")).unwrap();
     wait_for("page B", &|| {
