@@ -1210,6 +1210,8 @@ impl Transition {
 /// `animation*` one.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnimationEvent {
+    /// The id of the transition or animation it is of.
+    record: u64,
     pub(crate) node: usize,
     pub(crate) kind: &'static str,
     pub(crate) property: String,
@@ -1421,8 +1423,20 @@ impl Animations {
         std::mem::take(&mut self.events)
     }
 
+    /// The page is told of events once a frame. What began and was cancelled since the last frame is not told at all
+    /// (Chrome 148).
+    fn queue(&mut self, event: AnimationEvent) {
+        let began = |e: &AnimationEvent| e.record == event.record && matches!(e.kind, "transitionrun" | "animationstart");
+        if event.kind.ends_with("cancel") && self.events.iter().any(began) {
+            self.events.retain(|e| e.record != event.record);
+        } else {
+            self.events.push(event);
+        }
+    }
+
     fn push_event(&mut self, t: &Transition, kind: &'static str, elapsed_s: f32) {
-        self.events.push(AnimationEvent {
+        self.queue(AnimationEvent {
+            record: t.id,
             node: t.node,
             kind,
             property: self.prop_label(t.prop).to_string(),
@@ -2289,7 +2303,8 @@ impl CssAnimation {
 
 impl Animations {
     fn push_animation_event(&mut self, a: &CssAnimation, kind: &'static str, elapsed_s: f32) {
-        self.events.push(AnimationEvent {
+        self.queue(AnimationEvent {
+            record: a.id,
             node: a.node,
             kind,
             property: String::new(),
@@ -3003,23 +3018,19 @@ mod tests {
         let mut a = Animations::default();
         svg_pass(&mut a, 0.0, Paint::Color(SVG_BLUE), linear_100ms("fill"));
         svg_pass(&mut a, 0.0, Paint::Color(SVG_RED), linear_100ms("fill"));
+        assert_eq!(kinds(&mut a), ["transitionrun", "transitionstart"]);
         assert!(svg_pass(&mut a, 20.0, Paint::Color(SVG_RED), None).is_empty());
-        assert_eq!(
-            kinds(&mut a),
-            vec!["transitionrun", "transitionstart", "transitioncancel"]
-        );
+        assert_eq!(kinds(&mut a), ["transitioncancel"]);
         assert!(a.svg_lane_empty());
 
         let mut a = Animations::default();
         svg_pass(&mut a, 0.0, Paint::Color(SVG_BLUE), linear_100ms("fill"));
         svg_pass(&mut a, 0.0, Paint::Color(SVG_RED), linear_100ms("fill"));
+        assert_eq!(kinds(&mut a), ["transitionrun", "transitionstart"]);
         a.clock_ms = 20.0;
         a.svg_update(&[]);
         assert!(a.svg_lane_empty());
-        assert_eq!(
-            kinds(&mut a),
-            vec!["transitionrun", "transitionstart", "transitioncancel"]
-        );
+        assert_eq!(kinds(&mut a), ["transitioncancel"]);
     }
 
     /// Back to where it started midway: the running one is cancelled and
@@ -3030,6 +3041,7 @@ mod tests {
         let mut a = Animations::default();
         svg_pass(&mut a, 0.0, Paint::Color(SVG_BLUE), linear_100ms("fill"));
         svg_pass(&mut a, 0.0, Paint::Color(SVG_RED), linear_100ms("fill"));
+        assert_eq!(kinds(&mut a), ["transitionrun", "transitionstart"]);
         let back = svg_pass(&mut a, 40.0, Paint::Color(SVG_BLUE), linear_100ms("fill"));
         assert_eq!(back.len(), 1);
         assert_eq!(
@@ -3041,14 +3053,7 @@ mod tests {
         assert!(svg_pass(&mut a, 80.0, Paint::Color(SVG_BLUE), linear_100ms("fill")).is_empty());
         assert_eq!(
             kinds(&mut a),
-            vec![
-                "transitionrun",
-                "transitionstart",
-                "transitioncancel",
-                "transitionrun",
-                "transitionstart",
-                "transitionend"
-            ]
+            ["transitioncancel", "transitionrun", "transitionstart", "transitionend"]
         );
     }
 
@@ -3301,6 +3306,7 @@ mod tests {
         anims.clock_ms = 40.0;
         style.opacity = 1.0;
         anims.on_style(1, &mut style, &no_frames);
+        assert_eq!(anims.take_events().len(), 2, "a frame");
         assert!((style.opacity - 0.4).abs() < 1e-4);
         // Back to 0 at 40 ms: from 0.4, over 40 ms.
         style.opacity = 0.0;
@@ -3321,14 +3327,7 @@ mod tests {
         let kinds: Vec<&str> = anims.take_events().iter().map(|e| e.kind).collect();
         assert_eq!(
             kinds,
-            [
-                "transitionrun",
-                "transitionstart",
-                "transitioncancel",
-                "transitionrun",
-                "transitionstart",
-                "transitionend"
-            ]
+            ["transitioncancel", "transitionrun", "transitionstart", "transitionend"]
         );
     }
 
@@ -3405,7 +3404,8 @@ impl Animations {
     }
 
     fn push_svg_event(&mut self, t: &SvgTransition, kind: &'static str, elapsed_s: f32) {
-        self.events.push(AnimationEvent {
+        self.queue(AnimationEvent {
+            record: t.t.id,
             node: t.t.node,
             kind,
             property: t.prop.to_string(),

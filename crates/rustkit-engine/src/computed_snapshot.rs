@@ -409,13 +409,16 @@ pub(crate) fn publish_geometry(
 /// The CSS animations as of this frame, for `getAnimations()`, and the
 /// properties they animate, for computed reads.
 pub(crate) fn publish_animations(bindings: &DomBindings, lay: &layout_ctx::ViewLayout) {
-    {
-        let anims = lay.animations.borrow();
-        let mut animated = lay.animated.borrow_mut();
-        animated.css = anims.describe();
-        animated.css_props = anims.animated_props();
-    }
+    describe_animations(lay);
     bindings.share_animated_styles(lay.animated.clone());
+}
+
+/// The same after a forced layout, in what the bindings share already.
+pub(crate) fn describe_animations(lay: &layout_ctx::ViewLayout) {
+    let anims = lay.animations.borrow();
+    let mut animated = lay.animated.borrow_mut();
+    animated.css = anims.describe();
+    animated.css_props = anims.animated_props();
 }
 
 /// ROOT-REM: make the view's `rem` (its `<html>` font-size at its last build) the thread's.

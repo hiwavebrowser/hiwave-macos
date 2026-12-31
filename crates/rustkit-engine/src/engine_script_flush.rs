@@ -676,6 +676,7 @@ impl Engine {
                 let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
                 drop(memo_aside);
                 baseline.restore(&lay);
+                describe_animations(&lay);
                 let root_element = document.document_element().map(|e| e.id.raw());
                 debug!(
                     ?id,
@@ -947,6 +948,7 @@ impl Engine {
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
+            describe_animations(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
             built.stamp_sticky((bounds.0 as f32, bounds.1 as f32));
             let root_element = document.document_element().map(|e| e.id.raw());

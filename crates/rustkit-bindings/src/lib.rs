@@ -1848,7 +1848,7 @@ impl DirtyMark {
         }
         let layer = self.layer_since_layout.get();
         match read {
-            "computed_style" => layer != 0,
+            "computed_style" | "animations" => layer != 0,
             "hit_test" => layer & (LAYER_TRANSFORM | LAYER_STACKING) != 0,
             "rect" | "text_rects" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
                 layer & LAYER_TRANSFORM != 0
