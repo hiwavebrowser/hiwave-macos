@@ -1536,7 +1536,7 @@ impl layout_ctx::LayoutCtx {
                 .and_then(|lay| lay.focus_chain.borrow().first().map(|raw| (*raw, lay.focus_visible.get()))),
             hover: self.building_lay().and_then(|lay| lay.hover_chain.borrow().first().copied()),
             active: self.building_lay().and_then(|lay| lay.active_chain.borrow().first().copied()),
-            fonts: self.web_font_count(),
+            fonts: self.web_font_set(),
             // CQ-UNITS: a build that runs the walk for `cq*` units seen in an
             // inline style is another cascade than the one before it.
             containers: self

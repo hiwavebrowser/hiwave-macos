@@ -514,6 +514,7 @@ impl Engine {
             }
         }
         if fonts_loaded > 0 {
+            self.trim_web_fonts();
             info!(count = fonts_loaded, "Applied remote web fonts asynchronously");
             match self.relayout_for(id, RelayoutCause::FontLoaded) {
                 Ok(()) => return true,
