@@ -113,6 +113,10 @@ pub(crate) fn js(body: &str) -> Route {
     ("text/javascript", body.as_bytes().to_vec(), 0)
 }
 
+fn slow_js(body: &str, ms: u64) -> Route {
+    ("text/javascript", body.as_bytes().to_vec(), ms)
+}
+
 fn slow_image(ms: u64) -> Route {
     ("image/jpeg", JPEG.to_vec(), ms)
 }
@@ -293,8 +297,8 @@ pub(crate) const MAIN_DIV: &str = r#"<div id="main" style="width:400px;height:20
 // Path 6 / safe point (b): the image wait.
 // ---------------------------------------------------------------------
 
-/// A click on text already shown is answered while an image is still
-/// arriving, and its handler runs before the page's scripts.
+/// A click on text already shown is answered while an image is still arriving. The page's script
+/// did not wait for the image (Chrome 148: `clicksSeenByScript` 0, `clicks` 1), `load` does.
 #[test]
 fn a_click_during_the_image_wait_is_answered_before_the_load_ends() {
     let page = format!(
@@ -313,7 +317,7 @@ fn a_click_during_the_image_wait_is_answered_before_the_load_ends() {
     assert!(waited < SERVED, "the click waited {waited:?} for the image");
     load.wait_complete();
     let (seen, _) = load.eval("String(window.clicksSeenByScript) + ',' + String(window.clicks)", Duration::from_secs(5));
-    assert_eq!(seen.as_deref(), Some("String(\"1,1\")"), "the handler ran once, before the page's script");
+    assert_eq!(seen.as_deref(), Some("String(\"0,1\")"), "the handler ran once, after the page's script");
     assert!(load.until(Duration::from_secs(5), |_| !fixture.requests("/beacon?load").is_empty()), "`load` fired");
     let image = fixture.requests("/slow.jpg")[0];
     let fired = fixture.requests("/beacon?load")[0];
@@ -340,16 +344,19 @@ fn a_resize_during_the_image_wait_is_applied_before_the_load_ends() {
 }
 
 /// (C) The app's evals (zoom, find, autofill, the Inspector) can now run
-/// while the document is `loading`. What one writes is kept by the load.
+/// before `load`: the document is parsed and waits for an image, so it is
+/// `interactive` (Chrome 148). What one writes is kept by the load.
 #[test]
-fn an_eval_during_the_image_wait_sees_a_loading_document_and_its_write_is_kept() {
+fn an_eval_during_the_image_wait_sees_an_interactive_document_and_its_write_is_kept() {
     let page = format!(r#"<!doctype html><body style="margin:0">{MAIN_DIV}<img src="/slow.jpg" width="100" height="100">"#);
     let fixture = serve(vec![("/page", html(&page)), ("/slow.jpg", slow_image(3_000))]);
     let mut load = Load::start(&fixture, "/page");
     load.wait_main();
+    std::thread::sleep(Duration::from_millis(100));
     let (state, waited) = load.eval("document.readyState", Duration::from_secs(20));
     assert!(waited < SERVED, "the eval waited {waited:?}");
-    assert_eq!(state.as_deref(), Some("String(\"loading\")"));
+    assert_eq!(state.as_deref(), Some("String(\"interactive\")"));
+    assert!(load.completed(load.nav).is_none(), "the load was still waiting for its image");
     // The app's zoom script, as `UserEvent::ZoomIn` sends it.
     let _ = load.eval("document.body.style.zoom = '150%';", Duration::from_secs(20));
     load.wait_complete();
@@ -518,15 +525,15 @@ fn a_click_during_a_script_runs_before_the_next_script_with_its_microtasks() {
 // ---------------------------------------------------------------------
 
 /// With no sheet the first frame is laid out before the scripts; a command
-/// sent then is answered before they run.
+/// sent while the first one is fetched is answered before it runs. (An image
+/// holds no script back, so the page waits for a script here.)
 #[test]
 fn an_eval_after_the_first_frame_runs_before_the_scripts() {
     let page = format!(
         r#"<!doctype html><body style="margin:0">{MAIN_DIV}
-<img src="/slow.jpg" width="100" height="100">
-<script>window.ran = true;</script>"#
+<script src="/slow.js"></script>"#
     );
-    let fixture = serve(vec![("/page", html(&page)), ("/slow.jpg", slow_image(2_000))]);
+    let fixture = serve(vec![("/page", html(&page)), ("/slow.js", slow_js("window.ran = true;", 2_000))]);
     let mut load = Load::start(&fixture, "/page");
     load.wait_main();
     let (ran, waited) = load.eval("String(window.ran)", Duration::from_secs(20));
@@ -796,8 +803,8 @@ fn a_served_listener_record_keeps_its_place_in_the_script_log() {
 // R1 ruling on the app's evals that write the DOM: pinned, not deferred.
 // ---------------------------------------------------------------------
 
-/// The app's find-in-page script, run while an image arrives and before a
-/// page script that replaces the text (as a hydrating page does). In
+/// The app's find-in-page script, run while the page waits for a
+/// script that replaces the text (as a hydrating page does). In
 /// RustKit content it wraps each match with `Range.surroundContents` (CH2.E47:
 /// it used to throw there, after adding its `<style>`, so nothing was ever
 /// highlighted). The pin: the find is answered at once with its count, the
@@ -813,10 +820,10 @@ fn find_in_page_mid_load_then_a_hydrating_script() {
     };
     let page = r#"<!doctype html><body style="margin:0">
 <div id="main" style="width:400px;height:200px;background:rgb(0,160,0)">Main text hello</div>
-<img src="/slow.jpg" width="100" height="100">
-<script>window.sawMark = document.getElementById('main').innerHTML.indexOf('zen-find-match') >= 0;
-document.getElementById('main').textContent = 'hydrated hello world';</script>"#;
-    let fixture = serve(vec![("/page", html(page)), ("/slow.jpg", slow_image(2_000))]);
+<script src="/hydrate.js"></script>"#;
+    let hydrate = "window.sawMark = document.getElementById('main').innerHTML.indexOf('zen-find-match') >= 0;
+document.getElementById('main').textContent = 'hydrated hello world';";
+    let fixture = serve(vec![("/page", html(page)), ("/hydrate.js", slow_js(hydrate, 2_000))]);
     let mut load = Load::start(&fixture, "/page");
     load.wait_main();
     let mut rx = load.page.eval(&find("hello"));
