@@ -1,0 +1,107 @@
+{
+ "cases": [
+  {
+   "name": "names whose value is matched without regard to case",
+   "html": "<!doctype html><p id=t>",
+   "js": "(function () { var t = document.getElementById('t'); return 'accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink class id name value href src title data-x role loading kind style for as crossorigin width height list wrap autocomplete'.split(' ').filter(function (n) { t.setAttribute(n, 'Ab'); return t.matches('[' + n + '=\"aB\"]'); }).join(' '); })()",
+   "chrome": "accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink"
+  },
+  {
+   "name": "a rule, type=TEXT",
+   "html": "<!doctype html><style>i { color: red } [type=TEXT] { color: rgb(0, 0, 255) }</style><input id=t type=text>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, input[type=text]",
+   "html": "<!doctype html><style>i { color: red } input[type=text] { color: rgb(0, 0, 255) }</style><input id=t type=TEXT>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, a quoted value",
+   "html": "<!doctype html><style>i { color: red } input[type='Text'] { color: rgb(0, 0, 255) }</style><input id=t type=teXt>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule on an ancestor",
+   "html": "<!doctype html><style>i { color: red } form[method=POST] b { color: rgb(0, 0, 255) }</style><form method=post><b id=t>x</b></form>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule in :not()",
+   "html": "<!doctype html><style>i { color: red } input:not([type=CHECKBOX]) { color: rgb(0, 0, 255) }</style><input id=t type=checkbox>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 0)"
+  },
+  {
+   "name": "a rule on data-x",
+   "html": "<!doctype html><style>i { color: red } [data-x=TEXT] { color: rgb(0, 0, 255) }</style><b id=t data-x=text>x</b>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 0)"
+  },
+  {
+   "name": "a rule, rel~=",
+   "html": "<!doctype html><style>i { color: red } [rel~='NEXT'] { color: rgb(0, 0, 255) }</style><a id=t rel=next>x</a>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, rel|=",
+   "html": "<!doctype html><style>i { color: red } [rel|='NEXT'] { color: rgb(0, 0, 255) }</style><a id=t rel=next>x</a>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, rel^=",
+   "html": "<!doctype html><style>i { color: red } [rel^='NEXT'] { color: rgb(0, 0, 255) }</style><a id=t rel=next>x</a>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, rel$=",
+   "html": "<!doctype html><style>i { color: red } [rel$='NEXT'] { color: rgb(0, 0, 255) }</style><a id=t rel=next>x</a>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "a rule, rel*=",
+   "html": "<!doctype html><style>i { color: red } [rel*='NEXT'] { color: rgb(0, 0, 255) }</style><a id=t rel=next>x</a>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "an svg element",
+   "html": "<!doctype html><style>i { color: red } [type=TEXT] { color: rgb(0, 0, 255) }</style><svg><g id=t type=text></g></svg>",
+   "js": "getComputedStyle(document.getElementById('t')).color",
+   "chrome": "rgb(0, 0, 255)"
+  },
+  {
+   "name": "queries",
+   "html": "<!doctype html><form><input type=TEXT><input type=text><b data-x=TEXT></b><b data-x=text></b><svg><g type=TEXT></g><g type=text></g></svg></form>",
+   "js": "['[type=text]', 'input[type=text]', 'input[type=\"Text\"]', '[data-x=text]', '[type=text], [data-x=text]', 'form [type=text]', '[type=text i]', 'g[type=text]'].map(function (s) { return s + ' ' + document.querySelectorAll(s).length; }).join('; ')",
+   "chrome": "[type=text] 4; input[type=text] 2; input[type=\"Text\"] 2; [data-x=text] 1; [type=text], [data-x=text] 5; form [type=text] 4; [type=text i] 4; g[type=text] 2"
+  },
+  {
+   "name": "queries of an s flag",
+   "html": "<!doctype html><input type=TEXT><input type=text>",
+   "js": "(function () { try { return document.querySelectorAll('[type=text s]').length; } catch (e) { return e.name; } })()",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "closest and matches",
+   "html": "<!doctype html><form method=POST><b id=t>x</b></form>",
+   "js": "(function () { var t = document.getElementById('t'); return [!!t.closest('[method=post]'), !!t.closest('form[method=Post]'), t.parentNode.matches('[method=post]')].join(); })()",
+   "chrome": "true,true,true"
+  },
+  {
+   "name": "an attribute a script changes",
+   "html": "<!doctype html><style>i { color: red } [type=TEXT] { color: rgb(0, 0, 255) }</style><input id=t type=button>",
+   "js": "(function () { var t = document.getElementById('t'), c = function () { return getComputedStyle(t).color; }, a = c(); t.setAttribute('type', 'text'); return a + ' ' + c(); })()",
+   "chrome": "rgb(0, 0, 0) rgb(0, 0, 255)"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

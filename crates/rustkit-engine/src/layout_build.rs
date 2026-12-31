@@ -1685,6 +1685,7 @@ impl layout_ctx::LayoutCtx {
                         .iter()
                         .any(|s| s.rules.iter().any(container_query::floats_first_letter));
                 let registry = registered_props::registry_for(&stylesheets);
+                let scrollbar_rules = find_scrollbar_rules(&stylesheets);
                 let prepared = PreparedSheets {
                     from: fingerprint.clone(),
                     // The document tree's sheets. Shared, so the build can
@@ -1698,6 +1699,7 @@ impl layout_ctx::LayoutCtx {
                     any_cq_unit,
                     attr_reads,
                     container_first_letter,
+                    scrollbar_rules,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
                     *lay.prepared_sheets.borrow_mut() = Some(prepared.clone());
@@ -1711,6 +1713,7 @@ impl layout_ctx::LayoutCtx {
         let css_vars = prepared.css_vars;
         let _registry = registered_props::RegistryScope::install(prepared.registry.clone());
         let _tree_indexes = TreeRuleIndexScope::install();
+        let _scrollbar_rules = ScrollbarRulesScope::install(&stylesheets, prepared.scrollbar_rules);
         let _tree_scopes = shadow_tree::BuildScope::install(
             document,
             &stylesheets,

@@ -1686,20 +1686,16 @@ impl layout_ctx::LayoutCtx {
         sib: SiblingContext,
         element: &ComputedStyle,
     ) -> Option<Box<rustkit_css::WebkitScrollbar>> {
-        let candidates: Vec<&Rule> = stylesheets
-            .iter()
-            .flat_map(|s| s.rules.iter())
-            .filter(|r| r.selector.contains("-webkit-scrollbar"))
-            .collect();
+        let rules = scrollbar_rules(stylesheets);
+        let candidates: Vec<&Rule> = rules.iter().map(|&(s, r)| &stylesheets[s as usize].rules[r as usize]).collect();
         if candidates.is_empty() {
             return None;
         }
         let part = |pseudo: &str| -> Option<ComputedStyle> {
-            let single_colon = pseudo.replace("::", ":");
             let mut matched: Vec<((usize, usize, usize), &Rule)> = Vec::new();
             for rule in &candidates {
                 let Some((base, bare, members)) =
-                    pseudo_list_base(&rule.selector, pseudo, single_colon.as_str())
+                    pseudo_list_base(&rule.selector, pseudo, pseudo)
                 else {
                     continue;
                 };

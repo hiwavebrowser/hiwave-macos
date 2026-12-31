@@ -29,11 +29,11 @@ impl fmt::Display for MemError {
 impl std::error::Error for MemError {}
 
 /// The most executable memory all arenas of the process may map together. Past it functions stay in the interpreter.
-pub const MAX_MAPPED_BYTES: usize = 256 << 20;
+pub const MAX_MAPPED_BYTES: usize = 512 << 20;
 
-/// The most that one arena maps unless it is given another limit. Tabs share the process: a quarter, so that no page
-/// takes all of it.
-pub const MAX_ARENA_BYTES: usize = MAX_MAPPED_BYTES / 4;
+/// The most that one arena maps unless it is given another limit. Tabs share the process, so no page may take all of
+/// it, but a page of many large scripts should find room for all of its functions.
+pub const MAX_ARENA_BYTES: usize = 192 << 20;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod platform {
@@ -155,6 +155,7 @@ mod platform {
         used: usize,
         total_bytes: usize,
         limit: usize,
+        refused: usize,
     }
 
     impl Default for JitArena {
@@ -170,12 +171,17 @@ mod platform {
 
         /// An arena that maps `limit` bytes at most.
         pub fn with_limit(limit: usize) -> Self {
-            Self { chunks: Vec::new(), used: 0, total_bytes: 0, limit }
+            Self { chunks: Vec::new(), used: 0, total_bytes: 0, limit, refused: 0 }
         }
 
         /// Total bytes of machine code emitted into this arena.
         pub fn emitted_bytes(&self) -> usize {
             self.total_bytes
+        }
+
+        /// How many functions got no memory.
+        pub fn refused(&self) -> usize {
+            self.refused
         }
 
         /// Writes `words` (AArch64 instructions) into W^X memory, restores RX protection,
@@ -190,7 +196,8 @@ mod platform {
                 Some(place) => place,
                 None => {
                     let mapped: usize = self.chunks.iter().map(|chunk| chunk.len).sum();
-                    self.chunks.push(Rc::new(Chunk::alloc(bytes, self.limit.saturating_sub(mapped))?));
+                    let chunk = Chunk::alloc(bytes, self.limit.saturating_sub(mapped));
+                    self.chunks.push(Rc::new(chunk.inspect_err(|_| self.refused += 1)?));
                     (0, bytes)
                 }
             };
@@ -249,6 +256,10 @@ mod platform {
             0
         }
 
+        pub fn refused(&self) -> usize {
+            0
+        }
+
         pub(crate) fn emit(&mut self, _words: &[u32]) -> Result<Code, MemError> {
             Err(MemError::UnsupportedTarget)
         }
@@ -271,6 +282,7 @@ mod tests {
         let taken = std::iter::from_fn(|| arena.emit(&words).ok()).count();
         assert_eq!(taken, MAX_ARENA_BYTES >> 20);
         assert_eq!(arena.emit(&words[..1]).err(), Some(MemError::OutOfMemory));
+        assert_eq!(arena.refused(), 2);
         assert!(JitArena::new().emit(&words).is_ok(), "another arena has room");
     }
 }
