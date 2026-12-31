@@ -265,6 +265,7 @@ pub struct Vm<S: Store> {
     pub(crate) error_capture: Cell<Option<ErrorCapture<S>>>,
     pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) dynamic_import_with: Cell<Option<crate::embed::DynamicImportWith<S>>>,
+    pub(crate) module_stop: Cell<Option<fn(&Vm<S>) -> bool>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
     pub(crate) origin: origin::OriginState,
@@ -323,6 +324,7 @@ impl<S: Store> Vm<S> {
             error_capture: Cell::new(None),
             dynamic_import: Cell::new(None),
             dynamic_import_with: Cell::new(None),
+            module_stop: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
             origin: origin::OriginState::default(),
@@ -532,6 +534,7 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+        let _stack_guard = self.enter_stack();
         self.dispatch_window(base, argc, construct, bridge, None)
     }
 

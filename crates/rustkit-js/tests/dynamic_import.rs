@@ -54,6 +54,24 @@ fn dynamic_import_resolves_module_namespace_and_handles_failures() {
 }
 
 #[test]
+fn an_import_of_a_cycle_s_member_waits_for_the_whole_cycle() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_script("globalThis.log = ''; globalThis.gate = new Promise(function (go) { globalThis.open = go; }); import('./a.js'); 0").unwrap();
+    for source in ["import './b.js'; await gate; log += 'a ';", "import './a.js'; log += 'b ';"] {
+        let wanted = rt.take_module_requests();
+        assert_eq!(wanted.len(), 1);
+        rt.supply_module(&wanted[0], Ok(FetchedModule { final_url: wanted[0].url.clone(), source: source.into() }));
+    }
+    rt.evaluate_script("import('./b.js').then(function () { log += 'imported'; }); 0").unwrap();
+    rt.run_jobs().unwrap();
+    assert_eq!(text(&mut rt, "log"), "b ");
+    rt.evaluate_script("open(); 0").unwrap();
+    rt.run_jobs().unwrap();
+    assert_eq!(text(&mut rt, "log"), "b a imported");
+}
+
+#[test]
 fn register_module_script_function_bypasses_import_map_and_carries_integrity() {
     let mut rt = JsRuntime::new().unwrap();
     rt.set_module_base("https://site.test/app/index.html");
@@ -110,6 +128,41 @@ fn an_imported_module_goes_on_after_its_await_in_the_turn_that_began_it() {
     let asked: Vec<String> = rt.take_module_requests().into_iter().map(|wanted| wanted.url).collect();
     assert_eq!(asked, ["https://site.test/next.js"]);
     assert_eq!(text(&mut rt, "typeof ready"), "number");
+}
+
+/// A handler of `unhandledrejection` lets the module's `await` end: its `import()` is settled in that turn too.
+#[test]
+fn a_rejection_s_handler_can_let_an_import_finish() {
+    let mut rt = imported("await new Promise(function (go) { globalThis.go = go; }); globalThis.ended = true;");
+    rt.evaluate_with_host("__rk.fireRejection = function () { go(); return true; };").unwrap();
+    rt.evaluate_script("globalThis.log = ''; import('./m.js').then(function () { log += 'settled'; }); 0").unwrap();
+    rt.evaluate_document_script("Promise.reject(1);").unwrap();
+    assert_eq!(text(&mut rt, "ended + ' ' + log"), "true settled");
+}
+
+/// Why a module was stopped is known when that happens. It is told the same later, of all that it stopped.
+#[test]
+fn a_module_that_the_deadline_stopped_says_so_in_later_turns() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.register_host_function("__host", 0, Box::new(|_| JsValue::Undefined)).unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_script("import('./m.js').catch(function () {}); 0").unwrap();
+    let give = |rt: &mut JsRuntime, source: &str| {
+        let wanted = rt.take_module_requests();
+        assert_eq!(wanted.len(), 1);
+        rt.supply_module(&wanted[0], Ok(FetchedModule { final_url: wanted[0].url.clone(), source: source.into() }));
+    };
+    give(&mut rt, "import './dep.js';");
+    rt.set_execution_deadline(Some(std::time::Instant::now() - std::time::Duration::from_millis(1)));
+    give(&mut rt, "__host();");
+    rt.set_execution_deadline(None);
+    rt.take_dynamic_import_failures();
+    for module in ["./m.js", "./dep.js", "./m.js"] {
+        rt.evaluate_script(&format!("import('{module}').catch(function () {{}}); 0")).unwrap();
+        let failures = rt.take_dynamic_import_failures();
+        assert_eq!(failures.iter().map(|f| f.reason.as_str()).collect::<Vec<_>>(), ["Script execution interrupted"], "{module}");
+        assert!(!rt.take_deadline_hit(), "{module}: nothing was stopped now");
+    }
 }
 
 #[test]

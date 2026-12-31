@@ -922,23 +922,18 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             _ => None,
         },
         "close_tab" => {
-            // Close the active tab
-            let mut state = state.lock().unwrap();
-            if let Some(tab) = state.shell.get_active_tab() {
-                let tab_id = tab.id;
-                let _ = state.close_tab(tab_id);
-                if let Err(e) = state.save_workspace_state() {
-                    warn!("Failed to persist workspace state: {}", e);
+            // Close the active tab, as its close button does.
+            crate::tab_close_lifecycle::current_active_tab(state).and_then(|tab| {
+                let tab_id = tab.0.to_string();
+                match handle_close_tab(state, &tab_id) {
+                    IpcResponse::Success { data } => Some(serde_json::json!({
+                        "action": "tab_closed",
+                        "tab_id": tab_id,
+                        "next_tab": data["next_tab"]
+                    })),
+                    _ => None,
                 }
-                let next_tab = state.shell.get_active_tab().map(|t| t.id.0);
-                Some(serde_json::json!({
-                    "action": "tab_closed",
-                    "tab_id": tab_id.0.to_string(),
-                    "next_tab": next_tab
-                }))
-            } else {
-                None
-            }
+            })
         }
         "new_workspace" => {
             let mut state = state.lock().unwrap();

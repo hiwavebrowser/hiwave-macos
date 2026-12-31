@@ -3,9 +3,9 @@
 //! `sg_vm::Vm::{add_module, link, evaluate}`.
 
 use super::convert::format_halt;
-use super::events::{describe_value, error_frames, text_with_frames, SgDiag, Uncaught};
+use super::events::{describe_value, describe_value_up_to, error_frames, text_with_frames, SgDiag, Uncaught};
 use super::host::SgHostState;
-use crate::limits::{page_text, ExecutionDeadline};
+use crate::limits::{page_text, stop_text, ExecutionDeadline};
 use crate::module_rules::{
     of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
     ELEMENT_SRC,
@@ -396,6 +396,19 @@ fn report_module_error(
     diag.uncaught(cx, error, &how);
 }
 
+/// For [`Vm::set_module_stop`].
+pub(crate) fn stopped_by_embedder(vm: &Vm<HeapStore>) -> bool {
+    vm.host_state::<SgHostState>().is_some_and(|state| crate::limits::stopped_by_embedder(&state.deadline))
+}
+
+/// What ended a module that did not throw. Why one was interrupted was decided when it was.
+fn format_module_halt(vm: &Vm<HeapStore>, id: ModuleId, halt: Halt) -> String {
+    match vm.module_stopped_by_host(id) {
+        Some(by_embedder) => stop_text(by_embedder).to_owned(),
+        None => format_halt(vm, halt),
+    }
+}
+
 /// Settles the promise an `import()` gave the page.
 fn settle_import<'s>(
     cx: &'s Scope<'_, HeapStore>, modules: &Rc<RefCell<SgModuleHost>>, promise: Local<'s>, asked: (String, String), id: ModuleId, end: Result<(), Halt>,
@@ -404,10 +417,10 @@ fn settle_import<'s>(
         Ok(()) => return sg_builtins::resolve_promise(cx, promise, cx.module_namespace(id)?),
         Err(Halt::Throw) => {
             let reason = cx.caught()?;
-            (reason, describe_value(cx, reason))
+            (reason, describe_value_up_to(cx, reason, 2 * MAX_REASON_CHARS))
         }
         Err(halt) => {
-            let text = format_halt(cx.vm(), halt);
+            let text = format_module_halt(cx.vm(), id, halt);
             (failure(cx, &text)?, text)
         }
     };
@@ -486,7 +499,7 @@ pub(crate) fn settle(modules: &Rc<RefCell<SgModuleHost>>, vm: &Vm<HeapStore>, di
                     report_module_error(&cx, diag, error, None, true, root.late.then_some(root.key.1.as_str()), deadline);
                     RootEntry::Threw(text)
                 }
-                Err(halt) => RootEntry::Threw(format_halt(vm, halt)),
+                Err(halt) => RootEntry::Threw(format_module_halt(vm, root.id, halt)),
             }
         });
         let mut host = modules.borrow_mut();
@@ -712,7 +725,7 @@ pub(crate) fn advance(
     }
     match begin(vm, id) {
         // The engine stopped it, or has something missing.
-        Some(Err(halt)) if halt != Halt::Throw => fail(RootEntry::Threw(format_halt(vm, halt))),
+        Some(Err(halt)) if halt != Halt::Throw => fail(RootEntry::Threw(format_module_halt(vm, id, halt))),
         // What it threw is reported when its jobs have run.
         _ => {
             let mut host = modules.borrow_mut();

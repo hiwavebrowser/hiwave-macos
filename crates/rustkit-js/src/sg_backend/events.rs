@@ -354,11 +354,16 @@ pub(crate) struct Uncaught<'a> {
 
 /// Formats a JS value concisely without running any page code (no `toString`, no getters, no Proxy traps).
 pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String {
+    describe_value_up_to(cx, value, usize::MAX)
+}
+
+/// [`describe_value`] with no more than the first `units` code units of each of the page's strings.
+pub(crate) fn describe_value_up_to(cx: &Scope<'_, HeapStore>, value: Local, units: usize) -> String {
     match cx.kind(value) {
         Kind::Undefined | Kind::Hole => "undefined".to_owned(),
         Kind::Null => "null".to_owned(),
         Kind::Bool => if cx.to_boolean(value) { "true" } else { "false" }.to_owned(),
-        Kind::String => String::from_utf16_lossy(&cx.units(value)),
+        Kind::String => String::from_utf16_lossy(&cx.first_units(value, units)),
         Kind::Int32 | Kind::Double | Kind::BigInt => cx
             .to_units(value)
             .map(|u| String::from_utf16_lossy(&u))
@@ -366,14 +371,14 @@ pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
         Kind::Symbol => {
             let desc = cx.symbol_description(value).ok().filter(|d| cx.is_string(*d));
             match desc {
-                Some(d) => format!("Symbol({})", String::from_utf16_lossy(&cx.units(d))),
+                Some(d) => format!("Symbol({})", String::from_utf16_lossy(&cx.first_units(d, units))),
                 None => "Symbol()".to_owned(),
             }
         }
         Kind::Object => {
             if is_error_like(cx, value) {
-                let name = read_data_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
-                let msg = read_data_string_prop(cx, value, "message").unwrap_or_default();
+                let name = read_data_string_prop(cx, value, "name", units).unwrap_or_else(|| "Error".to_owned());
+                let msg = read_data_string_prop(cx, value, "message", units).unwrap_or_default();
                 return match (name.is_empty(), msg.is_empty()) {
                     (false, false) => format!("{name}: {msg}"),
                     (false, true) => name,
@@ -407,9 +412,9 @@ pub(crate) fn redacted_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
         Kind::Symbol => "<symbol>".to_owned(),
         Kind::Object => {
             if is_error_like(cx, value) {
-                let raw_name = read_data_string_prop(cx, value, "name");
+                let raw_name = read_data_string_prop(cx, value, "name", usize::MAX);
                 let std_name = crate::standard_name(raw_name.as_deref());
-                let len = read_data_string_prop(cx, value, "message").map_or(0, |m| m.chars().count());
+                let len = read_data_string_prop(cx, value, "message", usize::MAX).map_or(0, |m| m.chars().count());
                 return format!("<{std_name} message len={len}>");
             }
             if cx.class(value) == Class::Array {
@@ -449,7 +454,7 @@ fn is_error_like(cx: &Scope<'_, HeapStore>, obj: Local) -> bool {
 }
 
 /// Reads an own or inherited plain data property as a string without invoking getters or Proxy traps.
-fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> Option<String> {
+fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str, units: usize) -> Option<String> {
     let key = cx.key(prop).ok()?;
     let mut cur = obj;
     for _ in 0..16 {
@@ -458,7 +463,7 @@ fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> O
         }
         if let Ok(Some((attrs, val, _))) = cx.own(cur, key) {
             if !attrs.accessor() {
-                return cx.is_string(val).then(|| String::from_utf16_lossy(&cx.units(val)));
+                return cx.is_string(val).then(|| String::from_utf16_lossy(&cx.first_units(val, units)));
             }
         }
         let proto = cx.proto(cur).ok()?;
@@ -580,9 +585,9 @@ pub(crate) fn build_report(
             ("string", None, keep.then_some(s), Some(len))
         }
         Kind::Object if is_error_like(cx, value) => {
-            let raw_name = read_data_string_prop(cx, value, "name");
+            let raw_name = read_data_string_prop(cx, value, "name", usize::MAX);
             let std_name = crate::standard_name(raw_name.as_deref());
-            let (msg, len) = match read_data_string_prop(cx, value, "message") {
+            let (msg, len) = match read_data_string_prop(cx, value, "message", usize::MAX) {
                 Some(m) => {
                     let l = m.chars().count();
                     (keep.then_some(m), Some(l))
@@ -636,7 +641,7 @@ pub(crate) fn notify_rejections(
     diag: &SgDiag,
     realms: &[Option<SgRealmId>],
     current_realm: usize,
-    jobs: &super::JobBudget,
+    drain: &dyn Fn(),
     deadline: &ExecutionDeadline,
 ) {
     if !diag.rejection_events.get() || diag.announcing_rejections.get() || deadline.hit.get() {
@@ -657,7 +662,7 @@ pub(crate) fn notify_rejections(
         }
         let late = sg_builtins::late_handler_one(vm, |_cx, promise, reason, info| {
             if info.withheld == Some(false) {
-                let _ = dispatch_rejection(vm, diag, realms, "rejectionhandled", promise, reason, info.realm, jobs, deadline);
+                let _ = dispatch_rejection(vm, diag, realms, "rejectionhandled", promise, reason, info.realm, drain, deadline);
             }
             Ok(())
         });
@@ -679,7 +684,7 @@ pub(crate) fn notify_rejections(
                     promise,
                     reason,
                     info.realm,
-                    jobs,
+                    drain,
                     deadline,
                 )
             } else {
@@ -726,7 +731,7 @@ fn dispatch_rejection(
     promise: Local,
     reason: Local,
     sg_realm: u16,
-    jobs: &super::JobBudget,
+    drain: &dyn Fn(),
     deadline: &ExecutionDeadline,
 ) -> bool {
     let Some(realm_idx) = diag.realm_index_for_sg(sg_realm) else {
@@ -758,7 +763,7 @@ fn dispatch_rejection(
         }
     });
     if !deadline.hit.get() {
-        let _ = jobs.drain(vm, deadline, false);
+        drain();
     }
     canceled
 }
