@@ -38,6 +38,14 @@ pub struct CodedFrame {
     pub data: Box<[u8]>,
 }
 
+/// The output that plays a MediaSource's audio, for the calls that act on it at once, before the
+/// turn of the page they are made in ends.
+pub trait Sound {
+    /// `pause()` or a seek: silent until it is started again.
+    fn stop_now(&self);
+    fn mute_now(&self);
+}
+
 /// What an append changed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appended {
@@ -96,6 +104,9 @@ struct TrackBuffer {
     /// Indices into `frames` ordered by `(config, dts)` for video tracks, rebuilt only
     /// when `frames` mutates so `video_gop` avoids an O(N log N) full-track sort per tick.
     dts_index: Vec<usize>,
+    /// Where audio went, by a removal or for other frames in its place, since
+    /// [`SourceBuffer::take_audio_cut`]: (from, the last frame's start).
+    cuts: Vec<Span>,
     /// Inverse of `dts_index`: `pts_to_dts_pos[frame_idx]` is `frame_idx`'s position in `dts_index`.
     pts_to_dts_pos: Vec<usize>,
 }
@@ -290,6 +301,7 @@ impl SourceBuffer {
                     ranges: Vec::new(),
                     frames: Vec::new(),
                     longest: 0.0,
+                    cuts: Vec::new(),
                     dts_index: Vec::new(),
                     pts_to_dts_pos: Vec::new(),
                 })
@@ -586,6 +598,14 @@ impl SourceBuffer {
             .map_or(&[], |t| &t.frames)
     }
 
+    /// The first time at or after `t` whose audio went since the last call: an output that has it
+    /// queued must let it go.
+    pub fn take_audio_cut(&mut self, t: f64) -> Option<f64> {
+        let track = self.tracks.iter_mut().find(|t| !t.video)?;
+        let cuts = std::mem::take(&mut track.cuts);
+        cuts.into_iter().filter(|c| c.1 >= t).map(|c| c.0.max(t)).reduce(f64::min)
+    }
+
     /// What to feed the audio for [from, to): the configuration the first frame starting
     /// there was coded with (the current one when none does), and the frames starting in
     /// [from, to) in presentation order, up to the first coded with another configuration
@@ -741,12 +761,14 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
     let mut dropping = false;
     let video = t.video;
     let mut removal_end = f64::INFINITY;
+    let mut last = None;
     t.frames.retain(|f| {
         if f.pts < start {
             return true;
         }
         if f.pts < cut_to {
             dropping = true;
+            last = Some(f.pts);
             return false;
         }
         if video && dropping && !f.sync && removal_end.is_infinite() {
@@ -758,6 +780,14 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         }
         true
     });
+    if let Some(last) = last.filter(|_| !video) {
+        // Nobody asks for them without an audio output: a few, then one over all of them.
+        if t.cuts.len() == 32 {
+            let all = t.cuts.drain(..).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            t.cuts.extend(all);
+        }
+        t.cuts.push((start, last));
+    }
     let kept_end = t
         .frames
         .iter()
@@ -1579,5 +1609,31 @@ mod tests {
         sb.remove(0.0, 990.0);
         assert!(sb.tracks[0].frames.capacity() <= 64);
         assert!(sb.tracks[0].dts_index.capacity() <= 64);
+    }
+
+    #[test]
+    fn audio_that_went_is_told_once_from_the_position_on() {
+        let mut sb = SourceBuffer::new();
+        for file in ["init", "seg1", "seg2", "seg3", "seg4"] {
+            let end = if file == "init" { "mp4" } else { "m4s" };
+            sb.append(&fixture(&format!("a/{file}.{end}"))).unwrap();
+        }
+        assert_eq!(sb.take_audio_cut(0.0), None, "nothing went");
+        sb.remove(0.0, 1.0);
+        assert_eq!(sb.take_audio_cut(1.5), None, "before the position");
+        sb.remove(3.0, 3.5);
+        sb.remove(2.0, 2.5);
+        assert_eq!(sb.take_audio_cut(1.5), Some(2.0));
+        assert_eq!(sb.take_audio_cut(1.5), None, "told");
+        // Other frames in its place, the position in the middle of them.
+        sb.append(&fixture("a/seg4.m4s")).unwrap();
+        assert_eq!(sb.take_audio_cut(3.7), Some(3.7));
+        // Nobody asks: what is kept of it stays small, and covers it all.
+        for n in 0..100 {
+            sb.timestamp_offset = f64::from(n % 3);
+            sb.append(&fixture("a/seg2.m4s")).unwrap();
+        }
+        assert!(sb.tracks[0].cuts.len() <= 32);
+        assert!(sb.take_audio_cut(1.5).is_some_and(|at| at <= 1.55));
     }
 }

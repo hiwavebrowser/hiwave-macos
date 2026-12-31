@@ -225,6 +225,19 @@ pub struct AacOutput {
     format: CFRetained<CMFormatDescription>,
     renderer: Retained<AVSampleBufferAudioRenderer>,
     sync: Retained<AVSampleBufferRenderSynchronizer>,
+    /// [`Sound::stop_now`] stopped the clock since the last [`AacOutput::take_stopped`].
+    stopped: std::cell::Cell<bool>,
+}
+
+impl crate::mse::Sound for AacOutput {
+    fn stop_now(&self) {
+        self.set_rate(0.0);
+        self.stopped.set(true);
+    }
+
+    fn mute_now(&self) {
+        self.set_muted(true);
+    }
 }
 
 impl AacOutput {
@@ -262,6 +275,7 @@ impl AacOutput {
             format,
             renderer,
             sync,
+            stopped: Default::default(),
         })
     }
 
@@ -326,6 +340,10 @@ impl AacOutput {
     pub fn set_rate(&self, rate: f32) {
         // SAFETY: plain setter.
         unsafe { self.sync.setRate(rate) };
+    }
+
+    pub fn take_stopped(&self) -> bool {
+        self.stopped.take()
     }
 
     /// The rate the clock runs at (0: stopped).
