@@ -678,7 +678,7 @@ delete globalThis.__rustkit_app_read;
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "blobRecord", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "closeRefused", "compose", "cookieAccess", "customForm",
-    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
+    "decodeWait", "dispatchAtWindow", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
@@ -8129,7 +8129,7 @@ mod tests {
                  log.push(window.__c, String(window.onclick)); \
                  log.join(',')"
             ),
-            "true,undefined,click:true,true,undefined"
+            "true,null,click:true,true,null"
         );
     }
 
