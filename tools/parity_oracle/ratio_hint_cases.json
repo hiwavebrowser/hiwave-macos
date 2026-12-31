@@ -1,0 +1,173 @@
+{
+ "cases": [
+  {
+   "name": "width=\"245\"",
+   "html": "<!doctype html><img id=i width=\"245\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"245px\"",
+   "html": "<!doctype html><img id=i width=\"245px\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"245.5\"",
+   "html": "<!doctype html><img id=i width=\"245.5\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245.5 / 100"
+  },
+  {
+   "name": "width=\" 245 \"",
+   "html": "<!doctype html><img id=i width=\" 245 \" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"245abc\"",
+   "html": "<!doctype html><img id=i width=\"245abc\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"245%\"",
+   "html": "<!doctype html><img id=i width=\"245%\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\"245 %\"",
+   "html": "<!doctype html><img id=i width=\"245 %\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"50%\"",
+   "html": "<!doctype html><img id=i width=\"50%\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\"0\"",
+   "html": "<!doctype html><img id=i width=\"0\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 0 / 100"
+  },
+  {
+   "name": "width=\"0px\"",
+   "html": "<!doctype html><img id=i width=\"0px\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 0 / 100"
+  },
+  {
+   "name": "width=\"-245\"",
+   "html": "<!doctype html><img id=i width=\"-245\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\"+245\"",
+   "html": "<!doctype html><img id=i width=\"+245\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\".5\"",
+   "html": "<!doctype html><img id=i width=\".5\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\"1e3\"",
+   "html": "<!doctype html><img id=i width=\"1e3\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 1 / 100"
+  },
+  {
+   "name": "width=\"245.\"",
+   "html": "<!doctype html><img id=i width=\"245.\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 245 / 100"
+  },
+  {
+   "name": "width=\"\"",
+   "html": "<!doctype html><img id=i width=\"\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "width=\"auto\"",
+   "html": "<!doctype html><img id=i width=\"auto\" height=\"100\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "height=\"100px\"",
+   "html": "<!doctype html><img id=i width=\"200\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 100"
+  },
+  {
+   "name": "height=\"50%\"",
+   "html": "<!doctype html><img id=i width=\"200\" height=\"50%\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "height=\"0\"",
+   "html": "<!doctype html><img id=i width=\"200\" height=\"0\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 0"
+  },
+  {
+   "name": "video, 200px by 100px",
+   "html": "<!doctype html><video id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 100"
+  },
+  {
+   "name": "canvas, 200px by 100px",
+   "html": "<!doctype html><canvas id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 100"
+  },
+  {
+   "name": "iframe, 200px by 100px",
+   "html": "<!doctype html><iframe id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "embed, 200px by 100px",
+   "html": "<!doctype html><embed id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "object, 200px by 100px",
+   "html": "<!doctype html><object id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "input type=image, 200px by 100px",
+   "html": "<!doctype html><input type=image id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 100"
+  },
+  {
+   "name": "input type=text, 200px by 100px",
+   "html": "<!doctype html><input type=text id=i width=\"200px\" height=\"100px\">",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto"
+  },
+  {
+   "name": "the box of a picture not here yet",
+   "html": "<!doctype html><body style='margin:0'><img id=i width=\"200px\" height=\"100px\" style='width:100px;height:auto' src='http://127.0.0.1:9/none.png'>",
+   "js": "getComputedStyle(document.getElementById('i')).aspectRatio",
+   "chrome": "auto 200 / 100"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

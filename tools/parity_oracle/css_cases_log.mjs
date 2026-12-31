@@ -9,7 +9,9 @@ import { getDeterministicLaunchOptions } from './deterministic.mjs';
 
 const file = process.argv[2];
 const data = JSON.parse(readFileSync(file, 'utf8'));
-const browser = await chromium.launch(getDeterministicLaunchOptions({ requirePinned: true }));
+// `"scrollbars": true` in the file: Playwright hides them by default.
+const shown = data.scrollbars ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {};
+const browser = await chromium.launch({ ...getDeterministicLaunchOptions({ requirePinned: true }), ...shown });
 const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
 for (const c of data.cases) {
   await page.setContent(c.html);

@@ -131,6 +131,12 @@ fn has_class_exact(node: &Node, wanted: &str) -> bool {
 }
 
 #[inline]
+fn has_value(node: &Node, name: &str, wanted: &str) -> bool {
+    node.get_attribute(name)
+        .is_some_and(|v| v == wanted || (v.eq_ignore_ascii_case(wanted) && rustkit_dom::value_ignores_case(name)))
+}
+
+#[inline]
 fn matches_tag(node: &Node, wanted: &str) -> bool {
     match &node.node_type {
         rustkit_dom::NodeType::Element { tag_name, namespace, .. } => {
@@ -158,9 +164,9 @@ fn query_simple_walk(
                 SimpleSelector::TagClass(t, c) => matches_tag(child, t) && has_class_exact(child, c),
                 SimpleSelector::Id(id) => child.get_attribute("id") == Some(*id),
                 SimpleSelector::HasAttr(a) => child.get_attribute(a).is_some(),
-                SimpleSelector::AttrEq(a, v) => child.get_attribute(a) == Some(*v),
+                SimpleSelector::AttrEq(a, v) => has_value(child, a, v),
                 SimpleSelector::TagHasAttr(t, a) => matches_tag(child, t) && child.get_attribute(a).is_some(),
-                SimpleSelector::TagAttrEq(t, a, v) => matches_tag(child, t) && child.get_attribute(a) == Some(*v),
+                SimpleSelector::TagAttrEq(t, a, v) => matches_tag(child, t) && has_value(child, a, v),
             };
             if hit {
                 out.push(child.clone());
