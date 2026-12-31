@@ -148,35 +148,24 @@
         var top = px(0, base.h), right = px(1, base.w), bottom = px(2, base.h), left = px(3, base.w);
         return { x: base.x - left, y: base.y - top, w: base.w + left + right, h: base.h + top + bottom };
     }
-    // Whether a target whose rectangle is all zeros has a box all the same. Where the layout
-    // published none, the target is not rendered (`display: none`, its own or above it, or
-    // `contents`), or it is an inline element of no text, which has a box in Chrome. What tells them
-    // apart is the display of each element from the nearest ancestor with a box down to the target.
-    function hasBox(target) {
-        var path = [];
-        for (var el = target; !el.getClientRects().length;) {
-            path.push(el);
-            var up = el.assignedSlot || el.parentNode;
-            if (up && up.nodeType === 11) up = up.host;
-            else if (up && up.shadowRoot) return false;   // in no slot
-            if (!up || up.nodeType !== 1) return false;   // not in the document, or the root is hidden
-            el = up;
-        }
-        for (var i = path.length - 1; i >= 0; i--) {
-            var display = g.getComputedStyle(path[i]).display;
-            if (!/^inline/.test(display) && (display !== 'contents' || i === 0)) return false;
-        }
-        return true;
+    // The target's rect, or null where it has no box (`observedBox`, one host call). An svg shape has
+    // none in the layout, and another document's element has its own window's: both by their methods.
+    var Element = g.Element, SVGElement = g.SVGElement;
+    function targetRect(target) {
+        var own = target instanceof Element, svg = own && target instanceof SVGElement;
+        if (own && !svg) return __rk.observedBox(target);
+        if (!target.isConnected || !target.getClientRects().length && !(svg && __rk.observedBox(target))) return null;
+        var b = target.getBoundingClientRect();
+        return { x: b.left, y: b.top, w: b.width, h: b.height };
     }
+    var NO_BOX = { x: 0, y: 0, w: 0, h: 0 };
     function observeIntersections(io) {
         var rb = rootBounds(io), th = io.thresholds, t0 = now();
         io._targets.slice().forEach(function (target) {
-            var b = target.getBoundingClientRect();
-            var tr = { x: b.left, y: b.top, w: b.width, h: b.height };
+            var box = targetRect(target), boxed = !!box, tr = box || NO_BOX;
             var l = Math.max(tr.x, rb.x), t = Math.max(tr.y, rb.y);
             var r = Math.min(tr.x + tr.w, rb.x + rb.w), bt = Math.min(tr.y + tr.h, rb.y + rb.h);
             // Intersecting, or edge-adjacent, per the spec.
-            var boxed = target.isConnected && !!(tr.x || tr.y || tr.w || tr.h || hasBox(target));
             var inter = l <= r && t <= bt && boxed;
             var ir = inter ? { x: l, y: t, w: r - l, h: bt - t } : { x: 0, y: 0, w: 0, h: 0 };
             var ta = area(tr);
