@@ -571,6 +571,7 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+        let _stack_guard = self.enter_stack();
         self.dispatch_window(base, argc, construct, bridge, None)
     }
 
