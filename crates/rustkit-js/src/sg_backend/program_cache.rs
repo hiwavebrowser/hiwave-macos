@@ -78,8 +78,8 @@ pub(super) struct ModuleCache {
 
 impl ModuleCache {
     pub(super) fn get(&self, asked: &str, served: &str, source: &str) -> Option<LoadedModule> {
-        let _ = (asked, served, source);
-        None
+        let (kept, loaded) = self.loaded.get(&(asked.into(), served.into()))?;
+        (**kept == *source).then(|| loaded.clone())
     }
 
     pub(super) fn insert(&mut self, asked: &str, served: &str, source: &str, loaded: &LoadedModule) {
