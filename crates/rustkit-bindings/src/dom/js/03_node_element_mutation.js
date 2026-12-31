@@ -105,10 +105,8 @@
         if (o == null || !o[SLOT]) throw new TypeError('Failed to execute ' + how + ': parameter ' + (at || 1) + " is not of type 'Node'.");
         return o[SLOT];
     }
-    function needs(count, given, how) {
-        if (given < count) {
-            throw new TypeError('Failed to execute ' + how + ': ' + count + ' argument' + (count === 1 ? '' : 's') + ' required, but only ' + given + ' present.');
-        }
+    function tooFew(given, how) {
+        return new TypeError('Failed to execute ' + how + ': 2 arguments required, but only ' + given + ' present.');
     }
     // Why the host refused a write, in Chrome's words and order (`Node::EnsurePreInsertionValidity`).
     function refusal(name, op, parent, node, child, how, replacing) {
@@ -176,18 +174,16 @@
         return node;
     }
     Node.prototype.appendChild = function (node) {
-        needs(1, arguments.length, "'appendChild' on 'Node'");
         var after = HOOKS.appending && HOOKS.appending(node);
         var result = write('insert', this, node, null, "'appendChild' on 'Node'");
         if (after) after();
         return result;
     };
     Node.prototype.insertBefore = function (node, child) {
-        needs(2, arguments.length, "'insertBefore' on 'Node'");
+        if (arguments.length < 2) throw tooFew(arguments.length, "'insertBefore' on 'Node'");
         return write('insert', this, node, child, "'insertBefore' on 'Node'");
     };
     Node.prototype.removeChild = function (child) {
-        needs(1, arguments.length, "'removeChild' on 'Node'");
         return write('remove', this, child, null, "'removeChild' on 'Node'");
     };
     // ChildNode.remove(): a no-op for a node without a parent.
@@ -201,7 +197,7 @@
     // throws before touching the tree), then take `child` out.
     Node.prototype.replaceChild = function (node, child) {
         var how = "'replaceChild' on 'Node'";
-        needs(2, arguments.length, how);
+        if (arguments.length < 2) throw tooFew(arguments.length, how);
         nodeArg(node, how);
         nodeArg(child, how, 2);
         if (node === child) {
