@@ -1189,7 +1189,7 @@ fn layout_flex_container_at_run(
                         let ratio_height = (border - item.cross_pb()).max(0.0);
                         let flowed = item.layout_box.dimensions.content.height;
                         let min_auto = matches!(item.layout_box.style.min_height, Length::Auto)
-                            && matches!(item.layout_box.style.overflow_y, rustkit_css::Overflow::Visible);
+                            && !item.layout_box.style.overflow_y.is_scroll_container();
                         item.layout_box.dimensions.content.height =
                             if min_auto { ratio_height.max(flowed) } else { ratio_height };
                     }
@@ -1310,7 +1310,7 @@ fn layout_flex_container_at_run(
                             // sized this item (`ratio_cross`): conservative,
                             // an item with an unused ratio keeps the guess
                             // as it did before CB6c.
-                            && item.layout_box.style.aspect_ratio.is_none()))
+                            && preferred_ratio(item.layout_box).is_none()))
                 {
                     // Only an AUTHORED minimum floors it: without one,
                     // `min_cross_size` is that same one-line content floor.
@@ -1422,7 +1422,7 @@ fn layout_flex_container_at_run(
                 // one `min_cross_size` is the one-line content guess, and a
                 // stretched item in a 5px line is 5 (CB6c; Chrome for
                 // Testing 148), not that guess.
-                let floor = if authored_min || item.layout_box.style.aspect_ratio.is_some() {
+                let floor = if authored_min || preferred_ratio(item.layout_box).is_some() {
                     item.min_cross_size
                 } else {
                     0.0
@@ -2202,9 +2202,9 @@ fn create_flex_item<'a>(
     //     is explicitly asking to shrink to nothing and must keep getting it,
     //     which is why this tests the Length variant rather than `> 0.0`
     //     (resolve_length maps both Auto and Px(0) to 0.0).
-    //   - the item's own overflow on the main axis is `visible`; any other
-    //     value means the item can clip its content, so the content stops
-    //     floring the box.
+    //   - the item is not a scroll container on the main axis: its overflow
+    //     is `visible` or `clip`. A scroller can scroll to its content, so
+    //     the content stops flooring the box.
     //
     // estimate_min_content_width already returns a border-box figure for
     // element boxes (it adds padding+border itself) and a bare text measure
@@ -2217,13 +2217,11 @@ fn create_flex_item<'a>(
         },
         rustkit_css::Length::Auto
     ) && !webkit_box;
-    let main_overflow_is_visible = matches!(
-        match main_axis {
-            Axis::Horizontal => layout_box.style.overflow_x,
-            Axis::Vertical => layout_box.style.overflow_y,
-        },
-        rustkit_css::Overflow::Visible
-    );
+    let not_a_scroller = !match main_axis {
+        Axis::Horizontal => layout_box.style.overflow_x,
+        Axis::Vertical => layout_box.style.overflow_y,
+    }
+    .is_scroll_container();
 
     // §4.5's specified size suggestion: a definite main size caps the
     // content-based minimum (`width:0` with text inside stays 0 wide).
@@ -2237,7 +2235,7 @@ fn create_flex_item<'a>(
     };
     let min_main = if css_min_main > 0.0 {
         spec_main_to_border_box(css_min_main)
-    } else if specified_min_is_auto && main_overflow_is_visible {
+    } else if specified_min_is_auto && not_a_scroller {
         let content_min = match main_axis {
             // A size container (`container-type: inline-size` or `size`)
             // has inline-size containment: its content does not size it,
@@ -2299,7 +2297,7 @@ fn create_flex_item<'a>(
     };
     let auto_min_main = main_axis == Axis::Vertical
         && specified_min_is_auto
-        && main_overflow_is_visible
+        && not_a_scroller
         && matches!(
             layout_box.box_type,
             crate::BoxType::Block | crate::BoxType::Inline | crate::BoxType::AnonymousBlock
@@ -3668,7 +3666,7 @@ fn aspect_ratio_flex_base(
         return;
     }
     let style = &item.layout_box.style;
-    let css_ratio = style.aspect_ratio.filter(|r| *r > 0.0 && r.is_finite());
+    let css_ratio = preferred_ratio(item.layout_box);
     // IMG1: an image with no `aspect-ratio` of its own has its natural
     // one. In a column its height follows a specified or stretched width
     // through it (Chrome 148: a 400x200 image stretched in a 500px column
@@ -3787,10 +3785,20 @@ fn is_empty_video(b: &crate::LayoutBox) -> bool {
         if url.strip_prefix(crate::NO_RATIO_KEY_PREFIX).is_some_and(|k| k.starts_with("video:")))
 }
 
+/// The page's `aspect-ratio`, unless it is `auto <ratio>` on an image with a ratio of its own
+/// (css-sizing-4 §5.1). The `width` and `height` attributes are such an `auto` hint: Chrome 148
+/// makes a 400x200 image with `width=300 height=100` and `height: auto` 300x150 in a column.
+fn preferred_ratio(b: &crate::LayoutBox) -> Option<f32> {
+    b.style
+        .aspect_ratio
+        .filter(|r| *r > 0.0 && r.is_finite())
+        .filter(|_| !(b.style.aspect_ratio_auto && natural_image_ratio(b).is_some()))
+}
+
 /// The ratio that gives an auto-height replaced box its height from its used width in a row: its
 /// natural one, or the page's `aspect-ratio` when it has sizes and no ratio of its own.
 fn row_replaced_ratio(b: &crate::LayoutBox) -> Option<f32> {
-    match (&b.box_type, b.style.aspect_ratio.filter(|r| *r > 0.0 && r.is_finite())) {
+    match (&b.box_type, preferred_ratio(b)) {
         (crate::BoxType::Image { url, .. }, Some(ratio)) if crate::key_has_no_ratio(url) => Some(ratio),
         (_, Some(_)) => None,
         (_, None) => natural_image_ratio(b),
