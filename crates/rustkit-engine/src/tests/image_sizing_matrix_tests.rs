@@ -141,6 +141,47 @@ fn width_and_height_attributes_against_author_css_are_as_in_chrome() {
     );
 }
 
+/// `aspect-ratio: auto 3 / 1` (what `width=300 height=100` stands for) gives way to the image's own
+/// 2:1 once there is an image, in a shrunk row and in a column too; without `auto` it does not.
+/// Expected values from Chrome for Testing 148.0.7778.216.
+#[test]
+fn an_auto_ratio_gives_way_to_the_images_own_in_flex_boxes() {
+    check(
+        "auto_ratio",
+        br#"<!doctype html><style>body{margin:0}div{display:flex;width:200px;align-items:flex-start}img{min-width:0}</style>
+<div><img id=b1 src=i400.png width=300 height=100 style="height:auto"></div>
+<div style="align-items:stretch"><img id=b2 src=i400.png width=300 height=100 style="height:auto"></div>
+<div><img id=b3 src=i400.png style="aspect-ratio:auto 3/1"></div>
+<div><img id=b4 src=i400.png style="aspect-ratio:3/1"></div>
+<div style="flex-direction:column;width:500px"><img id=b5 src=i400.png style="width:300px;aspect-ratio:auto 3/1"></div>
+<div style="flex-direction:column;width:500px"><img id=b6 src=i400.png style="width:300px;aspect-ratio:3/1"></div>"#,
+        "dpr1 b1:200x100:p400:n400x200 b2:200x100:p400:n400x200 b3:200x100:p400:n400x200 b4:200x67:p400:n400x200 b5:300x150:p400:n400x200 b6:300x100:p400:n400x200",
+    );
+}
+
+/// `overflow: clip` is no scroll container, so a flex or grid item keeps its content-based minimum;
+/// Chrome's own sheet gives it to `video`, `canvas`, `iframe` and text fields. `hidden` is one.
+/// Expected values from Chrome for Testing 148.0.7778.216.
+#[test]
+fn a_clipping_item_keeps_its_automatic_minimum_and_a_scroller_does_not() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+    let page = r#"<!doctype html><style>body{margin:0}.f{display:flex;width:100px}.g{display:grid;grid-template-columns:1fr 1fr;width:100px}i{display:block;width:300px;height:10px}</style>
+<div class=f><div id=clip style="overflow:clip"><i></i></div></div><div class=f><div id=hidden style="overflow:hidden"><i></i></div></div>
+<div class=f><video id=video></video></div><div class=f><canvas id=canvas></canvas></div>
+<div class=g><div id=gclip style="overflow:clip"><i></i></div><p>x</p></div><div class=g><div id=ghidden style="overflow:hidden"><i></i></div><p>x</p></div>
+<div class=g><canvas id=gcanvas></canvas><p>x</p></div>"#;
+    engine.load_html(view, page).expect("load_html");
+    let got = engine
+        .execute_script(
+            view,
+            "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) {\
+             return e.id + ':' + Math.round(e.getBoundingClientRect().width); }).join(' ')",
+        )
+        .expect("script");
+    assert_eq!(got, "String(\"clip:300 hidden:100 video:300 canvas:300 gclip:300 ghidden:50 gcanvas:300\")");
+}
+
 /// IMG-ATTR-UNITS: `width` and `height` on `<img>` are HTML dimension
 /// values (HTML §2.3.4.4): `245px` is 245 and `7xyz` is 7 (the text after
 /// the number is dropped), `50%` a percentage of the containing block,
