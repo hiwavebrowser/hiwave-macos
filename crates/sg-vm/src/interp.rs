@@ -628,6 +628,7 @@ impl<S: Store> Vm<S> {
             let native = &natives[n as usize];
             (native.function, native.constructor)
         };
+        let _frame = place.map(|(id, pc)| self.origin.enter_interpreted(id, pc));
         if construct && !constructor {
             let halt = self.unworded(ErrorKind::Type, "not a constructor");
             if halt == Halt::Throw && self.pending_needs_stack() {
@@ -637,7 +638,6 @@ impl<S: Store> Vm<S> {
         }
         let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
-        let _frame = place.map(|(id, pc)| self.origin.enter_interpreted(id, pc));
         let scope = Scope::open(self);
         match function(&scope, Args::new(window, argc, construct)) {
             Ok(result) => Ok(scope.peek(result)),
@@ -753,6 +753,8 @@ impl<S: Store> Vm<S> {
             } else {
                 self.receiver(f, from, true)?;
             }
+            // What fails before this leaves it to the handler of the interpreter's loop: no plain call looks here.
+            self.origin.aside.set(None);
         } else if let Some(this) = this {
             registers[from + 1].set(this);
         } else if f.flags.this && !f.flags.strict && !registers[from + 1].get().is_object() {
@@ -1439,9 +1441,7 @@ impl<S: Store> Vm<S> {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 if construct { self.origin.aside.set(Some((at.id, (pc as u32).wrapping_sub(1)))); }
-                                let made = self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, under + frames.len());
-                                if construct { self.origin.aside.set(None); }
-                                let (call_base, end, caller_realm) = ok!(made);
+                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, under + frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
                                 self.origin.push_call(call_base as u32, number, u32::from(argc), construct, pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
@@ -1550,6 +1550,7 @@ impl<S: Store> Vm<S> {
                 continue 'run;
             };
 
+            self.origin.aside.set(None);
             let interrupted = halt == Halt::Interrupted;
             if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
                 leave!();

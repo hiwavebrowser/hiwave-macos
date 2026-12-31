@@ -771,7 +771,8 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// Shows `each` the calls under way, the innermost first, until it says `false`: the script calls, and the native
-    /// methods between them that have a name. It ends where the host began. `each` runs no code of the page.
+    /// methods between them that have a name. It ends where the host began. `each` must not enter or leave
+    /// a frame, so it runs no code of the page and calls nothing native: the lists of calls are borrowed meanwhile.
     pub fn stack_frames<'s>(&'s self, mut each: impl FnMut(StackFrame<'s>) -> bool) {
         self.vm.origin.walk(self.vm, |step| {
             !each(match step {
