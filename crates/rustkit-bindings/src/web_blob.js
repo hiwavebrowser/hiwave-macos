@@ -380,21 +380,38 @@
     var defineProp = Object.defineProperty;
     var hasOwnKey = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
     var ERROR_CTORS = { EvalError: EvalError, RangeError: RangeError, ReferenceError: ReferenceError, SyntaxError: SyntaxError, TypeError: TypeError, URIError: URIError };
-    def('structuredClone', function structuredClone(value) {
-        if (arguments.length === 0) throw new TypeError("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.");
+    var DOMExceptionNow = g.DOMException, source = Function.prototype.call.bind(Function.prototype.toString);
+    var tagged = Function.prototype.call.bind(Object.prototype.toString), isUnder = Function.prototype.call.bind(Object.prototype.isPrototypeOf);
+    var GENERATORS = [Object.getPrototypeOf(function* () {}).prototype, Object.getPrototypeOf(async function* () {}).prototype];
+    var LANGUAGE = ['Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'FinalizationRegistry'];
+    var PLATFORM = ['Node', 'Event', 'EventTarget', 'AbortController', 'MessageChannel', 'CSSStyleDeclaration'];
+    // What an object that has no clone is called in the error; undefined for one that has.
+    function uncloneable(v) {
+        if (v === g) return '#<Window>';
+        function is(names) {
+            for (var i = 0; i < names.length; i++) if (typeof g[names[i]] === 'function' && v instanceof g[names[i]]) return tagged(v).slice(8, -1);
+        }
+        if (isUnder(GENERATORS[0], v) || isUnder(GENERATORS[1], v)) return tagged(v);
+        var name = is(LANGUAGE);
+        if (name) return '#<' + name + '>';
+        name = is(PLATFORM);
+        if (name) return name + ' object';
+    }
+    // `how`: the call as an error names it: "'structuredClone' on 'Window'".
+    function cloneFor(value, how) {
         var seen = new Map();
         // An own property of the clone is a data property whatever its name: `out[k] = ...` would set the
         // prototype for `__proto__` (CreateDataProperty, HTML 2.7.3).
         function put(out, k, val) {
             defineProp(out, k, { value: val, writable: true, enumerable: true, configurable: true });
         }
-        function fail(what) { throw domError(what + ' could not be cloned.', 'DataCloneError'); }
+        function fail(what) { throw domError('Failed to execute ' + how + ': ' + what + ' could not be cloned.', 'DataCloneError'); }
         function clone(v) {
             if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {
-                if (typeof v === 'symbol') fail('Symbol()');
+                if (typeof v === 'symbol') fail(String(v));
                 return v;
             }
-            if (typeof v === 'function') fail(String(v).slice(0, 40));
+            if (typeof v === 'function') fail(source(v));
             if (seen.has(v)) return seen.get(v);
             var out;
             if (v instanceof Date) { out = new Date(v.getTime()); seen.set(v, out); return out; }
@@ -410,6 +427,9 @@
             if (v instanceof Blob) { seen.set(v, v); return v; }
             if (v instanceof Map) { out = new Map(); seen.set(v, out); v.forEach(function (val, key) { out.set(clone(key), clone(val)); }); return out; }
             if (v instanceof Set) { out = new Set(); seen.set(v, out); v.forEach(function (val) { out.add(clone(val)); }); return out; }
+            if (typeof DOMExceptionNow === 'function' && v instanceof DOMExceptionNow) {
+                out = new DOMExceptionNow(v.message, v.name); delete out.stack; seen.set(v, out); return out;
+            }
             if (v instanceof Error) {
                 var C = hasOwnKey(ERROR_CTORS, v.name) ? ERROR_CTORS[v.name] : Error;
                 out = new C(v.message); seen.set(v, out);
@@ -421,15 +441,20 @@
                 Object.keys(v).forEach(function (k) { put(out, k, clone(v[k])); });
                 return out;
             }
-            if (v.nodeType !== undefined && typeof v.cloneNode === 'function') fail('A DOM node');
-            if (typeof Promise === 'function' && v instanceof Promise) fail('#<Promise>');
-            if (typeof WeakMap === 'function' && (v instanceof WeakMap || v instanceof WeakSet)) fail('#<' + (v instanceof WeakMap ? 'WeakMap' : 'WeakSet') + '>');
+            var refused = uncloneable(v);
+            if (refused) fail(refused);
             out = {}; seen.set(v, out);
             Object.keys(v).forEach(function (k) { put(out, k, clone(v[k])); });
             return out;
         }
         return clone(value);
+    }
+    def('structuredClone', function structuredClone(value) {
+        if (arguments.length === 0) throw new TypeError("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.");
+        return cloneFor(value, "'structuredClone' on 'Window'");
     });
+    // For the calls that clone what they are given: messages, history.
+    if (typeof __rk !== 'undefined') __rk.cloneFor = cloneFor;
 
     // For web_file_reader.js, which deletes it: a Blob's bytes.
     Object.defineProperty(g, '__rkBlobBytes', { value: function (blob) { return blob[BYTES]; }, configurable: true, writable: true });

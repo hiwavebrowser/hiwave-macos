@@ -191,7 +191,7 @@
         if (args.length < 2) {
             throw new TypeError("Failed to execute '" + method + "' on 'History': 2 arguments required, but only " + args.length + ' present.');
         }
-        var state = structuredClone(args[0]);
+        var state = __rk.cloneFor(args[0], "'" + method + "' on 'History'");
         var url = loc.href, raw = args[2];
         if (raw !== undefined && raw !== null) {
             var target;

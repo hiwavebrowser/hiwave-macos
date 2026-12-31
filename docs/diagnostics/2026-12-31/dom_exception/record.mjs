@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const page = `<!doctype html><body><script src="cases.js"></script><script>
 navigator.userAgentData.getHighEntropyValues(['uaFullVersion']).then(function (ua) {
-  fetch('/done', { method: 'POST', body: 'Chrome ' + ua.uaFullVersion + '\\n' + said });
+  fetch('/done', { method: 'POST', body: 'Chrome ' + ua.uaFullVersion + '\\n' + lines });
 });
 </script>`;
 let browser;

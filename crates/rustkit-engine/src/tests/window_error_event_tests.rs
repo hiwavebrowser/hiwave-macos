@@ -107,11 +107,7 @@ fn the_probe_page_records_what_the_pinned_chrome_records() {
         &format!("Uncaught SyntaxError: Failed to execute 'appendChild' on 'Node': Unexpected token '=' | (the document, or none) | error SyntaxError | positioned true | {own}"),
         Some(&format!("Uncaught SyntaxError: expected token 'identifier', got '=' in identifier parsing at line 1, col 5 | (the document, or none) | error SyntaxError | positioned false | {own}")),
     );
-    // The engine's own errors for the page's calls: its wording; an invalid selector of this shape does not throw here.
-    differ(
-        &format!("Uncaught HierarchyRequestError: Failed to execute 'appendChild' on 'Node': The new child element contains the parent. | window_error_page.js | error HierarchyRequestError | positioned true | {own}"),
-        Some(&format!("Uncaught HierarchyRequestError: Failed to execute 'appendChild' on 'Node'. | window_error_page.js | error HierarchyRequestError | positioned true | {own}")),
-    );
+    // An invalid selector of this shape does not throw here.
     differ(
         &format!("Uncaught SyntaxError: Failed to execute 'querySelector' on 'Document': '#page!!' is not a valid selector. | window_error_page.js | error SyntaxError | positioned true | {own}"),
         None,

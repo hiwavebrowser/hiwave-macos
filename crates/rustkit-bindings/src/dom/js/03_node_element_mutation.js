@@ -100,12 +100,53 @@
 
     // Tree moves. Each is one host write; a failed validity check throws
     // the DOMException the host names and leaves the tree untouched.
-    function nodeArg(o, method) {
-        if (o == null || !o[SLOT]) {
-            throw new TypeError("Failed to execute '" + method +
-                "' on 'Node': parameter 1 is not of type 'Node'.");
-        }
+    // Here and below `how` is the call as an error names it: "'appendChild' on 'Node'".
+    function nodeArg(o, how, at) {
+        if (o == null || !o[SLOT]) throw new TypeError('Failed to execute ' + how + ': parameter ' + (at || 1) + " is not of type 'Node'.");
         return o[SLOT];
+    }
+    function needs(count, given, how) {
+        if (given < count) {
+            throw new TypeError('Failed to execute ' + how + ': ' + count + ' argument' + (count === 1 ? '' : 's') + ' required, but only ' + given + ' present.');
+        }
+    }
+    // Why the host refused a write, in Chrome's words and order (`Node::EnsurePreInsertionValidity`).
+    function refusal(name, op, parent, node, child, how, replacing) {
+        return new DOMException('Failed to execute ' + how + ': ' + reason(name === 'NotFoundError', op, parent, node, child, replacing), name);
+    }
+    function reason(missing, op, parent, node, child, replacing) {
+        var t = slotOf(parent).t, kind = slotOf(node).t, n;
+        if (t !== 1 && t !== 9 && t !== 11) return 'This node type does not support this method.';
+        if (missing) {
+            return op === 'remove' ? 'The node to be removed is not a child of this node.' : replacing ? 'The node to be replaced is not a child of this node.' :
+                'The node before which the new node is to be inserted is not a child of this node.';
+        }
+        for (n = parent; n; n = n.parentNode) if (n === node) return 'The new child element contains the parent.';
+        var wrong = kind === 9 || kind === 10 || kind === 2 ? node : null, elements = kind === 1 ? 1 : 0;
+        if (t === 9) {
+            if (kind === 10) wrong = null;
+            else if (kind === 3 || kind === 4) wrong = node;
+            for (n = kind === 11 ? node.firstChild : null; n && !wrong; n = n.nextSibling) {
+                if (slotOf(n).t === 3 || slotOf(n).t === 4) wrong = n;
+                else if (slotOf(n).t === 1) elements++;
+            }
+        }
+        if (wrong) return "Nodes of type '" + wrong.nodeName + "' may not be inserted inside nodes of type '" + parent.nodeName + "'.";
+        if (t === 9 && (elements || kind === 10)) return documentReason(parent, child, replacing, elements);
+        return 'The new child element contains the parent.';
+    }
+    // `elements`: how many the write brings; none, and it brings a doctype.
+    function documentReason(doc, child, replacing, elements) {
+        var after = false, doctype = false, root = false, late = false;
+        for (var n = doc.firstChild; n; n = n.nextSibling) {
+            if (n === child) after = true;
+            if (n === child && replacing) continue;
+            var t = slotOf(n).t;
+            if (t === 10) { doctype = true; late = late || after; }
+            if (t === 1) root = true;
+        }
+        if (elements) return elements > 1 || root && !late ? 'Only one element on document allowed.' : "Can't insert an element before a doctype.";
+        return doctype && child ? 'Only one doctype on document allowed.' : root ? "Can't insert a doctype after the root element." : 'Only one doctype on document allowed.';
     }
     // `replacing`: `child` is the node this call takes out (replaceChild,
     // and replaceWith while `this` is still in place), so the Document
@@ -113,20 +154,20 @@
     // A wrapper from an older document names no node here: -1 makes the host answer NotFoundError
     // instead of reusing its bare id. One function, not one per write (DOM-BINDING-CALL).
     function here(s) { return s.gen === gen ? s.id : -1; }
-    function write(op, parent, node, child, method, replacing) {
-        var p = slotOf(parent), n = nodeArg(node, method);
+    function write(op, parent, node, child, how, replacing) {
+        var p = slotOf(parent), n = nodeArg(node, how);
         // DOM-NODE-TABLE: a tree held weakly goes back to strong before it changes.
         if (p.tok) promote(parent);
         if (n.tok) promote(node);
         if (child != null) promote(child);
-        var c = child == null ? null : here(nodeArg(child, method));
+        var c = child == null ? null : here(nodeArg(child, how, 2));
         var isCharData = n.t === 3 || n.t === 8;
         var m = (domVersion++, HOOKS.mutation) && HOOKS.mutation.tree(op, parent, node, child);
         var inserted = op === 'insert' && HOOKS.freshScripts && HOOKS.scripts.inserting(node, parent);
         // A fragment's frames are read before it empties (web_frames.js `before`).
         var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
         var noFrames = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
-        if (typeof noFrames === 'string') throw new DOMException("Failed to execute '" + method + "' on 'Node'.", noFrames);
+        if (typeof noFrames === 'string') throw refusal(noFrames, op, parent, node, child, how, replacing);
         if (m) m();
         if (HOOKS.slots) HOOKS.slots();
         if (inserted) inserted();
@@ -135,19 +176,19 @@
         return node;
     }
     Node.prototype.appendChild = function (node) {
+        needs(1, arguments.length, "'appendChild' on 'Node'");
         var after = HOOKS.appending && HOOKS.appending(node);
-        var result = write('insert', this, node, null, 'appendChild');
+        var result = write('insert', this, node, null, "'appendChild' on 'Node'");
         if (after) after();
         return result;
     };
     Node.prototype.insertBefore = function (node, child) {
-        if (arguments.length < 2) {
-            throw new TypeError("Failed to execute 'insertBefore' on 'Node': 2 arguments required.");
-        }
-        return write('insert', this, node, child, 'insertBefore');
+        needs(2, arguments.length, "'insertBefore' on 'Node'");
+        return write('insert', this, node, child, "'insertBefore' on 'Node'");
     };
     Node.prototype.removeChild = function (child) {
-        return write('remove', this, child, null, 'removeChild');
+        needs(1, arguments.length, "'removeChild' on 'Node'");
+        return write('remove', this, child, null, "'removeChild' on 'Node'");
     };
     // ChildNode.remove(): a no-op for a node without a parent.
     [Element, CharacterData].forEach(function (C) {
@@ -159,21 +200,20 @@
     // DOM §4.2.3 replace: validate by inserting `node` first (insertBefore
     // throws before touching the tree), then take `child` out.
     Node.prototype.replaceChild = function (node, child) {
-        if (arguments.length < 2) {
-            throw new TypeError("Failed to execute 'replaceChild' on 'Node': 2 arguments required.");
-        }
-        nodeArg(node, 'replaceChild');
-        nodeArg(child, 'replaceChild');
+        var how = "'replaceChild' on 'Node'";
+        needs(2, arguments.length, how);
+        nodeArg(node, how);
+        nodeArg(child, how, 2);
         if (node === child) {
             if (child.parentNode !== this) {
-                throw new DOMException("Failed to execute 'replaceChild' on 'Node'.", 'NotFoundError');
+                throw refusal('NotFoundError', 'insert', this, node, child, how, true);
             }
             return child;
         }
         var self = this;
         return batch(function () {
-            write('insert', self, node, child, 'replaceChild', true);
-            return write('remove', self, child, null, 'replaceChild');
+            write('insert', self, node, child, how, true);
+            return write('remove', self, child, null, how);
         });
     };
 
@@ -190,19 +230,19 @@
         nodes.forEach(function (n) { var p = n.parentNode; if (p) p.removeChild(n); });
         return nodes;
     }
-    function insertAll(parent, nodes, ref, method, replacing) {
+    function insertAll(parent, nodes, ref, how, replacing) {
         if (nodes.length === 1) {
-            write('insert', parent, nodes[0], ref, method, replacing);
+            write('insert', parent, nodes[0], ref, how, replacing);
             return;
         }
         if (!nodes.length) return;
         // Neither step is a call page script can see, as in Chrome.
         var f = newFragment.call(parent.nodeType === 9 ? parent : parent.ownerDocument || g.document);
         try {
-            nodes.forEach(function (n) { write('insert', f, n, null, method, true); });
-            write('insert', parent, f, ref, method, replacing);
+            nodes.forEach(function (n) { write('insert', f, n, null, how, true); });
+            write('insert', parent, f, ref, how, replacing);
         } catch (e) {
-            while (f.firstChild) write('remove', f, f.firstChild, null, method);
+            while (f.firstChild) write('remove', f, f.firstChild, null, how);
             throw e;
         }
     }
@@ -220,30 +260,32 @@
         return s;
     }
     [Element, DocumentFragment].forEach(function (C) {
+        var on = C === Element ? " on 'Element'" : " on 'DocumentFragment'";
         C.prototype.append = function () {
             var self = this, nodes = toNodes(arguments);
-            batch(function () { insertAll(self, nodes, null, 'append'); });
+            batch(function () { insertAll(self, nodes, null, "'append'" + on); });
         };
         C.prototype.prepend = function () {
             var self = this, nodes = toNodes(arguments);
-            batch(function () { insertAll(self, nodes, self.firstChild, 'prepend'); });
+            batch(function () { insertAll(self, nodes, self.firstChild, "'prepend'" + on); });
         };
         C.prototype.replaceChildren = function () {
             var self = this, nodes = toNodes(arguments);
             batch(function () {
                 while (self.firstChild) self.removeChild(self.firstChild);
-                insertAll(self, nodes, null, 'replaceChildren');
+                insertAll(self, nodes, null, "'replaceChildren'" + on);
             });
         };
     });
     [Element, CharacterData].forEach(function (C) {
+        var on = C === Element ? " on 'Element'" : " on 'CharacterData'";
         C.prototype.before = function () {
             var p = this.parentNode;
             if (!p) return;
             var args = Array.prototype.slice.call(arguments);
             var prev = viableSibling(this, 'previousSibling', args);
             var nodes = toNodes(args);
-            batch(function () { insertAll(p, nodes, prev ? prev.nextSibling : p.firstChild, 'before'); });
+            batch(function () { insertAll(p, nodes, prev ? prev.nextSibling : p.firstChild, "'before'" + on); });
         };
         C.prototype.after = function () {
             var p = this.parentNode;
@@ -251,7 +293,7 @@
             var args = Array.prototype.slice.call(arguments);
             var next = viableSibling(this, 'nextSibling', args);
             var nodes = toNodes(args);
-            batch(function () { insertAll(p, nodes, next, 'after'); });
+            batch(function () { insertAll(p, nodes, next, "'after'" + on); });
         };
         C.prototype.replaceWith = function () {
             var p = this.parentNode;
@@ -261,10 +303,10 @@
             var self = this, nodes = toNodes(args);
             batch(function () {
                 if (self.parentNode === p) {
-                    insertAll(p, nodes, self, 'replaceWith', true);
+                    insertAll(p, nodes, self, "'replaceWith'" + on, true);
                     p.removeChild(self);
                 } else {
-                    insertAll(p, nodes, next, 'replaceWith');
+                    insertAll(p, nodes, next, "'replaceWith'" + on);
                 }
             });
         };
@@ -316,7 +358,7 @@
     Node.prototype.isEqualNode = function (other) {
         slotOf(this);
         if (other === null) return false;
-        nodeArg(other, 'isEqualNode');
+        nodeArg(other, "'isEqualNode' on 'Node'");
         return equalNodes(this, other);
     };
     var positions = { DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2,
@@ -328,7 +370,7 @@
     // DOM §4.4 compareDocumentPosition, answered for `other` relative to
     // `this`. Nodes in different trees get a consistent order by NodeId.
     Node.prototype.compareDocumentPosition = function (other) {
-        var o = nodeArg(other, 'compareDocumentPosition'), s = slotOf(this);
+        var o = nodeArg(other, "'compareDocumentPosition' on 'Node'"), s = slotOf(this);
         if (this === other) return 0;
         var a = ancestry(this), b = ancestry(other);
         if (a[0] !== b[0]) return 1 | 32 | (s.id < o.id ? 4 : 2);

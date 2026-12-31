@@ -21,10 +21,12 @@ fn comparable(line: &str) -> String {
 fn a_dom_exception_is_as_in_chrome() {
     let said = spawn_script_thread("dom-exception", || {
         let bindings = DomBindings::new(JsRuntime::new().expect("runtime")).expect("bindings");
+        // Of the selectors the cases ask for, none is one.
+        bindings.set_selector_matcher(Rc::new(|_, _, _| None));
         let document = Document::parse_html("<!doctype html><html><head></head><body></body></html>").expect("document");
         bindings.set_document(Rc::new(document)).expect("set_document");
         bindings.evaluate_named(CASES, "cases.js").expect("cases");
-        match bindings.evaluate("said").expect("said") {
+        match bindings.evaluate("lines").expect("lines") {
             JsValue::String(text) => text,
             other => panic!("{other:?}"),
         }

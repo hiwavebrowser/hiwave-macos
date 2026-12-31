@@ -127,7 +127,7 @@
     // DOM §4.5 importNode: a copy for this document. Nodes here all share
     // the one Rust Document, so importing is cloning.
     Document.prototype.importNode = function (node, deep) {
-        nodeArg(node, 'importNode');
+        nodeArg(node, "'importNode' on 'Document'");
         if (node.nodeType === 9) {
             throw new DOMException("Failed to execute 'importNode' on 'Document': " +
                 'The node provided is a document, which may not be imported.', 'NotSupportedError');

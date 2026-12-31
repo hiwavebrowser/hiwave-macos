@@ -79,11 +79,11 @@
         });
         return ports;
     }
-    function serialize(message, ports) {
+    function serialize(message, ports, how) {
         if (PORTS.has(message) && ports.indexOf(message) < 0) {
             throw cloneError('A MessagePort could not be cloned because it was not transferred.');
         }
-        return PORTS.has(message) ? message : g.structuredClone(message);
+        return PORTS.has(message) ? message : __rk.cloneFor(message, how);
     }
 
     // Each message waiting on a started port has one delivery task queued.
@@ -112,7 +112,7 @@
         var list = options;
         if (options && typeof options === 'object' && typeof options[Symbol.iterator] !== 'function') list = options.transfer;
         var ports = transferPorts(list, this);
-        var data = serialize(message, ports);
+        var data = serialize(message, ports, "'postMessage' on 'MessagePort'");
         var target = s.closed ? null : s.other;
         if (!target || PORTS.get(target).closed) return;
         PORTS.get(target).queue.push({ data: data, ports: ports });
@@ -225,7 +225,7 @@
             origin = u.origin;
         }
         var ports = transferPorts(transfer, null);
-        var data = serialize(message, ports);
+        var data = serialize(message, ports, "'postMessage' on 'Window'");
         task(function () {
             var own = g.location ? String(g.location.origin) : 'null';
             if (origin !== null && (own === 'null' || origin !== own)) return;
