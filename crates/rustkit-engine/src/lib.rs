@@ -163,6 +163,8 @@ mod incremental_layout;
 mod forced_reuse;
 mod background_patch;
 mod root_restyle;
+mod hidden_styles;
+use hidden_styles::style_hidden_reads;
 mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
@@ -718,6 +720,9 @@ mod wrapped_inline_align_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/ro_hidden_target_tests.rs"]
 mod ro_hidden_target_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_style_read_tests.rs"]
+mod hidden_style_read_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/root_class_paint_tests.rs"]
 mod root_class_paint_tests;
@@ -1428,7 +1433,7 @@ mod style_memo;
 use style_memo::*;
 mod layout_build;
 #[cfg(test)]
-use layout_build::HIDDEN_WALK_GRACE_BUILDS;
+use layout_build::SVG_WALK_GRACE_BUILDS;
 mod box_build;
 mod svg_layout;
 use svg_layout::*;

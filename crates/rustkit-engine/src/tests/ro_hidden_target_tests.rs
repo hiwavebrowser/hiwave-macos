@@ -1,11 +1,10 @@
 //! RO-TICK-FORCED-LAYOUT: a ResizeObserver whose target sits in a
 //! `display: none` subtree (yahoo's search widget iframe) is polled with
 //! `getComputedStyle` on every observer tick, and the engine ticks after
-//! each layout it publishes. Today every such tick finds the target
-//! unstyled (YAHOO-Y1) and forces a full build that styles the hidden
-//! subtrees: one forced layout per relayout for as long as the page runs
-//! (yahoo: ~31-41 a minute, ~2 s). The page's writes here touch only
-//! visible boxes, so after the first walk nothing should be forced.
+//! each layout it publishes. Such a tick finds the target unstyled (YAHOO-Y1)
+//! after each build and has it styled, beside the layout there is: it must not
+//! force a layout (yahoo: ~31-41 forced a minute, ~2 s). What the read styles,
+//! and that later builds style nothing for it, is `hidden_style_read_tests`'.
 //! Runs in: the headless engine suite (`cargo test -p rustkit-engine --lib
 //! --features headless ro_hidden_target_tests`), batch gate stage 1.
 
@@ -38,7 +37,7 @@ fn a_resize_observer_on_a_hidden_target_does_not_force_a_layout_per_relayout() {
             "new ResizeObserver(function(){}).observe(document.getElementById('f')); 1",
         )
         .unwrap();
-    // Let the first observation and the hidden walk it may ask for settle.
+    // Let the first observation settle.
     for _ in 0..2 {
         engine
             .execute_script(
@@ -66,11 +65,11 @@ fn a_resize_observer_on_a_hidden_target_does_not_force_a_layout_per_relayout() {
         forced(&engine, view) - before,
         0,
         "six writes to a visible box, each laid out by the engine, then an observer tick: \
-         forced layouts per cycle {per_cycle:?}; the hidden walk lapses on a build no read preceded"
+         forced layouts per cycle {per_cycle:?}"
     );
 }
 
-/// The walk kept for the grace builds must not hold back a real size change:
+/// A style read while the target was hidden must not hold back a real size change:
 /// a hidden observed target that is shown reports its new content box in the
 /// task that showed it. Chrome 148.0.7778.216 (tools: a ResizeObserver on this
 /// page's iframe, then `#h` shown, two animation frames later):
@@ -97,8 +96,8 @@ fn a_hidden_observed_target_that_is_shown_reports_its_new_content_box() {
              .observe(document.getElementById('f')); 1",
         )
         .unwrap();
-    // Builds with no hidden read in between, past the grace, then shown.
-    for i in 0..(HIDDEN_WALK_GRACE_BUILDS + 3) {
+    // Builds with no hidden read in between, then shown.
+    for i in 0..11 {
         engine
             .execute_script(
                 view,
@@ -121,53 +120,5 @@ fn a_hidden_observed_target_that_is_shown_reports_its_new_content_box() {
     assert_eq!(
         sizes, "String(\"300x150\")",
         "the shown iframe's content box (Chrome: 300x150)"
-    );
-}
-
-/// The grace is bounded: a page that read a hidden style once and never
-/// again stops paying for the hidden walk after `HIDDEN_WALK_GRACE_BUILDS`
-/// builds.
-#[test]
-fn one_hidden_read_keeps_the_walk_only_for_the_grace_builds() {
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 400,
-            height: 200,
-        })
-        .expect("view");
-    engine.load_html(view, PAGE).expect("load_html");
-    engine
-        .execute_script(view, "getComputedStyle(document.getElementById('f')).width")
-        .unwrap();
-    let walked = |engine: &Engine| {
-        engine
-            .views
-            .get(&view)
-            .unwrap()
-            .lay
-            .hidden_styles
-            .walked
-            .get()
-    };
-    let mut seen = Vec::new();
-    for i in 0..(HIDDEN_WALK_GRACE_BUILDS + 4) {
-        engine
-            .execute_script(
-                view,
-                &format!(
-                    "document.getElementById('v').style.width = '{}px'; 1",
-                    140 + i
-                ),
-            )
-            .unwrap();
-        seen.push(walked(&engine));
-    }
-    assert!(seen[0], "the build after the read walks: {seen:?}");
-    assert!(
-        !*seen.last().unwrap(),
-        "and the walk ends once the grace is spent: {seen:?}"
     );
 }
