@@ -414,19 +414,20 @@ pub(crate) fn install(
                 _ => return JsValue::Undefined,
             };
             match op {
-                "load" => {
-                    if let Some(node) = DomHost::node_of(&h, args) {
-                        let mut store = s.borrow_mut();
+                "load" | "newSource" => {
+                    let Some(node) = DomHost::node_of(&h, args) else {
+                        return JsValue::Undefined;
+                    };
+                    let mut store = s.borrow_mut();
+                    // The old resource is silent at once. Where no load comes, the turn starts it again.
+                    if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
+                        sound.stop_now();
+                    }
+                    if op == "load" {
                         store.loads.push(node);
-                        store.calls.push((node, MediaCall::Load));
                     }
-                    JsValue::Undefined
-                }
-                "newSource" => {
-                    if let Some(node) = DomHost::node_of(&h, args) {
-                        s.borrow_mut().calls.push((node, MediaCall::Load));
-                    }
-                    JsValue::Undefined
+                    store.calls.push((node, MediaCall::Load));
+                    JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
                     let Some(node) = DomHost::node_of(&h, args) else {

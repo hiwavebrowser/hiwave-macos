@@ -2165,9 +2165,17 @@ impl MediaElements {
         self.activated = activated;
         for (node, call) in calls {
             if call == MediaCall::Load {
+                let e = self.element(node, false);
+                e.state.seq += 1;
+                e.play.dirty = true;
                 // The first load keeps what was called before it (`sync`).
-                if self.elements.get(&node).is_some_and(|e| e.serial > 0) {
-                    self.after_load.entry(node).or_default();
+                if e.serial > 0 {
+                    // A load pauses, and drops the events that wait; the volume and the mute stay.
+                    let waiting = self.after_load.entry(node).or_default();
+                    let before = waiting.len();
+                    waiting.retain(|c| matches!(c, MediaCall::Volume(..) | MediaCall::DefaultRate(_)));
+                    let dropped = before - waiting.len();
+                    self.element(node, false).state.seq += dropped as u64;
                 }
             } else if let Some(later) = self.after_load.get_mut(&node) {
                 later.push(call);

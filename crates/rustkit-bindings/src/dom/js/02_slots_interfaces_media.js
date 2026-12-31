@@ -243,22 +243,21 @@
         // A load the engine has not started yet ends the promises of the plays before it at once, and
         // what script calls after it is for the new resource (HTML §4.8.11.5).
         function loadOwed(el, op) {
-            var s = slotOf(el), l = mediaLocalOf(el);
-            __rk.mediaCall(s.gen, s.id, op);
-            if (!mstate(el).src) return;   // no resource yet: this is the first load
-            l.owed = true;
+            var l = mediaLocalOf(el);
+            if (mcall(el, op) !== 'ok' || !mstate(el).src) return;   // no resource yet: this is the first load
+            l.owed = l.seq;
             mover(el, { paused: true, ended: false, rs: 0 });
             l.pending.splice(0).forEach(function (x) {
                 x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
             });
         }
-        // Whether `src` was set to another URL than the engine last loaded, seen for the first time.
+        // The load that a `src` set since the last call means: `newSource` for another URL than the engine
+        // last loaded, seen for the first time; `load` where script took such a one back.
         function newSource(el) {
-            var l = mediaLocalOf(el), now = mstate(el).src, src = el.hasAttribute('src') ? el.src : now;
-            if (src === now) { l.asked = null; return false; }
-            if (!now || src === l.asked) return false;
-            l.asked = src;
-            return true;
+            var l = mediaLocalOf(el), now = mstate(el).src, src = el.hasAttribute('src') ? el.src : now, asked = l.asked;
+            l.asked = src === now ? null : src;
+            if (src === now) return asked === null ? null : 'load';
+            return !now || src === asked ? null : 'newSource';
         }
         media.load = function load() {
             newSource(this);
@@ -274,7 +273,8 @@
         };
         media.play = function play() {
             var el = this, l = mediaLocalOf(el);
-            if (newSource(el)) loadOwed(el, 'newSource');
+            var load = newSource(el);
+            if (load) loadOwed(el, load);
             if (!l.owed && mstate(el).error === 4) {
                 return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }

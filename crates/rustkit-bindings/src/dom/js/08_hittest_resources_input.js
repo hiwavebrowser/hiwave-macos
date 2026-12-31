@@ -181,7 +181,7 @@
     function mediaLocalOf(el) {
         var l = mediaLocal.get(el);
         if (!l) {
-            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: false, asked: null };
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0, asked: null };
             mediaLocal.set(el, l);
         }
         return l;
@@ -198,6 +198,12 @@
             mediaStates.set(target, st);
             var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;
+            // The engine got to the call that owed a load (`owed`, its number) and found none to do: the source
+            // is the one it has. A play() waits for nothing where that one plays.
+            if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {
+                l.owed = 0;
+                if (!st.paused && st.rs >= 3) l.pending.splice(0).forEach(function (x) { x[0](); });
+            }
         }
         if (!type) return;
         // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
@@ -207,7 +213,7 @@
         // The load that calls waited for has come: a play() made after it is not ended by its `emptied`.
         var after = [];
         if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
-            reset.owed = false;
+            reset.owed = 0;
             after = reset.pending;   // `loadOwed` ended the earlier ones
             reset.pending = [];
         }
