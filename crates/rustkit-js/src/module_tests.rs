@@ -850,7 +850,7 @@ fn realms_share_a_modules_source_and_nothing_it_made() {
 fn a_module_that_throws_in_one_realm_runs_in_the_next() {
     const URL: &str = "https://site.test/may.js";
     let mut rt = runtime();
-    let mut site = Site::new(&[(URL, "log.push('ran');\nif (fails) throw new Error('no');\nawait 0;\nlog.push('after');")]);
+    let mut site = Site::new(&[(URL, "log.push('ran');\nif (fails) throw new Error('no');\nlog.push('after');")]);
     let (first, state) = in_new_realm(&mut rt, &mut site, "var fails = true;", URL);
     assert!(matches!(&state, ModuleState::Threw(text) if text.contains("no")), "{state:?}");
     let (second, state) = in_new_realm(&mut rt, &mut site, "var fails = false;", URL);
@@ -858,6 +858,21 @@ fn a_module_that_throws_in_one_realm_runs_in_the_next() {
     let (third, state) = in_new_realm(&mut rt, &mut site, "var fails = true;", URL);
     assert!(matches!(state, ModuleState::Threw(_)), "{state:?}");
     assert_eq!([first, second, third].map(|realm| realm_log(&mut rt, realm)), ["ran", "ran,after", "ran"]);
+}
+
+#[test]
+fn a_module_that_waits_does_so_in_each_realm() {
+    const URL: &str = "https://site.test/waits.js";
+    let mut rt = runtime();
+    let mut site = Site::new(&[(URL, "log.push('ran'); await new Promise(r => { globalThis.go = r; }); log.push('after');")]);
+    let (first, state) = in_new_realm(&mut rt, &mut site, "", URL);
+    assert_eq!(state, ModuleState::Evaluating);
+    let (second, state) = in_new_realm(&mut rt, &mut site, "", URL);
+    assert_eq!(state, ModuleState::Evaluating);
+    evaluate_in(&mut rt, second, "go();");
+    assert_eq!([first, second].map(|realm| realm_log(&mut rt, realm)), ["ran", "ran,after"]);
+    evaluate_in(&mut rt, first, "go();");
+    assert_eq!([first, second].map(|realm| realm_log(&mut rt, realm)), ["ran,after", "ran,after"]);
 }
 
 /// The same source at two addresses: each names its own, in `import.meta` and in an error.
