@@ -7,7 +7,7 @@
 //! `plain.rs`, which only reads, and starts again with its general way when that meets anything a program could
 //! notice. `tests.rs` holds the short ways against the long ones.
 use crate::{absent, built, element, global, members, Out};
-use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
+use sg_vm::{intrinsic, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
 use std::rc::Rc;
 
 mod parse;
@@ -126,7 +126,7 @@ fn throw<S: Store>(outer: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]
         let at = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         let error = cx.error_object(cx.at(intrinsic::ERROR_PROTO + at))?;
         match message {
-            Some(message) => cx.define(error, names::MESSAGE, cx.string_units(message)?, Attrs::HIDDEN)?,
+            Some(message) => crate::error::set_message(&cx, error, cx.string_units(message)?)?,
             None => absent(&cx, error, &["message"])?,
         }
         Ok(cx.throw(error))
