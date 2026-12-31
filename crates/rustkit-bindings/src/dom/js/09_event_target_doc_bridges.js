@@ -39,7 +39,8 @@
     // The event a passive listener is hearing now, if one is: it cannot
     // cancel that event. Held here, not on the event, where a page could
     // clear it.
-    var passiveNow = null;
+    // The frame tree's: the window that dispatches an event may not be the one whose `preventDefault` is called.
+    var PASSIVE = SHARED.passive || (SHARED.passive = objCreate(null));
     // The engine dispatches `wheel` only once something can hear it, so a
     // page with no wheel listener scrolls without running any script.
     // How many wheel and mousewheel listeners there are, and how many of
@@ -382,9 +383,9 @@
                     if (l.removed || (capture !== null && l.capture !== capture)) continue;
                     if (only && !setHas(only.entries, l)) continue;
                     if (l.once) removeFrom(t, type, l.cb, l.capture);
-                    var passiveBefore = passiveNow;
-                    passiveNow = l.passive === true ? event : null;
-                    try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
+                    var passiveBefore = PASSIVE.event;
+                    PASSIVE.event = l.passive === true ? event : null;
+                    try { callListener(t, l.cb, event); } finally { PASSIVE.event = passiveBefore; }
                 }
             } finally { list.heard--; }
         }
@@ -669,7 +670,7 @@
         setCancelable(this, !!cancelable);
         setDrop(CANCELED, this);
     };
-    function cancel(ev) { if (setHas(CANCELABLE, ev) && passiveNow !== ev) setAdd(CANCELED, ev); }
+    function cancel(ev) { if (setHas(CANCELABLE, ev) && PASSIVE.event !== ev) setAdd(CANCELED, ev); }
     // `cancelable` is read-only, as in Chrome for Testing 148 (assignment
     // does nothing; strict code throws).
     Object.defineProperty(Event.prototype, 'cancelable', {
