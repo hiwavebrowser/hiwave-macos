@@ -6,10 +6,13 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use sg_vm::ScriptOrigin;
+use sg_vm::{LoadedModule, ScriptOrigin};
 
 const PAGE_LOADED_CAP: usize = 512;
 const PAGE_LOADED_MIN_LEN: usize = 128;
+const MODULES_CAP: usize = 512;
+/// Of module text. The functions of a module that runs hold its text anyway.
+const MODULE_BYTES_CAP: usize = 32 << 20;
 
 #[derive(Default)]
 pub(super) struct ProgramCache {
@@ -63,6 +66,38 @@ fn page_key(source: &str, origin: &ScriptOrigin) -> (u64, usize, Rc<str>, Option
     let mut h = std::collections::hash_map::DefaultHasher::new();
     source.hash(&mut h);
     (h.finish(), source.len(), origin.name.clone(), origin.withheld)
+}
+
+/// The code of modules, for the next realm that asks for the same one: only code, each realm makes and runs its own
+/// module of it. A runtime's realms are the documents of one origin, so none learns from this what another site loaded.
+#[derive(Default)]
+pub(super) struct ModuleCache {
+    /// By the address asked for and the address served from; the code knows its text. A realm has one module for each
+    /// address asked for, so two modules of a realm never share code: a tagged template is another object in each.
+    loaded: HashMap<(Box<str>, Box<str>), LoadedModule>,
+    /// The length of the texts in `loaded`.
+    bytes: usize,
+    pub(super) parses: u64,
+}
+
+impl ModuleCache {
+    pub(super) fn get(&self, asked: &str, served: &str, source: &str) -> Option<LoadedModule> {
+        self.loaded.get(&(asked.into(), served.into())).filter(|loaded| loaded.text() == source).cloned()
+    }
+
+    pub(super) fn insert(&mut self, asked: &str, served: &str, loaded: &LoadedModule) {
+        let bytes = loaded.text().len();
+        if self.loaded.len() >= MODULES_CAP || self.bytes + bytes > MODULE_BYTES_CAP {
+            self.loaded.clear();
+            self.bytes = 0;
+        }
+        if bytes <= MODULE_BYTES_CAP {
+            self.bytes += bytes;
+            if let Some(old) = self.loaded.insert((asked.into(), served.into()), loaded.clone()) {
+                self.bytes -= old.text().len();
+            }
+        }
+    }
 }
 
 #[cfg(test)]

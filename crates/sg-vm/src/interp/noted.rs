@@ -1,12 +1,12 @@
 //! What an instruction of the interpreter does that may run code of the page without being a call: conversions, `...`,
-//! `instanceof`, iterators, proxies. What they call has no [`Trace`](super::Trace) that says who made it, so the
-//! interpreter notes its instruction first. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
+//! `instanceof`, iterators, proxies. The interpreter notes its instruction first, so that a walk over the calls
+//! under way (`origin.rs`) comes by it. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
 //!
 //! Only an operand that can have such code is noted. Numbers, strings and plain fields pay nothing for it.
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Class, Store, Word};
+use crate::store::{Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -108,19 +108,13 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || self.iterator_step(iterator, next))
     }
 
-    #[inline]
-    pub(super) fn is_proxy(&self, v: S::V) -> bool {
-        v.is_object() && self.store.class(v) == Class::Proxy
-    }
-
-    /// [`Vm::prepare_script_call`] of a constructor for a proxy, which is asked for its `prototype`.
-    #[cold]
+    /// A member or a field is defined. A constructor may have put a proxy in the place of the new object.
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_construct_noted(
-        &self, at: At<'_>, realm: u16, next: &Loaded, this: Option<S::V>, from: usize, top: usize, argc: usize, depth: usize,
-    ) -> R<(usize, usize, u16)> {
-        self.noted(at, move || self.prepare_script_call(at.0.f.far, realm, next, this, from, top, argc, true, depth))
+    pub(super) fn member_op(&self, (at, next): At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        self.origin.aside.set(Some((at.id, (next as u32).wrapping_sub(1))));
+        let done = self.object_op(op, r, at);
+        self.origin.aside.set(None);
+        done
     }
 
     /// `await` and what an async function ends with. An object is asked for its `then`.

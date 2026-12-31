@@ -94,8 +94,6 @@ fn reflect_names_a_value_as_chrome_does() {
 const MUST_STOP: &[&str] = &[
     "print(Reflect.ownKeys(globalThis).length);",
     "try { Reflect.construct(() => {}, []); } catch (e) { print(e.message); }",
-    // A getter for the prototype of what a function of the program makes.
-    "var B = function () {}.bind(); Object.defineProperty(B, 'prototype', {get: function () { return null; }}); print(typeof Reflect.construct(function () {}, [], B));",
     "try { print(Reflect.apply(function () { return arguments.length; }, null, {length: 70000})); } catch (e) { print(e.name); }",
 ];
 

@@ -46,21 +46,12 @@ pub struct Args<'s> {
     window: u32,
     len: u32,
     construct: bool,
-    trace: Option<&'s crate::interp::Trace<'s>>,
+    rooted: std::marker::PhantomData<&'s ()>,
 }
 
 impl<'s> Args<'s> {
-    pub(crate) fn new(window: usize, len: usize, construct: bool, trace: Option<&'s crate::interp::Trace<'s>>) -> Self {
-        Args { window: window as u32, len: len as u32, construct, trace }
-    }
-
-    pub(crate) fn trace(&self) -> Option<&'s crate::interp::Trace<'s>> {
-        self.trace
-    }
-
-    /// The active script call, then its callers, up to a native method that called back or to the host.
-    pub fn frames(&self) -> Frames<'s> {
-        Frames(self.trace.map(|trace| trace.walk()))
+    pub(crate) fn new(window: usize, len: usize, construct: bool) -> Self {
+        Args { window: window as u32, len: len as u32, construct, rooted: std::marker::PhantomData }
     }
 
     /// The function being called: where a bound function or a resolver keeps its state.
@@ -114,29 +105,16 @@ pub struct ScriptFrame<'s> {
     pub position: Option<sg_bytecode::Position>,
 }
 
-/// The active script calls of [`Args::frames`], the innermost first.
-pub struct Frames<'s>(Option<crate::interp::Walk<'s>>);
-
-impl<'s> Frames<'s> {
-    /// After the last frame: the native method that called it back, and what that was called with.
-    pub fn method(&self) -> Option<(&'static str, &'s Args<'s>)> {
-        self.0.as_ref()?.method()
-    }
+/// See [`Scope::named`].
+pub struct Named<'v> {
+    _entry: crate::interp::OriginGuard<'v>,
 }
 
-impl<'s> Iterator for Frames<'s> {
-    type Item = ScriptFrame<'s>;
-
-    fn next(&mut self) -> Option<ScriptFrame<'s>> {
-        let site = self.0.as_mut()?.next()?;
-        Some(ScriptFrame {
-            callee: Local::new(Repr::Slot(site.base)),
-            function: &site.at.f,
-            origin: &site.at.origin,
-            construct: site.construct,
-            position: site.at.f.position(site.pc as usize),
-        })
-    }
+/// One of the calls under way, for [`Scope::stack_frames`].
+pub enum StackFrame<'s> {
+    Script(ScriptFrame<'s>),
+    /// A native method that called what came before.
+    Native(&'static str),
 }
 
 /// A property descriptor: the fields that are present.
@@ -792,6 +770,27 @@ impl<'v, S: Store> Scope<'v, S> {
         text.get(*start as usize..*end as usize)
     }
 
+    /// Shows `each` the calls under way, the innermost first, until it says `false`: the script calls, and the native
+    /// methods between them that have a name. It ends where the host began. `each` must not enter or leave
+    /// a frame, so it runs no code of the page and calls nothing native: the lists of calls are borrowed meanwhile.
+    pub fn stack_frames<'s>(&'s self, mut each: impl FnMut(StackFrame<'s>) -> bool) {
+        self.vm.origin.walk(self.vm, |step| {
+            !each(match step {
+                crate::interp::Step::Method(name) => StackFrame::Native(name),
+                crate::interp::Step::Script(site) => {
+                    let at = self.vm.loaded(site.id);
+                    StackFrame::Script(ScriptFrame {
+                        callee: Local::new(Repr::Slot(site.base)),
+                        function: &at.f,
+                        origin: &at.origin,
+                        construct: site.construct,
+                        position: at.f.position(site.pc as usize),
+                    })
+                }
+            })
+        });
+    }
+
     /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
     pub fn is_sloppy_function(&self, value: Local) -> bool {
         let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
@@ -820,7 +819,7 @@ impl<'v, S: Store> Scope<'v, S> {
     pub fn active_arguments(&self, target: Local) -> Option<(u32, std::rc::Rc<sg_bytecode::Function>, u32)> {
         let (call, _) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
         let loaded = self.vm.loaded(call.code);
-        Some((call.base, loaded.f.clone(), call.argc))
+        Some((call.base, loaded.f.clone(), call.argc()))
     }
 
     /// A rooted register slot inside an active call window.
@@ -932,7 +931,7 @@ impl<'v, S: Store> Scope<'v, S> {
             registers[base + 2 + i].set(registers[src + i].get());
         }
         self.store().set_top(base + 2 + count);
-        match self.vm.call_window_from(base, count, false, Bridge::Through(args)) {
+        match self.vm.call_window_from(base, count, false, Bridge::Unknown) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
@@ -948,8 +947,7 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Fast `Call(function, this, array)` when `array` is a hole-free dense `Class::Array` or unmapped
     /// `Class::Arguments` within argument limits.
     /// Returns `None` otherwise (caller falls back to `CreateListFromArrayLike`).
-    /// A trace goes on with the callers of `args`, the native call that asks for this.
-    pub fn try_call_dense_array(&self, args: &Args, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
+    pub fn try_call_dense_array(&self, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
         let arr_val = self.peek(array);
         if !arr_val.is_object() {
             return None;
@@ -978,7 +976,7 @@ impl<'v, S: Store> Scope<'v, S> {
             return None;
         }
         if len == 0 {
-            return Some(self.call_through(args, function, this, &[]));
+            return Some(self.call(function, this, &[]));
         }
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
@@ -1012,7 +1010,7 @@ impl<'v, S: Store> Scope<'v, S> {
         registers[base].set(self.peek(function));
         registers[base + 1].set(self.peek(this));
         self.store().set_top(base + 2 + len);
-        Some(match self.vm.call_window_from(base, len, false, Bridge::Through(args)) {
+        Some(match self.vm.call_window_from(base, len, false, Bridge::Unknown) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
@@ -1030,17 +1028,6 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, this, args, false)
     }
 
-    /// `Call(function, this, list)` for a native function that a trace leaves out, as `Function.prototype.apply`: the
-    /// trace goes on with the callers of `args`, its own call.
-    pub fn call_through(&self, args: &Args, function: Local, this: Local, list: &[Local]) -> R<Local<'_>> {
-        self.invoke_from(function, this, list, false, Bridge::Through(args))
-    }
-
-    /// `Construct(function, list, target)`, as [`Scope::call_through`].
-    pub fn construct_through(&self, args: &Args, function: Local, target: Local, list: &[Local]) -> R<Local<'_>> {
-        self.invoke_from(function, target, list, true, Bridge::Through(args))
-    }
-
     /// `Construct(function, args, target)`.
     pub fn construct_as(&self, function: Local, target: Local, args: &[Local]) -> R<Local<'_>> {
         self.invoke(function, target, args, true)
@@ -1051,16 +1038,21 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, function, args, true)
     }
 
-    /// Borrow the calling method's frames until the callback returns.
-    pub fn callback(&self, parent: &Args, method: &'static str, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
-        self.invoke_from(function, this, args, false, Bridge::Method(method, parent))
+    /// As long as it lives, a stack has a line for the native method that runs: `method`.
+    pub fn named(&self, method: &'static str) -> Named<'v> {
+        Named { _entry: self.vm.origin.enter_method(method) }
+    }
+
+    /// `Call(function, this, args)` by a native method that is [named](Scope::named).
+    pub fn callback(&self, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, false, Bridge::Method)
     }
 
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
         self.invoke_from(function, this, args, construct, Bridge::Unknown)
     }
 
-    fn invoke_from(&self, function: Local, this: Local, args: &[Local], construct: bool, bridge: Bridge<'_>) -> R<Local<'_>> {
+    fn invoke_from(&self, function: Local, this: Local, args: &[Local], construct: bool, bridge: Bridge) -> R<Local<'_>> {
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
         let base = self.store().top();

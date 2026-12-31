@@ -55,11 +55,11 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(not_applicable(cx, f));
     }
     let list_val = args.get(2);
-    if let Some(res) = cx.try_call_dense_array(&args, f, args.get(1), list_val) {
+    if let Some(res) = cx.try_call_dense_array(f, args.get(1), list_val) {
         return res;
     }
     let list = list_from(cx, list_val, "CreateListFromArrayLike called on non-object")?;
-    cx.call_through(&args, f, args.get(1), &list)
+    cx.call(f, args.get(1), &list)
 }
 
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -72,7 +72,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
     }
     let list = list_from(cx, args.get(1), "CreateListFromArrayLike called on non-object")?;
-    cx.construct_through(&args, f, new_target, &list)
+    cx.construct_as(f, new_target, &list)
 }
 
 fn define_property<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

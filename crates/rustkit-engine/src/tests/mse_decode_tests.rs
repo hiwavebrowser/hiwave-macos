@@ -147,3 +147,21 @@ fn a_seek_back_from_a_time_without_a_picture_shows_the_asked_frame() {
     assert_eq!(show(gop.len() - 1, 0.95), None);
     assert_eq!(show(index(4), gop[index(4)].pts), Some(4));
 }
+
+/// The same bytes appended again, and what a removal leaves: other frames, or fewer than were fed.
+#[test]
+fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
+    let mut buffer = stream("b1080");
+    let mut decoder = None;
+    let mut show = |buffer: &SourceBuffer, t: f64| {
+        let (codec, gop, at, pts) = buffer.video_gop(t).expect("a frame");
+        let picture = shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
+        (picture, at + 1, decoder.as_ref().unwrap().fed)
+    };
+    assert_eq!(show(&buffer, 0.55).0, Some(5));
+    let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));
+    buffer.append(&std::fs::read(&path).expect("fixture")).expect("append");
+    assert_eq!(show(&buffer, 0.65).0, Some(6));
+    let decoded = decoder.as_ref().unwrap().decoded;
+    assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
+}
