@@ -240,9 +240,30 @@
             if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
             return v;
         }
+        // A load the engine has not started yet ends the promises of the plays before it at once, and
+        // what script calls after it is for the new resource (HTML §4.8.11.5).
+        function loadOwed(el, op) {
+            var l = mediaLocalOf(el);
+            if (mcall(el, op) !== 'ok' || !mstate(el).src) return;   // no resource yet: this is the first load
+            l.owed = l.seq;
+            mover(el, { paused: true, ended: false, rs: 0 });
+            l.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        }
+        // The load that a `src` set since the last call means: `newSource` for another URL than the engine
+        // last loaded, seen for the first time; `load` where script takes such a one back before the engine
+        // got to it (`asked` is given up with `owed`).
+        function newSource(el) {
+            var l = mediaLocalOf(el), now = mstate(el).src, src = el.hasAttribute('src') ? el.src : now, asked = l.asked;
+            if (!now || src === asked) return null;
+            l.asked = src === now ? null : src;
+            if (src !== now) return 'newSource';
+            return asked === null ? null : 'load';
+        }
         media.load = function load() {
-            var s = slotOf(this);
-            __rk.mediaCall(s.gen, s.id, 'load');
+            newSource(this);
+            loadOwed(this, 'load');
             // The load algorithm sets playbackRate back to defaultPlaybackRate at once
             // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
             var l = mediaLocal.get(this);
@@ -254,7 +275,9 @@
         };
         media.play = function play() {
             var el = this, l = mediaLocalOf(el);
-            if (mstate(el).error === 4) {
+            var load = newSource(el);
+            if (load) loadOwed(el, load);
+            if (!l.owed && mstate(el).error === 4) {
                 return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }
             var wasPaused = mval(el, 'paused');
@@ -266,7 +289,7 @@
                 return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
             }
             var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
-            if (!wasPaused && mval(el, 'rs') >= 3) {
+            if (!wasPaused && !l.owed && mval(el, 'rs') >= 3) {
                 // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
                 var now = l.pending.splice(0);
                 Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });

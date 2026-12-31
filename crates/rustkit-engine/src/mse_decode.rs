@@ -11,8 +11,9 @@ use rustkit_media::mse::CodedFrame;
 pub(crate) struct MseDecoder {
     config: Codec,
     vt: rustkit_media::vt::VideoDecoder,
-    /// The decode time of the sync frame the frames fed so far start at.
-    sync_dts: f64,
+    /// The number of the sync frame the frames fed so far start at, and of the last one fed.
+    sync: u64,
+    last: u64,
     /// How many frames of that GOP were fed.
     fed: usize,
     /// The last time asked for in this GOP, shown or not: what is before it is gone.
@@ -98,7 +99,7 @@ pub(crate) fn decode_shown(
     if !matches!(codec, Codec::Avc(_) | Codec::Hevc(_)) {
         return Ok(None);
     }
-    let Some(sync_dts) = gop.first().map(|f| f.dts) else {
+    let Some(sync) = gop.first().map(|f| f.nr) else {
         return Ok(None);
     };
     if decoder.as_ref().is_none_or(|d| d.config != *codec) {
@@ -112,7 +113,8 @@ pub(crate) fn decode_shown(
         *decoder = Some(MseDecoder {
             config: codec.clone(),
             vt,
-            sync_dts,
+            sync,
+            last: sync,
             fed: 0,
             last_pts: f64::NEG_INFINITY,
             pictures: Vec::new(),
@@ -125,15 +127,15 @@ pub(crate) fn decode_shown(
         return Ok(None);
     };
     let near = |t: f64| (t - pts).abs() < 1e-3;
-    if d.sync_dts != sync_dts {
-        d.sync_dts = sync_dts;
+    // Another GOP, or this one with other frames in the place of those fed (an append over them, a removal).
+    if d.sync != sync || (d.fed > 0 && gop.get(d.fed - 1).is_none_or(|f| f.nr != d.last)) {
+        d.sync = sync;
         d.last_pts = f64::NEG_INFINITY;
         d.restart();
-    } else if (pts + 1e-3 < d.last_pts || d.fed > gop.len() || d.dropped.iter().any(|t| near(*t)))
+    } else if (pts + 1e-3 < d.last_pts || d.dropped.iter().any(|t| near(*t)))
         && !d.pictures.iter().any(|(t, _)| near(*t))
     {
-        // Seek backwards within the same GOP, evicted frames, or a picture let go: restart from
-        // the sync frame.
+        // Seek backwards within the same GOP, or a picture let go: restart from the sync frame.
         d.restart();
     }
     d.last_pts = pts;
@@ -145,6 +147,7 @@ pub(crate) fn decode_shown(
         while d.fed < need {
             let batch = &gop[d.fed..need.min(d.fed + MSE_PICTURES_KEPT)];
             d.fed += batch.len();
+            d.last = gop[d.fed - 1].nr;
             #[cfg(test)]
             {
                 d.decoded += batch.len();
@@ -166,6 +169,7 @@ pub(crate) fn decode_shown(
         while d.fed < limit && !d.pictures.iter().any(|(t, _)| near(*t)) {
             let frame = gop[d.fed];
             d.fed += 1;
+            d.last = frame.nr;
             #[cfg(test)]
             {
                 d.decoded += 1;

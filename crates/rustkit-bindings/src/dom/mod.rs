@@ -41,7 +41,7 @@ pub use dirty_reach::{inline_size_change, paint_property_reads, var_use_reads};
 pub use host::INDETERMINATE_KEY_BIT;
 pub use types::{
     AnimatedStyles, BoxGeometry, ComputedLines, ControlWrites, CssAnimationControl,
-    CssAnimationInfo, ElementScrolls, ForcedGeometry, ForcedLayout, ForcedReadProbe,
+    CssAnimationInfo, CssAnimations, ElementScrolls, ForcedGeometry, ForcedLayout, ForcedReadProbe,
     GeometrySource, HitTester, SelectorMatchFn, SharedAnimatedStyles, SharedElementScrolls,
     TextRects,
 };

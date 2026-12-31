@@ -352,6 +352,37 @@ const CASES = {
     await sleep(800);
     return { ...log, paused: v.paused };
   },
+  // A playing element given something new to load, played and removed in one task.
+  playing_new_src_play_removed: async () => {
+    const v = video({ preload: 'auto', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await until(v, 'canplaythrough', 5000);
+    await log.play();
+    await sleep(300);
+    log.mark('src=again');
+    v.src = '/color-steps.mp4?2';
+    log.play();
+    v.remove();
+    await sleep(500);
+    return { ...log, paused: v.paused, t: v.currentTime };
+  },
+  playing_load_play_removed: async () => {
+    const v = video({ preload: 'auto', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await until(v, 'canplaythrough', 5000);
+    await log.play();
+    await sleep(300);
+    log.mark('load()');
+    v.load();
+    log.play();
+    v.remove();
+    await sleep(500);
+    return { ...log, paused: v.paused, t: v.currentTime };
+  },
   // (3) A playing element removed, then put back: its state reads.
   reinsert: async () => {
     const v = video({ preload: 'auto', muted: true });

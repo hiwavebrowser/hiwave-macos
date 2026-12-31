@@ -1061,7 +1061,7 @@ impl Store for Model {
         self.active_realm_impl()
     }
 
-    fn new_realm(&self) -> u32 {
+    fn new_realm(&self) -> Option<u32> {
         self.new_realm_impl()
     }
 

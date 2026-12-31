@@ -19,6 +19,7 @@
 
 use crate::fmp4::{self, Codec, TrackKind};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A time range, in seconds.
 pub type Span = (f64, f64);
@@ -33,7 +34,10 @@ pub struct CodedFrame {
     /// Which of its track's decoder configurations the frame was coded with: an index
     /// into the configurations its init segments brought (a quality switch adds one).
     pub config: u32,
-    /// The frame's bytes (boxed: a frame record is 48 bytes, within
+    /// Which append's frame it is: no other frame of the process has this number, one put in its place at
+    /// the same time neither. By it a decoder knows the frames it was fed.
+    pub nr: u64,
+    /// The frame's bytes (boxed: a frame record is 56 bytes, within
     /// [`FRAME_OVERHEAD`] with its allocation).
     pub data: Box<[u8]>,
 }
@@ -45,6 +49,9 @@ pub trait Sound {
     fn stop_now(&self);
     fn mute_now(&self);
 }
+
+/// The next [`CodedFrame::nr`].
+static NEXT_NR: AtomicU64 = AtomicU64::new(0);
 
 /// What an append changed.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -441,6 +448,7 @@ impl SourceBuffer {
                 duration,
                 sync: f.sync,
                 config,
+                nr: NEXT_NR.fetch_add(1, Ordering::Relaxed),
                 data: buf[f.data].into(),
             });
         }
@@ -1230,6 +1238,7 @@ mod tests {
             duration: 1.0,
             sync,
             config: 0,
+            nr: 0,
             data: Box::default(),
         };
         let mut sb = SourceBuffer::new();
@@ -1273,6 +1282,7 @@ mod tests {
             duration: 1.0,
             sync,
             config: 0,
+            nr: 0,
             data: vec![pts as u8].into(),
         };
         sb.tracks.push(TrackBuffer {
