@@ -163,6 +163,8 @@ mod incremental_layout;
 mod forced_reuse;
 mod background_patch;
 mod root_restyle;
+mod hidden_styles;
+use hidden_styles::style_hidden_reads;
 mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
@@ -1425,7 +1427,7 @@ mod style_memo;
 use style_memo::*;
 mod layout_build;
 #[cfg(test)]
-use layout_build::HIDDEN_WALK_GRACE_BUILDS;
+use layout_build::SVG_WALK_GRACE_BUILDS;
 mod box_build;
 mod svg_layout;
 use svg_layout::*;

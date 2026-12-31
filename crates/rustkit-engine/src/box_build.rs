@@ -173,6 +173,7 @@ impl layout_ctx::LayoutCtx {
                     return LayoutBox::new(BoxType::Block, style_memo::display_none_box_style());
                 }
 
+                self.note_shown(node);
                 // CSS Display 3 §2.7 / CSS 2.1 §9.7: blockify flex/grid items, floats, abspos, and root.
                 let (out_of_flow, floated, is_item) =
                     style_memo::blockify_box_style(&mut style, parent_style, &tag_lower);
@@ -448,7 +449,7 @@ impl layout_ctx::LayoutCtx {
                         // #1840 R2: a restyle keeps the notes it does not walk, and these may be
                         // stale under the svg it built. Forgotten, a read finds paint rows alone and
                         // asks for the walk again.
-                        self.forget_hidden_notes(node);
+                        self.with_building_lay(|lay| lay.forget_hidden_notes(node));
                     }
                     let attr_px = |name: &str| {
                         attributes

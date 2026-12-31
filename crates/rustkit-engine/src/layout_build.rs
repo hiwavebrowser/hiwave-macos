@@ -1458,10 +1458,10 @@ pub(crate) fn finish_root(root_box: &mut LayoutBox, bounds: (f32, f32)) -> incre
     raw
 }
 
-/// RO-TICK-FORCED-LAYOUT: builds that keep walking the hidden subtrees after
-/// the page last read one of their styles. Long enough to cover a reader that
-/// skips a few turns; short enough that a page that read once stops paying.
-pub(crate) const HIDDEN_WALK_GRACE_BUILDS: u32 = 8;
+/// SVG-CHILD-COMPUTED-STYLE: builds that keep styling the content of the inline svgs the page
+/// read after it last read any. Long enough to cover a reader that skips a few turns; short enough
+/// that a page that read once stops paying.
+pub(crate) const SVG_WALK_GRACE_BUILDS: u32 = 8;
 
 impl layout_ctx::LayoutCtx {
     pub(crate) fn build_layout_from_document(
@@ -1484,42 +1484,25 @@ impl layout_ctx::LayoutCtx {
                 lay.svg_inline_display.borrow_mut().clear();
             });
         }
-        // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
-        // that reads them: script asked for one no build styled, or read
-        // one since the last build. RO-TICK-FORCED-LAYOUT: a page that read
-        // them keeps the walk for `HIDDEN_WALK_GRACE_BUILDS` builds with no
-        // read, so a reader that skips a turn (a ResizeObserver tick holding
-        // for a frame) does not force a full build on its next read.
+        self.begin_hidden_styles(document);
         self.with_building_lay(|lay| {
-            let wanted = lay.hidden_styles.wanted.replace(false);
-            let read = lay.hidden_style_reads.replace(0) > 0;
-            let walk = if wanted || read {
-                lay.hidden_quiet_builds.set(0);
-                true
-            } else if lay.hidden_styles.walked.get() && lay.hidden_quiet_builds.get() < HIDDEN_WALK_GRACE_BUILDS {
-                lay.hidden_quiet_builds.set(lay.hidden_quiet_builds.get() + 1);
-                true
-            } else {
-                false
-            };
-            lay.hidden_styles.walked.set(walk);
-            // SVG-CHILD-COMPUTED-STYLE: the svgs whose content this build styles, by the same rule.
+            if lay.hidden_in_place.get() {
+                return;
+            }
+            // SVG-CHILD-COMPUTED-STYLE: the svgs whose content this build styles: the ones asked for,
+            // and those of builds before it, until the page has read none for
+            // `SVG_WALK_GRACE_BUILDS` builds.
             let asked: Vec<usize> = lay.hidden_styles.svg_wanted.borrow_mut().drain(..).collect();
             let svg_read = lay.svg_style_reads.replace(0) > 0;
             if !asked.is_empty() || svg_read {
                 lay.svg_quiet_builds.set(0);
             } else if !lay.svg_walked.borrow().is_empty() {
                 lay.svg_quiet_builds.set(lay.svg_quiet_builds.get() + 1);
-                if lay.svg_quiet_builds.get() > HIDDEN_WALK_GRACE_BUILDS {
+                if lay.svg_quiet_builds.get() > SVG_WALK_GRACE_BUILDS {
                     lay.svg_walked.borrow_mut().clear();
                 }
             }
             lay.svg_walked.borrow_mut().extend(asked);
-            // A restyle that does not walk keeps the hidden notes outside
-            // what it restyles (rebuilding them would walk the whole page
-            // per write); `held` tells `under_hidden` they exist (#1670 R1).
-            let held = lay.boxless_styles.borrow().values().any(|n| n.hidden);
-            lay.hidden_styles.held.set(held);
         });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 

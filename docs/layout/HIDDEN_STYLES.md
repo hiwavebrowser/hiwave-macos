@@ -1,0 +1,41 @@
+# The styles of elements in hidden parts of the page
+
+An element under a `display: none` element, or in `<head>`, generates no box, and no build styles it by
+itself. Script can still read its computed style, and Chrome answers with the element's own cascaded
+values. This note says how a read gets them.
+
+## A read styles the way to its element
+
+A computed read of such an element with no style yet names the element and the top of its hidden part
+(`HiddenStyles::wanted`: the `display: none` element with a style of its own, or `<head>`). The engine
+styles the elements from there down to the one read, and nothing beside them (`hidden_styles.rs`):
+
+- While nothing is written since the last build, the styles are added to the ones there are
+  (`style_hidden_reads`): a restyle build that goes from `<body>` to the top of the hidden part. The page
+  is neither built nor laid out.
+- Otherwise the build that the read needs anyway styles them.
+
+The styles stay with the view's other styles of elements without a box (`ViewLayout::boxless_styles`,
+marked `hidden`). A later read on the same way starts from them. A build of the page drops them all; a
+partial one drops those under what it builds (`ViewLayout::forget_hidden_notes`). A build that no read
+asked anything of styles no hidden element.
+
+Siblings before an element on the way are looked at, not styled: selectors such as `:nth-child()` and `~`
+need their tags, classes and attributes.
+
+## Many reads
+
+After `READS_ONE_BY_ONE` reads with no build between them, the next one has every hidden element styled in
+one build. A page that reads the style of thousands of elements one after the other pays for one walk. The
+next build starts again at reads one by one.
+
+## What it replaced
+
+Until 2026-12-31 the first read had every hidden element styled in a build of the page, and the builds after
+it went on doing so until eight in a row had seen no read. On a page that keeps large parts hidden, a few
+reads kept every build styling them.
+
+## Limits
+
+- Content of a shadow tree whose host is hidden has no style, and reads as if it had none.
+- `<head>` reads `display: none` whatever a sheet declares for it.
