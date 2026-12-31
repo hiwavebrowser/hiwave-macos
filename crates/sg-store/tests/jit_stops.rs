@@ -134,5 +134,10 @@ fn functions_run_on_without_memory_for_machine_code() {
         vm.set_jit_memory_limit(limit);
         assert_eq!(run(&vm, &source), Ok(()), "{limit} bytes");
         assert_eq!(vm.output(), [expected.clone()], "{limit} bytes");
+        let (bytes, refused) = vm.jit_memory();
+        if vm.jit_enabled() {
+            assert!(bytes <= limit && (bytes > 0) == (limit > 0), "{bytes} of {limit} bytes");
+            assert_eq!(refused > 0, limit != usize::MAX, "{refused} functions without memory, {limit} bytes");
+        }
     }
 }
