@@ -23,6 +23,12 @@ V1.8.0 with repairs and the new version number.
 - Icons: a page keeps its icons when a frame goes or another page loads (#2675).
 - Tabs: closing the last tab unloads its page, and so does every other way a
   tab is removed (#2628).
+- Web fonts: a file that several weights share (a variable font) is used for
+  each of them, so bold text is bold, and the memory limit never takes a font
+  that an open page declares (#2682, #2683).
+- Scripts: code a page compiles from text while it is already deep in calls
+  ends in an answer or an error, no longer in a crash (#2673).
+- Regular expressions: very long lists of alternatives compile fast (#2674).
 
 ## [V1.8.0] - 2026-12-29
 
