@@ -45,7 +45,7 @@ impl Size for crate::host::RgbaFrame {
 }
 
 /// How many pictures may be ready ahead of the one shown. More are kept only while one before them is
-/// still to be decoded, up to [`MOST`].
+/// still to be decoded, up to [`MOST_OUT`] and [`MOST_BYTES`].
 #[derive(Debug, Clone, Copy)]
 pub struct Ahead {
     pub pictures: usize,
@@ -58,9 +58,13 @@ pub const NONE_AHEAD: Ahead = Ahead { pictures: 0, bytes: 0 };
 /// How many frames at most are decoded in one go.
 const BATCH: usize = 16;
 
-/// The most a decoder may hold in H.264 and HEVC, and at 4 bytes a pixel H.264 level 5.1's picture
-/// buffer (184,320 macroblocks: five 4K pictures). A stream that needs more shows some pictures late.
-const MOST: Ahead = Ahead { pictures: 16, bytes: 184_320 * 256 * 4 };
+/// How many pictures may be out besides the one due and the one after it when their order needs it: the
+/// most a decoder may hold in H.264 and HEVC. Of a stream that needs more some are decoded again.
+const MOST_OUT: usize = 16;
+
+/// The same in bytes, for all videos of a page together: at 4 bytes a pixel H.264 level 5.1's picture
+/// buffer (184,320 macroblocks: five 4K pictures). [`Pictures::set_room`].
+pub const MOST_BYTES: usize = 184_320 * 256 * 4;
 
 /// How many more frames a decoder may take before it gives a picture. One that is not out then never comes.
 const HELD_BACK: u64 = 8;
@@ -85,6 +89,8 @@ pub struct Pictures<P> {
     ready: Vec<(f64, P)>,
     /// The times of pictures let go because too many were out.
     let_go: Vec<f64>,
+    /// How many bytes may be out beyond the first two.
+    room: usize,
     /// The time of the picture shown last in this run.
     shown: Option<f64>,
     /// Pictures from before this time are not wanted.
@@ -108,6 +114,7 @@ impl<P> Default for Pictures<P> {
             owed: Vec::new(),
             ready: Vec::new(),
             let_go: Vec::new(),
+            room: MOST_BYTES,
             shown: None,
             from: f64::NEG_INFINITY,
             fresh: true,
@@ -147,6 +154,7 @@ impl<P: Size> Pictures<P> {
             from: shown_at(&frames, now).unwrap_or(f64::NEG_INFINITY),
             coded: frames.into(),
             counts: self.counts,
+            room: self.room,
             ..Pictures::default()
         };
     }
@@ -204,7 +212,9 @@ impl<P: Size> Pictures<P> {
     /// nothing later can be shown, however many pictures come out before it.
     fn lacks(&self, now: f64, ahead: Ahead) -> bool {
         let later = self.ready.iter().map(|(t, _)| *t).find(|t| ahead.pictures > 0 && *t > now);
-        let missing = |t: f64| t >= self.from - SAME && t <= later.unwrap_or(now);
+        // One that would have been before the picture shown (it was appended late) is not waited for.
+        let after = self.shown.map_or(self.from - SAME, |shown| shown + SAME);
+        let missing = |t: f64| t >= after && t <= later.unwrap_or(now);
         self.coded.iter().any(|f| missing(f.pts))
             || self.owed.iter().any(|(t, nr)| missing(*t) && self.given < nr + HELD_BACK)
     }
@@ -231,9 +241,9 @@ impl<P: Size> Pictures<P> {
         }
         let mut bytes = 0usize;
         // Besides the one due and the one after it.
-        let fits = self.ready.iter().skip(2).take(MOST.pictures).take_while(|(_, picture)| {
+        let fits = self.ready.iter().skip(2).take(MOST_OUT).take_while(|(_, picture)| {
             bytes = bytes.saturating_add(picture.bytes());
-            bytes <= MOST.bytes
+            bytes <= self.room
         });
         let kept = self.ready.len().min(2) + fits.count();
         self.let_go.extend(self.ready.drain(kept..).map(|(t, _)| t));
@@ -258,6 +268,16 @@ impl<P: Size> Pictures<P> {
     /// When the next picture that is ready is due.
     pub fn next_due(&self) -> Option<f64> {
         self.ready.first().map(|(t, _)| *t)
+    }
+
+    /// How many bytes the pictures that are out take.
+    pub fn held(&self) -> usize {
+        self.ready.iter().map(|(_, picture)| picture.bytes()).sum()
+    }
+
+    /// How much of [`MOST_BYTES`] the page's other videos leave to this one.
+    pub fn set_room(&mut self, bytes: usize) {
+        self.room = bytes;
     }
 
     pub fn counts(&self) -> Counts {

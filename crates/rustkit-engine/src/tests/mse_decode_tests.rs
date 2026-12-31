@@ -42,7 +42,7 @@ fn played(dir: &str, times: [usize; 10]) -> (Vec<Option<usize>>, usize) {
     let mut decoder = None;
     let pictures = (0..10).map(|time| {
         let at = times.iter().position(|t| *t == time).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts, 0).expect("decodes");
         shown(picture).and_then(|colour| drawn.iter().position(|d| *d == colour))
     });
     let pictures = pictures.collect();
@@ -62,7 +62,7 @@ fn a_stream_with_b_frames_shows_each_frame_at_its_time() {
         let mut pictures = Vec::new();
         for n in 0..20 {
             let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
-            let picture = decode_shown(&mut decoder, codec, &gop, pts).expect("decodes");
+            let picture = decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes");
             pictures.push(shown(picture));
         }
         let expected: Vec<_> = (0..20).map(|n| Some(n % 10)).collect();
@@ -108,7 +108,7 @@ fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Opti
     let mut seen = Vec::new();
     for ask in asks {
         let at = times.iter().position(|t| t == ask).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts, 0).expect("decodes");
         seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().decoded));
     }
     seen
@@ -141,7 +141,7 @@ fn a_seek_back_shows_the_asked_frame() {
     let buffer = stream("b1080");
     let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
     let mut decoder = None;
-    let mut show = |t: f64| shown(decode_shown(&mut decoder, codec, &gop, t).expect("decodes"));
+    let mut show = |t: f64| shown(decode_shown(&mut decoder, codec, &gop, t, 0).expect("decodes"));
     assert_eq!([0.0, 0.9, 0.4, 0.4, 0.5].map(&mut show), [Some(0), Some(9), Some(4), None, Some(5)]);
 }
 
@@ -152,7 +152,7 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let mut decoder = None;
     let mut show = |buffer: &SourceBuffer, t: f64| {
         let (codec, gop, _, pts) = buffer.video_gop(t).expect("a frame");
-        shown(decode_shown(&mut decoder, codec, &gop, pts).expect("decodes"))
+        shown(decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes"))
     };
     assert_eq!(show(&buffer, 0.55), Some(5));
     let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));

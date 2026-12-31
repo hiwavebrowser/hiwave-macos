@@ -1272,6 +1272,12 @@ impl MediaElements {
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
+        // What all of the page's videos have decoded and not shown.
+        let decoders = self.elements.values().filter_map(|e| match &e.stage {
+            Stage::Mse { decoder, .. } => decoder.as_ref(),
+            _ => None,
+        });
+        let mut held: usize = decoders.map(MseDecoder::held).sum();
         for (node, e) in self.elements.iter_mut() {
             let Stage::Mse {
                 id,
@@ -1287,12 +1293,13 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
+            held -= decoder.as_ref().map_or(0, MseDecoder::held);
             with_video(*id, e.state.current_time, *shown, &mut |codec, gop, _, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
                 *shown = Some(pts);
-                match decode_shown(decoder, codec, gop, pts) {
+                match decode_shown(decoder, codec, gop, pts, held) {
                     Ok(Some(picture)) => {
                         post_frame(key.as_str(), picture);
                         *presented = true;
@@ -1305,6 +1312,7 @@ impl MediaElements {
                     }
                 }
             });
+            held += decoder.as_ref().map_or(0, MseDecoder::held);
         }
         self.mse_posted |= posted;
         for node in failed {

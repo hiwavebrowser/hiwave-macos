@@ -4,7 +4,7 @@ use rustkit_media::fmp4::Codec;
 use rustkit_media::host::RgbaFrame;
 use rustkit_media::mse::CodedFrame;
 #[cfg(target_os = "macos")]
-use rustkit_media::pictures::{Next, Pictures, NONE_AHEAD};
+use rustkit_media::pictures::{Next, Pictures, MOST_BYTES, NONE_AHEAD};
 #[cfg(target_os = "macos")]
 use rustkit_media::vt::{VideoDecoder, VtError};
 
@@ -22,6 +22,11 @@ pub(crate) struct MseDecoder {
 
 #[cfg(target_os = "macos")]
 impl MseDecoder {
+    /// How many bytes the pictures take that are decoded and not shown yet.
+    pub(crate) fn held(&self) -> usize {
+        self.pictures.held()
+    }
+
     fn new(config: &Codec) -> Result<Option<MseDecoder>, VtError> {
         let vt = match config {
             Codec::Avc(avcc) => VideoDecoder::h264(avcc)?,
@@ -66,19 +71,28 @@ impl MseDecoder {
 #[cfg(not(target_os = "macos"))]
 pub(crate) struct MseDecoder;
 
+#[cfg(not(target_os = "macos"))]
+impl MseDecoder {
+    pub(crate) fn held(&self) -> usize {
+        0
+    }
+}
+
 /// The stream does not decode: `MEDIA_ERR_DECODE`.
 #[derive(Debug)]
 pub(crate) struct Undecodable;
 
 /// The picture of `gop` (from a sync frame through the end of its GOP, in decode order) shown at
-/// `now`, decoded with `decoder` (made, or remade for a new configuration). `Ok(None)`: nothing new
-/// to show; `Err`: the configuration or a frame does not decode.
+/// `now`, decoded with `decoder` (made, or remade for a new configuration). `held`: the bytes the page's
+/// other videos have decoded. `Ok(None)`: nothing new to show; `Err`: the configuration or a frame does
+/// not decode.
 #[cfg(target_os = "macos")]
 pub(crate) fn decode_shown(
     decoder: &mut Option<MseDecoder>,
     codec: &Codec,
     gop: &[&CodedFrame],
     now: f64,
+    held: usize,
 ) -> Result<Option<RgbaFrame>, Undecodable> {
     let mut d = match decoder.take().filter(|d| d.config == *codec) {
         Some(d) => d,
@@ -87,6 +101,7 @@ pub(crate) fn decode_shown(
             None => return Ok(None),
         },
     };
+    d.pictures.set_room(MOST_BYTES.saturating_sub(held));
     d.pictures.hand_over(gop.iter().copied().cloned().collect(), now);
     // One that failed is not used again.
     d.decode(now).map_err(|_| Undecodable)?;
@@ -101,6 +116,7 @@ pub(crate) fn decode_shown(
     _: &Codec,
     _: &[&CodedFrame],
     _: f64,
+    _: usize,
 ) -> Result<Option<RgbaFrame>, Undecodable> {
     Ok(None)
 }

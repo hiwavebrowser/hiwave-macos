@@ -238,3 +238,40 @@ fn a_frame_without_a_picture_is_not_waited_for_for_ever() {
     assert_eq!(pictures.show(0.0), None);
     assert_eq!(pictures.show(0.1).map(|p| p.0), Some(0.1));
 }
+
+/// An append brings a frame that is shown before one already shown: it is counted, not waited for.
+#[test]
+fn a_frame_appended_too_late_is_counted() {
+    let mut pictures = Pictures::default();
+    let mut decoder = Decoder::new(HD, 0);
+    let all = frames(0, &[0, 1, 2, 4, 5, 3, 6, 7], &[0]);
+    pictures.hand_over(all[..5].to_vec(), 0.0);
+    assert_eq!(shown(&mut pictures, &mut decoder, FEW, &[0, 1, 2, 4]), [Some(0), Some(1), Some(2), Some(4)]);
+    pictures.hand_over(all, 0.4);
+    assert_eq!(shown(&mut pictures, &mut decoder, FEW, &[4, 5, 6, 7]), [None, Some(5), Some(6), Some(7)]);
+    assert_eq!(pictures.counts(), Counts { shown: 7, late: 1 });
+    // Nor when it never gives a picture.
+    let mut pictures: Pictures<Picture> = Pictures::default();
+    let all = frames(0, &[0, 2, 1, 3, 4, 5], &[0]);
+    pictures.hand_over(all[..2].to_vec(), 0.2);
+    decoder.run(&mut pictures, 0.2, NONE_AHEAD);
+    assert_eq!(pictures.show(0.2).map(|p| p.0), Some(0.2));
+    pictures.hand_over(all, 0.2);
+    assert_eq!(pictures.next(0.2, NONE_AHEAD), Next::Wait);
+}
+
+/// A stream whose order needs more than there is room for: some are decoded again, none is shown wrongly.
+#[test]
+fn without_room_a_picture_is_decoded_again() {
+    let mut pictures = Pictures::default();
+    pictures.set_room(0);
+    let mut decoder = Decoder::new(UHD, 0);
+    let all = frames(0, &[0, 6, 5, 4, 3, 2, 1, 7, 8, 9], &[0]);
+    for time in 0..10 {
+        let now = f64::from(time) / 10.0;
+        pictures.hand_over(all.clone(), now);
+        assert_eq!(shown(&mut pictures, &mut decoder, NONE_AHEAD, &[time]), [Some(time)]);
+        assert!(pictures.held() <= 2 * UHD, "{} bytes", pictures.held());
+    }
+    assert!(decoder.decoded > 10);
+}
