@@ -36,6 +36,10 @@ const CASES = [
   ['a family a script names', page(face('M', '/a.ttf') + SPAN, '<span id=a>XXXXX</span>'), ["document.getElementById('a').style.fontFamily = 'M, monospace';"]],
   ['a face that failed is not asked for again', page('', '<span id=a>XXXXX</span>'),
     [style(face('L', '/missing.ttf') + SPAN), text('a', "'XXXXXX'"), text('a', "'XXXXX'"), style('i { color: red }')]],
+  ['the family after one that failed', page('', '<span id=a>XXXXX</span>'),
+    [style(face('L', '/missing.ttf') + face('M', '/a.ttf') + 'span { font: 20px/20px L, M, monospace; }')]],
+  ['the family after a subset that failed', page(face('L', '/latin.ttf', 'unicode-range: U+0-7F;') + face('L', '/missing.ttf', 'unicode-range: U+80-FF;') +
+    face('M', '/a.ttf', 'unicode-range: U+80-FF;') + 'span { font: 20px/20px L, M, monospace; }', '<span id=a>XXXXX</span>'), [text('a', E)]],
   ['one file for two weights', page('', '<span id=a>XXXXX</span> <span id=b style="font-weight: 700">XXXXX</span>'),
     [style(face('L', '/a.ttf', 'font-weight: 400;') + face('L', '/a.ttf', 'font-weight: 700;') + SPAN)]],
   ['one file for two weights at the load', page(face('L', '/a.ttf', 'font-weight: 400;') + face('L', '/a.ttf', 'font-weight: 700;') + SPAN,
