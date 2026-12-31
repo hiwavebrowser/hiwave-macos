@@ -49,6 +49,15 @@ pub fn content_thread_enabled() -> bool {
     })
 }
 
+/// The least and the most `HIWAVE_CONTENT_STACK_MB` may ask for.
+const CONTENT_STACK_MB: (u64, u64) = (8, 512);
+
+// A script's budget is at most half of the stack, whichever size is asked for.
+const _: () = {
+    let (least, most) = (CONTENT_STACK_MB.0 as usize * 1024 * 1024, CONTENT_STACK_MB.1 as usize * 1024 * 1024);
+    assert!(2 * rustkit_js::native_stack_budget_for(least) <= least && 2 * rustkit_js::native_stack_budget_for(most) <= most);
+};
+
 /// Native stack requested for the content thread.
 ///
 /// `HIWAVE_CONTENT_STACK_MB`, default 64, clamped to 8..=512. A requested
@@ -64,7 +73,7 @@ pub fn content_stack_bytes() -> usize {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(64);
-    (mb.clamp(8, 512) as usize).saturating_mul(1024 * 1024)
+    (mb.clamp(CONTENT_STACK_MB.0, CONTENT_STACK_MB.1) as usize).saturating_mul(1024 * 1024)
 }
 
 #[derive(Debug)]
@@ -256,7 +265,7 @@ impl ContentThread {
                 #[cfg(test)]
                 crate::page_protocol::IDLE_WAIT.set(idle_wait);
                 // Half the stack is the native-recursion budget (JSON, parser, proxy chains).
-                rustkit_js::set_thread_native_stack_budget(Some(stack_bytes / 2));
+                rustkit_js::set_thread_native_stack_budget(Some(rustkit_js::native_stack_budget_for(stack_bytes)));
                 let progress = Arc::clone(&state_for_thread.progress);
                 progress.moved();
                 let built = || -> Result<(), String> {

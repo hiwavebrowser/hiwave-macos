@@ -131,7 +131,7 @@ impl SgModuleHost {
         if let Some(existing) = self.modules.get(&(realm, url.to_owned())) {
             return Ok(existing.id);
         }
-        let code = compile_module(source, crate::limits::native_stack_budget()).map_err(|e| {
+        let code = vm.compile_text(|stack| compile_module(source, stack)).map_err(|e| {
             LoadError::Syntax(match e {
                 CompileError::Syntax(msg) => format!("SyntaxError: {msg}"),
                 CompileError::TooDeep => "RangeError: Maximum call stack size exceeded".to_owned(),
