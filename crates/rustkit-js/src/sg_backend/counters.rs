@@ -12,6 +12,8 @@ pub(crate) fn vm_stats_enabled() -> bool {
     *VM_STATS_ON.get_or_init(|| std::env::var_os("RUSTKIT_VM_STATS").is_some_and(|v| v == "1"))
 }
 
+/// Whether the work counters are on. They count opcodes, so with them every script runs in the interpreter
+/// (`Vm::set_counting`): their figures are the work of a script, and times taken beside them are not the app's.
 pub(crate) fn work_counters_enabled() -> bool {
     *WORK_COUNTERS_ON.get_or_init(|| {
         vm_stats_enabled() || std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| v == "1")

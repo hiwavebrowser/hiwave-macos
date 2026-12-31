@@ -3469,6 +3469,7 @@ mod tests {
             script_budget_ms: 15_000,
             timer_horizon_ms: 0,
             interrupt_scripts_at_budget: true,
+            script_loop_iteration_limit: u64::MAX,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: Some(30_000),
             follows_script_navigation: true,
@@ -4957,7 +4958,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     }
 
     /// Stage 1: a bare `while (true) {}`. The 10M loop-iteration count that
-    /// used to end it first is gone (JS1: the limit is now a 1G backstop), so
+    /// used to end it first is gone (JS1; the app has no such limit now), so
     /// the live stop (the pins' 2 s; 30 s in the app, #1612) ends it, and the log says so
     /// (until H19 nothing in the log said why the load just took longer).
     #[test]

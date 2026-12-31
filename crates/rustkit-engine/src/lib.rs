@@ -3107,11 +3107,12 @@ pub struct EngineConfig {
     pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,
-    /// Iterations any single loop in a page script may run before Boa
-    /// throws an error the script cannot catch. It is the guard for a config
-    /// without `interrupt_scripts_at_budget`; with the watchdog on, the time
-    /// budget stops a runaway and this is only a backstop. 10M ended a
-    /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).
+    /// Iterations any single loop in a page script may run before the
+    /// engine stops the script. It is the guard for a config without
+    /// `interrupt_scripts_at_budget`. The app has none (`u64::MAX`): the
+    /// time budget stops a runaway, and a long loop that ends is let run, as
+    /// in Chrome. Script that runs with no watchdog turn open is held to
+    /// [`UNTIMED_LOOP_LIMIT`] all the same ([`loop_limits`]).
     pub script_loop_iteration_limit: u64,
     /// How large a page's scripts may be, one and together. One over the limit is not run: its element hears
     /// `error` and the page's console says so.
@@ -3252,7 +3253,7 @@ impl Default for EngineConfig {
             script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
-            script_loop_iteration_limit: 1_000_000_000,
+            script_loop_iteration_limit: UNTIMED_LOOP_LIMIT,
             script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
@@ -3847,6 +3848,15 @@ fn end_script_turn(bindings: &DomBindings) {
     SCRIPT_STAMP.with(|stamp| bindings.end_turn(stamp));
 }
 
+/// The most iterations of one loop where no time budget would stop it. 10M ended a legitimate heavy loop in 50 to 70 ms
+/// in an optimized build (JS1).
+const UNTIMED_LOOP_LIMIT: u64 = 1_000_000_000;
+
+/// The loop limit outside a watchdog turn and in one (`JsRuntime::set_loop_iteration_limits`).
+fn loop_limits(config: &EngineConfig) -> (u64, u64) {
+    (config.script_loop_iteration_limit.min(UNTIMED_LOOP_LIMIT), config.script_loop_iteration_limit)
+}
+
 /// How many jobs one microtask drain may run before the executor refuses more (H19c).
 ///
 /// The cap exists so a runaway promise recursion cannot hang the page. It is 100 000 always, and
@@ -3855,8 +3865,8 @@ fn end_script_turn(bindings: &DomBindings) {
 /// endless chain (measured: ~8.6k jobs in a 400 ms budget), and it only runs inside an armed turn.
 /// An evaluation outside one has no deadline, so it keeps the 100 000 cap (Prometheus R1 on
 /// #1031). `Engine::execute_script` is no longer such an evaluation: it arms a live turn (JS1), so
-/// a promise chain there is bounded by the live-turn time budget, and with the 1G default loop
-/// limit by nothing else. What still runs unarmed is what goes straight to the bindings
+/// a promise chain there is bounded by the live-turn time budget, and with the app's
+/// limit (none) by nothing else. What still runs unarmed is what goes straight to the bindings
 /// (turn 0, bookkeeping).
 fn microtask_job_cap(config: &EngineConfig) -> u64 {
     config.script_loop_iteration_limit.min(100_000)
