@@ -1734,11 +1734,10 @@ impl layout_ctx::LayoutCtx {
             return None;
         }
         let part = |pseudo: &str| -> Option<ComputedStyle> {
-            let single_colon = pseudo.replace("::", ":");
             let mut matched: Vec<((usize, usize, usize), &Rule)> = Vec::new();
             for rule in &candidates {
                 let Some((base, bare, members)) =
-                    pseudo_list_base(&rule.selector, pseudo, single_colon.as_str())
+                    pseudo_list_base(&rule.selector, pseudo, pseudo)
                 else {
                     continue;
                 };
