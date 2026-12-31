@@ -1,6 +1,7 @@
 //! Every way into a workspace with no tab leaves no page on screen, and the page that was there comes back with
-//! its tab: the chrome's own messages through `handle_chrome_ipc`, and its events as the event loop handles them,
-//! with the one shared view and with a view per tab. On the content thread, the app's default.
+//! its tab; an import that closes the shown tab shows one of its own, or none. The chrome's own messages go
+//! through `handle_chrome_ipc`, and its events as the event loop handles them, with the one shared view and with
+//! a view per tab. On the content thread, the app's default.
 
 use std::cell::RefCell;
 
@@ -8,7 +9,7 @@ use serde_json::json;
 
 use super::*;
 use crate::internal_nav_tests::{active_tab_url, state_with_tab, RecordingChrome};
-use crate::tab_close_lifecycle::{clear_content_view, EventSender};
+use crate::tab_close_lifecycle::{clear_content_view, import_state_data, EventSender};
 use crate::webview_rustkit::ChromeUpdates;
 use crate::{AppState, NavInitiator, UserEvent};
 
@@ -108,6 +109,27 @@ impl App {
         let sent = Sent::default();
         crate::handle_chrome_ipc(&message.to_string(), &sent, &self.state);
         sent.0.into_inner().into_iter().for_each(|event| self.handle(event));
+    }
+
+    /// The settings page's import of the shown workspace with tabs at `paths`, and the events it sends.
+    fn import(&self, paths: &[&str], replace: bool) {
+        let name = self.state.lock().unwrap().shell.get_active_workspace().map(|w| w.name.clone());
+        let tabs: Vec<_> = paths.iter().map(|p| json!({ "url": format!("{}{p}", self.base), "locked": false })).collect();
+        let export = json!({ "version": "1.0", "exported_at": 0, "workspaces": [{ "name": name, "tabs": tabs }], "shelf": {} });
+        let sent = Sent::default();
+        let answer = import_state_data(&self.state, &sent, export.to_string(), replace);
+        let expected = json!({
+            "type": "import_data_result", "success": true, "workspaces_created": 0, "tabs_created": paths.len(), "errors": []
+        });
+        assert_eq!(answer, expected, "{}", self.what);
+        sent.0.into_inner().into_iter().for_each(|event| self.handle(event));
+    }
+
+    /// The tab at `path` that an import brought is the shown one.
+    fn shows_imported(&self, path: &str) {
+        self.arrives(path, &self.what);
+        assert!(self.told("url").contains(&format!("{}{path}", self.base)), "{}: the address bar: {}", self.what, self.told("url"));
+        assert!(!rk(&self.turn()).nav_back(), "{}: the closed tab's history", self.what);
     }
 
     fn tab(&self) -> String {
@@ -221,5 +243,51 @@ fn shelving_the_last_tab_leaves_no_page() {
     each_mode(|app| {
         app.send(json!({ "cmd": "add_to_shelf", "tab_id": app.tab() }));
         app.is_blank("the last tab shelved");
+    });
+}
+
+/// Then an import that replaces nothing brings the empty workspace a tab.
+fn imports_no_tabs(app: App) {
+    app.import(&[], true);
+    app.is_blank("an import with no tabs");
+    app.import(&["/three"], false);
+    app.shows_imported("/three");
+}
+
+fn imports_tabs(app: App) {
+    app.import(&["/three", "/four"], true);
+    app.shows_imported("/three");
+}
+
+#[test]
+fn an_import_with_no_tabs_leaves_no_page_in_the_shared_view() {
+    imports_no_tabs(App::on_two(false));
+}
+
+#[test]
+fn an_import_with_no_tabs_leaves_no_page_with_a_view_per_tab() {
+    imports_no_tabs(App::on_two(true));
+}
+
+#[test]
+fn an_import_shows_its_first_tab_in_the_shared_view() {
+    imports_tabs(App::on_two(false));
+}
+
+#[test]
+fn an_import_shows_its_first_tab_with_a_view_per_tab() {
+    imports_tabs(App::on_two(true));
+}
+
+/// A second import of the same tabs shows a new tab too: no two tabs of a run have the same id, and an export
+/// carries none, so the ids before and after tell.
+#[test]
+fn importing_the_shown_page_again_shows_the_new_tab() {
+    each_mode(|app| {
+        let before = app.tab();
+        app.import(&["/two"], true);
+        assert_ne!(app.tab(), before, "{}", app.what);
+        app.shows_imported("/two");
+        assert_eq!(read(&app.turn(), "window.kept"), "undefined", "{}: the closed tab's page", app.what);
     });
 }

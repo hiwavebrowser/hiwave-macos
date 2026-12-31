@@ -91,6 +91,28 @@ pub(crate) fn run_tab_mutation_ipc(
     }
 }
 
+/// Import an export from the settings page: what the page is answered.
+pub(crate) fn import_state_data(
+    state: &Arc<Mutex<AppState>>,
+    _proxy: &impl EventSender,
+    data: String,
+    replace: bool,
+) -> serde_json::Value {
+    match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
+        Ok(import_data) => match state.lock().unwrap().import_data(&import_data, replace) {
+            Ok(result) => serde_json::json!({
+                "type": "import_data_result",
+                "success": result.success,
+                "workspaces_created": result.workspaces_created,
+                "tabs_created": result.tabs_created,
+                "errors": result.errors
+            }),
+            Err(e) => serde_json::json!({ "type": "import_data_result", "error": e.to_string() }),
+        },
+        Err(e) => serde_json::json!({ "type": "import_data_result", "error": format!("Invalid import format: {}", e) }),
+    }
+}
+
 /// Auto-shelf expired tabs in Zen mode and return whether any tab was closed plus the
 /// event (if any) needed to update the content view (`ShowSelectedTab` or `ClearContent`).
 pub(crate) fn auto_shelf_expired_tabs(

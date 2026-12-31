@@ -6053,28 +6053,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportStateData { data, replace } => {
-                        let result_json = match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
-                            Ok(import_data) => {
-                                let mut state = state_for_events.lock().unwrap();
-                                match state.import_data(&import_data, replace) {
-                                    Ok(result) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "success": result.success,
-                                        "workspaces_created": result.workspaces_created,
-                                        "tabs_created": result.tabs_created,
-                                        "errors": result.errors
-                                    }),
-                                    Err(e) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "error": e.to_string()
-                                    }),
-                                }
-                            }
-                            Err(e) => serde_json::json!({
-                                "type": "import_data_result",
-                                "error": format!("Invalid import format: {}", e)
-                            }),
-                        }.to_string();
+                        let result_json = tab_close_lifecycle::import_state_data(&state_for_events, &proxy, data, replace).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
