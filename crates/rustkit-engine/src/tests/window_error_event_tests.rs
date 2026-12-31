@@ -94,19 +94,7 @@ fn the_probe_page_records_what_the_pinned_chrome_records() {
         }
     };
     let own = "\"[object ErrorEvent]\",true,false,true";
-    // A thrown value that is not an error, an attribute handler's code and an inserted inline
-    // script have no position here (Chrome gives each one).
-    for (message, error) in [
-        ("Uncaught a string", "string"),
-        ("Uncaught [object Object]", "object"),
-        ("Uncaught null", "null"),
-        ("Uncaught the page's string", "string"),
-    ] {
-        differ(
-            &format!("{message} | window_error_page.js | error {error} | positioned true | {own}"),
-            Some(&format!("{message} | (the document, or none) | error {error} | positioned false | {own}")),
-        );
-    }
+    // An attribute handler's code and an inserted inline script have no position here (Chrome gives each one).
     for message in ["Uncaught Error: from an attribute handler", "Uncaught TypeError: from an inserted script"] {
         let error = if message.contains("TypeError") { "TypeError" } else { "Error" };
         differ(
@@ -114,16 +102,15 @@ fn the_probe_page_records_what_the_pinned_chrome_records() {
             Some(&format!("{message} | (the document, or none) | error {error} | positioned false | {own}")),
         );
     }
-    // The parser's own words for a syntax error, and its script's file.
+    // The parser's own words for a syntax error, and no position for an inserted inline script's.
     differ(
         &format!("Uncaught SyntaxError: Failed to execute 'appendChild' on 'Node': Unexpected token '=' | (the document, or none) | error SyntaxError | positioned true | {own}"),
-        Some(&format!("Uncaught SyntaxError: expected token 'identifier', got '=' in identifier parsing at line 1, col 5 | window_error_page.js | error SyntaxError | positioned true | {own}")),
+        Some(&format!("Uncaught SyntaxError: expected token 'identifier', got '=' in identifier parsing at line 1, col 5 | (the document, or none) | error SyntaxError | positioned false | {own}")),
     );
-    // The engine's own errors for the page's calls: its wording, and no position (the error is
-    // made in the engine's code); an invalid selector of this shape does not throw here.
+    // The engine's own errors for the page's calls: its wording; an invalid selector of this shape does not throw here.
     differ(
         &format!("Uncaught HierarchyRequestError: Failed to execute 'appendChild' on 'Node': The new child element contains the parent. | window_error_page.js | error HierarchyRequestError | positioned true | {own}"),
-        Some(&format!("Uncaught HierarchyRequestError: Failed to execute 'appendChild' on 'Node'. | (the document, or none) | error HierarchyRequestError | positioned false | {own}")),
+        Some(&format!("Uncaught HierarchyRequestError: Failed to execute 'appendChild' on 'Node'. | window_error_page.js | error HierarchyRequestError | positioned true | {own}")),
     );
     differ(
         &format!("Uncaught SyntaxError: Failed to execute 'querySelector' on 'Document': '#page!!' is not a valid selector. | window_error_page.js | error SyntaxError | positioned true | {own}"),

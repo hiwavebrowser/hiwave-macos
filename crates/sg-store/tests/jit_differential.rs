@@ -780,3 +780,212 @@ fn jit_matches_interpreter_arguments_fast_path_and_apply() {
         "#,
     );
 }
+
+/// Helper status 2 from `for_in_next`, `iterator_step`, and `cmp_slow` used to
+/// leak into a handler-less JIT epilogue as `EXIT_INTERRUPTED`, so a caller's
+/// `catch` never ran. These functions have no handlers of their own.
+#[test]
+fn jit_matches_interpreter_throws_from_for_in_for_of_and_fused_compare() {
+    assert_jit_matches_interp(
+        "for_in_throw_is_caught",
+        r#"
+        function walk(o) {
+            var n = 0;
+            for (var k in o) n++;
+            return n;
+        }
+        for (var i = 0; i < 16; i++) walk({ a: 1 });
+        var caught = "none";
+        try {
+            walk(new Proxy({ a: 1 }, {
+                ownKeys: function() { return ["a"]; },
+                getOwnPropertyDescriptor: function() { throw new Error("desc-trap"); }
+            }));
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+    assert_jit_matches_interp(
+        "for_of_throw_is_caught",
+        r#"
+        function sum(it) {
+            var s = 0;
+            for (var v of it) s += v;
+            return s;
+        }
+        for (var i = 0; i < 16; i++) sum([1, 2, 3]);
+        var caught = "none";
+        try {
+            sum({
+                [Symbol.iterator]: function() {
+                    return { next: function() { throw new Error("next-trap"); } };
+                }
+            });
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+    assert_jit_matches_interp(
+        "fused_compare_throw_is_caught",
+        r#"
+        function lt(a, b) {
+            if (a < b) return 1;
+            return 0;
+        }
+        for (var i = 0; i < 16; i++) lt(i, 100);
+        var caught = "none";
+        try {
+            lt({ valueOf: function() { throw new Error("vo-trap"); } }, 1);
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+}
+
+/// `m[1][0]` compiles to a second read whose result register is also its object register. The slow path has to
+/// plan the cache entry from the object, not from the element it just read. The arrays are only touched once the
+/// function runs as machine code, so the interpreter's own cache filling cannot stand in for the helper's.
+#[test]
+fn jit_element_read_into_its_own_object_register_fills_the_cache() {
+    let source = r#"
+        function read(m, i, j, go) { if (!go) return 0; return m[i][j]; }
+        for (var n = 0; n < 40; n++) read(null, 0, 0, false);
+        print(read([[1, 2], [3, 4]], 1, 0, true));
+        function named(m, i, j, go) { if (!go) return 0; return m[i][j]; }
+        for (var n = 0; n < 40; n++) named(null, "a", "b", false);
+        var deep = { a: { b: 5 } };
+        print(named(deep, "a", "b", true));
+    "#;
+    assert_jit_matches_interp("element_read_into_object_register", source);
+
+    let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(true);
+    if !vm.jit_enabled() {
+        return; // no machine code on this platform
+    }
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+    vm.run(id).expect("runs");
+    assert_eq!(vm.output(), ["3", "5"]);
+    assert_eq!(vm.ics_filled("read"), Some(2), "both dense reads of m[i][j] are cached");
+    assert_eq!(vm.ics_filled("named"), Some(2), "both keyed reads of m[i][j] are cached");
+}
+
+/// The output, how the program ended, and how many calls compiled code made through the VM.
+fn run_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vec<String>, Result<(), Halt>, u64) {
+    let (vm, end) = vm_under_limit(source, limit, jit);
+    (vm.output(), end, vm.jit_helper_calls())
+}
+
+fn vm_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vm<HeapStore>, Result<(), Halt>) {
+    let mut vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(jit);
+    if let Some(limit) = limit {
+        vm.set_loop_iteration_limit(limit);
+    }
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+    let end = vm.run(id).map(|_| ());
+    (vm, end)
+}
+
+/// Under a loop limit every call gets the limit anew and leaves its caller's count alone, also when machine code
+/// calls machine code, and when the call throws.
+#[test]
+fn jit_calls_under_a_loop_limit_count_per_frame() {
+    const LIMIT: u64 = 32;
+    for (step, call) in [("", "step(own)"), ("throw 1;", "try { step(own); } catch (e) {}")] {
+        // Both functions are compiled when `all` runs with the counts asked for.
+        let program = |own: u64, calls: u64| {
+            format!(
+                "function step(own) {{ for (var k = 0; k < own; k++) {{}} {step} }} \
+                 function all(own, calls) {{ for (var i = 0; i < calls; i++) {{ {call}; }} }} \
+                 for (var r = 0; r < 20; r++) all(2, 10); print('warm'); all({own}, {calls}); print('done');"
+            )
+        };
+        let mut done = 0;
+        for own in LIMIT - 2..=LIMIT + 2 {
+            for calls in LIMIT - 2..=LIMIT + 2 {
+                let source = program(own, calls);
+                let (out, end, _) = run_under_limit(&source, Some(LIMIT), true);
+                let (want, want_end, _) = run_under_limit(&source, Some(LIMIT), false);
+                assert_eq!((&out, &end), (&want, &want_end), "{own} rounds in the callee, {calls} calls, {call}");
+                assert_eq!(out[0], "warm");
+                done += usize::from(end.is_ok());
+            }
+        }
+        // Up to the limit in both at once, and never past it in either.
+        assert_eq!(done, 9, "{call}");
+        assert_eq!(run_under_limit(&program(LIMIT + 9, 1), Some(LIMIT), true).1, Err(Halt::Interrupted));
+        assert_eq!(run_under_limit(&program(1, LIMIT + 9), Some(LIMIT), true).1, Err(Halt::Interrupted));
+    }
+}
+
+/// The app always sets a loop limit (`EngineConfig::script_loop_iteration_limit`): compiled code calls compiled code
+/// straight there too.
+#[test]
+fn jit_calls_go_straight_to_compiled_code_under_the_apps_loop_limit() {
+    let source = "function step(n) { return n + 1; } \
+        function all(calls) { var n = 0; for (var i = 0; i < calls; i++) n = step(n); return n; } \
+        for (var r = 0; r < 20; r++) all(10); print(all(20000));";
+    let (out, end, through_the_vm) = run_under_limit(source, Some(1_000_000_000), true);
+    assert_eq!((out, end), (vec!["20000".to_string()], Ok(())));
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        assert!((1..500).contains(&through_the_vm), "{through_the_vm} of 20,200 calls went through the VM");
+        assert_eq!(through_the_vm, run_under_limit(source, None, true).2, "as without a limit");
+    }
+}
+
+/// Ways in which native code calls a program's function: `each(f)` calls it once with 1.
+const FROM_NATIVE: &[(&str, &str)] = &[
+    ("forEach", "function each(f) { [1].forEach(f); }"),
+    ("map", "function each(f) { [1].map(f); }"),
+    ("getter", "function each(f) { Reflect.get({ get x() { return f(1); } }, 'x'); }"),
+    ("replace", "function each(f) { 'a'.replace(/a/, function () { return f(1); }); }"),
+    ("call", "function each(f) { Reflect.apply(f, undefined, [1]); }"),
+];
+
+/// Native code calls compiled code straight under the loop limit that the app always sets.
+#[test]
+fn jit_native_code_calls_compiled_code_straight_under_the_apps_loop_limit() {
+    for (name, each) in FROM_NATIVE {
+        let source = format!("{each} var n = 0; function f(v) {{ n += v; }} for (var i = 0; i < 1000; i++) each(f); print(n);");
+        let (vm, end) = vm_under_limit(&source, Some(1_000_000_000), true);
+        assert_eq!((vm.output(), end), (vec!["1000".to_string()], Ok(())), "{name}");
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert!(vm.jit_windows() > 900, "{name}: {} of 1,000 calls", vm.jit_windows());
+            assert_eq!(vm.jit_windows(), vm_under_limit(&source, None, true).0.jit_windows(), "{name}: as without a limit");
+        }
+    }
+}
+
+/// Such a call counts its loops from the limit, and a function that goes past it runs its `finally` with nothing left
+/// to it, as in the interpreter.
+#[test]
+fn jit_calls_from_native_code_count_like_the_interpreter() {
+    const LIMIT: u64 = 32;
+    for (name, each) in FROM_NATIVE {
+        for own in LIMIT - 2..=LIMIT + 2 {
+            for (kind, more, body) in [
+                ("plain", 0, "for (var k = 0; k < own; k++) {}"),
+                ("finally", 0, "try { for (var k = 0; k < own; k++) {} } finally { print('ended', k); }"),
+                ("a loop in finally", 3, "try { for (var k = 0; k < own; k++) {} } finally { for (var j = 0; j < 3; j++) print('round', j); }"),
+                ("catch", 2, "try { for (var k = 0; k < own; k++) {} throw 1; } catch (e) { for (var j = 0; j < 2; j++) {} }"),
+            ] {
+                let source = format!(
+                    "{each} var own = 1; function f() {{ {body} }} for (var i = 0; i < 20; i++) each(f); \
+                     print('warm'); own = {own}; each(f); each(f); print('done');"
+                );
+                let (jit, plain) = (run_under_limit(&source, Some(LIMIT), true), run_under_limit(&source, Some(LIMIT), false));
+                assert_eq!((jit.0, &jit.1), (plain.0, &plain.1), "{name}, {kind}, {own} rounds");
+                assert_eq!(jit.1.is_ok(), own + more <= LIMIT, "{name}, {kind}, {own} rounds");
+            }
+        }
+    }
+}

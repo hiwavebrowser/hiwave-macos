@@ -63,8 +63,8 @@ pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue
             a.mov_imm32(W4, u32::from(strict));
             emit_sync_fuel_and_call(a, offset_of!(JitHelpers, store_global), true, epilogue);
         }
-        Op::LoadEnv { d, env, depth, slot } => emit_load_env(a, d, env, depth, slot),
-        Op::StoreEnv { env, depth, slot, a: ra } => emit_store_env(a, env, depth, slot, ra),
+        Op::LoadEnv { d, env, depth, slot } => emit_load_env(a, d, env, depth, slot, epilogue),
+        Op::StoreEnv { env, depth, slot, a: ra } => emit_store_env(a, env, depth, slot, ra, epilogue),
         _ => return false,
     }
     true
@@ -276,7 +276,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.ldrb(W15, X10, offset_of!(PropIc, flags) as u32);
     a.cmp_w_imm(W15, u16::from(IC_FLAG_WRITABLE));
     a.b_cond(Cond::Ne, slow);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(check_ov);
@@ -287,7 +287,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.b_cond(Cond::Ne, slow);
     a.ldr_x(X0, X9, OFF_OVERFLOW);
     a.ubfx_x_48(X9, X0);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(check_trans);
@@ -317,7 +317,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.b_cond(Cond::Eq, do_trans_ov);
     a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);
     a.str_w(W12, X9, OFF_SHAPE_ID);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(do_trans_ov);
@@ -333,7 +333,7 @@ fn emit_set_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, stri
     a.str_w(W15, X9, OFF_SHAPE_ID);
     a.mov_x(X0, X11);
     a.mov_x(X9, X12);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(check_setter);
@@ -397,7 +397,7 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
     a.cbnz_w(W12, slow);
     a.ldr_w(W12, X10, offset_of!(PropIc, to_shape) as u32);
     a.str_w(W12, X9, OFF_SHAPE_ID);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(check_trans);
@@ -405,7 +405,7 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
     a.b_cond(Cond::Eq, do_trans_ov);
     a.cmp_w_imm(W13, u16::from(IC_OWN_INLINE));
     a.b_cond(Cond::Ne, check_ov);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(check_ov);
@@ -413,7 +413,7 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
     a.b_cond(Cond::Ne, slow);
     a.ldr_x(X0, X9, OFF_OVERFLOW);
     a.ubfx_x_48(X9, X0);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(do_trans_ov);
@@ -431,7 +431,7 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
     a.str_w(W15, X9, OFF_SHAPE_ID);
     a.mov_x(X0, X11);
     a.mov_x(X9, X12);
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(slow);
@@ -629,7 +629,7 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     a.cmp_x(X12, X13);
     a.b_cond(Cond::Eq, slow);
     a.ldr_x(X2, X19, u32::from(ra) * 8);
-    emit_store_slot_with_wb(a, X0, X11, W14, X2);
+    emit_store_slot_with_wb(a, X0, X11, W14, X2, epilogue);
     a.b(done);
 
     // Fast path 2: String key overwriting an existing writable own data property.
@@ -671,7 +671,7 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     a.ldr_x(X2, X19, u32::from(ra) * 8);
     a.cmp_w_imm(W13, u16::from(IC_KEYED_OWN_INLINE));
     a.b_cond(Cond::Ne, str_set_ov);
-    emit_store_slot_with_wb(a, X0, X9, W14, X2);
+    emit_store_slot_with_wb(a, X0, X9, W14, X2, epilogue);
     a.b(done);
 
     a.bind(str_set_ov);
@@ -679,7 +679,7 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     a.b_cond(Cond::Ne, slow);
     a.ldr_x(X0, X9, OFF_OVERFLOW);
     a.ubfx_x_48(X9, X0);
-    emit_store_slot_with_wb(a, X0, X9, W14, X2);
+    emit_store_slot_with_wb(a, X0, X9, W14, X2, epilogue);
     a.b(done);
 
     a.bind(slow);
@@ -719,7 +719,7 @@ fn emit_walk_env(a: &mut Asm, env: u8, depth: u8, slow: Label) {
     }
 }
 
-fn emit_load_env(a: &mut Asm, d: u8, env: u8, depth: u8, slot: u16) {
+fn emit_load_env(a: &mut Asm, d: u8, env: u8, depth: u8, slot: u16, epilogue: Label) {
     let slow = a.label();
     let done = a.label();
     emit_walk_env(a, env, depth, slow);
@@ -741,16 +741,17 @@ fn emit_load_env(a: &mut Asm, d: u8, env: u8, depth: u8, slot: u16) {
     a.mov_imm32(W4, u32::from(slot));
     a.ldr_x(X16, X26, offset_of!(JitHelpers, load_env) as u32);
     a.blr(X16);
+    a.cbnz_w(W0, epilogue);
     a.bind(done);
 }
 
-fn emit_store_env(a: &mut Asm, env: u8, depth: u8, slot: u16, ra: u8) {
+fn emit_store_env(a: &mut Asm, env: u8, depth: u8, slot: u16, ra: u8, epilogue: Label) {
     let slow = a.label();
     let done = a.label();
     emit_walk_env(a, env, depth, slow);
     a.ldr_x(X1, X19, u32::from(ra) * 8);
     a.mov_imm32(W14, 1 + u32::from(slot));
-    emit_store_slot_with_wb(a, X0, X9, W14, X1);
+    emit_store_slot_with_wb(a, X0, X9, W14, X1, epilogue);
     a.b(done);
 
     a.bind(slow);
@@ -761,5 +762,6 @@ fn emit_store_env(a: &mut Asm, env: u8, depth: u8, slot: u16, ra: u8) {
     a.mov_imm32(W4, u32::from(ra));
     a.ldr_x(X16, X26, offset_of!(JitHelpers, store_env) as u32);
     a.blr(X16);
+    a.cbnz_w(W0, epilogue);
     a.bind(done);
 }

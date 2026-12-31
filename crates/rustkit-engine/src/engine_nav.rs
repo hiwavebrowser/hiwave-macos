@@ -4,6 +4,8 @@ impl Engine {
     /// Apply the same microtask limit and focus-aware selector matching to frames and top-level documents.
     pub(super) fn configure_script_access(&self, id: EngineViewId, bindings: &DomBindings) {
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
+        let (loop_limit, armed_loop_limit) = loop_limits(&self.config);
+        bindings.set_loop_iteration_limits(loop_limit, armed_loop_limit);
         // Script's `matches(':focus')` reads the view's focus as the
         // cascade does (CH2.E22).
         let lay = self.views.get(&id).map(|view| view.lay.clone());

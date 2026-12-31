@@ -413,3 +413,93 @@ fn the_relayout_line_counts_the_svgs_looked_at_and_the_ones_serialized() {
     assert!(edited.last_svg_markups >= 1, "the icons naming the symbol are serialized again");
     assert_eq!(edited.last_svg_markups as usize, markup_builds() - before, "the line counts what was built");
 }
+
+/// 300 icons, each its own drawing.
+const ICONS: &str = "<!DOCTYPE html><body><p id=t>0</p><div id=w></div><iframe id=f width=50 height=50></iframe><script>\
+    var h = ''; for (var i = 1; i <= 300; i++) h += '<svg width=10 height=10><path d=\"M0 0h' + i + 'v5H0z\"/></svg>';\
+    document.getElementById('w').innerHTML = h;</script></body>";
+
+/// The parsed svgs are shared by every view, and past 256 some are given up when a frame goes or a
+/// view navigates: none that a page still shows. The icons of a page whose iframe was removed went
+/// missing at the next layout for a change away from them (no svg to look at, so none was parsed
+/// again), hence the write to `#t`: one to an ancestor of the icons has them all looked at.
+#[test]
+fn icons_stay_when_a_frame_goes_and_when_another_view_navigates() {
+    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let bounds = Bounds { x: 0, y: 0, width: 800, height: 600 };
+    let page = engine.create_headless_view(bounds).expect("view");
+    let other = engine.create_headless_view(bounds).expect("view");
+    engine.load_html(page, ICONS).expect("load");
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    assert_eq!(engine.views[&page].frames.len(), 1, "the page has its frame");
+    let painted = |engine: &mut Engine, text: u32| {
+        engine
+            .execute_script(page, &format!("document.getElementById('t').textContent = '{text}'"))
+            .expect("script");
+        engine.relayout(page).expect("relayout");
+        engine.views[&page].display_list.as_ref().map_or(0, |list| list.commands.len())
+    };
+    engine.execute_script(page, "document.getElementById('f').style.display = 'none'").expect("hide");
+    let whole = painted(&mut engine, 700);
+    assert!(whole >= 300, "each icon is painted: {whole} commands");
+
+    engine.execute_script(page, "document.getElementById('f').remove()").expect("remove");
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    assert_eq!(engine.views[&page].frames.len(), 0, "the frame went");
+    assert_eq!(painted(&mut engine, 690), whole, "after the frame went");
+
+    let keys = |engine: &Engine| engine.lctx.svg_cache.borrow().len();
+    for step in 0..8 {
+        let html = ICONS.replace("i = 1; i <= 300", &format!("i = {0}; i <= {0} + 299", 1000 * (step + 1)));
+        engine.load_html(other, &html).expect("load the other view");
+        assert!(keys(&engine) >= 300);
+        assert_eq!(painted(&mut engine, 680 - step), whole, "beside a view that navigated ({step})");
+    }
+    assert!(keys(&engine) <= 1_800, "what no view shows is given up: {} kept", keys(&engine));
+}
+
+/// A list painted again over a finished layout splices the parsed svgs in without a pass that
+/// could parse them again: what a page does when only a frame of it drew something new. Its icons
+/// must be there after another view navigated, and after its own frame did.
+#[test]
+fn icons_stay_in_a_repaint_without_layout_after_a_navigation() {
+    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let bounds = Bounds { x: 0, y: 0, width: 800, height: 600 };
+    let page = engine.create_headless_view(bounds).expect("view");
+    let other = engine.create_headless_view(bounds).expect("view");
+    engine.load_html(page, ICONS).expect("load");
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    let icons = |engine: &Engine| {
+        let list = engine.views[&page].display_list.as_ref().expect("a list");
+        list.commands.iter().filter(|c| matches!(c, rustkit_layout::DisplayCommand::Image { .. })).count()
+    };
+    let painted = |engine: &Engine| engine.views[&page].display_list.as_ref().expect("a list").commands.len();
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    let whole = painted(&engine);
+    assert!(whole >= 300 && icons(&engine) == 0, "every icon is spliced in: {whole} commands");
+
+    engine.load_html(other, "<p>elsewhere</p>").expect("load the other view");
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    assert_eq!((painted(&engine), icons(&engine)), (whole, 0), "after another view navigated");
+
+    engine
+        .execute_script(page, "document.getElementById('f').srcdoc = '<p>next</p>'")
+        .expect("navigate the frame");
+    let before = engine.views[&page].relayout_stats.layouts_skipped;
+    for _ in 0..12 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    assert!(engine.views[&page].relayout_stats.layouts_skipped > before);
+    assert_eq!(icons(&engine), 0, "after its own frame navigated");
+}

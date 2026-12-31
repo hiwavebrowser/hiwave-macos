@@ -494,3 +494,20 @@ fn a_hover_restyle_elsewhere_keeps_the_before_change_values() {
         "run:opacity,start:opacity,end:opacity"
     );
 }
+
+/// `transition: none`, a change, the transition named again: the change jumps, because the style
+/// before the last one has the value already (Chrome 148: opacity 0 at once, no event). The way
+/// a page moves a box without animating it.
+#[test]
+fn a_change_made_while_the_transition_is_off_does_not_run_when_it_is_back() {
+    let (mut engine, view, _server) = load(PAGE);
+    run(&mut engine, view, "h.style.transition='none'");
+    assert_eq!(opacity(&mut engine, view), 0.0);
+    run(&mut engine, view, "h.style.opacity='1'");
+    assert_eq!(opacity(&mut engine, view), 1.0);
+    run(&mut engine, view, "h.style.transition=''");
+    assert_eq!(opacity(&mut engine, view), 1.0, "the change was made without a transition");
+    pump(&mut engine, view, 48, 16);
+    assert_eq!(opacity(&mut engine, view), 1.0);
+    assert_eq!(log(&mut engine, view), "");
+}

@@ -441,7 +441,22 @@ impl Engine {
                 }
             }
         }
+        self.trim_web_fonts();
         loaded
+    }
+
+    /// Hold the faces no open view's document declares to the loader's budget.
+    pub(crate) fn trim_web_fonts(&self) {
+        if !self.lctx.font_loader.over_budget() {
+            return;
+        }
+        let mut declared = std::collections::HashSet::new();
+        for id in self.views.keys() {
+            let site = self.font_site(*id);
+            let key = |rule| rustkit_layout::FontCacheKey::new(site.clone(), &Self::layout_font_face(rule));
+            declared.extend(self.view_font_face_rules(*id).iter().map(key));
+        }
+        self.lctx.font_loader.trim(&declared);
     }
 
     /// [`load_local_web_fonts_from`](Self::load_local_web_fonts_from) for a view's own document.
@@ -497,6 +512,10 @@ impl Engine {
             let Some(view) = self.views.get_mut(&id) else {
                 return 0;
             };
+            // With none on its way, one asked for and not there was given up: ask again.
+            if view.live_fonts.is_empty() {
+                view.fonts_requested.clear();
+            }
             for rule in rules {
                 let face = Self::layout_font_face(&rule);
                 let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
@@ -673,6 +692,7 @@ impl Engine {
                 }
             }
         }
+        self.trim_web_fonts();
         loaded
     }
 
@@ -684,10 +704,9 @@ impl layout_ctx::LayoutCtx {
     /// fonts — the registry is a slot the engine swaps, not a shared cache.
     pub(crate) fn install_web_fonts_for(&self, partition: &rustkit_layout::TopLevelSite) {
         let faces = self.font_loader.faces_for(partition);
-        // The tag names the installed set; the loader only ever grows a
-        // partition, so partition + count identifies it exactly, with the
-        // version of the order the rules are in.
-        let tag = format!("{}#{}#{}", partition.as_str(), faces.len(), self.font_loader.rule_order.version());
+        // The tag names the installed set, with the version of the order the rules are in.
+        let set = self.font_loader.set_version(partition);
+        let tag = format!("{}#{set:?}#{}", partition.as_str(), self.font_loader.rule_order.version());
         let accepted = rustkit_layout::webfonts::install(&tag, &faces);
         if accepted < faces.len() {
             debug!(
@@ -701,11 +720,11 @@ impl layout_ctx::LayoutCtx {
 
 
 impl layout_ctx::LayoutCtx {
-    /// Loaded faces in the partition of the view being built (the opaque one
+    /// Which faces are loaded in the partition of the view being built (the opaque one
     /// for a view-less build).
-    pub(crate) fn web_font_count(&self) -> usize {
+    pub(crate) fn web_font_set(&self) -> (usize, u64) {
         let site = self.building.borrow().as_ref().map_or_else(rustkit_layout::TopLevelSite::opaque, |b| b.font_site.clone());
-        self.font_loader.faces_for(&site).len()
+        self.font_loader.set_version(&site)
     }
 }
 

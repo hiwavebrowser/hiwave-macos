@@ -895,7 +895,6 @@ fn reconcile_tab_views(
     };
     let active = s.shell.get_active_tab().map(|tab| tab.id);
     let closed = if let Some(tab) = active {
-        let mut closed = views.retain_before_activate(tab, |id| s.shell.get_tab(id).is_some());
         if let tab_views::Activation::Shown { load } = views.activate(tab, make) {
             let content = views.active_content();
             if let Some(rect) = last_content_rect() {
@@ -904,8 +903,7 @@ fn reconcile_tab_views(
             chrome.keep_on_top();
             info!(?tab, load, live = views.live_count(), "Tab view shown");
         }
-        closed.extend(views.retain(|id| s.shell.get_tab(id).is_some()));
-        closed
+        views.retain(|id| s.shell.get_tab(id).is_some())
     } else {
         views.clear_active(|id| s.shell.get_tab(id).is_some())
     };
@@ -5097,11 +5095,12 @@ fn main() {
                     }
                     UserEvent::ClearContent => {
                         #[cfg(target_os = "macos")]
-                        if let Ok(s) = state_for_events.lock() {
-                            tab_views.borrow_mut().clear_active(|id| s.shell.get_tab(id).is_some());
+                        let shared = !tab_views.borrow().per_tab();
+                        #[cfg(not(target_os = "macos"))]
+                        let shared = true;
+                        if tab_close_lifecycle::clear_content_view(&state_for_events, shared.then_some(&*content_for_events), &*chrome_for_events) {
+                            window.set_title("HiWave");
                         }
-                        tab_close_lifecycle::clear_content_view(&*content_for_events, &*chrome_for_events);
-                        window.set_title("HiWave");
                     }
                     UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]

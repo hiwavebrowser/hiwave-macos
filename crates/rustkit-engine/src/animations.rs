@@ -1237,7 +1237,7 @@ pub(crate) struct Animations {
     /// computed style any more: its transitions are cancelled at the end
     /// of that build and its base dropped.
     build_serial: u64,
-    seen: HashMap<usize, u64>,
+    seen: rustkit_layout::hashers::FxHashMap<usize, u64>,
     /// Property names a `transition` named that the engine cannot run,
     /// once each per document, for the Inspector's unsupported APIs.
     reported: std::collections::BTreeSet<String>,
@@ -1464,7 +1464,7 @@ impl Animations {
             return;
         }
         let serial = self.build_serial;
-        let seen = |node: usize, seen: &HashMap<usize, u64>| seen.get(&node) == Some(&serial);
+        let seen = |node: usize, seen: &rustkit_layout::hashers::FxHashMap<usize, u64>| seen.get(&node) == Some(&serial);
         let mut gone = Vec::new();
         self.transitions.retain(|t| {
             if seen(t.node, &self.seen) {
@@ -1639,13 +1639,13 @@ impl Animations {
         style: &mut ComputedStyle,
         resolve: &dyn Fn(&str, &ComputedStyle) -> Option<Vec<Frame>>,
     ) {
+        self.seen.insert(node, self.build_serial);
         if style.transitions.is_empty() && style.animations.is_empty()
-            && self.transitions.is_empty() && self.css.is_empty() && self.base.is_empty() && self.seen.is_empty()
+            && self.transitions.is_empty() && self.css.is_empty() && self.base.is_empty()
         {
             crate::zero_width_of_borderless_sides(style);
             return;
         }
-        self.seen.insert(node, self.build_serial);
         if style.display == Display::None {
             self.cancel_node(node);
             return;
@@ -1654,6 +1654,20 @@ impl Animations {
         self.animations_update(node, style, resolve);
         self.transitions_overlay(node, style);
         crate::zero_width_of_borderless_sides(style);
+    }
+
+    /// [`Self::on_style`] for an element with nothing to run: no transition or animation named, no
+    /// record, no script entry. The build still visited it (`visited`, `end_build`), and it has no
+    /// before-change values: a transition named later starts from the style of that time, so
+    /// `transition: none`, a change, `transition: opacity 1s` jumps (css-transitions-1 §3).
+    pub(crate) fn on_plain_style(&mut self, node: usize) {
+        self.seen.insert(node, self.build_serial);
+        if !self.base.is_empty() {
+            self.base.remove(&node);
+        }
+        if !self.captured.is_empty() {
+            self.captured.remove(&node);
+        }
     }
 
     /// Start the transitions this element's changed values call for.

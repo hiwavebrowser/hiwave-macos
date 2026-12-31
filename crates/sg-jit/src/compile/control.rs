@@ -1,15 +1,21 @@
 //! Comparisons, jumps, loop back-edges, and fused compare-and-branch codegen.
 
 use super::{
-    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback, emit_sync_fuel_and_call,
-    FUEL_RELOAD, T_NULL, T_UNDEFINED,
+    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback, emit_exit_kind,
+    emit_sync_fuel_and_call, FUEL_RELOAD, T_NULL, T_UNDEFINED,
 };
 use crate::arm64::*;
 use crate::{JitCtx, JitHelpers, EXIT_INTERRUPTED};
 use sg_bytecode::Op;
 use std::mem::offset_of;
 
-pub(super) fn try_emit(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: Label) -> bool {
+pub(super) fn try_emit(
+    a: &mut Asm,
+    pc: usize,
+    op: Op,
+    pc_labels: &[Label],
+    epilogue: Label,
+) -> bool {
     if try_emit_compare(a, pc, op, epilogue) {
         return true;
     }
@@ -135,13 +141,13 @@ fn try_emit_jump(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: 
         Op::JumpTrue { a: ra, to } => {
             let fallthrough = a.label();
             a.ldr_x(X0, X19, u32::from(ra) * 8);
-            emit_branch_truthy(a, X0, pc_labels[to as usize], fallthrough);
+            emit_branch_truthy(a, X0, pc_labels[to as usize], fallthrough, epilogue);
             a.bind(fallthrough);
         }
         Op::JumpFalse { a: ra, to } => {
             let fallthrough = a.label();
             a.ldr_x(X0, X19, u32::from(ra) * 8);
-            emit_branch_truthy(a, X0, fallthrough, pc_labels[to as usize]);
+            emit_branch_truthy(a, X0, fallthrough, pc_labels[to as usize], epilogue);
             a.bind(fallthrough);
         }
         Op::JumpNullish { a: ra, to } => {
@@ -176,9 +182,7 @@ fn try_emit_jump(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: 
             a.mov_imm32(W2, u32::from(d));
             a.mov_imm32(W3, u32::from(ra));
             emit_sync_fuel_and_call(a, offset_of!(JitHelpers, for_in_next), false, epilogue);
-            a.cmp_w_imm(W0, 2);
-            a.b_cond(Cond::Hs, epilogue);
-            a.cbnz_w(W0, pc_labels[to as usize]);
+            emit_private_helper_status(a, pc_labels[to as usize], epilogue);
         }
         Op::IteratorStep { d, i, n, to } => {
             a.mov_x(X0, X20);
@@ -187,16 +191,20 @@ fn try_emit_jump(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: 
             a.mov_imm32(W3, u32::from(i));
             a.mov_imm32(W4, u32::from(n));
             emit_sync_fuel_and_call(a, offset_of!(JitHelpers, iterator_step), false, epilogue);
-            a.cmp_w_imm(W0, 2);
-            a.b_cond(Cond::Hs, epilogue);
-            a.cbnz_w(W0, pc_labels[to as usize]);
+            emit_private_helper_status(a, pc_labels[to as usize], epilogue);
         }
         _ => return false,
     }
     true
 }
 
-fn try_emit_jump_compare(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: Label) -> bool {
+fn try_emit_jump_compare(
+    a: &mut Asm,
+    pc: usize,
+    op: Op,
+    pc_labels: &[Label],
+    epilogue: Label,
+) -> bool {
     let (ra, rb, to, int_cond, fp_cond, same_non_double_takes) = match op {
         Op::JumpEq { a, b, to, .. } => (a, b, to, Cond::Eq, Cond::Eq, Some(true)),
         Op::JumpNe { a, b, to, .. } => (a, b, to, Cond::Ne, Cond::Ne, Some(false)),
@@ -234,7 +242,11 @@ fn try_emit_jump_compare(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], ep
         a.b(if takes_if_equal { target } else { done });
         a.bind(not_same);
         if matches!(op, Op::JumpStrictEq { .. } | Op::JumpStrictNe { .. }) {
-            let distinct_target = if matches!(op, Op::JumpStrictNe { .. }) { target } else { done };
+            let distinct_target = if matches!(op, Op::JumpStrictNe { .. }) {
+                target
+            } else {
+                done
+            };
             emit_branch_if_identity_tagged(a, X0, distinct_target);
             emit_branch_if_identity_tagged(a, X1, distinct_target);
         }
@@ -251,8 +263,23 @@ fn try_emit_jump_compare(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], ep
     emit_sync_fuel_and_call(a, offset_of!(JitHelpers, cmp_slow), false, epilogue);
     a.cmp_w_imm(W0, 1);
     a.b_cond(Cond::Eq, target);
-    a.b_cond(Cond::Hi, epilogue);
+    a.b_cond(Cond::Ls, done);
+    // W0 is 2 (throw or panic) or 3 (interrupt). Those values collide with
+    // EXIT_INTERRUPTED / EXIT_BAILOUT if a handler-less epilogue returns W0.
+    emit_exit_kind(a, epilogue);
 
     a.bind(done);
     true
+}
+
+/// `for_in_next` / `iterator_step` return 0 (continue), 1 (loop done), 2 (throw or
+/// panic), or 3 (interrupt). Reload `exit_kind` on the error path so the epilogue reports
+/// `EXIT_THROW` rather than treating helper status 2 as an interrupt.
+fn emit_private_helper_status(a: &mut Asm, done: Label, epilogue: Label) {
+    let ok = a.label();
+    a.cmp_w_imm(W0, 2);
+    a.b_cond(Cond::Lo, ok);
+    emit_exit_kind(a, epilogue);
+    a.bind(ok);
+    a.cbnz_w(W0, done);
 }

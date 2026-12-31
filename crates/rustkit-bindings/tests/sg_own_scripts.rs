@@ -229,6 +229,14 @@ impl sg_vm::Host for Utc {
     fn zone(&self, _: i64, _: sg_vm::Side) -> Option<sg_vm::Zone> {
         Some(sg_vm::Zone { offset: 0, name: "Coordinated Universal Time".into(), from: i64::MIN, until: i64::MAX })
     }
+
+    fn locale(&self) -> Option<&str> {
+        Some("en-US")
+    }
+
+    fn time_zone_id(&self) -> Option<&str> {
+        Some("UTC")
+    }
 }
 
 struct Reached {
@@ -243,10 +251,15 @@ struct Reached {
 fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry]) -> Result<Reached, Halt> {
     sg_builtins::install(vm)?;
     sg_intl::install(vm);
+    // As the browser's runtime sets up its VM (rustkit-js, sg_backend/mod.rs).
+    vm.set_allow_global_names(true);
+    vm.set_allow_unworded_messages(true);
     let _absent = name_what_is_missing(vm)?;
     {
         let cx = vm.scope();
         let global = cx.at(intrinsic::GLOBAL);
+        // `eval` is the runtime's, not the engine's (sg_backend/host.rs): a script may keep it, and a call stops by name.
+        cx.define(global, cx.key("eval")?, cx.function("eval", 1, stops::<S>)?, Attrs::HIDDEN)?;
         let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
         for entry in host_names.split(',') {
             let e = cx.child();
@@ -376,6 +389,7 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry]) -> Result<Reache
 fn browser_setup_and_page_replay_on_real_sg() {
     on_script_thread(|| {
         let (host, tape) = recorded();
+        let answers = tape.iter().filter(|e| matches!(e, Entry::Answer { .. })).count();
         let mut vm = Vm::new(HeapStore::new(1 << 17, 0)).unwrap();
         vm.set_host(Box::new(Utc));
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
@@ -383,19 +397,20 @@ fn browser_setup_and_page_replay_on_real_sg() {
             panic!("replay harness halted: {h:?} {}", MISSING.with(|m| m.borrow().clone()))
         });
         eprintln!(
-            "SG_OWN_SCRIPTS total={} ran={} threw={} stopped={} compile_stops={}",
+            "SG_OWN_SCRIPTS total={} answers={answers} ran={} threw={} stopped={} compile_stops={}",
             reached.total, reached.ran, reached.threw, reached.stopped, reached.compile_stops
         );
         for note in &reached.notes {
             eprintln!("SG_OWN_SCRIPTS   {note}");
         }
         assert_eq!(reached.compile_stops, 0, "every browser setup & page script must compile cleanly on SG");
-        assert!(
-            reached.ran >= 50,
-            "expected at least 50 scripts to run cleanly on real SG (got {}/{}); stops:\n{}",
+        assert_eq!(
             reached.ran,
             reached.total,
+            "every script the browser's runtime ran must run on real SG too:\n{}",
             reached.notes.join("\n")
         );
+        assert!(reached.total >= 79, "the tape lost scripts: {}", reached.total);
+        assert!(answers >= 40, "the tape holds {answers} host answers: the runtime no longer records them");
     });
 }

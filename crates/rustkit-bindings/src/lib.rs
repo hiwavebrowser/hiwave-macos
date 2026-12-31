@@ -681,7 +681,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "nodeSlot", "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -3209,12 +3209,12 @@ impl DomBindings {
     /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
     /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
     /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
-    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
-    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js). `node`: the element.
+    pub fn mse_attach(&self, node: usize, url: &str) -> Result<Option<Option<u32>>, BindingError> {
         let value = self
             .runtime
             .borrow_mut()
-            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(+__a[0], __a[1]) : -1;", &[&node.to_string(), url])?;
         Ok(match value {
             JsValue::Number(n) if n == -1.0 => None,
             JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
@@ -3232,14 +3232,23 @@ impl DomBindings {
 
     /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
     /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
-    /// playback position `now`. `None` once it is detached.
-    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+    /// playback position `now`, and whether the element is in the document or in use
+    /// outside it (`held`; else script alone keeps the two). `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64, held: bool) -> Result<Option<String>, BindingError> {
         let now = if now.is_finite() { now } else { 0.0 };
-        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1]);", &[&id, &now])?;
+        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1], __a[2] === '1');", &[&id, &now, &(held as u8)])?;
         Ok(match value {
             JsValue::String(s) => Some(s),
             _ => None,
         })
+    }
+
+    /// Reads what this document's MediaSources hold natively, (bytes, MediaSources), and
+    /// keeps nothing: (0, 0) once the document is gone. For tests of what is let go.
+    #[doc(hidden)]
+    pub fn mse_held_reader(&self) -> impl Fn() -> (usize, usize) {
+        let media = Rc::downgrade(&self.media);
+        move || media.upgrade().map_or((0, 0), |m| m.borrow().mse_held())
     }
 
     /// The element attached to MediaSource `id` took a decode error (its `error` is not
@@ -4847,6 +4856,11 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .set_loop_iteration_limit(max_iterations);
+    }
+
+    /// The same, with its own limit while a watchdog turn is open (see [`JsRuntime::set_loop_iteration_limits`]).
+    pub fn set_loop_iteration_limits(&self, max_iterations: u64, in_a_turn: u64) {
+        self.runtime.borrow_mut().set_loop_iteration_limits(max_iterations, in_a_turn);
     }
 
     /// Stop script still running at `at` at its next host call (see
