@@ -1,5 +1,6 @@
 //! `JSON.parse` and its reviver, and `JSON.rawJSON`, which reads one primitive.
-use super::{enumerable, push, register, throw, too_deep, Keys, Level, Open, CHUNK, NEAR, RAW_JSON, REVIVE_DEPTH, UNITS_PER_CHARGE};
+use super::{enumerable, push, register, too_deep, Keys, Level, Open, CHUNK, NEAR, RAW_JSON, REVIVE_DEPTH, UNITS_PER_CHARGE};
+use crate::message::refuse;
 use crate::{length_of, Out};
 use sg_vm::{names, string_to_number, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, Store};
 use std::ops::Range;
@@ -153,7 +154,7 @@ impl<'a, 'v, 't, S: Store> Reader<'a, 'v, 't, S> {
         let mut message = Vec::new();
         let place = if what == fault::REST { "" } else { " in JSON" };
         push(&mut message, &format!("{what}{place} at position {} (line {line} column {})", self.at, self.at - start + 1));
-        throw(self.cx, ErrorKind::Syntax, Some(&message))
+        refuse(self.cx, ErrorKind::Syntax, &message)
     }
 
     /// Throws for a unit that begins no value, or that does not go on with the word before it: with the unit and the
@@ -166,7 +167,7 @@ impl<'a, 'v, 't, S: Store> Reader<'a, 'v, 't, S> {
         let mut message = Vec::new();
         let Some(unit) = self.peek() else {
             push(&mut message, "Unexpected end of JSON input");
-            return throw(self.cx, ErrorKind::Syntax, Some(&message));
+            return refuse(self.cx, ErrorKind::Syntax, &message);
         };
         if self.digit() || is(Some(unit), b'-') {
             return self.fault(fault::NUMBER);
@@ -187,7 +188,7 @@ impl<'a, 'v, 't, S: Store> Reader<'a, 'v, 't, S> {
         push(&mut message, if whole || at < AROUND { "\"" } else { "...\"" });
         message.extend(&text[from..to]);
         push(&mut message, if to == text.len() { "\" is not valid JSON" } else { "\"... is not valid JSON" });
-        throw(self.cx, ErrorKind::Syntax, Some(&message))
+        refuse(self.cx, ErrorKind::Syntax, &message)
     }
 
     fn word(&mut self, word: &str) -> Result<(), Halt> {

@@ -16,18 +16,33 @@ fn text_of<S: Store>(cx: &Scope<'_, S>, string: Local) -> Result<Vec<u16>, Halt>
     Ok(cx.units(string))
 }
 
-/// Throws an error of `kind`. Without a message it is one whose `message` this engine cannot tell: the program goes
-/// on, and stops if it reads it. A message longer than a string can be is `<error>`, as in V8.
-pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -> Halt {
+/// Throws an error of `kind`. A message longer than a string can be is `<error>`, as in V8.
+pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: &[u16]) -> Halt {
+    fail(cx, kind, Some(message))
+}
+
+/// Throws an error of `kind` whose message in V8 is not known here. In a browser it says `ours`. Elsewhere the program goes
+/// on, and stops if it reads the message, so that no answer is taken for V8's.
+pub(crate) fn unworded<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, ours: &str) -> Halt {
+    let ours: Vec<u16> = ours.encode_utf16().collect();
+    fail(cx, kind, in_our_words(cx).then_some(&ours[..]))
+}
+
+/// Whether a message that is not known to be V8's is given all the same.
+pub(crate) fn in_our_words<S: Store>(cx: &Scope<'_, S>) -> bool {
+    cx.vm().allow_unworded_messages()
+}
+
+fn fail<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -> Halt {
     let scope = cx.child();
     let made = (|| {
         let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) if !fits(0, units.len()) => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) if !fits(0, units.len()) => crate::error::set_message(&scope, error, scope.string("<error>")?)?,
             Some(units) => {
                 scope.charge(work(units.len()))?;
-                scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
+                crate::error::set_message(&scope, error, scope.string_units(units)?)?;
             }
             None => absent(&scope, error, &["message"])?,
         }
@@ -56,12 +71,12 @@ pub(crate) fn tell<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, parts: &[Part])
             Part::Units(units) => text.extend_from_slice(units),
             Part::Value(value) => match shown(cx, *value) {
                 Ok(Some(units)) => text.extend(units),
-                Ok(None) => return refuse(cx, kind, None),
+                Ok(None) => return unworded(cx, kind, "The value is not what is wanted here"),
                 Err(halt) => return halt,
             },
         }
     }
-    refuse(cx, kind, Some(&text))
+    refuse(cx, kind, &text)
 }
 
 /// Throws the `TypeError` for `method`, which `object` has under `key` where a function is wanted.
@@ -117,7 +132,7 @@ pub(crate) fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<
 }
 
 /// How V8 names a value in a message, found without running any of the program's code. `None` where it cannot be told
-/// here: a function of the program is its source text, which the engine does not keep.
+/// here, and never in a browser.
 pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<Vec<u16>>, Halt> {
     let scope = cx.child();
     let value = if scope.is_object(value) && scope.class(value) == Class::Proxy {
@@ -136,9 +151,10 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
     }
     let units = |text: String| text.encode_utf16().collect::<Vec<u16>>();
     if scope.is_callable(value) {
-        return Ok(scope.native_name(value).map(|name| units(format!("function {name}() {{ [native code] }}"))));
+        let native = scope.native_name(value).map(|name| units(format!("function {name}() {{ [native code] }}")));
+        return Ok(native.or_else(|| in_our_words(cx).then(|| units(scope.function_source(value).unwrap_or("function").to_owned()))));
     }
-    if scope.class(value) == Class::Global {
+    if scope.class(value) == Class::Global && !in_our_words(cx) {
         // A host's own global object has a name of its own.
         return Ok(None);
     }
@@ -162,6 +178,7 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
                 }
                 // Named as an object without a constructor.
                 Ok(None) => {}
+                Err(Halt::Unsupported(_)) if in_our_words(cx) => {}
                 // Only the message is unknown.
                 Err(Halt::Unsupported(_)) => return Ok(None),
                 Err(halt) => return Err(halt),
@@ -228,9 +245,41 @@ fn plain<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Out<'s>
     let known = matches!(key, names::CONSTRUCTOR | Key::TO_STRING_TAG) && cx.same(at, cx.at(kept::ITERATOR_PROTO));
     match cx.own(at, key)? {
         Some((attrs, value, _)) if !attrs.accessor() => Ok(value),
-        Some((_, getter, _)) if !known && cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
+        Some((_, getter, _)) if !known && !in_our_words(cx) && cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
         _ => Ok(cx.undefined()),
     }
+}
+
+/// The name that V8 most likely gives the constructor of `object`, found without running any of the program's code: its
+/// tag, or the name of the constructor that it inherits. V8 also knows what made an object, which this engine does not.
+pub(crate) fn maker_name<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<Vec<u16>, Halt> {
+    let scope = cx.child();
+    let class = scope.class(object);
+    let proto = scope.proto(object)?;
+    let usual_array = class == Class::Array && scope.same(proto, scope.at(intrinsic::ARRAY_PROTO));
+    let maker = if usual_array {
+        scope.at(kept::ARRAY)
+    } else {
+        let tag = plain(&scope, object, Key::TO_STRING_TAG)?;
+        if scope.is_string(tag) {
+            return text_of(&scope, tag);
+        }
+        if scope.is_object(proto) { plain(&scope, proto, names::CONSTRUCTOR)? } else { scope.undefined() }
+    };
+    if scope.is_callable(maker) && scope.class(maker) != Class::Proxy {
+        // Its own `name`, if that is a string, and else the one it was made with.
+        if let Some((attrs, name, _)) = scope.own(maker, names::NAME)? {
+            if !attrs.accessor() && scope.is_string(name) && length(&scope, name) > 0 {
+                return text_of(&scope, name);
+            }
+        }
+        match scope.made_name(maker) {
+            Ok(Some(name)) => return text_of(&scope, name),
+            Ok(None) | Err(Halt::Unsupported(_)) => {}
+            Err(halt) => return Err(halt),
+        }
+    }
+    Ok(class_name(class).encode_utf16().collect())
 }
 
 /// As [`plain`], when it is a string, and no text otherwise.
@@ -269,7 +318,7 @@ pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str)
         _ => {}
     }
     text.extend(what.encode_utf16());
-    refuse(cx, ErrorKind::Type, Some(&text))
+    refuse(cx, ErrorKind::Type, &text)
 }
 
 /// [`joined`] as a string of the program, which has to be able to hold it.

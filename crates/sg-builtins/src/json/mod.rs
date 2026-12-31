@@ -6,8 +6,8 @@
 //! `parse.rs` has one way through and some shortcuts on it (`read`'s `FAST`). `stringify.rs` first tries the pass in
 //! `plain.rs`, which only reads, and starts again with its general way when that meets anything a program could
 //! notice. `tests.rs` holds the short ways against the long ones.
-use crate::{absent, built, element, global, members, Out};
-use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
+use crate::{built, element, global, members, Out};
+use sg_vm::{intrinsic, Attrs, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
 use std::rc::Rc;
 
 mod parse;
@@ -115,23 +115,6 @@ impl<'s> Open<'s> {
 
 fn push(out: &mut Vec<u16>, text: &str) {
     out.extend(text.encode_utf16());
-}
-
-/// Throws a new error of `kind`. The message is code units, since it can quote half of a surrogate pair. Without one,
-/// a program that reads it stops.
-#[cold]
-fn throw<S: Store>(outer: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -> Halt {
-    let cx = outer.child();
-    let made = || -> Result<Halt, Halt> {
-        let at = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
-        let error = cx.error_object(cx.at(intrinsic::ERROR_PROTO + at))?;
-        match message {
-            Some(message) => cx.define(error, names::MESSAGE, cx.string_units(message)?, Attrs::HIDDEN)?,
-            None => absent(&cx, error, &["message"])?,
-        }
-        Ok(cx.throw(error))
-    };
-    made().unwrap_or_else(|halt| halt)
 }
 
 fn too_deep<S: Store>(cx: &Scope<'_, S>) -> Halt {

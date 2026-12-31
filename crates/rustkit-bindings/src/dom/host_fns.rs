@@ -441,7 +441,7 @@ pub(crate) fn install(
                 (Some("offsetWidth" | "offsetHeight"), _) | (Some("geom"), Some("offset")) => Some("offset"),
                 (Some("geom"), Some("client")) => Some("client"),
                 (Some("geom"), Some("scroll_size")) => Some("scroll_size"),
-                (Some("geom"), _) => Some("rect"),
+                (Some("geom" | "observed"), _) => Some("rect"),
                 (Some("laidout"), _) => Some("laid_out"),
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
@@ -517,6 +517,7 @@ pub(crate) fn install(
                     let laid = !host.geometry.is_empty() || host.geometry_source.is_some();
                     JsValue::String(if laid { "1".into() } else { String::new() })
                 }
+                (Some(node), Some("observed")) => JsValue::String(host.observed_box(&node)),
                 (Some(node), Some("cstyle")) => JsValue::String(host.style_of(fresh, node.id.raw()).unwrap_or_default()),
                 (Some(_), Some("laidout")) => {
                     JsValue::String(if host.geometry.is_empty() { String::new() } else { "1".into() })
@@ -660,13 +661,17 @@ pub(crate) fn install(
         }
         JsValue::Undefined
     })?;
-    // cssAnimations(): the engine's CSS animations and transitions as of
-    // the last layout, as JSON, for `getAnimations()`.
-    reg.with_host("__rustkit_dom_css_animations", 0, |h, _| {
+    // cssAnimations(read): the engine's CSS animations and transitions as of
+    // the last layout, as JSON. `read` is `getAnimations()`, which sees what
+    // script wrote before it, as a computed read does.
+    reg.with_host_dirty("__rustkit_dom_css_animations", 1, |h, d, args| {
+        if let Some(JsValue::Boolean(true)) = args.first() {
+            DomHost::ensure_fresh_style(h, d, "animations", &StyleScope { node: None, subtree: true });
+        }
         let host = h.borrow();
-        let layer = host.animated.borrow();
-        let items: Vec<String> = layer
-            .css
+        let css = host.animated.borrow().css.clone();
+        let items: Vec<String> = css
+            .map_or_else(Vec::new, |css| css.list())
             .iter()
             .map(|a| {
                 format!(
@@ -707,11 +712,7 @@ pub(crate) fn install(
             .script
             .get(&raw)
             .is_some_and(|entries| entries.iter().any(|(p, _, _)| p == property));
-        let by_css = layer
-            .css_props
-            .get(&raw)
-            .is_some_and(|props| props.iter().any(|p| p == property));
-        JsValue::Boolean(by_script || by_css)
+        JsValue::Boolean(by_script || layer.css.as_ref().is_some_and(|css| css.animates(raw, property)))
     })?;
     // cssControl(gen, id, kind, animationId, op): script's pause/play/
     // cancel/finish of one of them, by the engine's animation id; the

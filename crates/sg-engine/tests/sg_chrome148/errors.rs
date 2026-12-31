@@ -187,3 +187,61 @@ fn vm_thrown_prepare_stack_trace_and_edge_cases_work() {
         }
     });
 }
+
+/// The errors that a built-in throws: `stack` begins with the message that the error was made with, whatever the page has
+/// written there since, and has the page's function.
+const STACK_OF_BUILT_INS: &[&str] = &[
+    "() => JSON.parse('{')",
+    "() => JSON.parse('[1,}')",
+    "() => JSON.stringify(1n)",
+    "() => [1].forEach(1)",
+    "() => [].reduce(function () {})",
+    "() => new Map(1)",
+    "() => Array.from({[Symbol.iterator]: 1})",
+    "() => Object.defineProperty(1, 'a', {})",
+    "() => new RegExp('(')",
+    "() => decodeURIComponent('%')",
+    "() => 'a'.repeat(-1)",
+    "() => (1).toFixed(101)",
+    "() => new Array(-1)",
+    "() => nowhere",
+];
+
+#[test]
+fn the_stack_of_an_error_that_a_built_in_throws_can_be_read() {
+    let program = |f: &&str| {
+        format!(
+            "var go = {f}; function page() {{ go(); }} for (var changed of [false, true]) try {{ page(); print('no error'); }} catch (e) {{ \
+             if (changed) e.message = 'changed'; var stack = e.stack; print(stack.split('\\n    at ')[0]); print(e.message, stack.includes('at page ('), e.stack === stack); }}"
+        )
+    };
+    as_chrome("ERROR_STACK_OF_BUILT_INS", STACK_OF_BUILT_INS.iter().map(program).collect());
+}
+
+/// Each place where the message that V8 has is not known. In a browser there is one all the same, and nothing that reads
+/// the error ends the script.
+#[test]
+fn no_message_is_left_out_in_a_browser() {
+    let throws = [
+        "var o = {}; o.o = o; JSON.stringify(o);",
+        "Reflect.construct(() => 1, []);",
+        "var o = {5: class {}}; Reflect.construct(new o[5](), []);",
+        "Reflect.construct(globalThis, []);",
+        "Math.sumPrecise({[Symbol.iterator]() { return {}; }});",
+        "Uint8Array.fromBase64('A=A');",
+        "var l = [1, 2]; Object.defineProperty(l, 'length', {value: {valueOf() { Object.defineProperty(l, 'length', {writable: false}); return 1; }}, writable: false});",
+        "{ using a = {[Symbol.dispose]() { throw 1; }}; throw 2; }",
+    ];
+    on_script_thread(move || {
+        for throws in throws {
+            let source = format!(
+                "try {{ {throws} print('no error'); }} catch (e) {{ e.stack; '' + e; print(e instanceof Error, typeof e.message, e.message.length > 0); \
+                 Error.captureStackTrace(e); print(e.stack.includes(e.message)); }}"
+            );
+            for stress in [0, 1] {
+                let ended = SgEngine::with_stress(stress).in_our_words().try_run(&source).map(|o| o.render());
+                assert_eq!(ended.as_deref(), Ok("true string true\ntrue\n# ok\n"), "{source}");
+            }
+        }
+    });
+}
