@@ -52,5 +52,5 @@ const server = http.createServer((request, response) => {
   response.end(js ? script(cases[js[1]][1], cases[js[1]][2]) : url === '/' ? page : url.startsWith('/frame/') ? frame(url.slice(7)) : '');
 });
 server.listen(0, '127.0.0.1', () => {
-  browser = spawn(process.argv[2], ['--headless=new', `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
+  browser = spawn(process.argv[2], ['--headless=new', '--use-mock-keychain', '--password-store=basic', `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
 });
