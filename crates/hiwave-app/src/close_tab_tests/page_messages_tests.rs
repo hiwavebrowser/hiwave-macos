@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use serde_json::{json, Value};
 
 use super::App;
-use crate::tab_close_lifecycle::EventSender;
+use crate::tab_close_lifecycle::{import_state_data, EventSender};
 use crate::{ShelfScope, UserEvent};
 
 #[derive(Default)]
@@ -165,7 +165,7 @@ fn the_shelf_list_follows_settings() {
             id: "cellar-1".to_string(),
             url: "https://a.test/".to_string(),
             title: None,
-            workspace,
+            workspace: workspace.clone(),
             originally_shelved: 0,
             cellared_at: 0,
         });
@@ -178,13 +178,25 @@ fn the_shelf_list_follows_settings() {
         assert_eq!(list(), format!("{scope} 1"), "restored from the cellar");
         after(&app, json!({ "cmd": "clear_browsing_data", "history": false, "downloads": false, "shelf": true }));
         assert_eq!(list(), format!("{scope} 0"), "cleared");
+        let item = json!({ "id": "shelf-1", "url": "https://b.test/", "title": null, "workspace": &workspace, "added_at": 0 });
+        let export = json!({ "version": "1.0", "exported_at": 0, "workspaces": [], "shelf": { workspace: [item] } });
+        after(&app, json!({ "cmd": "import_data", "data": export.to_string(), "replace": false }));
+        assert_eq!(list(), format!("{scope} 1"), "imported");
     }
 }
 
 /// The settings page's message as the event loop goes on with it, up to what the chrome asks for and gets.
 fn after(app: &App, message: Value) {
-    for event in from_settings(app, message) {
+    let mut events = std::collections::VecDeque::from(from_settings(app, message));
+    while let Some(event) = events.pop_front() {
         match event {
+            UserEvent::ImportStateData { data, replace } => {
+                let sent = Sent::default();
+                let answer = import_state_data(&app.state, &sent, data, replace);
+                assert_eq!(answer["success"], true, "{answer}");
+                events.extend(sent.0.into_inner());
+            }
+            UserEvent::SyncWorkspaces | UserEvent::SyncTabs => {}
             UserEvent::RestoreFromCellar { id } => {
                 app.state.lock().unwrap().restore_from_cellar(&id).expect("the item");
             }
