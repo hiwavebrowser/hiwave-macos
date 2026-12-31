@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-07-09T04:21:26.457Z",
+  "timestamp": "2026-12-31T01:07:54.821Z",
   "viewport": {
     "width": 1280,
     "height": 120
@@ -9,6 +9,8 @@
     {
       "selector": "html > body",
       "tag": "body",
+      "id": null,
+      "className": null,
       "rect": {
         "x": 0,
         "y": 0,
@@ -21,11 +23,11 @@
       },
       "client": {
         "width": 1280,
-        "height": 120
+        "height": 119
       },
       "scroll": {
         "width": 1280,
-        "height": 176,
+        "height": 172,
         "top": 0,
         "left": 0
       }
@@ -33,14 +35,16 @@
     {
       "selector": "body > div.shelf-header:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "shelf-header",
       "rect": {
         "x": 0,
-        "y": 0,
+        "y": 1,
         "width": 1280,
         "height": 41,
-        "top": 0,
+        "top": 1,
         "right": 1280,
-        "bottom": 41,
+        "bottom": 42,
         "left": 0
       },
       "client": {
@@ -57,23 +61,25 @@
     {
       "selector": "body > div.shelf-header:nth-of-type(1) > span.shelf-title",
       "tag": "span",
+      "id": null,
+      "className": "shelf-title",
       "rect": {
         "x": 16,
-        "y": 12.5,
-        "width": 104.78125,
-        "height": 15,
-        "top": 12.5,
-        "right": 120.78125,
+        "y": 14.5,
+        "width": 119.140625,
+        "height": 13,
+        "top": 14.5,
+        "right": 135.140625,
         "bottom": 27.5,
         "left": 16
       },
       "client": {
-        "width": 105,
-        "height": 15
+        "width": 119,
+        "height": 13
       },
       "scroll": {
-        "width": 105,
-        "height": 15,
+        "width": 119,
+        "height": 13,
         "top": 0,
         "left": 0
       }
@@ -81,14 +87,16 @@
     {
       "selector": "#closeBtn",
       "tag": "button",
+      "id": "closeBtn",
+      "className": "shelf-close",
       "rect": {
         "x": 1240,
-        "y": 8,
+        "y": 9,
         "width": 24,
         "height": 24,
-        "top": 8,
+        "top": 9,
         "right": 1264,
-        "bottom": 32,
+        "bottom": 33,
         "left": 1240
       },
       "client": {
@@ -105,23 +113,25 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2)",
       "tag": "div",
+      "id": null,
+      "className": "command-palette",
       "rect": {
         "x": 0,
-        "y": 41,
+        "y": 42,
         "width": 1280,
-        "height": 135,
-        "top": 41,
+        "height": 131,
+        "top": 42,
         "right": 1280,
-        "bottom": 176,
+        "bottom": 173,
         "left": 0
       },
       "client": {
         "width": 1280,
-        "height": 135
+        "height": 131
       },
       "scroll": {
         "width": 1280,
-        "height": 135,
+        "height": 131,
         "top": 0,
         "left": 0
       }
@@ -129,23 +139,25 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2) > div.command-input-wrapper:nth-of-type(1)",
       "tag": "div",
+      "id": null,
+      "className": "command-input-wrapper",
       "rect": {
         "x": 16,
-        "y": 53,
+        "y": 54,
         "width": 1248,
-        "height": 43,
-        "top": 53,
+        "height": 39,
+        "top": 54,
         "right": 1264,
-        "bottom": 96,
+        "bottom": 93,
         "left": 16
       },
       "client": {
         "width": 1246,
-        "height": 41
+        "height": 37
       },
       "scroll": {
-        "width": 1248,
-        "height": 43,
+        "width": 1246,
+        "height": 37,
         "top": 0,
         "left": 0
       }
@@ -153,15 +165,17 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2) > div.command-input-wrapper:nth-of-type(1) > svg",
       "tag": "svg",
+      "id": null,
+      "className": "command-input-icon",
       "rect": {
-        "x": 29,
-        "y": 67.5,
+        "x": 30,
+        "y": 66.5,
         "width": 14,
         "height": 14,
-        "top": 67.5,
-        "right": 43,
-        "bottom": 81.5,
-        "left": 29
+        "top": 66.5,
+        "right": 44,
+        "bottom": 80.5,
+        "left": 30
       },
       "client": {
         "width": 14,
@@ -177,15 +191,17 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2) > div.command-input-wrapper:nth-of-type(1) > svg > circle",
       "tag": "circle",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 30.75,
-        "y": 69.25,
+        "x": 31.75,
+        "y": 68.25,
         "width": 9.333332061767578,
         "height": 9.333335876464844,
-        "top": 69.25,
-        "right": 40.08333206176758,
-        "bottom": 78.58333587646484,
-        "left": 30.75
+        "top": 68.25,
+        "right": 41.08333206176758,
+        "bottom": 77.58333587646484,
+        "left": 31.75
       },
       "client": {
         "width": 0,
@@ -201,15 +217,17 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2) > div.command-input-wrapper:nth-of-type(1) > svg > path",
       "tag": "path",
+      "id": null,
+      "className": null,
       "rect": {
-        "x": 38.712501525878906,
-        "y": 77.2125015258789,
+        "x": 39.712501525878906,
+        "y": 76.2125015258789,
         "width": 2.5374984741210938,
         "height": 2.5374984741210938,
-        "top": 77.2125015258789,
-        "right": 41.25,
-        "bottom": 79.75,
-        "left": 38.712501525878906
+        "top": 76.2125015258789,
+        "right": 42.25,
+        "bottom": 78.75,
+        "left": 39.712501525878906
       },
       "client": {
         "width": 0,
@@ -225,23 +243,25 @@
     {
       "selector": "#commandInput",
       "tag": "input",
+      "id": "commandInput",
+      "className": "command-input",
       "rect": {
-        "x": 53,
-        "y": 54,
-        "width": 1198,
-        "height": 41,
-        "top": 54,
-        "right": 1251,
-        "bottom": 95,
-        "left": 53
+        "x": 54,
+        "y": 55,
+        "width": 1196,
+        "height": 37,
+        "top": 55,
+        "right": 1250,
+        "bottom": 92,
+        "left": 54
       },
       "client": {
-        "width": 1198,
-        "height": 41
+        "width": 1196,
+        "height": 37
       },
       "scroll": {
-        "width": 1198,
-        "height": 41,
+        "width": 1196,
+        "height": 37,
         "top": 0,
         "left": 0
       }
@@ -249,14 +269,16 @@
     {
       "selector": "#commandResults",
       "tag": "div",
+      "id": "commandResults",
+      "className": "command-results",
       "rect": {
         "x": 16,
-        "y": 108,
+        "y": 105,
         "width": 1248,
         "height": 56,
-        "top": 108,
+        "top": 105,
         "right": 1264,
-        "bottom": 164,
+        "bottom": 161,
         "left": 16
       },
       "client": {
@@ -273,14 +295,16 @@
     {
       "selector": "body > div.command-palette:nth-of-type(2) > div.command-results:nth-of-type(2) > div.command-empty",
       "tag": "div",
+      "id": null,
+      "className": "command-empty",
       "rect": {
         "x": 16,
-        "y": 108,
+        "y": 105,
         "width": 1248,
         "height": 56,
-        "top": 108,
+        "top": 105,
         "right": 1264,
-        "bottom": 164,
+        "bottom": 161,
         "left": 16
       },
       "client": {

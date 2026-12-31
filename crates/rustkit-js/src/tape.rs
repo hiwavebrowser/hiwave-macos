@@ -1,6 +1,6 @@
 //! Test support (behind the `tape` feature): a record of what the embedder gives a runtime (its scripts, its
 //! functions, and what they answered), in order, so that another engine can be handed the same sequence.
-use crate::JsValue;
+use crate::{HandleFunction, JsValue};
 use std::cell::RefCell;
 
 #[derive(Clone, Debug)]
@@ -37,4 +37,27 @@ pub(crate) fn note(entry: impl FnOnce() -> Entry) {
 
 pub(crate) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+/// `function`, with each of its answers on the tape.
+pub(crate) fn answers<C: 'static>(
+    name: &str,
+    function: Box<dyn Fn(&[JsValue], C) -> JsValue>,
+) -> Box<dyn Fn(&[JsValue], C) -> JsValue> {
+    let name = name.to_owned();
+    Box::new(move |args, caller| {
+        let value = function(args, caller);
+        note(|| Entry::Answer { name: name.clone(), args: args.to_vec(), value: value.clone() });
+        value
+    })
+}
+
+/// As [`answers`], for a function that makes a handle.
+pub(crate) fn handle_answers(name: &str, function: HandleFunction) -> HandleFunction {
+    let name = name.to_owned();
+    Box::new(move |args| {
+        let made = function(args);
+        note(|| Entry::Answer { name: name.clone(), args: args.to_vec(), value: JsValue::Boolean(made.is_some()) });
+        made
+    })
 }
