@@ -1,0 +1,15 @@
+{
+ "chrome": "148.0.7778.216",
+ "pairs": [
+  {
+   "name": "a function in a block, declared as a setter",
+   "first": "function say() { throw new Error(\"m\"); }\nObject.defineProperty(globalThis, \"gs\", { set() { say(); }, configurable: true });",
+   "second": "\n{ function gs() {} }",
+   "frames": [
+    "say 1 1:24",
+    "set 1 2:51",
+    "2 2:19"
+   ]
+  }
+ ]
+}

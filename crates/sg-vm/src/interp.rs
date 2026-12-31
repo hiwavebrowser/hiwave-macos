@@ -25,6 +25,7 @@ mod eval;
 mod ic;
 mod jit_host;
 mod module;
+mod noted;
 mod origin;
 mod realm;
 mod template;
@@ -1206,7 +1207,7 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                set!($d, ok!(self.arithmetic(Operator::$op, a, b)));
+                                set!($d, ok!(self.arithmetic_at((at, pc), Operator::$op, a, b)));
                             }
                         }
                     }};
@@ -1220,7 +1221,7 @@ impl<S: Store> Vm<S> {
                             see!($fb, seen(a, b));
                             match (as_number(a), as_number(b)) {
                                 (Some(x), Some(y)) => $f(to_int32(x), to_int32(y)),
-                                _ => ok!(self.arithmetic(Operator::$op, a, b)),
+                                _ => ok!(self.arithmetic_at((at, pc), Operator::$op, a, b)),
                             }
                         };
                         set!($d, v);
@@ -1233,7 +1234,7 @@ impl<S: Store> Vm<S> {
                             x $op y
                         } else {
                             see!($fb, seen(a, b));
-                            if let (Some(x), Some(y)) = (as_number(a), as_number(b)) { x $op y } else { ok!(self.relation(a, b, $slow)) }
+                            if let (Some(x), Some(y)) = (as_number(a), as_number(b)) { x $op y } else { ok!(self.relation_at((at, pc), a, b, $slow)) }
                         }
                     }};
                 }
@@ -1244,7 +1245,7 @@ impl<S: Store> Vm<S> {
                             x == y
                         } else {
                             see!($fb, seen(a, b));
-                            if let (Some(x), Some(y)) = (as_number(a), as_number(b)) { x == y } else { ok!(self.$f(a, b)) }
+                            if let (Some(x), Some(y)) = (as_number(a), as_number(b)) { x == y } else { ok!(self.$f((at, pc), a, b)) }
                         }
                     }};
                 }
@@ -1294,7 +1295,7 @@ impl<S: Store> Vm<S> {
                         let (x, y) = (get!(a), get!(b));
                         if x.kind() == Kind::String || y.kind() == Kind::String || x.is_object() || y.is_object() {
                             see!(fb, if x.is_object() || y.is_object() { Seen::OTHER } else { Seen::STRING });
-                            set!(d, ok!(self.add_values(x, y)));
+                            set!(d, ok!(self.add_at((at, pc), x, y)));
                         } else {
                             arith!(Add, d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
@@ -1303,7 +1304,7 @@ impl<S: Store> Vm<S> {
                         let x = get!(a);
                         if x.kind() == Kind::String || x.is_object() {
                             see!(fb, if x.is_object() { Seen::OTHER } else { Seen::STRING });
-                            set!(d, ok!(self.add_values(x, S::V::int32(i.into()))));
+                            set!(d, ok!(self.add_at((at, pc), x, S::V::int32(i.into()))));
                         } else {
                             arith!(Add, d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
@@ -1334,7 +1335,7 @@ impl<S: Store> Vm<S> {
                         let a = get!(a);
                         let v = if let Some(x) = a.as_int32() { S::V::int32(!x) } else {
                             see!(fb, seen(a, a));
-                            if let Some(x) = a.as_f64() { S::V::int32(!to_int32(x)) } else { ok!(self.unary(Operator::BitNot, a)) }
+                            if let Some(x) = a.as_f64() { S::V::int32(!to_int32(x)) } else { ok!(self.unary_at((at, pc), Operator::BitNot, a)) }
                         };
                         set!(d, v);
                     }
@@ -1346,29 +1347,29 @@ impl<S: Store> Vm<S> {
                             see!(fb, seen(a, a));
                             let v = match as_number(a) {
                                 Some(x) => S::V::from_f64(-x),
-                                None => ok!(self.unary(Operator::Neg, a)),
+                                None => ok!(self.unary_at((at, pc), Operator::Neg, a)),
                             };
                             set!(d, v);
                         }
                     }
                     Op::ToNumber { d, a } => {
                         let a = get!(a);
-                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { S::V::number(ok!(self.number_of(a))) });
+                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { S::V::number(ok!(self.converted((at, pc), a, Self::number_of))) });
                     }
                     Op::ToNumeric { d, a } => {
                         let a = get!(a);
-                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { ok!(self.numeric(a)) });
+                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { ok!(self.converted((at, pc), a, Self::numeric)) });
                     }
                     Op::ToStr { d, a } => {
                         let a = get!(a);
-                        set!(d, if a.kind() == Kind::String { a } else { ok!(self.string_of(a)) });
+                        set!(d, if a.kind() == Kind::String { a } else { ok!(self.converted((at, pc), a, Self::string_of)) });
                     }
                     Op::Not { d, a } => set!(d, S::V::bool(!truthy(store, get!(a)))),
 
-                    Op::Eq { d, a, b, fb } => set!(d, S::V::bool(equal!(a, b, fb, loose_equal))),
-                    Op::Ne { d, a, b, fb } => set!(d, S::V::bool(!equal!(a, b, fb, loose_equal))),
-                    Op::StrictEq { d, a, b, fb } => set!(d, S::V::bool(equal!(a, b, fb, strict_equal))),
-                    Op::StrictNe { d, a, b, fb } => set!(d, S::V::bool(!equal!(a, b, fb, strict_equal))),
+                    Op::Eq { d, a, b, fb } => set!(d, S::V::bool(equal!(a, b, fb, loose_equal_at))),
+                    Op::Ne { d, a, b, fb } => set!(d, S::V::bool(!equal!(a, b, fb, loose_equal_at))),
+                    Op::StrictEq { d, a, b, fb } => set!(d, S::V::bool(equal!(a, b, fb, strict_equal_at))),
+                    Op::StrictNe { d, a, b, fb } => set!(d, S::V::bool(!equal!(a, b, fb, strict_equal_at))),
                     Op::Lt { d, a, b, fb } => set!(d, S::V::bool(compare!(a, b, fb, <, Relation::Less))),
                     Op::Le { d, a, b, fb } => set!(d, S::V::bool(compare!(a, b, fb, <=, Relation::LessEqual))),
                     Op::Gt { d, a, b, fb } => set!(d, S::V::bool(compare!(a, b, fb, >, Relation::Greater))),
@@ -1409,18 +1410,18 @@ impl<S: Store> Vm<S> {
                             pc = to as usize;
                         }
                     }
-                    Op::ForInNext { d, a, to } => match ok!(self.for_in_next(&r[usize::from(a)])) {
+                    Op::ForInNext { d, a, to } => match ok!(self.for_in_next_at((at, pc), &r[usize::from(a)])) {
                         Some(key) => set!(d, key),
                         None => pc = to as usize,
                     },
-                    Op::IteratorStep { d, i, n, to } => match ok!(self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])) {
+                    Op::IteratorStep { d, i, n, to } => match ok!(self.iterator_step_at((at, pc), &r[usize::from(i)], &r[usize::from(n)])) {
                         Some(value) => set!(d, value),
                         None => pc = to as usize,
                     },
-                    Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal) { jump!(to) },
-                    Op::JumpNe { a, b, to, fb } => if !equal!(a, b, fb, loose_equal) { jump!(to) },
-                    Op::JumpStrictEq { a, b, to, fb } => if equal!(a, b, fb, strict_equal) { jump!(to) },
-                    Op::JumpStrictNe { a, b, to, fb } => if !equal!(a, b, fb, strict_equal) { jump!(to) },
+                    Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal_at) { jump!(to) },
+                    Op::JumpNe { a, b, to, fb } => if !equal!(a, b, fb, loose_equal_at) { jump!(to) },
+                    Op::JumpStrictEq { a, b, to, fb } => if equal!(a, b, fb, strict_equal_at) { jump!(to) },
+                    Op::JumpStrictNe { a, b, to, fb } => if !equal!(a, b, fb, strict_equal_at) { jump!(to) },
                     Op::JumpLt { a, b, to, fb } => if compare!(a, b, fb, <, Relation::Less) { jump!(to) },
                     Op::JumpNotLt { a, b, to, fb } => if !compare!(a, b, fb, <, Relation::Less) { jump!(to) },
                     Op::JumpLe { a, b, to, fb } => if compare!(a, b, fb, <=, Relation::LessEqual) { jump!(to) },
@@ -1437,7 +1438,13 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, under + frames.len()));
+                                let depth = under + frames.len();
+                                let made = if construct && self.is_proxy(registers[from + 1].get()) {
+                                    self.prepare_construct_noted((at, pc), realm, next, this, from, top, usize::from(argc), depth)
+                                } else {
+                                    self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, depth)
+                                };
+                                let (call_base, end, caller_realm) = ok!(made);
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
                                 self.origin.push_call(call_base as u32, number, u32::from(argc), pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
@@ -1510,19 +1517,21 @@ impl<S: Store> Vm<S> {
                     Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
                     | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::DefineProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } => ok!(self.ic_op(op, r, at)),
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. }
-                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
-                    | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. }
-                    | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
-                    | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
-                    | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
-                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeletePropStrict { .. } | Op::DeleteElem { .. } | Op::DeleteElemStrict { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
-                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
-                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
-                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ImportCallWith { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::CheckGlobalLex { .. }
+                    | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. } | Op::NewObject { .. } | Op::NewArray { .. }
+                    | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. }
+                    | Op::Class { .. } | Op::ProtoOf { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::DefinePrivate { .. }
+                    | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. } | Op::PushHole { .. } | Op::CheckObject { .. }
+                    | Op::MapArgument { .. } | Op::CheckIterResult { .. } | Op::SuppressError { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::EvalVarEnv { .. }
+                    | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, at)),
+                    Op::GetPrivate { .. } | Op::SetPrivate { .. } => ok!(self.private_op((at, pc), op, r)),
+                    Op::ToKey { a, .. } if !get!(a).is_object() => ok!(self.object_op(op, r, at)),
+                    Op::DefineMember { o, .. } if !self.is_proxy(get!(o)) => ok!(self.object_op(op, r, at)),
+                    Op::ToKey { .. } | Op::DefineMember { .. } | Op::StoreGlobalVar { .. } | Op::Inherit { .. } | Op::GetWith { .. } | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::Spread { .. }
+                    | Op::CopyProps { .. } | Op::CallList { .. } | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. }
+                    | Op::DeletePropStrict { .. } | Op::DeleteElem { .. } | Op::DeleteElemStrict { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ForInStart { .. }
+                    | Op::GetIterator { .. } | Op::GetAsyncIterator { .. } | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. }
+                    | Op::DisposePop { .. } | Op::ImportCall { .. } | Op::ImportCallWith { .. } | Op::WithHas { .. } => ok!(self.object_op_noted((at, pc), op, r)),
                     Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
@@ -1541,8 +1550,7 @@ impl<S: Store> Vm<S> {
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
                     Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                     Op::Async { d } => ok!(self.async_made(base, d)),
-                    Op::Await { d, a, g, to } => ok!(self.async_await(&at.f, base, d, a, g, to)),
-                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(&at.origin, base, d, g, a, reject)),
+                    Op::Await { .. } | Op::AsyncSettle { .. } => ok!(self.async_op((at, pc), op, base)),
                 }
                 continue 'run;
             };

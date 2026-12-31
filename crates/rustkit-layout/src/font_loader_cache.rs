@@ -45,6 +45,11 @@ impl FontLoader {
     pub fn evict_partition(&self, partition: &TopLevelSite) {
         self.loaded.write().unwrap().retain(|k, _| k.partition != *partition);
         self.removals.fetch_add(1, Ordering::Relaxed);
+        self.forget_failed(partition);
+    }
+
+    /// Let the partition's faces that failed be asked for again.
+    pub fn forget_failed(&self, partition: &TopLevelSite) {
         self.failed.write().unwrap().retain(|k| k.partition != *partition);
     }
 }

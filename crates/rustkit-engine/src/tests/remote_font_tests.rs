@@ -46,7 +46,7 @@ fn holding_font_server() -> (u16, Arc<(Mutex<Held>, Condvar)>) {
                     now.open -= 1;
                     joined.notify_all();
                 }
-                let body = b"not-a-real-font";
+                let body = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf");
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: font/ttf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

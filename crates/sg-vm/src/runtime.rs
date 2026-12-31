@@ -570,7 +570,7 @@ impl<S: Store> Vm<S> {
     }
 
     /// The key that a private name's value, as a class's code holds it, stands for.
-    fn private_key(name: S::V) -> Key {
+    pub(crate) fn private_key(name: S::V) -> Key {
         Key::Private(name.as_int32().unwrap_or(0) as u32)
     }
 
