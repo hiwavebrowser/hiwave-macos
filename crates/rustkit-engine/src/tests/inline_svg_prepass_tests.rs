@@ -463,3 +463,43 @@ fn icons_stay_when_a_frame_goes_and_when_another_view_navigates() {
     }
     assert!(keys(&engine) <= 1_800, "what no view shows is given up: {} kept", keys(&engine));
 }
+
+/// A list painted again over a finished layout splices the parsed svgs in without a pass that
+/// could parse them again: what a page does when only a frame of it drew something new. Its icons
+/// must be there after another view navigated, and after its own frame did.
+#[test]
+fn icons_stay_in_a_repaint_without_layout_after_a_navigation() {
+    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let mut engine = Engine::new(config).expect("engine");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let bounds = Bounds { x: 0, y: 0, width: 800, height: 600 };
+    let page = engine.create_headless_view(bounds).expect("view");
+    let other = engine.create_headless_view(bounds).expect("view");
+    engine.load_html(page, ICONS).expect("load");
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    let icons = |engine: &Engine| {
+        let list = engine.views[&page].display_list.as_ref().expect("a list");
+        list.commands.iter().filter(|c| matches!(c, rustkit_layout::DisplayCommand::Image { .. })).count()
+    };
+    let painted = |engine: &Engine| engine.views[&page].display_list.as_ref().expect("a list").commands.len();
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    let whole = painted(&engine);
+    assert!(whole >= 300 && icons(&engine) == 0, "every icon is spliced in: {whole} commands");
+
+    engine.load_html(other, "<p>elsewhere</p>").expect("load the other view");
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    assert_eq!((painted(&engine), icons(&engine)), (whole, 0), "after another view navigated");
+
+    engine
+        .execute_script(page, "document.getElementById('f').srcdoc = '<p>next</p>'")
+        .expect("navigate the frame");
+    let before = engine.views[&page].relayout_stats.layouts_skipped;
+    for _ in 0..12 {
+        rt.block_on(engine.pump_live(page, 20));
+    }
+    assert!(engine.repaint_over_layout(page).expect("repaint"), "nothing else is pending");
+    assert!(engine.views[&page].relayout_stats.layouts_skipped > before);
+    assert_eq!(icons(&engine), 0, "after its own frame navigated");
+}
