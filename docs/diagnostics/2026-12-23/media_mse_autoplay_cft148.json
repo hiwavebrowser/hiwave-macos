@@ -5,6 +5,7 @@
    "order": [
     "play",
     "waiting",
+    "loadstart",
     "<data>",
     "loadeddata",
     "canplay",
@@ -19,6 +20,7 @@
    "order": [
     "play",
     "waiting",
+    "loadstart",
     "<data>",
     "loadeddata",
     "canplay",
@@ -31,6 +33,7 @@
   },
   "play_when_open": {
    "order": [
+    "loadstart",
     "play",
     "waiting",
     "<data>",
@@ -47,10 +50,131 @@
    "order": [
     "play",
     "waiting",
+    "loadstart",
+    "<play AbortError>",
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play again resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "play_then_the_source": {
+   "order": [
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false
+  },
+  "load_between_the_source_and_play": {
+   "order": [
+    "play",
+    "waiting",
+    "loadstart",
     "<play AbortError>",
     "emptied",
     "play",
     "waiting",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play again resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "play_a_while_after_another_source": {
+   "order": [
+    "play",
+    "waiting",
+    "loadstart",
+    "<play AbortError>",
+    "abort",
+    "emptied",
+    "loadstart",
+    "play",
+    "waiting",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play again resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "another_source_before_the_first_play": {
+   "order": [
+    "loadstart",
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>",
+    "<play twice resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "pause_after_another_source_and_play": {
+   "order": [
+    "play",
+    "waiting",
+    "loadstart",
+    "<play AbortError>",
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "pause",
+    "<play again AbortError>",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false
+  },
+  "another_source_while_it_plays": {
+   "order": [
+    "loadstart",
+    "play",
+    "waiting",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>",
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
     "<data>",
     "loadeddata",
     "canplay",
