@@ -581,7 +581,8 @@
         'align-self animation animation-delay animation-direction animation-duration animation-fill-mode ' +
         'animation-iteration-count animation-name animation-play-state animation-timing-function appearance ' +
         'aspect-ratio backdrop-filter background background-clip background-color background-image ' +
-        'background-origin background-position background-repeat background-size block-size border ' +
+        'background-origin background-position background-position-x background-position-y ' +
+        'background-repeat background-size block-size border ' +
         'border-block border-block-color border-block-end border-block-end-color border-block-end-style ' +
         'border-block-end-width border-block-start border-block-start-color border-block-start-style ' +
         'border-block-start-width border-block-style border-block-width border-bottom border-bottom-color ' +
