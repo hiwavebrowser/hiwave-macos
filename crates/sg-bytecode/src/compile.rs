@@ -43,6 +43,7 @@ mod eval;
 mod generator;
 mod iteration;
 mod module;
+mod place;
 mod regexp;
 mod script;
 mod source;
@@ -53,6 +54,7 @@ mod tagged;
 mod using;
 use generator::Hoisted;
 use iteration::Bind;
+use place::called_at;
 pub use dynamic_fn::{compile_dynamic_function, DynamicFunctionKind};
 pub use eval::compile_direct_eval;
 pub use module::compile_module;
@@ -555,30 +557,6 @@ fn writes_last(e: &Expression) -> bool {
         Expression::Parenthesized(p) => writes_last(p.expression()),
         Expression::Binary(b) => !matches!(b.op(), BinaryOp::Logical(_) | BinaryOp::Comma),
         _ => false,
-    }
-}
-
-/// Where Chrome places the call of a property: at its name, or at the `(` when the key is computed.
-fn called_at(p: &SimplePropertyAccess, c: &Call) -> boa_ast::Position {
-    match p.field() {
-        PropertyAccessField::Const(id) => id.span().start(),
-        PropertyAccessField::Expr(_) => c.span().start(),
-    }
-}
-
-/// The part of `e` that is written first. The parser starts a call's span at its arguments.
-fn leftmost(mut e: &Expression) -> &Expression {
-    loop {
-        e = match e {
-            Expression::Call(c) => c.function(),
-            Expression::TaggedTemplate(t) => t.tag(),
-            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.target(),
-            Expression::PropertyAccess(PropertyAccess::Private(p)) => p.target(),
-            Expression::Optional(o) => o.target(),
-            Expression::Binary(b) => b.lhs(),
-            Expression::Conditional(c) => c.condition(),
-            _ => return e,
-        };
     }
 }
 
@@ -2149,32 +2127,6 @@ impl<'a> Body<'a, '_> {
 
     // ---- expressions ----
 
-    /// Records the source position of `e` for stack traces and error locations.
-    fn mark(&mut self, e: &Expression) {
-        self.mark_at(e.span().start());
-    }
-
-    fn mark_at(&mut self, at: boa_ast::Position) {
-        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-    }
-
-    /// What comes next is placed at `token`, which stands before `e`; at `e` when something else does.
-    fn mark_before(&mut self, e: &Expression, token: &str) {
-        let at = leftmost(e).span().start();
-        match self.unit.source.before(at.line_number(), at.column_number(), token) {
-            Some((line, column)) => self.asm.position(line, column),
-            None => self.mark(e),
-        }
-    }
-
-    /// A property is read where its name, or the `[` before its key, stands.
-    fn mark_field(&mut self, field: &PropertyAccessField) {
-        match field {
-            PropertyAccessField::Const(id) => self.mark_at(id.span().start()),
-            PropertyAccessField::Expr(e) => self.mark_before(e, "["),
-        }
-    }
-
     /// The value of `e`: a variable's own register, or a new temporary.
     fn expr(&mut self, e: &Expression) -> R<u8> {
         self.mark(e);
@@ -2544,11 +2496,7 @@ impl<'a> Body<'a, '_> {
             return Ok(());
         }
         let b = self.expr(rhs)?;
-        match op {
-            BinaryOp::Relational(RelationalOp::In) => self.mark_before(rhs, "in"),
-            BinaryOp::Relational(RelationalOp::InstanceOf) => self.mark_before(rhs, "instanceof"),
-            _ => {}
-        }
+        self.mark_operator(op, rhs);
         self.arithmetic(op, d, a, b)
     }
 
@@ -2681,23 +2629,7 @@ impl<'a> Body<'a, '_> {
             return self.compile_direct_eval_call(c, w, this, d);
         }
         self.callee(function, w, this)?;
-        // The parser's call span starts at the arguments. A stack names the callee.
-        let at = match function {
-            Expression::Identifier(id) => id.span().start(),
-            Expression::PropertyAccess(PropertyAccess::Simple(p)) => called_at(p, c),
-            _ => c.span().start(),
-        };
-        if self.uses_list(c.args()) {
-            let list = self.argument_list(c.args())?;
-            self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-            self.asm.emit(Op::CallList { d, f: w, this, list });
-            return Ok(());
-        }
-        let argc = self.arguments(c.args())?;
-        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
-        let fb = self.asm.feedback()?;
-        self.asm.emit(Op::Call { d, w, argc, fb });
-        Ok(())
+        self.emit_call_args(c, called_at(function, c), w, this, d)
     }
 
     /// `d = o.field`, with any register the key needs free again afterwards.

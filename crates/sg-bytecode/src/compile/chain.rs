@@ -184,7 +184,7 @@ impl Body<'_, '_> {
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: this, a: acc });
                     self.member(p.field(), this, w)?;
-                    self.emit_call_args(c, called_at(p, c), w, this, acc)?;
+                    self.emit_call_args(c, called_at(unwrap_parens(c.function()), c), w, this, acc)?;
                 }
                 PostfixStep::Tag(t) => {
                     let (w, this) = (self.temp()?, self.temp()?);
@@ -206,7 +206,7 @@ impl Body<'_, '_> {
         Ok(true)
     }
 
-    fn emit_call_args(&mut self, c: &Call, at: boa_ast::Position, w: u8, this: u8, d: u8) -> R {
+    pub(super) fn emit_call_args(&mut self, c: &Call, at: boa_ast::Position, w: u8, this: u8, d: u8) -> R {
         if self.uses_list(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
