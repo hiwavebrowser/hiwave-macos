@@ -67,6 +67,8 @@ pub struct SvgDocument {
     /// (`preserveAspectRatio="none"`) instead of uniformly. Set by the
     /// engine for an SVG image whose viewBox it synthesized, as Blink does.
     pub stretch: bool,
+    /// The root's `preserveAspectRatio`: how the viewBox goes into a render rect of another shape.
+    pub aspect: Option<String>,
     /// The markup and the viewport it was read for, kept when the paint
     /// depends on that viewport: a root with no viewBox that holds a
     /// `<use>`. See `for_viewport`.
@@ -88,6 +90,7 @@ impl SvgDocument {
             height: None,
             defs: HashMap::new(),
             stretch: false,
+            aspect: None,
             viewport_source: None,
             sized: Default::default(),
         }
@@ -120,6 +123,7 @@ impl SvgDocument {
                 if let Some(vb) = extract_attr(attrs, "viewBox") {
                     doc.view_box = ViewBox::parse(&vb);
                 }
+                doc.aspect = extract_attr(attrs, "preserveAspectRatio");
 
                 // Parse width/height
                 if let Some(w) = extract_attr(attrs, "width") {
@@ -299,29 +303,38 @@ impl SvgDocument {
         }
         let placed = Transform2D::identity().translate(to.x, to.y).scale(to.width / width, to.height / height);
         let mut commands = Vec::new();
-        // Apply viewBox transform if present
-        let transform = if let Some(vb) = &self.view_box {
-            let scale_x = width / vb.width;
-            let scale_y = height / vb.height;
-            let (scale_x, scale_y) = if self.stretch {
-                (scale_x, scale_y)
-            } else {
-                let scale = scale_x.min(scale_y);
-                (scale, scale)
-            };
-
-            placed.translate(-vb.min_x * scale_x, -vb.min_y * scale_y).scale(scale_x, scale_y)
-        } else {
-            placed
+        let Some(fit) = self.view_box_fit(width, height) else {
+            return commands;
         };
+        let transform = placed.multiply(&fit);
 
         let base = SvgStyle {
             current_color,
             ..SvgStyle::default()
         };
         self.root.render(&transform, &base, &mut commands);
-
+        // `slice` covers the render rect and goes past it: what is outside is not seen.
+        if self.view_box.is_some() && self.aspect().is_some_and(|a| a.to_ascii_lowercase().contains("slice")) {
+            let mut clipped = Vec::with_capacity(commands.len());
+            for command in commands {
+                rustkit_layout::clip_vector_command(command, to, &mut clipped);
+            }
+            return clipped;
+        }
         commands
+    }
+
+    fn aspect(&self) -> Option<&str> {
+        if self.stretch { Some("none") } else { self.aspect.as_deref() }
+    }
+
+    /// The transform from user units into a `width` x `height` render rect at 0, 0 (SVG 2 §8.2).
+    /// `None` for an empty viewBox: nothing is drawn.
+    pub fn view_box_fit(&self, width: f32, height: f32) -> Option<Transform2D> {
+        match &self.view_box {
+            Some(vb) => viewbox_transform(vb, width, height, self.aspect()),
+            None => Some(Transform2D::identity()),
+        }
     }
 }
 
@@ -2330,8 +2343,13 @@ fn viewbox_transform(vb: &ViewBox, width: f32, height: f32, par: Option<&str>) -
         return None;
     }
     let par = par.unwrap_or("").to_ascii_lowercase();
-    let mut tokens = par.split_whitespace().filter(|t| *t != "defer");
-    let align = tokens.next().unwrap_or("xmidymid");
+    let mut tokens = par.split_whitespace();
+    // Not an alignment (SVG 1.1's `defer` too): the whole attribute counts as not written.
+    let known = |a: &&str| *a == "none" || matches!(a.as_bytes(), [b'x', b'm', _, _, b'y', b'm', _, _]);
+    let align = tokens.next().filter(known).unwrap_or_else(|| {
+        tokens = "".split_whitespace();
+        "xmidymid"
+    });
     let (sx, sy) = (width / vb.width, height / vb.height);
     if align == "none" {
         return Some(Transform2D::identity().translate(-vb.min_x * sx, -vb.min_y * sy).scale(sx, sy));
@@ -4230,13 +4248,10 @@ impl SvgDocument {
         if let Some(sized) = self.for_viewport(width, height) {
             return sized.path_list(x, y, width, height, current_color);
         }
-        let transform = if let Some(vb) = &self.view_box {
-            let (sx, sy) = (width / vb.width, height / vb.height);
-            let (sx, sy) = if self.stretch { (sx, sy) } else { (sx.min(sy), sx.min(sy)) };
-            Transform2D::identity().translate(x - vb.min_x * sx, y - vb.min_y * sy).scale(sx, sy)
-        } else {
-            Transform2D::identity().translate(x, y)
+        let Some(fit) = self.view_box_fit(width, height) else {
+            return Vec::new();
         };
+        let transform = Transform2D::identity().translate(x, y).multiply(&fit);
         let base = SvgStyle { current_color, ..SvgStyle::default() };
         let mut out = Vec::new();
         self.root.path_list(&transform, &base, &mut out);
