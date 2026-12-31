@@ -10,7 +10,7 @@
 //! - `X25`: `T_BOOL_FALSE` (`0xFFF4_0000_0000_0000`)
 //! - `X26`: `helpers: *const JitHelpers`
 //! - `X27`: `call_ic_ptr: *const CallIc`
-//! - `X28`: `remaining: u64` (bounded loop iteration counter; `u64::MAX` when unbounded)
+//! - `X28`: `remaining: u64` (loop rounds left to this frame, from `ctx.loop_limit`; `u64::MAX` without a limit)
 
 mod arith;
 mod call;
@@ -46,6 +46,9 @@ pub(super) const FUEL_RELOAD: u32 = 4096;
 /// Mirror of `sg_vm::MAX_FRAMES` and `RESERVE`.
 pub(super) const MAX_FRAMES: u32 = 10_000;
 pub(super) const RESERVE: u32 = 64;
+/// What a compiled function takes on the native stack. Nothing else moves the stack pointer but the save area of a
+/// direct call: [`crate::frames`] finds the save areas by that.
+pub(crate) const FRAME_BYTES: usize = 112;
 
 /// Object slot byte offsets matching `sg-heap` (`HEADER_WORDS = 2`) and `sg-store` (`INLINE = 4`).
 pub(super) const OFF_SHAPE_ID: u32 = 8;
@@ -117,8 +120,13 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     let pc_labels: Vec<Label> = (0..n).map(|_| a.label()).collect();
     let epilogue = a.label();
 
+    // `execute` enters here, compiled code after it.
+    a.mov_x(X9, SP);
+    a.str_x(X9, X0, offset_of!(JitCtx, entry_sp) as u32);
+    let direct_entry = a.byte_pos();
+
     // ---- Prologue (112-byte 16-aligned frame) ----
-    a.stp_pre(FP, LR, -112);
+    a.stp_pre(FP, LR, -(FRAME_BYTES as i32));
     a.mov_x(FP, SP);
     a.stp_off(X19, X20, 16);
     a.stp_off(X21, X22, 32);
@@ -175,7 +183,8 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
         a.sub_x_imm(X1, X0, 1);
         a.b(osr_dispatch);
         a.bind(uncaught);
-        a.mov_imm32(W0, EXIT_THROW);
+        // Still EXIT_THROW, or EXIT_PANIC if the look-up itself panicked.
+        a.ldr_w(W0, X20, offset_of!(JitCtx, exit_kind) as u32);
         a.bind(real_epilogue);
     }
     a.str_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
@@ -185,15 +194,18 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     a.ldp_off(X23, X24, 48);
     a.ldp_off(X21, X22, 32);
     a.ldp_off(X19, X20, 16);
-    a.ldp_post(FP, LR, 112);
+    a.ldp_post(FP, LR, FRAME_BYTES as i32);
     a.ret();
 
     let words = a.finish().ok()?;
-    let entry = arena.emit(&words).ok()?;
+    let code = arena.emit(&words).ok()?;
     Some(CompiledFn {
-        entry,
+        entry: code.start().wrapping_add(direct_entry),
+        code,
+        feedback: usize::from(func.feedback),
         pc_offsets: pc_offsets.into_boxed_slice(),
         fast_callable: is_fast_callable(func),
+        has_finally: func.handlers.iter().any(|h| h.is_finally),
         needs_this_obj: func.flags.this && !func.flags.strict && !func.flags.arrow,
         params: u16::from(func.params),
         frame_size: func.frame_size() as u16,
@@ -305,6 +317,7 @@ pub(super) fn emit_store_slot_with_wb(
     obj_addr_reg: XReg,
     slot_reg: WReg,
     val_reg: XReg,
+    epilogue: Label,
 ) {
     let do_direct = a.label();
     let call_wb = a.label();
@@ -343,11 +356,12 @@ pub(super) fn emit_store_slot_with_wb(
     a.mov_x(X3, X15);
     a.ldr_x(X16, X26, offset_of!(JitHelpers, write_barrier) as u32);
     a.blr(X16);
+    a.cbnz_w(W0, epilogue);
 
     a.bind(done);
 }
 
-pub(super) fn emit_branch_truthy(a: &mut Asm, val: XReg, on_true: Label, on_false: Label) {
+pub(super) fn emit_branch_truthy(a: &mut Asm, val: XReg, on_true: Label, on_false: Label, epilogue: Label) {
     let check_int = a.label();
     let check_bool = a.label();
     let check_nullish = a.label();
@@ -413,6 +427,14 @@ pub(super) fn emit_branch_truthy(a: &mut Asm, val: XReg, on_true: Label, on_fals
     a.mov_x(X0, X20);
     a.ldr_x(X16, X26, offset_of!(JitHelpers, truthy) as u32);
     a.blr(X16);
-    a.cbnz_w(W0, on_true);
-    a.b(on_false);
+    a.cbz_w(W0, on_false);
+    a.cmp_w_imm(W0, 1);
+    a.b_cond(Cond::Eq, on_true);
+    emit_exit_kind(a, epilogue);
+}
+
+/// Leaves the frame for the reason a helper wrote into the context.
+pub(super) fn emit_exit_kind(a: &mut Asm, epilogue: Label) {
+    a.ldr_w(W0, X20, offset_of!(JitCtx, exit_kind) as u32);
+    a.b(epilogue);
 }

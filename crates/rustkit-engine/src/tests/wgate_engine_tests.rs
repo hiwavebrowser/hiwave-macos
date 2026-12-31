@@ -62,6 +62,8 @@ fn a_script_the_app_runs_is_a_script_turn_in_its_hold() {
 /// document fetch, parse, sheets and script turns. No bound on what is left:
 /// on this tiny page in a debug build it is most of the load (about 700 ms);
 /// a parity build's microsoft load leaves 0.6%.
+/// Sheets are parsed where they are fetched, off the page's thread, so `Style` is not in the hold:
+/// what the page waits for them is `Sheets`.
 #[test]
 fn a_load_hold_names_where_its_time_went() {
     let page = format!(
@@ -90,7 +92,7 @@ fn a_load_hold_names_where_its_time_went() {
     let stages = wgate::last_stages();
     assert!(stages.in_bucket(HoldBucket::Script) >= 140.0, "{stages}");
     assert!(stages.turns().0 >= 2, "{stages}");
-    for bucket in [HoldBucket::DocFetch, HoldBucket::Parse, HoldBucket::Sheets, HoldBucket::Style, HoldBucket::Images] {
+    for bucket in [HoldBucket::DocFetch, HoldBucket::Parse, HoldBucket::Sheets, HoldBucket::Images] {
         assert!(stages.in_bucket(bucket) > 0.0, "{bucket:?}: {stages}");
     }
     assert!(stages.other_ms(total) <= total - stages.in_bucket(HoldBucket::Script), "{stages}");

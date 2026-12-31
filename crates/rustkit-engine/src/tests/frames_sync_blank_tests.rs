@@ -565,6 +565,23 @@ fn a_written_scripts_error_is_reported_inside_write() {
     );
 }
 
+/// A written script is the document's own: what its functions throw later is told to the window, and they are in the
+/// stack of a page's function that they call (Chrome 148.0.7778.216, recorded 2026-12-31).
+#[test]
+fn a_written_script_is_the_page_s_code() {
+    let mut page = Page::load(true, WITH_MAGIC);
+    page.js(&format!(
+        "{NESTED_FRAME} top.made = function made() {{ return new Error('m').stack.split('\\n').slice(2, 4).map(function (l) {{ return l.trim(); }}).join(); }}; \
+         md.open(); md.write('<script>window.errs = []; addEventListener(\"error\", function (e) {{ errs.push(e.message + \"/\" + e.error); }}); \
+             addEventListener(\"unhandledrejection\", function (e) {{ errs.push(\"rejected \" + e.reason); }});</script>' + \
+           '<script>function w() {{ return top.made(); }}\\nerrs.push(w()); setTimeout(function () {{ throw new Error(\"late\"); }}, 0); Promise.reject(\"no\");</script>'); \
+         md.close(); 0"
+    ));
+    page.turns("false", 6);
+    assert_eq!(page.js("mw.errs[0]"), r#"String("at w (<anonymous>:1:27),at <anonymous>:2:11")"#);
+    assert_eq!(page.js("mw.errs.slice(1).sort().join('|')"), r#"String("Uncaught Error: late/Error: late|rejected no")"#);
+}
+
 /// Nit 2: markup a written script writes goes in where the parser is, before
 /// the rest of the outer chunk (Chrome: `<i>` then `<b>`).
 #[test]

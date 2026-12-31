@@ -116,8 +116,8 @@ def test_identity_capture_is_green_on_every_gate_case():
             f"{case_id}: compared {result['compared']} of {len(chrome['elements'])}"
         )
         total_compared += result["compared"]
-    assert total_compared == 1593, (
-        f"the gate set is 1593 committed boxes; compared {total_compared}. "
+    assert total_compared == 1687, (
+        f"the gate set is 1687 committed boxes; compared {total_compared}. "
         "A changed count means the corpus or the baselines moved."
     )
 

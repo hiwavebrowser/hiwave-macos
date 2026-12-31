@@ -1,6 +1,6 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
-use super::{realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, RESERVE};
+use super::{jit_host::Host, realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, MAX_FRAMES, RESERVE};
 use crate::store::{Attrs, PropIcSlot, Store, Word, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
@@ -35,6 +35,9 @@ impl Loaded {
     }
 }
 
+/// For a stop without a reason, which no helper gives.
+const STOPPED: Halt = Halt::Unsupported("compiled code stopped");
+
 impl<S: Store> Vm<S> {
     /// Enables or disables the ARM64 JIT on this VM (useful for differential interpreter-vs-JIT tests).
     pub fn set_jit_enabled(&self, on: bool) {
@@ -46,7 +49,13 @@ impl<S: Store> Vm<S> {
         self.jit_enabled.get()
     }
 
-    /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible.
+    /// Gives machine code `bytes` of memory at most. Functions compiled before keep what they have.
+    pub fn set_jit_memory_limit(&self, bytes: usize) {
+        self.jit.replace(sg_jit::JitArena::with_limit(bytes));
+    }
+
+    /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible. The answer is final:
+    /// a function for which there was no memory stays in the interpreter, also when another VM gives memory back.
     pub(super) fn ensure_compiled<'a>(&self, at: &'a Loaded) -> Option<&'a sg_jit::CompiledFn> {
         if !self.jit_enabled.get() {
             return None;
@@ -85,9 +94,17 @@ impl<S: Store> Vm<S> {
         self.ic_epoch.set(epoch);
     }
 
+    /// The running function, for the getter, setter or proxy trap an access of its may call: such a call has no
+    /// [`Trace`](super::Trace) to say who made it. Only the slow paths take one, and it holds no text.
+    fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
+        let into = std::ptr::from_ref(op).addr().wrapping_sub(at.f.code.as_ptr().addr());
+        self.origin.enter_interpreted(at.id, (into / size_of::<sg_bytecode::Op>()) as u32)
+    }
+
     #[inline(always)]
     pub(super) fn op_get_prop(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -107,6 +124,7 @@ impl<S: Store> Vm<S> {
                         return if v.is_undefined() {
                             Ok(v)
                         } else {
+                            let _frame = self.accessor_frame(at, op);
                             self.call(v, &r[usize::from(o)], &[])
                         };
                     }
@@ -114,6 +132,7 @@ impl<S: Store> Vm<S> {
                 }
             }
         }
+        let _frame = self.accessor_frame(at, op);
         self.get_prop_slow(r, at, o, name, fb)
     }
 
@@ -121,6 +140,7 @@ impl<S: Store> Vm<S> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn op_set_prop(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -145,6 +165,7 @@ impl<S: Store> Vm<S> {
                             }
                             break;
                         }
+                        let _frame = self.accessor_frame(at, op);
                         self.call(setter, &r[usize::from(o)], &[&r[usize::from(a)]])?;
                         return Ok(());
                     }
@@ -155,6 +176,7 @@ impl<S: Store> Vm<S> {
                 }
             }
         }
+        let _frame = self.accessor_frame(at, op);
         self.set_prop_slow(r, at, o, name, a, fb, strict)
     }
 
@@ -185,7 +207,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[inline(always)]
-    pub(super) fn op_get_elem(&self, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
+    pub(super) fn op_get_elem(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
         self.sync_all_ics();
         let key_val = r[usize::from(k)].get();
         if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
@@ -217,7 +239,10 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            let v = self.get_elem_slow(r, o, k)?;
+            let v = {
+                let _frame = self.accessor_frame(at, op);
+                self.get_elem_slow(r, o, k)?
+            };
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_get(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -236,6 +261,7 @@ impl<S: Store> Vm<S> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn op_set_elem(
         &self,
+        op: &sg_bytecode::Op,
         r: &[Cell<S::V>; NEAR],
         at: &Loaded,
         o: u8,
@@ -275,7 +301,10 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            self.set_elem_slow(r, o, k, a, strict)?;
+            {
+                let _frame = self.accessor_frame(at, op);
+                self.set_elem_slow(r, o, k, a, strict)?;
+            }
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_set(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -403,8 +432,9 @@ impl<S: Store> Vm<S> {
         calls: &mut u64,
         bounded: bool,
         remaining: &mut u64,
-        depth: u32,
-    ) -> Option<sg_jit::JitExit> {
+        callers: &[Frame<'_>],
+        bridge: Bridge<'_>,
+    ) -> Option<(sg_jit::JitExit, Option<Halt>)> {
         let hot = at.hotness.get().saturating_add(1);
         at.hotness.set(hot);
         if hot < JIT_TIER_THRESHOLD {
@@ -416,9 +446,10 @@ impl<S: Store> Vm<S> {
         }
         self.sync_all_ics();
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
+        let host = Host { vm: self, callers, bridge, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
-            self,
+            &host,
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -430,10 +461,11 @@ impl<S: Store> Vm<S> {
             fuel,
             refuels,
             calls,
-            bounded,
+            self.loop_limit,
             &mut jit_rem,
             self.store.nursery_range(),
-            depth,
+            (bridge.frames() + callers.len()) as u32,
+            self.stack_limit(),
             self.store.script_function_tag(self.store.active_realm()),
         );
         if bounded {
@@ -441,7 +473,7 @@ impl<S: Store> Vm<S> {
         }
         self.store.set_top(top);
         self.sync_all_ics();
-        Some(exit)
+        Some((exit, host.stopped.take()))
     }
 
     /// Direct JIT execution fast path from `dispatch_window` for hot `fast_callable` script functions,
@@ -458,7 +490,6 @@ impl<S: Store> Vm<S> {
     ) -> Result<S::V, Halt> {
         if !construct
             && !self.counting.get()
-            && self.loop_limit == u64::MAX
             && self.jit_enabled.get()
             && self.resuming.get().is_none()
         {
@@ -471,7 +502,8 @@ impl<S: Store> Vm<S> {
                             let registers = self.store.registers();
                             let this_ok = !compiled.needs_this_obj || registers[base + 1].get().is_object();
                             let end = base + usize::from(compiled.frame_size);
-                            if this_ok && end.max(base + NEAR) + RESERVE <= registers.len() {
+                            let room = end.max(base + NEAR) + RESERVE <= registers.len() && bridge.frames() <= MAX_FRAMES;
+                            if this_ok && room {
                                 return self.run_compiled_window(at, compiled, val_regs, this, base, argc, end, bridge);
                             }
                         }
@@ -494,6 +526,7 @@ impl<S: Store> Vm<S> {
         end: usize,
         bridge: Bridge<'_>,
     ) -> Result<S::V, Halt> {
+        self.jit_windows.set(self.jit_windows.get() + 1);
         let registers = self.store.registers();
         if let Some(t) = this {
             registers[base + 1].set(t);
@@ -506,14 +539,15 @@ impl<S: Store> Vm<S> {
         let top = prev_top.max(end);
         self.store.set_top(top);
         self.sync_all_ics();
-        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, bridge.is_some());
+        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, matches!(bridge, Bridge::Method(..)));
         let mut fuel = FUEL;
         let mut refuels = 0u64;
         let mut calls = 0u64;
-        let mut remaining = u64::MAX;
+        let mut remaining = self.loop_limit;
+        let host = Host { vm: self, callers: &[], bridge, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
-            self,
+            &host,
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -525,10 +559,11 @@ impl<S: Store> Vm<S> {
             &mut fuel,
             &mut refuels,
             &mut calls,
-            false,
+            self.loop_limit,
             &mut remaining,
             self.store.nursery_range(),
-            0,
+            bridge.frames() as u32,
+            self.stack_limit(),
             self.store.script_function_tag(self.store.active_realm()),
         );
         self.units.set(self.units.get() + refuels * u64::from(FUEL) + u64::from(FUEL - fuel));
@@ -539,18 +574,15 @@ impl<S: Store> Vm<S> {
                 self.store.set_top(prev_top);
                 Ok(S::V::from_value_bits(bits).expect("Value bits"))
             }
-            sg_jit::JitExit::Throw { pc } => {
-                self.origin.record_throw_in(self, at, pc, &[]);
-                if self.pending_needs_stack() {
-                    self.capture_pending_stack(None);
-                }
+            sg_jit::JitExit::Throw { .. } => {
                 self.store.set_top(prev_top);
                 Err(Halt::Throw)
             }
             sg_jit::JitExit::Interrupted { pc } => {
                 if let Some(h) = at.f.finally_handler(pc as usize) {
                     registers[base + usize::from(h.value)].set(S::V::hole());
-                    self.resuming.set(Some(h.target));
+                    let stop_grace = Some(super::STOP_GRACE);
+                    self.resuming.set(Some(super::GoingOn { pc: h.target, remaining: Some(remaining), stop_grace }));
                     let res = self.execute_from(at, this, base, argc, false, bridge);
                     self.store.set_top(prev_top);
                     return res;
@@ -559,10 +591,14 @@ impl<S: Store> Vm<S> {
                 Err(Halt::Interrupted)
             }
             sg_jit::JitExit::Bailout { pc } => {
-                self.resuming.set(Some(pc));
+                self.resuming.set(Some(super::GoingOn { pc, remaining: Some(remaining), stop_grace: None }));
                 let res = self.execute_from(at, this, base, argc, false, bridge);
                 self.store.set_top(prev_top);
                 res
+            }
+            sg_jit::JitExit::Stopped => {
+                self.store.set_top(prev_top);
+                Err(host.stopped.take().unwrap_or(STOPPED))
             }
         }
     }
@@ -584,9 +620,10 @@ impl<S: Store> Vm<S> {
         bounded: bool,
         remaining: &mut u64,
         frames: &mut Vec<Frame<'a>>,
+        bridge: Bridge<'_>,
     ) -> Option<JitStep<S::V>> {
-        let exit = self.try_enter_jit(
-            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames.len() as u32,
+        let (exit, stopped) = self.try_enter_jit(
+            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames, bridge,
         )?;
         Some(match exit {
             sg_jit::JitExit::Return(bits) => {
@@ -623,6 +660,7 @@ impl<S: Store> Vm<S> {
                 *pc = p as usize;
                 JitStep::Continue
             }
+            sg_jit::JitExit::Stopped => JitStep::Halt(stopped.unwrap_or(STOPPED)),
         })
     }
 
@@ -643,13 +681,13 @@ impl<S: Store> Vm<S> {
                     self.object_op(op, r, at)?;
                 }
             }
-            sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(r, at, o, name, fb)?),
-            sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, at.f.flags.strict)?,
-            sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(r, at, o, name, a, fb, true)?,
+            sg_bytecode::Op::GetProp { d, o, name, fb } => r[usize::from(d)].set(self.op_get_prop(op, r, at, o, name, fb)?),
+            sg_bytecode::Op::SetProp { o, name, a, fb } => self.op_set_prop(op, r, at, o, name, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetPropStrict { o, name, a, fb } => self.op_set_prop(op, r, at, o, name, a, fb, true)?,
             sg_bytecode::Op::DefineProp { o, name, a, fb } => self.op_define_prop(r, at, o, name, a, fb)?,
-            sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(r, at, o, k, fb)?),
-            sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, at.f.flags.strict)?,
-            sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(r, at, o, k, a, fb, true)?,
+            sg_bytecode::Op::GetElem { d, o, k, fb } => r[usize::from(d)].set(self.op_get_elem(op, r, at, o, k, fb)?),
+            sg_bytecode::Op::SetElem { o, k, a, fb } => self.op_set_elem(op, r, at, o, k, a, fb, at.f.flags.strict)?,
+            sg_bytecode::Op::SetElemStrict { o, k, a, fb } => self.op_set_elem(op, r, at, o, k, a, fb, true)?,
             _ => unreachable!(),
         }
         Ok(())

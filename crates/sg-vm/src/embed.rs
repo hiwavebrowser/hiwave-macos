@@ -109,6 +109,12 @@ impl<S: Store> Vm<S> {
         self.dynamic_import_with.set(Some(handler));
     }
 
+    /// Installs what is asked when a module's code is interrupted: whether the host did it, and not the engine's own
+    /// limit. [`Vm::module_stopped_by_host`] gives the answer again.
+    pub fn set_module_stop(&self, by_host: fn(&Vm<S>) -> bool) {
+        self.module_stop.set(Some(by_host));
+    }
+
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
     pub fn unpin(&self, handle: Persistent) {
         self.store.unpin(handle.0);
@@ -141,9 +147,11 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind.
+    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind. All that `f` does shares one
+    /// budget of native stack, that of the script that is running if there is one.
     pub fn with_realm<R>(&self, realm: RealmId, f: impl FnOnce() -> R) -> R {
         let _guard = RealmGuard::enter(&self.store, realm.0);
+        let _stack_guard = self.enter_stack();
         f()
     }
 
@@ -248,8 +256,8 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Compiles `source` as an indirect eval script (preserving completion value) and returns its loaded function ID.
     pub fn compile_script(&self, source: &str) -> Result<u32, Halt> {
-        let stack = self.vm().native_stack;
-        let func = sg_bytecode::compile_direct_eval(source, &sg_bytecode::EvalSite::default(), stack).map_err(|e| match e {
+        let site = sg_bytecode::EvalSite::default();
+        let func = self.vm().compile_text(|stack| sg_bytecode::compile_direct_eval(source, &site, stack)).map_err(|e| match e {
             sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
             sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
@@ -259,21 +267,22 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// Compiles and instantiates a dynamic function (`Function`, `GeneratorFunction`, `AsyncFunction`, or
-    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1).
+    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1). It is code of the
+    /// page or of the host as the code that asks for it is.
     pub fn dynamic_function(
         &self,
         kind: sg_bytecode::DynamicFunctionKind,
         params: &str,
         body: &str,
     ) -> Result<Local<'_>, Halt> {
-        let stack = self.vm().native_stack;
-        let func = sg_bytecode::compile_dynamic_function(kind, params, body, stack).map_err(|e| match e {
+        let func = self.vm().compile_text(|stack| sg_bytecode::compile_dynamic_function(kind, params, body, stack)).map_err(|e| match e {
             sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
             sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
             sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a function this large"),
         })?;
-        let id = self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
+        let origin = crate::ScriptOrigin { withheld: self.current_origin().and_then(|o| o.withheld), ..Default::default() };
+        let id = self.vm().load_with_origin(&func, origin).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
         self.run(id)
     }
 

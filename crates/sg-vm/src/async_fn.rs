@@ -90,7 +90,7 @@ impl<S: Store> Vm<S> {
         if reject == 0 {
             (self.promises.get().resolve)(&cx, promise, value)?;
         } else {
-            let effective = self.origin.take_throw().map(|s| s.origin).unwrap_or_else(|| origin.clone());
+            let effective = self.origin.take_throw(self).map(|s| s.origin).unwrap_or_else(|| origin.clone());
             let _origin_guard = self.origin.enter_origin(effective);
             (self.promises.get().reject)(&cx, promise, value)?;
         }
@@ -133,7 +133,7 @@ impl<S: Store> Vm<S> {
         store.set_slot(state.get(), VALUE, value.get());
         store.set_slot(state.get(), STATE, S::V::int32(RUNNING));
         let pc = store.slot(state.get(), PC).as_int32().unwrap_or(0);
-        self.resuming.set(Some(pc as u32));
+        self.resuming.set(Some(crate::interp::GoingOn::at(pc as u32)));
         let result = self.execute(loaded, None, base, 0, false);
         store.set_top(base);
         match result {

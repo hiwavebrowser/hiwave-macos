@@ -538,6 +538,12 @@ mod form_submit_entries_engine_tests;
 #[path = "tests/form_data_form_engine_tests.rs"]
 mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_error_detail_tests.rs"]
+mod module_error_detail_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_error_event_tests.rs"]
+mod module_error_event_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/module_rejection_engine_tests.rs"]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1344,6 +1350,12 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/late_font_tests.rs"]
+mod late_font_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_budget_tests.rs"]
+mod font_budget_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/paint_only_web_font_tests.rs"]
 mod paint_only_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1432,6 +1444,7 @@ mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
+mod late_fonts;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
@@ -2424,9 +2437,10 @@ struct DocState {
     lazy_images_scroll_y: f32,
     /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
     /// late/dynamically inserted stylesheets).
-    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
-    /// Remote font URLs already started for this document (prevents duplicate background fetches).
-    fonts_requested: std::collections::HashSet<Url>,
+    live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
+    /// The faces `live_fonts` are for.
+    fonts_in_flight: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    late_fonts: late_fonts::LateFonts,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -3014,7 +3028,8 @@ impl ViewState {
         self.pending_image_relayout_since = None;
         self.lazy_images_scroll_y = 0.0;
         self.live_fonts.clear();
-        self.fonts_requested.clear();
+        self.fonts_in_flight.clear();
+        self.late_fonts = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -3124,11 +3139,12 @@ pub struct EngineConfig {
     pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,
-    /// Iterations any single loop in a page script may run before Boa
-    /// throws an error the script cannot catch. It is the guard for a config
-    /// without `interrupt_scripts_at_budget`; with the watchdog on, the time
-    /// budget stops a runaway and this is only a backstop. 10M ended a
-    /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).
+    /// Iterations any single loop in a page script may run before the
+    /// engine stops the script. It is the guard for a config without
+    /// `interrupt_scripts_at_budget`. The app has none (`u64::MAX`): the
+    /// time budget stops a runaway, and a long loop that ends is let run, as
+    /// in Chrome. Script that runs with no watchdog turn open is held to
+    /// [`UNTIMED_LOOP_LIMIT`] all the same ([`loop_limits`]).
     pub script_loop_iteration_limit: u64,
     /// How large a page's scripts may be, one and together. One over the limit is not run: its element hears
     /// `error` and the page's console says so.
@@ -3269,7 +3285,7 @@ impl Default for EngineConfig {
             script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
-            script_loop_iteration_limit: 1_000_000_000,
+            script_loop_iteration_limit: UNTIMED_LOOP_LIMIT,
             script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
@@ -3864,6 +3880,15 @@ fn end_script_turn(bindings: &DomBindings) {
     SCRIPT_STAMP.with(|stamp| bindings.end_turn(stamp));
 }
 
+/// The most iterations of one loop where no time budget would stop it. 10M ended a legitimate heavy loop in 50 to 70 ms
+/// in an optimized build (JS1).
+const UNTIMED_LOOP_LIMIT: u64 = 1_000_000_000;
+
+/// The loop limit outside a watchdog turn and in one (`JsRuntime::set_loop_iteration_limits`).
+fn loop_limits(config: &EngineConfig) -> (u64, u64) {
+    (config.script_loop_iteration_limit.min(UNTIMED_LOOP_LIMIT), config.script_loop_iteration_limit)
+}
+
 /// How many jobs one microtask drain may run before the executor refuses more (H19c).
 ///
 /// The cap exists so a runaway promise recursion cannot hang the page. It is 100 000 always, and
@@ -3872,8 +3897,8 @@ fn end_script_turn(bindings: &DomBindings) {
 /// endless chain (measured: ~8.6k jobs in a 400 ms budget), and it only runs inside an armed turn.
 /// An evaluation outside one has no deadline, so it keeps the 100 000 cap (Prometheus R1 on
 /// #1031). `Engine::execute_script` is no longer such an evaluation: it arms a live turn (JS1), so
-/// a promise chain there is bounded by the live-turn time budget, and with the 1G default loop
-/// limit by nothing else. What still runs unarmed is what goes straight to the bindings
+/// a promise chain there is bounded by the live-turn time budget, and with the app's
+/// limit (none) by nothing else. What still runs unarmed is what goes straight to the bindings
 /// (turn 0, bookkeeping).
 fn microtask_job_cap(config: &EngineConfig) -> u64 {
     config.script_loop_iteration_limit.min(100_000)
@@ -4658,7 +4683,8 @@ impl Engine {
                 pending_image_relayout_since: None,
                 lazy_images_scroll_y: 0.0,
                 live_fonts: Vec::new(),
-                fonts_requested: std::collections::HashSet::new(),
+                fonts_in_flight: std::collections::HashSet::new(),
+                late_fonts: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),

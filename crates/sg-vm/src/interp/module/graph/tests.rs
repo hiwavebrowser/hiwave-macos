@@ -42,6 +42,12 @@ impl Text {
         self
     }
 
+    /// Has a top-level `await`.
+    fn waits(mut self) -> Self {
+        self.0.has_tla = true;
+        self
+    }
+
     fn all(mut self, of: usize) -> Self {
         let request = self.request(of);
         self.0.stars.push(request);
@@ -161,6 +167,61 @@ fn a_module_that_was_stopped_stays_stopped() {
         assert_eq!(run(&mut cycle, module, None), (vec![], end));
     }
     assert_eq!(run(&mut cycle, 3, None), (vec![], Ok(())));
+}
+
+/// The `await` of `module` is over. Says which modules may run now, and lets each end at once.
+fn go_on(graph: &mut Graph<&'static str>, module: u32) -> Vec<u32> {
+    let (mut ready, mut ran) = (BTreeMap::new(), Vec::new());
+    graph.async_fulfilled(ModuleId(module), &mut ready);
+    while let Some((_, id)) = ready.pop_first() {
+        ran.push(id.0);
+        graph.async_fulfilled(id, &mut ready);
+    }
+    ran
+}
+
+fn outcomes(graph: &Graph<&'static str>, modules: std::ops::Range<u32>) -> Vec<Option<Result<(), &'static str>>> {
+    modules.map(|id| graph.state_result(ModuleId(id))).collect()
+}
+
+#[test]
+fn a_cycle_ends_when_the_module_that_closes_it_does() {
+    // 0 waits, and 1 leads back to it. 2 comes later and needs only 1.
+    let mut two = graph(vec![text().needs(1).waits(), text().needs(0), text().needs(1)]);
+    two.link(ROOT).unwrap();
+    two.link(ModuleId(2)).unwrap();
+    assert_eq!(run(&mut two, 0, None), (vec![1, 0], Ok(())));
+    assert_eq!(outcomes(&two, 0..2), [None; 2]);
+    assert!(two.is_evaluating_async(ModuleId(1)));
+    assert_eq!(run(&mut two, 2, None), (vec![], Ok(())), "2 waits for the cycle");
+    assert_eq!(go_on(&mut two, 0), [2]);
+    assert_eq!(outcomes(&two, 0..3), [Some(Ok(())); 3]);
+
+    // The same when it fails.
+    let mut fails = graph(vec![text().needs(1).waits(), text().needs(0)]);
+    fails.link(ROOT).unwrap();
+    run(&mut fails, 0, None);
+    fails.async_rejected(ROOT, "thrown");
+    assert_eq!(outcomes(&fails, 0..2), [Some(Err("thrown")); 2]);
+}
+
+#[test]
+fn a_module_that_waits_is_of_its_cycle_until_that_closes() {
+    // 1 waits and leads back to 0; 2 is in the cycle only by way of 1.
+    let texts = || vec![text().needs(1).needs(2), text().needs(0).waits(), text().needs(1)];
+    let mut whole = graph(texts());
+    whole.link(ROOT).unwrap();
+    assert_eq!(run(&mut whole, 0, None), (vec![1], Ok(())));
+    assert_eq!(outcomes(&whole, 0..3), [None; 3]);
+    assert_eq!(go_on(&mut whole, 1), [2, 0]);
+    assert_eq!(outcomes(&whole, 0..3), [Some(Ok(())); 3]);
+
+    // 2 stops the walk while 1 waits: the cycle has failed, and the end of the `await` does not change that.
+    let mut stopped = graph(vec![text().needs(1).needs(2), text().needs(0).waits(), text()]);
+    stopped.link(ROOT).unwrap();
+    assert_eq!(run(&mut stopped, 0, Some(2)), (vec![1, 2], Err("stopped")));
+    assert_eq!(go_on(&mut stopped, 1), Vec::<u32>::new());
+    assert_eq!(outcomes(&stopped, 0..3), [Some(Err("stopped")); 3]);
 }
 
 #[test]

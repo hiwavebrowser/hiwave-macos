@@ -1,11 +1,11 @@
 //! Full WHATWG Console namespace, side-effect-free value formatting, live delivery with rate cap,
 //! bounded pending queue, redaction, and shape handler for the Striped Gorilla backend.
 
-use super::events::{describe_value, redacted_value};
+use super::events::{describe_value, error_frames, page_frames, redacted_value};
 use super::host::SgHostState;
 use crate::types::{ConsoleHandler, ConsoleLive, ConsoleStacks, LogLevel, ScriptPosition};
 use sg_store::HeapStore;
-use sg_vm::{Args, Halt, Local, Scope};
+use sg_vm::{Args, Class, Halt, Local, Scope};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -102,11 +102,12 @@ impl SgConsoleState {
         msg: String,
         shape: Option<String>,
         at: Option<ScriptPosition>,
+        stacks: ConsoleStacks,
     ) {
         if !self.capturing.get() {
             return;
         }
-        let call = (level, msg, shape, at, ConsoleStacks::default());
+        let call = (level, msg, shape, at, stacks);
         let wanted_live = self.live.borrow().as_ref().is_some_and(|pred| pred());
         if wanted_live && self.live_slot() {
             let handler = self.handler.borrow().clone();
@@ -143,7 +144,7 @@ impl SgConsoleState {
             .is_some()
             .then(|| join_locals(values, |v| redacted_value(cx, v)));
         let at = caller_position(args, false);
-        self.record(level, msg, shape, at);
+        self.record(level, msg, shape, at, stacks_of(cx, level, values));
     }
 
     pub(crate) fn emit_prefixed(
@@ -181,7 +182,21 @@ impl SgConsoleState {
             format_line(p, Box::new(|v| redacted_value(cx, v)))
         });
         let at = caller_position(args, false);
-        self.record(level, msg, shape, at);
+        self.record(level, msg, shape, at, stacks_of(cx, level, rest));
+    }
+}
+
+/// The stacks of a `console.error`, while somebody reads the page's errors: where it was called, and where the first
+/// error among its arguments was made.
+fn stacks_of(cx: &Scope<'_, HeapStore>, level: LogLevel, values: &[Local<'_>]) -> ConsoleStacks {
+    let Some(state) = cx.host_state::<SgHostState>().filter(|state| matches!(level, LogLevel::Error) && state.diag.error_reports_on.get()) else {
+        return ConsoleStacks::default();
+    };
+    let names = state.diag.keep_text.get();
+    let error = values.iter().take(MAX_ARGS).find(|v| cx.is_object(**v) && cx.class(**v) == Class::Error);
+    ConsoleStacks {
+        caller: page_frames(&cx.vm().current_frames(), names).0,
+        error: error.map(|error| error_frames(cx, *error, names, true).0).unwrap_or_default(),
     }
 }
 
@@ -227,11 +242,11 @@ fn join_locals(values: &[Local<'_>], mut describe: impl FnMut(Local<'_>) -> Stri
 /// Innermost script call site for `console.*` (or embedder queries when `skip_unnamed` is true).
 /// Never climbs past anonymous page code (`eval`, `new Function`) when `skip_unnamed` is false.
 pub(crate) fn caller_position(args: &Args<'_>, skip_unnamed: bool) -> Option<ScriptPosition> {
-    let mut depth = 0;
-    while let Some(origin) = args.frame_script_origin(depth) {
+    for frame in args.frames() {
+        let origin = frame.origin;
         let is_named_page = origin.withheld.is_some() && !origin.name.is_empty();
         if is_named_page {
-            let pos = args.frame_position(depth)?;
+            let pos = frame.position?;
             return Some(ScriptPosition {
                 path: origin.name.to_string(),
                 line: pos.line,
@@ -241,7 +256,6 @@ pub(crate) fn caller_position(args: &Args<'_>, skip_unnamed: bool) -> Option<Scr
         if !skip_unnamed {
             return None;
         }
-        depth += 1;
     }
     None
 }

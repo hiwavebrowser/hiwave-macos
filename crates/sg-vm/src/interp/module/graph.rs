@@ -75,6 +75,8 @@ enum State<F> {
         pending_deps: u32,
         parents: Vec<ModuleId>,
         started: bool,
+        /// Its index, as in [`State::Under`], while its cycle is not closed.
+        open: Option<u32>,
     },
     Done,
     Failed(F),
@@ -89,6 +91,8 @@ struct Node<F> {
     indirect: HashMap<Name, usize>,
     linked: bool,
     state: State<F>,
+    /// The module of its cycle that was reached first, once the cycle is closed: whoever needs one waits for that.
+    cycle_root: Option<ModuleId>,
 }
 
 /// Every module of a realm.
@@ -154,7 +158,7 @@ impl<F: Clone> Graph<F> {
         let targets = vec![None; code.requests.len()];
         let known = code.locals.iter().map(|l| (l.export.clone(), Binding::Slot { module: id, slot: l.slot, fixed: l.fixed })).collect();
         let indirect = code.indirect.iter().enumerate().map(|(i, e)| (e.export.clone(), i)).collect();
-        self.nodes.push(Node { code, targets, known, indirect, linked: false, state: State::New });
+        self.nodes.push(Node { code, targets, known, indirect, linked: false, state: State::New, cycle_root: None });
         Some(id)
     }
 
@@ -331,7 +335,7 @@ impl<F: Clone> Graph<F> {
     /// Starts the evaluation of a linked module. Only one may be under way.
     pub(super) fn walk(&mut self, root: ModuleId) -> Walk<F> {
         let mut walk = Walk { path: Vec::new(), group: Vec::new(), count: 0, failed: None };
-        match &self.node(root).state {
+        match &self.node(self.waited_for(root)).state {
             State::New => self.reach(&mut walk, root),
             State::Failed(how) => walk.failed = Some(how.clone()),
             State::Done | State::Under { .. } | State::EvaluatingAsync { .. } => {}
@@ -380,13 +384,17 @@ impl<F: Clone> Graph<F> {
             *at += 1;
             // Linking has seen to it that every request has its module.
             let Some(target) = target else { continue };
+            let target = self.waited_for(target);
             match &self.node(target).state {
                 State::New => self.reach(walk, target),
                 State::Under { index, .. } => {
                     let index = *index;
                     self.lower(module, index);
                 }
-                State::EvaluatingAsync { .. } => {
+                State::EvaluatingAsync { open, .. } => {
+                    if let Some(index) = *open {
+                        self.lower(module, index);
+                    }
                     if let Some((_, _, deps)) = walk.path.last_mut() {
                         if !deps.contains(&target) {
                             deps.push(target);
@@ -436,9 +444,19 @@ impl<F: Clone> Graph<F> {
             }
             return;
         }
+        self.close_cycle(walk, module);
+    }
+
+    /// `root` is done with, and leads back to no module before it: all that were reached since are of its cycle.
+    fn close_cycle(&mut self, walk: &mut Walk<F>, root: ModuleId) {
         while let Some(member) = walk.group.pop() {
-            self.node_mut(member).state = State::Done;
-            if member == module {
+            let node = self.node_mut(member);
+            node.cycle_root = Some(root);
+            match &mut node.state {
+                State::EvaluatingAsync { open, .. } => *open = None,
+                state => *state = State::Done,
+            }
+            if member == root {
                 break;
             }
         }
@@ -460,37 +478,26 @@ impl<F: Clone> Graph<F> {
     }
 
     fn finish_scc_async(&mut self, walk: &mut Walk<F>, module: ModuleId, order: u64, pending_deps: u32, started: bool) {
-        let was_root = matches!(self.node(module).state, State::Under { index, low } if low == index);
-        let low_opt = match self.node(module).state {
-            State::Under { index, low } if low < index => Some(low),
-            _ => None,
-        };
-        self.node_mut(module).state = State::EvaluatingAsync { order, pending_deps, parents: Vec::new(), started };
-        if let Some(low) = low_opt {
-            if let Some((parent, _, _)) = walk.path.last() {
-                self.lower(*parent, low);
-            }
-            if let Some(pos) = walk.group.iter().rposition(|&m| m == module) {
-                walk.group.remove(pos);
-            }
-        } else if was_root {
-            while let Some(member) = walk.group.pop() {
-                if member == module {
-                    break;
-                }
-                if matches!(self.node(member).state, State::Under { .. }) {
-                    self.node_mut(member).state = State::Done;
-                }
-            }
+        let State::Under { index, low } = self.node(module).state else { return };
+        self.node_mut(module).state = State::EvaluatingAsync { order, pending_deps, parents: Vec::new(), started, open: Some(index) };
+        if low == index {
+            self.close_cycle(walk, module);
+        } else if let Some((parent, _, _)) = walk.path.last() {
+            self.lower(*parent, low);
         }
     }
 
+    /// The module whose end is that of `module`.
+    fn waited_for(&self, module: ModuleId) -> ModuleId {
+        self.node(module).cycle_root.unwrap_or(module)
+    }
+
     pub(super) fn is_evaluating_async(&self, module: ModuleId) -> bool {
-        matches!(self.node(module).state, State::EvaluatingAsync { .. })
+        matches!(self.node(self.waited_for(module)).state, State::EvaluatingAsync { .. })
     }
 
     pub(super) fn state_result(&self, module: ModuleId) -> Option<Result<(), F>> {
-        match &self.node(module).state {
+        match &self.node(self.waited_for(module)).state {
             State::Done => Some(Ok(())),
             State::Failed(how) => Some(Err(how.clone())),
             _ => None,
@@ -505,8 +512,10 @@ impl<F: Clone> Graph<F> {
 
     /// Marks `module` `Done` and adds any newly unblocked parents (keyed by async order) to `ready`.
     pub(super) fn async_fulfilled(&mut self, module: ModuleId, ready: &mut BTreeMap<u64, ModuleId>) {
-        let prev = std::mem::replace(&mut self.node_mut(module).state, State::Done);
-        let State::EvaluatingAsync { parents, .. } = prev else { return };
+        // One that failed with its cycle meanwhile stays so.
+        let State::EvaluatingAsync { parents, .. } = &mut self.node_mut(module).state else { return };
+        let parents = std::mem::take(parents);
+        self.node_mut(module).state = State::Done;
         for parent in parents {
             if let State::EvaluatingAsync { order, pending_deps, started, .. } = &mut self.node_mut(parent).state {
                 *pending_deps = pending_deps.saturating_sub(1);

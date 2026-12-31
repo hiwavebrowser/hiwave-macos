@@ -250,8 +250,11 @@ impl TabViews {
         let previous = self.active;
         self.use_tick = self.use_tick.saturating_add(1);
         let tick = self.use_tick;
-        // The startup view before any tab owned it (no restored tab).
-        if previous.is_none() && !self.live.values().any(|l| Arc::ptr_eq(&l.content, &self.current)) {
+        // The startup view before any tab owned it (no restored tab), or the one the last closed tab left empty.
+        if previous.is_none()
+            && !self.live.contains_key(&tab)
+            && !self.live.values().any(|l| Arc::ptr_eq(&l.content, &self.current))
+        {
             self.live.insert(tab, Live { content: Arc::clone(&self.current), fresh: true, last_turn: None, last_used: tick });
             self.active = Some(tab);
             return Activation::Shown { load: true };
@@ -278,14 +281,11 @@ impl TabViews {
             },
         };
         show(&content, true);
-        if let Some(old) = previous.and_then(|old| self.live.get(&old)) {
-            if !Arc::ptr_eq(&old.content, &content) {
-                show(&old.content, false);
-            }
+        if !Arc::ptr_eq(&self.current, &content) {
+            show(&self.current, false);
         }
         self.current = content;
         self.active = Some(tab);
-        self.discard_over_cap();
         Activation::Shown { load }
     }
 
@@ -377,7 +377,7 @@ impl TabViews {
         }
     }
 
-    /// Drop the views of tabs that are gone (`open` says which still are).
+    /// Drop the views of tabs that are gone (`open` says which still are), then those over the cap.
     /// The shown view is kept even if its tab is gone, until another tab is
     /// shown. Returns the tabs whose views were dropped.
     pub(crate) fn retain(&mut self, open: impl Fn(TabId) -> bool) -> Vec<TabId> {
@@ -392,45 +392,34 @@ impl TabViews {
             self.live.remove(tab);
             self.find.remove(tab);
         }
+        self.discard_over_cap();
         // A POST waiting for a tab closed before it loaded goes with the tab.
         self.open_posts.retain(|(owner, ..)| Some(*owner) == active || open(*owner));
         gone
     }
 
-    /// Clear the active tab when no open tabs remain (closing the last tab): drop every
-    /// closed tab view (including the previously active one) and blank `self.current`
-    /// so its DOM, JS heap, media players, and GPU textures release immediately.
-    pub(crate) fn clear_active(&mut self, open: impl Fn(TabId) -> bool) -> Vec<TabId> {
-        use crate::content_webview_trait::ContentWebViewOps;
-        self.active = None;
-        let gone = self.retain(open);
-        self.current.unload_to_blank();
-        gone
-    }
-
-    /// Drop closed tab views before switching to `next`, including a closed previous
-    /// active tab so its memory is released before `activate` allocates a new view.
-    pub(crate) fn retain_before_activate(
+    /// No tab is shown any more: drop the closed tabs' views, and the first time put an empty view on screen.
+    /// A tab still open (its workspace was left, or it went to another) keeps its page, hidden, as in a tab
+    /// switch, and the empty view is a new one from `make`. A closed tab's view is blanked, so its DOM, JS heap,
+    /// media players, and GPU textures release immediately; so is an open tab's when there is no new view, and
+    /// that tab loads again when it is shown.
+    pub(crate) fn clear_active(
         &mut self,
-        next: TabId,
         open: impl Fn(TabId) -> bool,
+        make: impl FnOnce() -> Option<Arc<UnifiedContentWebView>>,
     ) -> Vec<TabId> {
-        let gone: Vec<TabId> = self
-            .live
-            .keys()
-            .copied()
-            .filter(|tab| *tab != next && !open(*tab))
-            .collect();
-        for tab in &gone {
-            if self.active == Some(*tab) {
-                self.active = None;
+        use crate::content_webview_trait::ContentWebViewOps;
+        if let Some(left) = self.active.take() {
+            if let Some(empty) = open(left).then(make).flatten() {
+                show(&empty, true);
+                show(&self.current, false);
+                self.current = empty;
+            } else if let Some(live) = self.live.get_mut(&left) {
+                live.fresh = true;
             }
-            self.live.remove(tab);
-            self.find.remove(tab);
+            self.current.unload_to_blank();
         }
-        self.open_posts
-            .retain(|(owner, ..)| *owner == next || open(*owner));
-        gone
+        self.retain(open)
     }
 
     /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view

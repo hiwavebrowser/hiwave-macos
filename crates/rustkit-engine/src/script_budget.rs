@@ -548,6 +548,9 @@ impl EngineConfig {
             // the window's thread, and ebay.com's module graph held it for
             // minutes (owner had to kill the app, 2026-10-08).
             interrupt_scripts_at_budget: true,
+            // So the time is what ends a loop, never how often it went round:
+            // 1G rounds take under 2 s.
+            script_loop_iteration_limit: u64::MAX,
             live_turn_budget_ms: 5_000,
             // A running script is stopped at 30 s, apart from the allowance
             // above (never below it: a raised stress budget raises the stop).

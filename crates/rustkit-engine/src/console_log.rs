@@ -179,7 +179,7 @@ pub(crate) fn console_message(view: u64, level: LogLevel, message: &str, at: Opt
 }
 
 /// Source around a throw, and the callee expression when the column sits
-/// on a call's `(`.
+/// on a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceWindow {
     pub snippet: String,
@@ -188,8 +188,9 @@ pub(crate) struct SourceWindow {
 
 /// About [`CONTEXT_CHARS`] characters either side of `line`:`column` in
 /// `source`, flattened to one line and capped. `column` is 1-based. The
-/// callee is the expression immediately before a `(` at that column
-/// (`box.missing(`), which is the name Boa places a call on.
+/// callee is the expression up to the `(` that follows the name at that
+/// column (`box.missing(` at `missing`), or stands there: a call is placed at
+/// the name called, and at its `(` when that is no name (`o[k](1)`).
 pub(crate) fn excerpt(source: &str, line: u32, column: u32) -> Option<SourceWindow> {
     if line == 0 || column == 0 {
         return None;
@@ -214,7 +215,7 @@ pub(crate) fn excerpt(source: &str, line: u32, column: u32) -> Option<SourceWind
         shown.push('…');
     }
     let snippet = cap_middle(&shown, SNIPPET_CAP);
-    let callee = callee_before(&chars, col);
+    let callee = callee_at(&chars, col);
     Some(SourceWindow { snippet, callee })
 }
 
@@ -241,11 +242,12 @@ fn cap_middle(text: &str, max: usize) -> String {
     format!("…{piece}")
 }
 
-fn callee_before(chars: &[char], col: usize) -> Option<String> {
-    if chars.get(col) != Some(&'(') {
+fn callee_at(chars: &[char], col: usize) -> Option<String> {
+    let named = |ch: &&char| is_callee_char(**ch) && !matches!(ch, '.' | '?');
+    let mut end = col + chars[col..].iter().take_while(named).count();
+    if chars[end..].iter().find(|ch| !ch.is_whitespace()) != Some(&'(') {
         return None;
     }
-    let mut end = col;
     while end > 0 && chars[end - 1].is_whitespace() {
         end -= 1;
     }
@@ -636,9 +638,14 @@ mod tests {
             None,
         );
         let long = format!("{}; box.missing({});", "a".repeat(400), "b".repeat(400));
-        let open = long.find('(').unwrap() as u32 + 1;
-        let window = excerpt(&long, 1, open).expect("window");
+        let at = long.find("missing").unwrap() as u32 + 1;
+        let window = excerpt(&long, 1, at).expect("window");
         assert_eq!(window.callee.as_deref(), Some("box.missing"));
+        let callee = |source: &str, column| excerpt(source, 1, column).and_then(|window| window.callee);
+        assert_eq!(callee("  go (1)", 3).as_deref(), Some("go"));
+        assert_eq!(callee("o.k(1)", 4).as_deref(), Some("o.k"));
+        assert_eq!(callee("a.b.c;", 5), None);
+        assert_eq!(callee("throw new Error('x')", 7), None);
         assert!(window.snippet.contains("box.missing("), "{}", window.snippet);
         assert!(window.snippet.starts_with('…') && window.snippet.ends_with('…'), "{}", window.snippet);
         assert!(window.snippet.chars().count() <= 400, "{}", window.snippet.chars().count());
@@ -648,9 +655,9 @@ mod tests {
             &ErrorReport {
                 value: "error",
                 name: Some("TypeError"),
-                message: Some("not a callable function".into()),
-                message_len: Some(22),
-                frames: vec![ScriptPosition { path: "inline#console-log-unit".into(), line: 1, column: open }],
+                message: Some("box.missing is not a function".into()),
+                message_len: Some(29),
+                frames: vec![ScriptPosition { path: "inline#console-log-unit".into(), line: 1, column: at }],
                 functions: Vec::new(),
                 located: true,
                 rejection: false,
@@ -671,12 +678,12 @@ mod tests {
         assert!(text.contains("uncaught Error: boom-inline at https://page.example/:4:1"), "{text}");
         assert!(text.contains("    at https://page.example/:4:1"), "{text}");
         assert!(text.contains("unhandled rejection Error: boom-reject at https://page.example/:3:1"), "{text}");
-        let call = lines.iter().find(|line| line.contains("not a callable")).expect("call");
+        let call = lines.iter().find(|line| line.contains("not a function")).expect("call");
         let head = call.lines().next().expect("head");
         assert!(head.contains("callee box.missing"), "{head}");
         assert!(head.contains("source ") && head.contains("box.missing("), "{head}");
         assert!(!head[head.find("source ").unwrap()..].contains('\n'));
-        assert!(call.lines().nth(1).is_some_and(|line| line.contains("at https://page.example/:1:414")), "{call}");
+        assert!(call.lines().nth(1).is_some_and(|line| line.contains("at https://page.example/:1:407")), "{call}");
         assert!(text.contains("inserted script load https://cdn.example/ok.js"), "{text}");
         assert!(text.contains("inserted script error https://cdn.example/missing.js"), "{text}");
         assert!(text.contains("dynamic import ./gone.js -> https://cdn.example/gone.js: not found"), "{text}");
@@ -1265,7 +1272,7 @@ throw new Error('boom-inline');
         assert!(chunk.contains("/ok.js"), "{chunk}");
         assert!(!chunk.contains("inserted#"), "{chunk}");
         assert!(text.contains("boom-timer"), "{text}");
-        let call = text.lines().find(|line| line.contains("not a callable")).unwrap_or("");
+        let call = text.lines().find(|line| line.contains("not a function")).unwrap_or("");
         assert!(call.contains("callee box.missing"), "{call}\n{text}");
         assert!(call.contains("source ") && call.contains("box.missing("), "{call}");
         assert_eq!(call.lines().count(), 1, "{call}");

@@ -478,6 +478,7 @@ impl<'a> Body<'a, '_> {
                     self.asm.emit(Op::Push { o: keys, a: t });
                     self.free(t);
                 }
+                self.mark_at(id.span().start());
                 Ok(Ref::Named(value, k))
             }
             PropertyName::Computed(e) => {

@@ -519,7 +519,7 @@ impl<'a> GridItem<'a> {
         // 300px at 100).
         let auto_min = if style.has_inline_size_containment() {
             horizontal_padding_border(style)
-        } else if style.overflow_x == Overflow::Visible {
+        } else if !style.overflow_x.is_scroll_container() {
             grid_item_min_content_width(self.layout_box)
         } else {
             0.0
@@ -541,7 +541,7 @@ impl<'a> GridItem<'a> {
     /// content, and the length alone would empty it.
     pub fn get_flexible_width_contribution(&self, container_width: f32) -> f32 {
         let style = &self.layout_box.style;
-        if matches!(style.width, Length::Auto) && style.overflow_x == Overflow::Visible {
+        if matches!(style.width, Length::Auto) && !style.overflow_x.is_scroll_container() {
             if let Some(min_width) = length_min_width_border_box(self.layout_box) {
                 return min_width + horizontal_margins(style);
             }
@@ -4657,7 +4657,7 @@ fn minimum_contribution_width(item: &LayoutBox, min_content: f32) -> f32 {
     if let Some(min_width) = length_min_width_border_box(item) {
         return min_width;
     }
-    if style.overflow_x != Overflow::Visible {
+    if style.overflow_x.is_scroll_container() {
         return horizontal_padding_border(style);
     }
     min_content

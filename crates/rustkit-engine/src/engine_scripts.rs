@@ -233,10 +233,8 @@ impl Engine {
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
-                                without_detail = match Url::parse(&final_url) {
-                                    Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
-                                    Err(_) => true,
-                                };
+                                // CORS let the page read it.
+                                without_detail = false;
                                 label = final_url;
                                 (timing, source)
                             }),
@@ -729,7 +727,7 @@ impl Engine {
         let Some(bindings) = slot.as_ref() else { return };
         let horizon_ms = self.config.timer_horizon_ms;
         let post_load_live = self.config.post_load_requests_live;
-        let loop_limit = self.config.script_loop_iteration_limit;
+        let (loop_limit, armed_loop_limit) = loop_limits(&self.config);
         let net_rounds = self.config.script_network_rounds;
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
@@ -742,7 +740,7 @@ impl Engine {
         if view.view_blurred {
             let _ = bindings.set_view_focused(false);
         }
-        bindings.set_loop_iteration_limit(loop_limit);
+        bindings.set_loop_iteration_limits(loop_limit, armed_loop_limit);
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
 
@@ -1745,8 +1743,8 @@ impl Engine {
             },
             None => return false,
         };
-        let loop_limit = self.config.script_loop_iteration_limit;
-        bindings.set_loop_iteration_limit(loop_limit);
+        let (loop_limit, armed_loop_limit) = loop_limits(&self.config);
+        bindings.set_loop_iteration_limits(loop_limit, armed_loop_limit);
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);

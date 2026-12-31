@@ -147,10 +147,23 @@ impl Drop for DiagJob {
     }
 }
 
+/// The budget of a thread that sets none.
+const DEFAULT_NATIVE_STACK_BUDGET: usize = 1 << 20;
+
+/// The native stack budget for a thread with `stack` bytes of it: half. Text that a script compiles gets what is left of
+/// the budget, and the passes over its tree may use as much again (`Vm::compile_text`), so a budget is never more than half.
+pub const fn native_stack_budget_for(stack: usize) -> usize {
+    stack / 2
+}
+
+// The threads this crate knows: Rust's own default of 2 MiB, and a page script's.
+const _: () = assert!(2 * DEFAULT_NATIVE_STACK_BUDGET <= 2 << 20);
+const _: () = assert!(2 * native_stack_budget_for(crate::SCRIPT_THREAD_STACK_SIZE) <= crate::SCRIPT_THREAD_STACK_SIZE);
+
 /// Tell runtimes made on this thread how much native stack a script turn may use before a
 /// built-in that recurses in Rust (JSON.stringify of nested arrays, `flat`, a Proxy chain, the
 /// parser) throws a `RangeError` instead of overflowing the thread. Call it first thing on a
-/// thread whose stack size you chose; about half of it leaves room for the host's own frames. A
+/// thread whose stack size you chose, with [`native_stack_budget_for`] that size. A
 /// thread that never calls it gets the engine's 1 MiB default, which fits any 2 MiB thread.
 pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
@@ -158,7 +171,7 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
 
 /// Active thread's native stack budget (defaults to 1 MiB to fit standard 2 MiB threads).
 pub(crate) fn native_stack_budget() -> usize {
-    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(1 << 20))
+    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(DEFAULT_NATIVE_STACK_BUDGET))
 }
 
 /// Native-stack bytes the re-entry probe has climbed on this process.
@@ -211,5 +224,75 @@ impl ExecutionDeadline {
             .borrow()
             .as_ref()
             .is_some_and(|control| control.stops(self.turn.get()))
+    }
+}
+
+/// A limit of the engine's own that ended a script or a drain of jobs. The page cannot catch either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineLimit {
+    /// The loop-iteration limit.
+    Loop,
+    /// The cap on the jobs of one drain.
+    Jobs,
+}
+
+pub(crate) const STOPPED: &str = "Script execution interrupted";
+const LOOP_LIMIT: &str = "RuntimeLimitError: Loop iteration limit exceeded";
+const JOB_LIMIT: (&str, &str) = ("Job queue iteration limit (", ") exceeded");
+
+pub(crate) fn job_limit_text(limit: u64) -> String {
+    format!("{}{limit}{}", JOB_LIMIT.0, JOB_LIMIT.1)
+}
+
+/// The limit an error text of this crate's names. What a page throws never reads as one: see [`page_text`].
+pub fn engine_limit(message: &str) -> Option<EngineLimit> {
+    if message == LOOP_LIMIT {
+        return Some(EngineLimit::Loop);
+    }
+    let count = message.strip_prefix(JOB_LIMIT.0)?.strip_suffix(JOB_LIMIT.1)?;
+    count.parse::<u64>().is_ok().then_some(EngineLimit::Jobs)
+}
+
+/// The text of something the page threw, told apart from the engine's own.
+pub(crate) fn page_text(text: String) -> String {
+    match engine_limit(&text) {
+        Some(_) => format!("Uncaught {text}"),
+        None => text,
+    }
+}
+
+/// Why the engine stopped a script: the embedder's deadline or interrupt, or else the loop-iteration limit.
+pub(crate) fn stopped_text(deadline: &ExecutionDeadline) -> String {
+    stop_text(stopped_by_embedder(deadline)).to_owned()
+}
+
+/// Whether what stopped a script now was the embedder, which is noted.
+pub(crate) fn stopped_by_embedder(deadline: &ExecutionDeadline) -> bool {
+    let stopped = deadline.hit.get() || deadline.interrupted();
+    if stopped {
+        deadline.hit.set(true);
+        note_deadline_trip();
+    }
+    stopped
+}
+
+pub(crate) fn stop_text(by_embedder: bool) -> &'static str {
+    if by_embedder { STOPPED } else { LOOP_LIMIT }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_engine_s_own_texts_are_limits() {
+        assert_eq!(engine_limit(LOOP_LIMIT), Some(EngineLimit::Loop));
+        assert_eq!(engine_limit(&job_limit_text(100_000)), Some(EngineLimit::Jobs));
+        for page in [LOOP_LIMIT.to_owned(), job_limit_text(5)] {
+            assert_eq!(engine_limit(&page_text(page.clone())), None, "{page}");
+            assert_eq!(engine_limit(&format!("{page} ")), None, "{page}");
+        }
+        assert_eq!(engine_limit("Job queue iteration limit (many) exceeded"), None);
+        assert_eq!(page_text("TypeError: x".to_owned()), "TypeError: x");
     }
 }
