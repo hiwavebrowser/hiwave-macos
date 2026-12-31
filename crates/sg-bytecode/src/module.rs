@@ -61,6 +61,8 @@ pub struct Module {
     pub stars: Vec<u32>,
     /// True if this module contains top-level `await`, `for await`, or `await using`.
     pub has_tla: bool,
+    /// What it was compiled from.
+    pub text: Rc<str>,
 }
 
 impl Module {

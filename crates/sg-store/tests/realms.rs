@@ -3,7 +3,7 @@
 
 use sg_bytecode::compile;
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Attrs, RealmId, Vm};
+use sg_vm::{intrinsic, Attrs, RealmId, Store, Vm};
 use std::rc::Rc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
@@ -142,4 +142,15 @@ fn held_global_keeps_properties_after_drop_realm() {
     let cx = vm.scope();
     let res = cx.get_named(cx.at(intrinsic::GLOBAL), "__res").unwrap();
     assert_eq!(String::from_utf16_lossy(&cx.units(res)), "child-title,child-title,42,true");
+}
+
+/// A realm's number is never used again, and a function has 16 bits for its own.
+#[test]
+fn realms_run_out() {
+    let store = HeapStore::new(8192, 0);
+    for id in 1..=u32::from(u16::MAX) {
+        assert_eq!(store.new_realm(), Some(id));
+        store.drop_realm(id);
+    }
+    assert_eq!(store.new_realm(), None);
 }
