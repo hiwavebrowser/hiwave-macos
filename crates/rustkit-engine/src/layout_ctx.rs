@@ -670,8 +670,8 @@ pub(crate) struct ViewLayout {
     pub(crate) hidden_styles: std::rc::Rc<rustkit_bindings::HiddenStyles>,
     /// Which hidden elements the build that runs styles.
     pub(crate) hidden_scope: RefCell<Rc<crate::hidden_styles::HiddenScope>>,
-    /// The build that runs styles hidden elements beside the styles there are (`style_hidden_reads`).
-    pub(crate) hidden_in_place: Cell<bool>,
+    /// The build that runs adds styles to the ones there are, which are current (`restyle_styles`).
+    pub(crate) styles_in_place: Cell<bool>,
     /// The reads of hidden elements answered one by one since the last build of the page
     /// (`hidden_styles::READS_ONE_BY_ONE`).
     pub(crate) hidden_reads: std::cell::Cell<u32>,

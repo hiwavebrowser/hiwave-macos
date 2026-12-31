@@ -115,16 +115,7 @@ pub(crate) fn style_hidden_reads(
         plan.path.extend(body);
     }
     lctx.install_web_fonts_for(&building.font_site);
-    struct InPlace<'a>(&'a Cell<bool>);
-    impl Drop for InPlace<'_> {
-        fn drop(&mut self) {
-            self.0.set(false);
-        }
-    }
-    lay.hidden_in_place.set(true);
-    let in_place = InPlace(&lay.hidden_in_place);
     let missed = restyle_styles(lctx, lay, document, building, sheets, javascript_enabled, plan);
-    drop(in_place);
     if let Some(why) = missed {
         // The build took the reads.
         *lay.hidden_styles.wanted.borrow_mut() = reads;
@@ -141,7 +132,7 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn begin_hidden_styles(&self, document: &Document) {
         self.with_building_lay(|lay| {
             let reads = lay.hidden_styles.wanted.take();
-            let in_place = lay.hidden_in_place.get();
+            let in_place = lay.styles_in_place.get();
             let scope = match reads.is_empty() {
                 true => HiddenScope::Nothing,
                 false if !in_place && lay.hidden_reads.get() >= READS_ONE_BY_ONE => HiddenScope::Everything,
@@ -160,7 +151,7 @@ impl layout_ctx::LayoutCtx {
 
     /// Which hidden elements this build styles, and whether beside the styles there are. `None` with no view.
     fn hidden_scope(&self) -> Option<(Rc<HiddenScope>, bool)> {
-        self.with_building_lay(|lay| (lay.hidden_scope.borrow().clone(), lay.hidden_in_place.get()))
+        self.with_building_lay(|lay| (lay.hidden_scope.borrow().clone(), lay.styles_in_place.get()))
     }
 
     /// The style a read left of a hidden element.

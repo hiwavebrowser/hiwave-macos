@@ -1486,7 +1486,7 @@ impl layout_ctx::LayoutCtx {
         }
         self.begin_hidden_styles(document);
         self.with_building_lay(|lay| {
-            if lay.hidden_in_place.get() {
+            if lay.styles_in_place.get() && lay.hidden_styles.svg_wanted.borrow().is_empty() {
                 return;
             }
             // SVG-CHILD-COMPUTED-STYLE: the svgs whose content this build styles: the ones asked for,

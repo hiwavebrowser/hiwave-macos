@@ -983,13 +983,15 @@ pub(crate) fn restyle_styles(
         })
     });
     // Taken whether the build returns or unwinds: a later build must not run as this restyle.
-    struct TakeRestyle;
-    impl Drop for TakeRestyle {
+    struct TakeRestyle<'a>(&'a Cell<bool>);
+    impl Drop for TakeRestyle<'_> {
         fn drop(&mut self) {
             RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+            self.0.set(false);
         }
     }
-    let take = TakeRestyle;
+    lay.styles_in_place.set(true);
+    let take = TakeRestyle(&lay.styles_in_place);
     let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
     let build = RESTYLE_BUILD.with(|build| build.borrow_mut().take());
     drop(take);
