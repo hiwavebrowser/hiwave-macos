@@ -2,6 +2,9 @@
 
 use sg_store::HeapStore;
 use sg_vm::{Halt, Vm};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 fn vm(jit: bool) -> Vm<HeapStore> {
     let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
@@ -59,13 +62,22 @@ fn a_full_heap_ends_compiled_calls_where_they_are() {
         function outer(last) { outside++; return inner(last); }
         for (;;) { last = outer(last); made++; }";
     for jit in [false, true] {
-        let vm = Vm::new(HeapStore::with_heap_most(1 << 16, 4 << 20)).expect("vm");
+        let mut vm = Vm::new(HeapStore::with_heap_most(1 << 16, 4 << 20)).expect("vm");
         vm.set_jit_enabled(jit);
+        // A time limit: the run would be interrupted, which is another end than the one expected.
+        let (word, (ended, limit)) = (Arc::new(AtomicU64::new(0)), mpsc::channel::<()>());
+        vm.set_interrupt(word.clone(), 1);
+        std::thread::spawn(move || {
+            if limit.recv_timeout(Duration::from_secs(60)) == Err(mpsc::RecvTimeoutError::Timeout) {
+                word.store(1, Ordering::Release);
+            }
+        });
         sg_builtins::install(&vm).expect("builtins");
         // Loaded while there is room; it makes room before it prints.
         let look = sg_bytecode::compile("last = null; print(outside - made, inside - made, made > 1000);", 1 << 20).expect("compiles");
         let look = vm.load(&look).expect("verifies");
         assert_eq!(run(&vm, FILL), Err(Halt::Unsupported("out of memory")), "jit {jit}");
+        drop(ended);
         vm.run(look).expect("goes on");
         assert_eq!(vm.output(), ["1 1 true"], "jit {jit}");
     }
