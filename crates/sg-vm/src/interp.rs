@@ -32,7 +32,7 @@ mod template;
 mod trace;
 mod with;
 use realm::sync_realm;
-pub use module::ModuleId;
+pub use module::{LoadedModule, ModuleId};
 pub use origin::{ScriptOrigin, ThrowFrame, ThrowSite};
 pub(crate) use origin::ActiveCall;
 pub(crate) use trace::{Bridge, CompiledCall, Site, Trace, Walk};

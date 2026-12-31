@@ -795,3 +795,114 @@ fn an_import_map_does_not_change_an_elements_src() {
     rt.evaluate_script("import('rk-module-src:https://site.test/other.js').catch(function (e) { log.push(e.name); });").unwrap();
     assert!(rt.take_module_requests().iter().all(|w| w.url.starts_with("rk-module-src:")));
 }
+
+// ---- one source, the modules of several realms
+
+/// Runs `url` in a new realm with `ready` run before it: the realm and how that ended.
+fn in_new_realm(rt: &mut JsRuntime, site: &mut Site, ready: &str, url: &str) -> (crate::RealmId, ModuleState) {
+    let realm = rt.create_realm().unwrap();
+    let outer = rt.enter_realm(realm);
+    rt.evaluate_script(&format!("var log = []; {ready}")).unwrap();
+    let (_, state) = run(rt, site, url);
+    rt.enter_realm(outer);
+    (realm, state)
+}
+
+fn evaluate_in(rt: &mut JsRuntime, realm: crate::RealmId, script: &str) {
+    let outer = rt.enter_realm(realm);
+    rt.evaluate_script(script).unwrap();
+    rt.enter_realm(outer);
+}
+
+const COUNTER: &str = "https://site.test/counter.js";
+const USER: &str = "https://site.test/user.js";
+const COUNTER_FILES: [(&str, &str); 2] = [
+    (COUNTER, "export let n = 0; export function add() { n++; return n; } export const site = () => (t => t)`x`; log.push('counter');"),
+    (USER, "import { n, add, site } from './counter.js'; log.push('user'); window.add = () => { add(); log.push(n); }; window.site = site;"),
+];
+
+#[test]
+fn realms_share_a_modules_source_and_nothing_it_made() {
+    let mut rt = runtime();
+    let mut site = Site::new(&COUNTER_FILES);
+    let before = rt.total_parses();
+    let ready = "var window = globalThis;";
+    let (first, state) = in_new_realm(&mut rt, &mut site, ready, USER);
+    assert_eq!(state, ModuleState::Done);
+    let parsed = rt.total_parses() - before;
+    let (second, state) = in_new_realm(&mut rt, &mut site, ready, USER);
+    assert_eq!(state, ModuleState::Done);
+    // Each realm also parses its `ready` script. The two modules are parsed for the first one.
+    assert_eq!((parsed, rt.total_parses() - before - parsed), (3, 1));
+    // Long enough for compiled code, which they share.
+    evaluate_in(&mut rt, first, "for (var i = 0; i < 40; i++) add(); log = log.slice(0, 2).concat(log.slice(-1));");
+    evaluate_in(&mut rt, second, "add();");
+    assert_eq!(realm_log(&mut rt, first), "counter,user,40");
+    assert_eq!(realm_log(&mut rt, second), "counter,user,1");
+    // A tagged template's object is one of its realm, and the same one each time there.
+    for realm in [first, second] {
+        evaluate_in(&mut rt, realm, "log = [site() === site(), site() instanceof Array, site().raw instanceof Array];");
+        assert_eq!(realm_log(&mut rt, realm), "true,true,true");
+    }
+}
+
+#[test]
+fn a_module_that_throws_in_one_realm_runs_in_the_next() {
+    const URL: &str = "https://site.test/may.js";
+    let mut rt = runtime();
+    let mut site = Site::new(&[(URL, "log.push('ran');\nif (fails) throw new Error('no');\nawait 0;\nlog.push('after');")]);
+    let (first, state) = in_new_realm(&mut rt, &mut site, "var fails = true;", URL);
+    assert!(matches!(&state, ModuleState::Threw(text) if text.contains("no")), "{state:?}");
+    let (second, state) = in_new_realm(&mut rt, &mut site, "var fails = false;", URL);
+    assert_eq!(state, ModuleState::Done);
+    let (third, state) = in_new_realm(&mut rt, &mut site, "var fails = true;", URL);
+    assert!(matches!(state, ModuleState::Threw(_)), "{state:?}");
+    assert_eq!([first, second, third].map(|realm| realm_log(&mut rt, realm)), ["ran", "ran,after", "ran"]);
+}
+
+/// The same source at two addresses: each names its own, in `import.meta` and in an error.
+#[test]
+fn a_modules_address_is_its_own_also_when_its_source_is_not() {
+    let source = "log.push(import.meta.url, new Error('x').stack.includes(import.meta.url));";
+    let addresses = [
+        "https://site.test/one.js",
+        "https://site.test/two.js",
+        "https://site.test/page/index.html#inline-module-1",
+        "https://site.test/page/index.html#inline-module-2",
+    ];
+    let mut rt = runtime();
+    for _ in 0..2 {
+        let realm = rt.create_realm().unwrap();
+        let outer = rt.enter_realm(realm);
+        rt.evaluate_script("var log = [];").unwrap();
+        for address in addresses {
+            let handle = rt.begin_module(address, source).unwrap();
+            assert_eq!(rt.poll_module(&handle), ModuleState::Done);
+        }
+        // Asked for at one address and served from another: the second is the module's.
+        let handle = rt.begin_module_served("https://site.test/asked.js", addresses[1], source).unwrap();
+        assert_eq!(rt.poll_module(&handle), ModuleState::Done);
+        rt.enter_realm(outer);
+        let expected: Vec<String> = addresses.iter().chain([&addresses[1]]).map(|a| format!("{a},true")).collect();
+        assert_eq!(realm_log(&mut rt, realm), expected.join(","));
+    }
+}
+
+#[test]
+fn a_changed_byte_is_another_module() {
+    const URL: &str = "https://site.test/v.js";
+    let mut rt = runtime();
+    let mut seen = Vec::new();
+    for source in ["log.push(1);", "log.push(2);", "log.push(;", "log.push(1);"] {
+        let realm = rt.create_realm().unwrap();
+        let outer = rt.enter_realm(realm);
+        rt.evaluate_script("var log = [];").unwrap();
+        match rt.begin_module(URL, source) {
+            Ok(handle) => assert_eq!(rt.poll_module(&handle), ModuleState::Done),
+            Err(error) => seen.push(error.split(':').next().unwrap_or_default().to_string()),
+        }
+        rt.enter_realm(outer);
+        seen.push(realm_log(&mut rt, realm));
+    }
+    assert_eq!(seen, ["1", "2", "SyntaxError", "", "1"]);
+}

@@ -5,6 +5,7 @@
 use super::convert::format_halt;
 use super::events::{describe_value, describe_value_up_to, error_frames, text_with_frames, SgDiag, Uncaught};
 use super::host::SgHostState;
+use super::program_cache::ModuleCache;
 use crate::limits::{page_text, stop_text, ExecutionDeadline};
 use crate::module_rules::{
     of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
@@ -13,7 +14,7 @@ use crate::module_rules::{
 use crate::{JsError, JsRuntime};
 use sg_bytecode::{compile_module, CompileError};
 use sg_store::HeapStore;
-use sg_vm::{Args, ErrorKind, Halt, Local, ModuleId, Persistent, RealmId, Scope, ScriptOrigin, ThrowSite, Vm};
+use sg_vm::{Args, ErrorKind, Halt, LoadedModule as LoadedCode, Local, ModuleId, Persistent, RealmId, Scope, ScriptOrigin, ThrowSite, Vm};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -41,6 +42,7 @@ pub(crate) struct SgModuleHost {
     dynamic_failures: VecDeque<DynamicImportFailure>,
     /// Realms waiting for each `(url, integrity)` request handed to the host.
     waiting_realms: HashMap<WantedModule, Vec<usize>>,
+    cache: ModuleCache,
 }
 
 struct Evaluating {
@@ -126,6 +128,11 @@ impl SgModuleHost {
         self.dynamic_waiters = keep;
     }
 
+    /// How many module sources were parsed.
+    pub(crate) fn parses(&self) -> u64 {
+        self.cache.parses
+    }
+
     pub(crate) fn take_waiting_realms(&mut self, wanted: &WantedModule) -> Vec<usize> {
         self.waiting_realms.remove(wanted).unwrap_or_default()
     }
@@ -180,6 +187,19 @@ impl SgModuleHost {
         of_realm(&maps, &realm).and_then(|m| m.integrity(url).map(str::to_owned))
     }
 
+    fn compile(&mut self, vm: &Vm<HeapStore>, served: &str, source: &str) -> Result<LoadedCode, LoadError> {
+        self.cache.parses += 1;
+        let code = vm.compile_text(|stack| compile_module(source, stack)).map_err(|e| {
+            LoadError::Syntax(match e {
+                CompileError::Syntax(msg) => format!("SyntaxError: {msg}"),
+                CompileError::TooDeep => "RangeError: Maximum call stack size exceeded".to_owned(),
+                CompileError::TooLarge => "RangeError: Script too large".to_owned(),
+                CompileError::Unsupported(what) => format!("Unsupported: {what}"),
+            })
+        })?;
+        vm.load_module(code, served).map_err(|e| LoadError::Syntax(format!("module verification failed: {e:?}")))
+    }
+
     fn load_source(
         &mut self,
         vm: &Vm<HeapStore>,
@@ -191,17 +211,17 @@ impl SgModuleHost {
         if let Some(existing) = self.modules.get(&(realm, url.to_owned())) {
             return Ok(existing.id);
         }
-        let code = vm.compile_text(|stack| compile_module(source, stack)).map_err(|e| {
-            LoadError::Syntax(match e {
-                CompileError::Syntax(msg) => format!("SyntaxError: {msg}"),
-                CompileError::TooDeep => "RangeError: Maximum call stack size exceeded".to_owned(),
-                CompileError::TooLarge => "RangeError: Script too large".to_owned(),
-                CompileError::Unsupported(what) => format!("Unsupported: {what}"),
-            })
-        })?;
+        let code = match self.cache.get(url, served, source) {
+            Some(code) => code,
+            None => {
+                let code = self.compile(vm, served, source)?;
+                self.cache.insert(url, served, source, &code);
+                code
+            }
+        };
         let id = vm
-            .add_module(code, served)
-            .map_err(|e| LoadError::Syntax(format!("module verification failed: {e:?}")))?;
+            .add_loaded_module(&code)
+            .ok_or_else(|| LoadError::Syntax("module verification failed: None".to_owned()))?;
         let requests = vm.module_requests(id);
         let mut resolved_all = Vec::with_capacity(requests.len());
         for req in requests {
