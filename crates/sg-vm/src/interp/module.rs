@@ -21,6 +21,8 @@ struct Made {
     /// The number of its `setup`.
     setup: u32,
     url: Rc<str>,
+    /// The realm that keeps its values: the others have nothing of it.
+    realm: u32,
 }
 
 pub(super) struct Modules {
@@ -61,7 +63,7 @@ impl<S: Store> Vm<S> {
         let origin = ScriptOrigin { name: Rc::from(url), withheld: Some(false) };
         let setup = self.load_with_origin(&code.setup, origin)?;
         let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 8).ok_or(None)?;
-        self.modules.borrow_mut().made.push(Made { setup, url: url.into() });
+        self.modules.borrow_mut().made.push(Made { setup, url: url.into(), realm: self.store.active_realm() });
         let cx = Scope::open(self);
         let room = || {
             if !cx.is_object(cx.at(intrinsic::MODULES)) {
@@ -88,7 +90,16 @@ impl<S: Store> Vm<S> {
         self.modules.borrow_mut().graph.set_target(module, n, target);
     }
 
+    /// Enters the realm of `module`, where what is kept of it is. A dropped realm cannot be entered.
+    fn enter_realm_of(&self, module: ModuleId) -> Result<RealmGuard<'_, S>, Halt> {
+        let realm = self.modules.borrow().made[module.0 as usize].realm;
+        let guard = RealmGuard::enter(&self.store, realm);
+        if self.store.active_realm() == realm { Ok(guard) } else { Err(Halt::Unsupported("a module that was not kept")) }
+    }
+
+    /// The active realm may be another: the host asks from its own.
     fn kept(&self, module: ModuleId, kept: Kept) -> Result<S::V, Halt> {
+        let _realm_guard = self.enter_realm_of(module)?;
         let all = self.store.registers()[intrinsic::MODULES].get();
         self.store.own(all, kept.of(module)).map(|own| own.value).ok_or(Halt::Unsupported("a module that was not kept"))
     }
@@ -269,9 +280,11 @@ impl<S: Store> Vm<S> {
         attach().map_err(|halt| self.ended_with(halt))
     }
 
-    /// Called from the promise job queue when a top-level-`await` module's Promise settles.
+    /// Called from the promise job queue when a top-level-`await` module's Promise settles, in whichever realm the queue
+    /// runs. The rest of the module's graph goes on in its own. If that was dropped, so was the module.
     pub(crate) fn on_module_settled(&self, id: u32, value: S::V, throws: bool) -> Result<(), Halt> {
         let module = ModuleId(id);
+        let Ok(_realm_guard) = self.enter_realm_of(module) else { return Ok(()) };
         if throws {
             let cx = Scope::open(self);
             let err = cx.root(value)?;

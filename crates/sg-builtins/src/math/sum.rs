@@ -1,6 +1,6 @@
 //! `Math.sumPrecise`: the exact sum of the numbers, rounded once.
 use crate::iterator::{method, Iteration};
-use crate::message::{complain, refuse};
+use crate::message::{complain, unworded};
 use crate::Out;
 use sg_vm::{Args, ErrorKind, Key, Kind, Scope, Store};
 
@@ -95,7 +95,7 @@ pub(super) fn sum_precise<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
     let numbers = Iteration::direct(cx, iterator)?;
     if !numbers.can_step(cx) {
         // The message quotes the call as the program has it.
-        return Err(refuse(cx, ErrorKind::Type, None));
+        return Err(unworded(cx, ErrorKind::Type, "The iterator's next is not a function"));
     }
     // What is not finite adds up as it always does. Without any number the sum is -0, and so it stays while all are.
     let (mut exact, mut special, mut only_minus_zero) = (Exact::new(), 0.0, true);

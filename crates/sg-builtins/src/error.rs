@@ -653,7 +653,7 @@ fn first_line<S: Store>(cx: &Scope<'_, S>, owner: Local, slots: Local) -> Result
     let kept = scope.slot(slots, MESSAGE)?;
     let message = if scope.is_string(kept) {
         scope.units(kept)
-    } else if scope.class(owner) == Class::Error {
+    } else if scope.class(owner) == Class::Error && !crate::message::in_our_words(cx) {
         return Err(Halt::Unsupported("the message an error was made with"));
     } else {
         text_of(&scope, owner, names::MESSAGE, "")?

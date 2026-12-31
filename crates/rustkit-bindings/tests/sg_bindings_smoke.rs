@@ -88,3 +88,27 @@ fn es_modules_link_and_evaluate_on_striped_gorilla() {
     .join()
     .unwrap();
 }
+
+/// Loggers and error reporters try `JSON.stringify` and read the message when it fails: each begins as Chrome 148's.
+#[test]
+fn the_error_for_a_value_that_contains_itself_can_be_read() {
+    spawn_script_thread("sg-circle", || {
+        let rt = JsRuntime::new().expect("JsRuntime::new on SG");
+        let bindings = DomBindings::new(rt).expect("DomBindings::new on SG");
+        let doc = Rc::new(Document::parse_html("<html><body></body></html>").expect("parse html"));
+        bindings.set_document(doc).expect("set_document on SG");
+        for (value, start) in [
+            ("window", "'Window'\n"),
+            ("(function () { var d = document.createElement('div'); d.me = d; return d; })()", "'HTMLDivElement'\n"),
+            ("(function () { class Store { constructor() { this.root = this; } } return new Store(); })()", "'Store'\n    --- property 'root' closes the circle"),
+        ] {
+            let read = format!("var said; try {{ JSON.stringify({value}); said = 'none'; }} catch (e) {{ e.stack; said = String(e); }} said");
+            let JsValue::String(said) = bindings.evaluate(&read).expect("the script goes on") else { panic!("{value}: no text") };
+            let start = format!("TypeError: Converting circular structure to JSON\n    --> starting at object with constructor {start}");
+            assert!(said.starts_with(&start), "{value}: {said}");
+        }
+    })
+    .unwrap()
+    .join()
+    .unwrap();
+}
