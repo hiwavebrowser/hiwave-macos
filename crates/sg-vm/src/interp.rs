@@ -709,7 +709,10 @@ impl<S: Store> Vm<S> {
                     let trace = (!matches!(bridge, Bridge::Unknown)).then_some(&trace);
                     return self.invoke_native(n, base, argc, construct, trace);
                 }
-                None => return Err(self.unworded(ErrorKind::Type, "not a function")),
+                None => {
+                    let what = if construct { "not a constructor" } else { "not a function" };
+                    return Err(self.unworded(ErrorKind::Type, what));
+                }
             }
         }
     }
