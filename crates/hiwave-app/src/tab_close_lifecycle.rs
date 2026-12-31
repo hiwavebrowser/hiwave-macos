@@ -37,13 +37,18 @@ pub(crate) fn active_tab_change_event(
     })
 }
 
-/// Unload the content view to a clean blank surface when no active tab remains and
-/// reset the chrome's URL, title, and loading indicators. Whether it did.
+/// `UserEvent::ClearContent`: unload the content view to a clean blank surface and reset the
+/// chrome's URL, title, and loading indicators. `content` is the view all tabs share; a tab's own
+/// view was unloaded as its tab went (`TabViews::clear_active`). Whether it did: a tab opened
+/// since the event was sent keeps its page.
 pub(crate) fn clear_content_view(
-    _state: &Arc<Mutex<AppState>>,
+    state: &Arc<Mutex<AppState>>,
     content: Option<&impl ContentWebViewOps>,
     chrome: &impl ChromeUi,
 ) -> bool {
+    if current_active_tab(state).is_some() {
+        return false;
+    }
     if let Some(content) = content {
         content.unload_to_blank();
     }
