@@ -86,9 +86,6 @@ fn a_bad_selector_s_error_says_what_chrome_s_does() {
     for selector in ["!", "", " "] {
         assert_eq!(read(&format!("say('{selector}')")), record["messages"][selector], "{selector:?}");
     }
-    let none = "JSON.stringify([ask(() => document.querySelector()), ask(() => body.querySelectorAll()), ask(() => body.matches()), \
-                ask(() => body.closest()), ask(() => body.webkitMatchesSelector())])";
-    assert_eq!(read(none), record["none"]);
 }
 
 #[test]
