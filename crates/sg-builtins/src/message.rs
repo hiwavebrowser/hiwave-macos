@@ -24,10 +24,10 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
         let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
         let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) if !fits(0, units.len()) => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) if !fits(0, units.len()) => crate::error::set_message(&scope, error, scope.string("<error>")?)?,
             Some(units) => {
                 scope.charge(work(units.len()))?;
-                scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
+                crate::error::set_message(&scope, error, scope.string_units(units)?)?;
             }
             None => absent(&scope, error, &["message"])?,
         }
