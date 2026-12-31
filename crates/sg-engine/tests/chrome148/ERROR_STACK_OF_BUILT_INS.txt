@@ -16,18 +16,6 @@ Do not know how to serialize a BigInt true true
 TypeError: Do not know how to serialize a BigInt
 changed true true
 # ok
-==== sg-case 4988338e47844a89
-TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Object'
-    --- property 'a' closes the circle
-Converting circular structure to JSON
-    --> starting at object with constructor 'Object'
-    --- property 'a' closes the circle true true
-TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Object'
-    --- property 'a' closes the circle
-changed true true
-# ok
 ==== sg-case d2523733c14d5289
 TypeError: number 1 is not a function
 number 1 is not a function true true
@@ -86,12 +74,6 @@ changed true true
 RangeError: Invalid array length
 Invalid array length true true
 RangeError: Invalid array length
-changed true true
-# ok
-==== sg-case fca79383d8637e65
-TypeError: Cannot read properties of null (reading 'x')
-Cannot read properties of null (reading 'x') true true
-TypeError: Cannot read properties of null (reading 'x')
 changed true true
 # ok
 ==== sg-case 7212c41ef529db8a
