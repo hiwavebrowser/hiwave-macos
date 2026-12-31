@@ -33,11 +33,11 @@ pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use embed::{DynamicImport, DynamicImportWith, Persistent, RealmId};
 pub use host::{Collate, Collation, Host, Normalize, Retag, Segment, Side, SortCompare, TagForm, Zone};
-pub use interp::{Counts, ErrorCapture, Halt, Hint, ModuleId, NativeFn, ScriptOrigin, Seen, ThrowFrame, ThrowSite, Vm, FUEL};
+pub use interp::{Counts, ErrorCapture, Halt, Hint, LoadedModule, ModuleId, NativeFn, ScriptOrigin, Seen, ThrowFrame, ThrowSite, Vm, FUEL};
 pub use jobs::{Promises, Resume};
 pub use proxy::Refusal;
 pub use registers::{intrinsic, is_agent_register, kept};
-pub use scope::{Args, Frames, Local, Property, Scope, ScriptFrame};
+pub use scope::{Args, Local, Named, Property, Scope, ScriptFrame, StackFrame};
 pub use store::{
     index_of, names, Attrs, BytesInfo, CallIc, CallIcSlot, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory,
     Own, PropIc, PropIcSlot, Put, Room, Store, Word, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH,

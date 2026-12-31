@@ -225,6 +225,21 @@ fn pause_seek_and_mute_do_not_wait_for_the_turn() {
     assert!(!muted(&page), "and heard again");
 }
 
+/// A page that goes on to another source, or loads again, does not play the old sound while it works on.
+#[test]
+fn a_load_and_another_source_do_not_wait_for_the_turn() {
+    let runs = |page: &Page| queue(page).expect("an output").1;
+    let mut page = playing(3);
+    script(&mut page, "window.url = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play()");
+    assert!(!runs(&page), "another source");
+    // Taken back with no call after it: no load comes, and it is heard again.
+    script(&mut page, "r.v.src = url");
+    run(&mut page, 400);
+    assert!(runs(&page), "plays on");
+    script(&mut page, "r.v.load()");
+    assert!(!runs(&page), "load()");
+}
+
 /// The tab is closed or muted while the page is busy: the window's thread silences it, and the
 /// page's does not start it again before it got to that (`PageSound`; the commands that do this are
 /// in `page_sound_tests`).
@@ -288,4 +303,20 @@ fn a_download_leaves_the_sound() {
     run(&mut page, 400);
     assert!(runs(&page), "plays on");
     in_step();
+}
+
+/// A video that leaves the page in the task that gives it another source and calls play() is silent, also
+/// where the new source is taken back and the one it has stays.
+#[test]
+fn a_play_for_a_later_load_does_not_sound_out_of_the_page() {
+    let mut page = playing(3);
+    script(&mut page, "r.v.src = URL.createObjectURL(new MediaSource()); r.v.play().catch(() => {}); r.v.remove()");
+    run(&mut page, 200);
+    assert_eq!(queue(&page), None, "the old source's output is there");
+
+    let mut page = playing(3);
+    script(&mut page, "var was = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play().catch(() => {}); r.v.src = was; r.v.remove()");
+    run(&mut page, 200);
+    assert!(!queue(&page).is_some_and(|(_, runs, _)| runs), "the clock runs");
+    assert!(!page.engine.views[&page.view].media.audible());
 }

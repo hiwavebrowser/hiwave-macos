@@ -140,13 +140,13 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "apply")?;
     let list = args.get(1);
     if cx.is_nullish(list) {
-        return cx.call_through(&args, f, args.get(0), &[]);
+        return cx.call(f, args.get(0), &[]);
     }
-    if let Some(res) = cx.try_call_dense_array(&args, f, args.get(0), list) {
+    if let Some(res) = cx.try_call_dense_array(f, args.get(0), list) {
         return res;
     }
     let list = list_from(cx, list, "CreateListFromArrayLike called on non-object")?;
-    cx.call_through(&args, f, args.get(0), &list)
+    cx.call(f, args.get(0), &list)
 }
 
 fn call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -233,9 +233,9 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     list.extend(args.iter());
     if let Some(new_target) = new_target {
-        cx.construct_through(&args, target, new_target, &list)
+        cx.construct_as(target, new_target, &list)
     } else {
-        cx.call_through(&args, target, this, &list)
+        cx.call(target, this, &list)
     }
 }
 

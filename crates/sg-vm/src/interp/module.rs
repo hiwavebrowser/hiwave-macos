@@ -17,6 +17,28 @@ enum Ended {
     Stopped { halt: Halt, by_host: bool },
 }
 
+/// A module's code in this VM, for as many modules as the host makes of it. It has nothing of any of them: what they
+/// import, bind and throw is in the environments [`Vm::link`] makes for each.
+#[derive(Clone)]
+pub struct LoadedModule {
+    code: Rc<Module>,
+    /// The number of its `setup`.
+    setup: u32,
+    url: Rc<str>,
+}
+
+impl LoadedModule {
+    /// What it was compiled from.
+    pub fn text(&self) -> &str {
+        &self.code.text
+    }
+
+    /// Whether nothing but this code holds its text: a module's functions hold it, one without any has none that do.
+    pub fn alone_holds_text(&self) -> bool {
+        Rc::strong_count(&self.code.text) == 1
+    }
+}
+
 struct Made {
     /// The number of its `setup`.
     setup: u32,
@@ -60,10 +82,21 @@ impl<S: Store> Vm<S> {
     /// A new module, which nothing has linked. Two with the same code and `url` are two modules. `Err(None)` is out of
     /// memory.
     pub fn add_module(&self, code: Rc<Module>, url: &str) -> Result<ModuleId, Option<VerifyError>> {
-        let origin = ScriptOrigin { name: Rc::from(url), withheld: Some(false) };
-        let setup = self.load_with_origin(&code.setup, origin)?;
-        let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 8).ok_or(None)?;
-        self.modules.borrow_mut().made.push(Made { setup, url: url.into(), realm: self.store.active_realm() });
+        let loaded = self.load_module(code, url)?;
+        self.add_loaded_module(&loaded).ok_or(None)
+    }
+
+    /// Loads the code of modules that are served from `url`, which their errors and `import.meta` name.
+    pub fn load_module(&self, code: Rc<Module>, url: &str) -> Result<LoadedModule, Option<VerifyError>> {
+        let url: Rc<str> = url.into();
+        let setup = self.load_with_origin(&code.setup, ScriptOrigin { name: url.clone(), withheld: Some(false) })?;
+        Ok(LoadedModule { code, setup, url })
+    }
+
+    /// [`Vm::add_module`] with code that this VM has loaded. `None` is out of memory.
+    pub fn add_loaded_module(&self, loaded: &LoadedModule) -> Option<ModuleId> {
+        let id = self.modules.borrow_mut().graph.add(loaded.code.clone()).filter(|id| id.0 < u32::MAX / 8)?;
+        self.modules.borrow_mut().made.push(Made { setup: loaded.setup, url: loaded.url.clone(), realm: self.store.active_realm() });
         let cx = Scope::open(self);
         let room = || {
             if !cx.is_object(cx.at(intrinsic::MODULES)) {
@@ -71,8 +104,8 @@ impl<S: Store> Vm<S> {
             }
             Kept::ALL.iter().try_for_each(|kept| cx.define(cx.at(intrinsic::MODULES), kept.of(id), cx.undefined(), Attrs::DATA))
         };
-        room().map_err(|_| None)?;
-        Ok(id)
+        room().ok()?;
+        Some(id)
     }
 
     /// The specifiers of the modules it needs. Request `n` is the `n`th of them.
