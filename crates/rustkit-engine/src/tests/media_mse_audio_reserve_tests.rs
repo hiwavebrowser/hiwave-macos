@@ -105,6 +105,26 @@ fn the_sound_plays_on_while_the_page_is_busy() {
     assert_eq!((flushes(), starts()), (0, 1), "(flushed, started)");
 }
 
+/// The same with the page busy inside a turn, as it is when a timer runs long: the media's step comes at
+/// the turn's end.
+#[test]
+fn a_long_task_in_a_turn_sets_neither_the_sound_nor_the_position_back() {
+    let mut page = playing(4);
+    for _ in 0..3 {
+        let (before, held) = (number(&mut page, "r.v.currentTime"), Instant::now());
+        script(
+            &mut page,
+            "window.ready = false; setTimeout(() => { const t = performance.now(); while (performance.now() - t < 700); window.ready = true; }, 0)",
+        );
+        until(&mut page, "ready");
+        run(&mut page, 40);
+        let (position, held) = (number(&mut page, "r.v.currentTime"), held.elapsed().as_secs_f64());
+        assert_eq!((flushes(), starts()), (0, 1), "(flushed, started), {before} -> {position} in {held} s");
+        assert!(position > before + held - 0.2, "{before} -> {position} in {held} s");
+        in_step();
+    }
+}
+
 #[test]
 fn removed_sound_is_not_heard() {
     let mut page = playing(3);
