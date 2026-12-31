@@ -163,12 +163,18 @@ fn hide<S: Store>(cx: &Scope<'_, S>, made: Local, error: Local, hidden: Local) -
     cx.define(made, cx.key("suppressed")?, hidden, Attrs::HIDDEN)
 }
 
+/// Gives a new error its message, which is kept for its stack too.
+pub(crate) fn set_message<S: Store>(cx: &Scope<'_, S>, error: Local, text: Local) -> Result<(), Halt> {
+    cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
+    cx.set_slot(error, MESSAGE, text);
+    Ok(())
+}
+
 /// The `SuppressedError` for `error`, thrown while something was disposed of because of `hidden` or after it.
 pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden: Local) -> Out<'s> {
     let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
     let text = cx.string("An error was suppressed during disposal")?;
-    cx.define(made, names::MESSAGE, text, Attrs::HIDDEN)?;
-    cx.set_slot(made, MESSAGE, text);
+    set_message(cx, made, text)?;
     capture(cx, made, false, None)?;
     hide(cx, made, error, hidden)?;
     Ok(made)
