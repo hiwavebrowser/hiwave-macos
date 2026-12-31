@@ -856,7 +856,7 @@ fn a_dropped_frames_module_that_waited_does_nothing() {
 }
 
 /// A module's function makes the namespace object at its first use, which may be after its realm was dropped. The page
-/// calls it. Its own modules, if it has any, are not taken for the frame's.
+/// calls it. Its own modules, if it has any, are not taken for the frame's: it gets an error, and its jobs go on.
 #[test]
 fn a_dropped_frames_namespace_is_not_made_from_the_pages_modules() {
     for (modules, dropped) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -878,10 +878,9 @@ fn a_dropped_frames_namespace_is_not_made_from_the_pages_modules() {
         if dropped {
             assert!(rt.drop_realm(frame));
         }
-        let answer = rt.evaluate_script("log.push(look());");
-        assert_eq!(answer.is_err(), dropped, "{modules}: {answer:?}");
-        rt.evaluate_script("log.push('on');").unwrap();
-        let expected = [if modules { "1," } else { "" }, if dropped { "" } else { "v7," }, "on"].concat();
-        assert_eq!(log(&mut rt), expected);
+        let look = "function see() { try { log.push(look()); } catch (e) { log.push(e.name); } }";
+        rt.evaluate_script(&format!("{look} see(); Promise.resolve().then(see); Promise.resolve().then(() => log.push('on'));")).unwrap();
+        let seen = if dropped { "TypeError" } else { "v7" };
+        assert_eq!(log(&mut rt), format!("{}{seen},{seen},on", if modules { "1," } else { "" }));
     }
 }
