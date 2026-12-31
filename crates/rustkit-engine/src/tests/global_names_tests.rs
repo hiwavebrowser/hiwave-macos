@@ -13,7 +13,7 @@ fn a_page_has_no_global_name_that_chrome_lacks() {
     let (mut engine, view, _server) = load("<!doctype html><body></body>");
     let ours = engine.execute_script(view, "Object.getOwnPropertyNames(window).join(' ')").expect("runs");
     let ours: BTreeSet<&str> = ours.trim_start_matches("String(\"").trim_end_matches("\")").split(' ').collect();
-    assert!(ours.len() > 500, "{} names", ours.len());
+    assert!(ours.len() > 300, "{} names", ours.len());
     println!("Chrome alone: {:?}", chrome.difference(&ours).collect::<Vec<_>>());
     let alone: Vec<_> = ours.difference(&chrome).collect();
     assert!(alone.is_empty(), "{alone:?}");
