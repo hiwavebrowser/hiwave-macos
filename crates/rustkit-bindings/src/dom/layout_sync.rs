@@ -571,17 +571,38 @@ impl DomHost {
         };
         let raw = node.id.raw();
         let current = fresh || !dirty.written_since_layout() && host.borrow().computed_lines.is_some();
-        if !(hidden && current && Self::style_hidden_in_place(host)) {
-            // Nothing is laid out for a hidden element while the layout is up to date.
-            match style_only || hidden && current {
-                true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
-                false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
+        if hidden && current && Self::style_hidden_in_place(host) {
+            Self::note_hidden_refused(host, dirty, raw, style_only);
+            return;
+        }
+        // Nothing is laid out for a hidden element while the layout is up to date.
+        match style_only || hidden && current {
+            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node.clone()), subtree: false }),
+            false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
+        }
+        // Where the read took a style build and then a layout (a query container came with the write),
+        // the first took the element asked for and the second forgot it.
+        let taken = |h: &DomHost| h.hidden_styles.as_ref().is_some_and(|(shared, _)| shared.wanted.borrow().is_empty());
+        if hidden && !dirty.written_since_layout() && Self::unstyled(host, dirty, raw, style_only) && taken(&host.borrow()) {
+            let h = host.borrow();
+            if let (Some((shared, _)), Some(Unstyled::Hidden { root })) = (h.hidden_styles.clone(), h.under_unstyled_hidden(&node, false)) {
+                shared.wanted.borrow_mut().push(crate::HiddenRead { root, node: raw });
+                drop(h);
+                Self::style_hidden_in_place(host);
             }
         }
-        let fresh = style_only && dirty.style_fresh();
-        let mut h = host.borrow_mut();
-        if h.style_of(fresh, raw).is_none_or(|l| svg_paint_rows_only(&l)) {
-            h.hidden_refused.insert(raw);
+        Self::note_hidden_refused(host, dirty, raw, style_only);
+    }
+
+    /// Whether `raw` (a NodeId) has no style for the read `style_hidden_if_unstyled` is for.
+    fn unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, raw: usize, style_only: bool) -> bool {
+        host.borrow().style_of(style_only && dirty.style_fresh(), raw).is_none_or(|l| svg_paint_rows_only(&l))
+    }
+
+    /// An element that still has no style is not asked for again before the next build.
+    fn note_hidden_refused(host: &SharedDomHost, dirty: &crate::DirtyMark, raw: usize, style_only: bool) {
+        if Self::unstyled(host, dirty, raw, style_only) {
+            host.borrow_mut().hidden_refused.insert(raw);
         }
     }
 

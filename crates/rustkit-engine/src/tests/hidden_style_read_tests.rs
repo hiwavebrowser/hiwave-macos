@@ -92,7 +92,7 @@ fn a_read_styles_an_element_as_a_build_of_every_hidden_element_does() {
                 eval(&mut single, single_view, &run);
                 let count: usize = eval(&mut single, single_view, &format!("{READ}; String(e.length)")).parse().unwrap();
                 whole.views[&whole_view].lay.hidden_reads.set(READS_ONE_BY_ONE);
-                eval(&mut whole, whole_view, &format!("{READ}; e.forEach(function (e) {{ getComputedStyle(e).color }}); 1"));
+                eval(&mut whole, whole_view, "getComputedStyle(document.head).color");
                 let all = notes(&whole, whole_view);
                 let mut one = BTreeMap::new();
                 for i in 0..count {
