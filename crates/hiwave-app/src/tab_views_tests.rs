@@ -20,6 +20,8 @@ use crate::webview_rustkit::RustKitView;
 use crate::EVENT_LIMIT;
 use crate::UnifiedContentWebView;
 
+mod empty_workspace_tests;
+
 #[derive(Debug, Clone, Copy)]
 enum Mode {
     ContentThread,

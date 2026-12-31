@@ -1480,7 +1480,7 @@ fn active_tab_event(state: &Arc<Mutex<AppState>>, select: bool) -> Option<UserEv
 
 fn handle_chrome_ipc(
     body: &str,
-    chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    chrome_proxy: &impl tab_close_lifecycle::EventSender,
     chrome_state: &Arc<Mutex<AppState>>,
 ) {
 

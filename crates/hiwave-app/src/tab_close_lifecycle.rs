@@ -58,12 +58,23 @@ pub(crate) fn clear_content_view(
     true
 }
 
+/// Where the chrome's IPC sends its events: the event loop, or a test's list.
+pub(crate) trait EventSender {
+    fn send_event(&self, event: UserEvent) -> bool;
+}
+
+impl EventSender for tao::event_loop::EventLoopProxy<UserEvent> {
+    fn send_event(&self, event: UserEvent) -> bool {
+        tao::event_loop::EventLoopProxy::send_event(self, event).is_ok()
+    }
+}
+
 /// Run a chrome IPC command that may close/move/shelve tabs or delete a workspace,
 /// emit `sync_events`, and if the active tab changed (or the last tab closed), emit
 /// `ShowSelectedTab` or `ClearContent`.
 pub(crate) fn run_tab_mutation_ipc(
     state: &Arc<Mutex<AppState>>,
-    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    proxy: &impl EventSender,
     label: &str,
     body: &str,
     msg: crate::ipc::IpcMessage,
