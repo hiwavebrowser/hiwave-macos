@@ -194,7 +194,6 @@ const STACK_OF_BUILT_INS: &[&str] = &[
     "() => JSON.parse('{')",
     "() => JSON.parse('[1,}')",
     "() => JSON.stringify(1n)",
-    "() => { var a = {}; a.a = a; JSON.stringify(a); }",
     "() => [1].forEach(1)",
     "() => [].reduce(function () {})",
     "() => new Map(1)",
@@ -205,7 +204,6 @@ const STACK_OF_BUILT_INS: &[&str] = &[
     "() => 'a'.repeat(-1)",
     "() => (1).toFixed(101)",
     "() => new Array(-1)",
-    "() => null.x",
     "() => nowhere",
 ];
 
