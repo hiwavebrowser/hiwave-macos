@@ -425,7 +425,12 @@ impl<S: Store> Writer<'_, '_, S> {
             push(out, "'");
             match store.class(object) {
                 Class::Arguments => push(out, "Arguments"),
-                _ => out.extend(maker_name(&cx, cx.root(object)?)?),
+                _ if i == self.levels.len() => out.extend(maker_name(&cx, self.holder)?),
+                _ => {
+                    let object = register(&cx)?;
+                    self.open.take(&cx, i, object)?;
+                    out.extend(maker_name(&cx, object)?);
+                }
             }
             push(out, "'");
             return Ok(true);
