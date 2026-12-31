@@ -206,7 +206,7 @@
         requireElement('ResizeObserver', target);
         if (this._targets.indexOf(target) >= 0) return;
         this._targets.push(target);
-        this._state.set(target, { w: 0, h: 0 });   // nothing reported yet: a sized element reports at once
+        this._state.set(target, { w: -1, h: -1 });   // nothing reported yet: the first entry comes whatever the size
         track(this);
         schedule();
     };
@@ -224,31 +224,44 @@
     define('ResizeObserver', ResizeObserver);
 
     function px(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+    // The content box: 0 by 0 for a target with no box, whose style is not read (a read of a hidden
+    // element's has every build style the page's hidden parts), and for inline text (`width: auto`).
+    // An svg shape's is its bounding box.
+    function contentBox(target) {
+        var plain = target instanceof Element && !(target instanceof SVGElement);
+        if (plain ? !__rk.observedBox(target) : !target.getClientRects().length) return { w: 0, h: 0, x: 0, y: 0 };
+        if (!plain && target.ownerSVGElement && typeof target.getBBox === 'function') {
+            var b = target.getBBox();
+            return { w: b.width, h: b.height, x: 0, y: 0 };
+        }
+        var cs = g.getComputedStyle(target);
+        return { w: px(cs.width), h: px(cs.height), x: px(cs.paddingLeft), y: px(cs.paddingTop) };
+    }
     // Whether an observer has a size to report: only then is it held for a frame (with nothing
     // to report, a pending frame holds nothing, and the end of a load runs no frame for it).
     function sizesChanged(ro, fresh) {
         var t = ro._targets;
         for (var i = 0; i < t.length; i++) {
             if (fresh && !unread(ro, t[i])) continue;
-            var cs = g.getComputedStyle(t[i]), st = ro._state.get(t[i]);
-            if (st && (st.w !== px(cs.width) || st.h !== px(cs.height))) return true;
+            var box = contentBox(t[i]), st = ro._state.get(t[i]);
+            if (st && (st.w !== box.w || st.h !== box.h)) return true;
             if (st) st.read = true;
         }
         return false;
     }
     function observeSizes(ro) {
         ro._targets.slice().forEach(function (target) {
-            var cs = g.getComputedStyle(target);
-            var w = px(cs.width), h = px(cs.height);
+            var box = contentBox(target), w = box.w, h = box.h;
             var st = ro._state.get(target);
             if (st) st.read = true;
             if (!st || (st.w === w && st.h === h)) return;
             st.w = w; st.h = h;
-            var bw = target.offsetWidth || 0, bh = target.offsetHeight || 0;
+            // An svg shape has no `offsetWidth`: its bounding box here too.
+            var bw = target.offsetWidth === undefined ? w : target.offsetWidth, bh = target.offsetHeight === undefined ? h : target.offsetHeight;
             var size = function (i, b) { return Object.freeze([Object.freeze({ inlineSize: i, blockSize: b })]); };
             ro._queue.push({
                 target: target,
-                contentRect: rect(px(cs.paddingLeft), px(cs.paddingTop), w, h),
+                contentRect: rect(box.x, box.y, w, h),
                 borderBoxSize: size(bw, bh),
                 contentBoxSize: size(w, h),
                 devicePixelContentBoxSize: size(w, h)
