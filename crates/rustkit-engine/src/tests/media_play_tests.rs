@@ -841,7 +841,7 @@ fn a_load_a_play_and_a_removal_in_one_task_leave_it_paused() {
     }
 }
 
-/// The new source is taken back in that task: no load comes, and the play() still does not reach the player.
+/// The new source is taken back in that task: the source is loaded again, and the play() does not reach the player.
 #[test]
 fn a_source_taken_back_and_a_removal_leave_it_paused() {
     let mut page = playing();
@@ -851,9 +851,7 @@ fn a_source_taken_back_and_a_removal_leave_it_paused() {
     assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
     assert_eq!(page.promises(), ["resolved", "AbortError"]);
     let commands = page.host().commands()[before..].to_vec();
-    assert_eq!(commands.first().map(String::as_str), Some("pause"), "{commands:?}");
-    assert_eq!(commands.last().map(String::as_str), Some("destroy"), "{commands:?}");
-    assert!(!commands.iter().any(|c| c == "play"), "{commands:?}");
+    assert_eq!(commands, ["destroy"]);
     // Put back, it is loaded and stays paused.
     page.run("document.body.appendChild(v)");
     page.until("v.readyState === 4");

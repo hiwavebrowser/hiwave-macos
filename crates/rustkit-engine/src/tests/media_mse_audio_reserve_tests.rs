@@ -230,12 +230,9 @@ fn pause_seek_and_mute_do_not_wait_for_the_turn() {
 fn a_load_and_another_source_do_not_wait_for_the_turn() {
     let runs = |page: &Page| queue(page).expect("an output").1;
     let mut page = playing(3);
-    script(&mut page, "window.url = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play()");
+    script(&mut page, "r.v.src = URL.createObjectURL(new MediaSource())");
     assert!(!runs(&page), "another source");
-    // Taken back with no call after it: no load comes, and it is heard again.
-    script(&mut page, "r.v.src = url");
-    run(&mut page, 400);
-    assert!(runs(&page), "plays on");
+    let mut page = playing(3);
     script(&mut page, "r.v.load()");
     assert!(!runs(&page), "load()");
 }
