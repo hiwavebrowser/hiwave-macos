@@ -205,7 +205,7 @@ impl<S: Store> Vm<S> {
             if let Some(v) = self.store.ic_get_elem(r[usize::from(o)].get(), i as u32) {
                 return Ok(v);
             }
-            let v = self.get_elem_slow(r, o, k)?;
+            let v = self.get_elem_noted(op, r, at, o, k)?;
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -230,10 +230,7 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            let v = {
-                let _frame = self.accessor_frame(at, op);
-                self.get_elem_slow(r, o, k)?
-            };
+            let v = self.get_elem_noted(op, r, at, o, k)?;
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_get(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -245,7 +242,7 @@ impl<S: Store> Vm<S> {
             }
             return Ok(v);
         }
-        self.get_elem_slow(r, o, k)
+        self.get_elem_noted(op, r, at, o, k)
     }
 
     #[inline(always)]
@@ -267,7 +264,7 @@ impl<S: Store> Vm<S> {
             if self.store.ic_set_elem(r[usize::from(o)].get(), i as u32, r[usize::from(a)].get()) {
                 return Ok(());
             }
-            self.set_elem_slow(r, o, k, a, strict)?;
+            self.set_elem_noted(op, r, at, o, k, a, strict)?;
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -292,10 +289,7 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
-            {
-                let _frame = self.accessor_frame(at, op);
-                self.set_elem_slow(r, o, k, a, strict)?;
-            }
+            self.set_elem_noted(op, r, at, o, k, a, strict)?;
             self.sync_all_ics();
             if let Some(plan) = self.store.ic_plan_keyed_set(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
@@ -307,7 +301,7 @@ impl<S: Store> Vm<S> {
             }
             return Ok(());
         }
-        self.set_elem_slow(r, o, k, a, strict)
+        self.set_elem_noted(op, r, at, o, k, a, strict)
     }
 
     #[inline(never)]
@@ -402,6 +396,29 @@ impl<S: Store> Vm<S> {
     pub(super) fn set_elem_slow(&self, r: &[Cell<S::V>; NEAR], o: u8, k: u8, a: u8, strict: bool) -> Result<(), Halt> {
         let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
         if !self.save_primitive(object.get(), key.get(), value.get()) {
+            self.write_element(object, key, value, strict)?;
+        }
+        Ok(())
+    }
+
+    /// [`Vm::get_elem_slow`] for the interpreter, which notes itself where the element is not simply there.
+    #[inline(never)]
+    fn get_elem_noted(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8) -> Result<S::V, Halt> {
+        let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
+        if let Some(v) = self.own_element(object.get(), key.get()) {
+            return Ok(v);
+        }
+        let _frame = self.accessor_frame(at, op);
+        self.get_element(object, key)
+    }
+
+    /// [`Vm::set_elem_slow`] for the interpreter, as [`Vm::get_elem_noted`].
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn set_elem_noted(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, a: u8, strict: bool) -> Result<(), Halt> {
+        let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+        if !self.save_primitive(object.get(), key.get(), value.get()) {
+            let _frame = self.accessor_frame(at, op);
             self.write_element(object, key, value, strict)?;
         }
         Ok(())
@@ -655,6 +672,7 @@ impl<S: Store> Vm<S> {
             sg_bytecode::Op::LoadGlobal { d, name, .. } | sg_bytecode::Op::LoadGlobalOrUndefined { d, name, .. } => {
                 let v = self.store.global_get(at.consts[usize::from(name)].global);
                 if v.kind() == crate::store::Kind::Hole {
+                    let _frame = self.accessor_frame(at, op);
                     self.object_op(op, r, at)?;
                 } else {
                     r[usize::from(d)].set(v);
@@ -662,6 +680,7 @@ impl<S: Store> Vm<S> {
             }
             sg_bytecode::Op::StoreGlobal { name, a, .. } | sg_bytecode::Op::StoreGlobalStrict { name, a, .. } => {
                 if !self.store.global_put(at.consts[usize::from(name)].global, r[usize::from(a)].get()) {
+                    let _frame = self.accessor_frame(at, op);
                     self.object_op(op, r, at)?;
                 }
             }
