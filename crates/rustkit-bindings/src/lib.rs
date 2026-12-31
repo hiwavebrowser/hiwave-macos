@@ -4053,9 +4053,6 @@ impl DomBindings {
 
         // HTMLInputElement prototype
         let input_element_js = r#"
-            // Save original createElement for internal use
-            var _origCreateElement = document.createElement.bind(document);
-            
             // Input element factory (does NOT call createElement)
             document._createInputElement = function(type) {
                 var elem = {

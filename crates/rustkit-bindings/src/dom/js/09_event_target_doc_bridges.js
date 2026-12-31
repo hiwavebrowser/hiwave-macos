@@ -3,7 +3,8 @@
     // bubble phases along the wrapper tree (then document, then window).
     // Engine input events still dispatch Rust-side (events.rs, pin §4);
     // this is what page script registers and fires itself.
-    var LISTENERS = new WeakMap();
+    // One for the frame tree: a window's functions may be called on another's window or nodes.
+    var LISTENERS = SHARED.listeners || (SHARED.listeners = new WeakMap());
     function thisTarget(o) { return o == null ? g : o; }
     function flag(opts, key) {
         return typeof opts === 'boolean' ? key === 'capture' && opts : !!(opts && opts[key]);
@@ -913,11 +914,11 @@
     delete doc.createElement;
     delete doc.createTextNode;
     delete doc.createDocumentFragment;
-    // Document and window trade the lifecycle's per-object listener lists
-    // for the shared EventTarget, so element events bubble up to them.
+    // Document and window inherit these from EventTarget, so element events
+    // bubble up to them and a page that wraps one there hears of both.
     ['addEventListener', 'removeEventListener', 'dispatchEvent'].forEach(function (k) {
         delete doc[k];
-        g[k] = EventTarget.prototype[k];
+        delete g[k];
     });
 
     // For web_forms.js, which deletes it: the engine is told of a
