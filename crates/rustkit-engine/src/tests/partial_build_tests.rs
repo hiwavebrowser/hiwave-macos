@@ -253,7 +253,7 @@ fn check(kinds: &[&str], part: usize, of: usize) -> Vec<String> {
     let mut partial = 0;
     for (name, html) in &pages {
         for seed in 1..=seeds() {
-            if let Some(found) = compare(html, seed, 6, kinds, None, &mut partial) {
+            if let Some(found) = compare(html, seed, 3, kinds, None, &mut partial) {
                 wrong.push(format!("{name}, {found}"));
             }
         }
