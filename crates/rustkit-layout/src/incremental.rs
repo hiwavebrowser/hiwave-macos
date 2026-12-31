@@ -328,7 +328,7 @@ fn layout_at_old_position(
     // formatting context the floats so far; none reach it (`scan`).
     let shares_floats = matches!(nb.box_type, BoxType::Block | BoxType::AnonymousBlock)
         && !nb.style.display.is_atomic_inline()
-        && !crate::margin_collapse::establishes_bfc(&nb.style, nb.float);
+        && !nb.formats_its_content();
     nb.context_floats = shares_floats.then(FloatContext::new);
     // Its top margin counts as already adjoined (the context resolves to
     // 0), so its content edge lands at the old one.

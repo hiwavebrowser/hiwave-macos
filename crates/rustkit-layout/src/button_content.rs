@@ -16,6 +16,11 @@ impl LayoutBox {
             && s.writing_mode == rustkit_css::WritingMode::HorizontalTb
     }
 
+    /// Whether margins and floats of its content stay in it (CSS 2.1 §9.4.1).
+    pub(crate) fn formats_its_content(&self) -> bool {
+        crate::margin_collapse::establishes_bfc(&self.style, self.float) || self.centres_content()
+    }
+
     /// The children were laid out from the top of the content box and take `height`.
     pub(crate) fn note_content_height(&mut self, height: f32) {
         if self.centres_content() {
