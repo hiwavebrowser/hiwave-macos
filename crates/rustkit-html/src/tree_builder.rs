@@ -10,6 +10,9 @@ use crate::tokenizer::{content_state, Comment, TagAttrs, TextState, Token, Token
 use crate::TreeSink;
 use std::hash::{BuildHasher, RandomState};
 
+mod resume;
+pub use resume::{Parser, Unread};
+
 /// Quirks mode for the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum QuirksMode {
@@ -114,11 +117,13 @@ fn classify(name: &str, namespace: Namespace, html_annotation: bool) -> u16 {
 }
 
 /// An entry of the list of active formatting elements (§13.2.4.3).
+#[derive(Clone)]
 enum Formatting {
     Marker,
     Element(Listed),
 }
 
+#[derive(Clone)]
 struct Listed {
     /// Its element, which may be closed.
     element: Handle,
@@ -312,6 +317,8 @@ pub struct TreeBuilder<S: TreeSink> {
     scripting: bool,
     /// The state the start tag just processed puts the tokenizer in.
     next_state: Option<TextState>,
+    /// The script the token just processed ended (`Parser::run`).
+    closed_script: Option<S::NodeId>,
 }
 
 impl<S: TreeSink> TreeBuilder<S> {
@@ -340,6 +347,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             form: None,
             scripting,
             next_state: None,
+            closed_script: None,
         }
     }
 
@@ -401,6 +409,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn make_comment(&mut self, comment: Comment) -> S::NodeId {
+        self.flush_text();
         match comment.target {
             Some(target) => self.sink.create_processing_instruction(target, comment.data),
             None => self.sink.create_comment(comment.data),
@@ -703,6 +712,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             self.text_place = Some(place);
         }
         if self.text.is_empty() {
+            self.sink.begin_text();
             self.text = text.into_owned();
         } else {
             self.text.push_str(&text);
@@ -738,6 +748,8 @@ impl<S: TreeSink> TreeBuilder<S> {
     /// Insert an element without opening it. Its node, and how deep it is.
     fn insert_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> (S::NodeId, usize) {
         let place = self.place_for_node();
+        // Nodes are made in the order of the text (`Parser`).
+        self.flush_text();
         let node = self.sink.create_element(name, namespace, attrs);
         let Some((place, depth)) = place else { return (node, 0) };
         self.put(place, node.clone());
@@ -1645,7 +1657,8 @@ impl<S: TreeSink> TreeBuilder<S> {
                 self.again_in(self.original_mode, Token::Eof);
             }
             _ => {
-                self.pop();
+                let ended = self.pop();
+                self.note_script(ended);
                 self.mode = self.original_mode;
             }
         }
@@ -2101,7 +2114,8 @@ impl<S: TreeSink> TreeBuilder<S> {
         }
         self.open_element(name, namespace, attrs);
         if self_closing {
-            self.pop();
+            let ended = self.pop();
+            self.note_script(ended);
         }
     }
 
@@ -2133,7 +2147,11 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::EndTag { name } => {
                 step(1);
                 match self.open.top_foreign(&name) {
-                    Some(at) if Some(at) > self.open.top_in(class::HTML) => self.close_from(at),
+                    Some(at) if Some(at) > self.open.top_in(class::HTML) => {
+                        self.close_from(at + 1);
+                        let ended = self.pop();
+                        self.note_script(ended);
+                    }
                     // Down to a fragment's root, which is an HTML element.
                     _ if self.open.len() > 1 => self.process_in(self.mode, Token::EndTag { name }),
                     _ => {}

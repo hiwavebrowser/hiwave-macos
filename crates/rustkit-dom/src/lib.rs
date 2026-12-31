@@ -20,6 +20,7 @@ pub mod shadow;
 mod autofocus;
 pub mod slot_changes;
 mod svg_track;
+pub mod writing;
 pub mod xml;
 
 pub use events::{
@@ -876,6 +877,8 @@ impl Node {
                 *prev.next_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
             }
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
+            // Many can go before one node: it is found at once.
+            reference.child_index.set(idx + 1);
 
             // Insert into children
             new_child.child_index.set(idx);
@@ -1014,6 +1017,8 @@ pub struct Document {
     by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
+    /// The parser made the nodes below this id, in the order of its text (`writing`).
+    parsed_until: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
@@ -1295,6 +1300,7 @@ impl Document {
             elements_by_id: RefCell::new(HashMap::new()),
             by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
+            parsed_until: Cell::new(0),
             shadow_roots: Cell::new(0),
             has_svg: Cell::new(false),
             scripting: Cell::new(false),
@@ -1454,6 +1460,7 @@ impl Document {
 
         let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
+        sink.doc.parsed_until.set(sink.doc.next_id.get());
         sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
