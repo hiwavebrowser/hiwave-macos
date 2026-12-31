@@ -25,6 +25,9 @@ fn a_stop_in_compiled_code_does_nothing_twice() {
         ("a comparison", "if (n && { valueOf() { return e.message; } } < 1) return 1;"),
         ("an operator", "return -{ valueOf() { return e.message; } };"),
         ("an iterator", "for (var x of { [Symbol.iterator]() { return { next() { return { done: e.message !== 1 }; } }; } }) ;"),
+        ("a comparison, caught", "try { if (n && { valueOf() { return e.message; } } < 1) return 1; } catch (x) { n += 100; } finally { n += 0; }"),
+        ("a key of for-in, caught", "try { for (var k in new Proxy({}, { ownKeys() { return ['a']; }, getOwnPropertyDescriptor() { e.message; } })) ; } catch (x) { n += 100; }"),
+        ("an iterator, caught", "try { for (var x of { [Symbol.iterator]() { return { next() { return { done: e.message !== 1 }; } }; } }) ; } catch (x) { n += 100; }"),
         ("caught", "try { return e.message; } catch (e) { n += 100; } finally { n += 1000; }"),
     ] {
         let source = format!(
@@ -44,6 +47,27 @@ fn a_stop_in_compiled_code_does_nothing_twice() {
         let plain = after(false);
         assert_eq!(plain.1, ["11"], "{name}");
         assert_eq!(after(true), plain, "{name}");
+    }
+}
+
+/// With the heap full, a run ends at the object there is no room for, in a function that compiled code calls straight:
+/// what was done before it is done once.
+#[test]
+fn a_full_heap_ends_compiled_calls_where_they_are() {
+    const FILL: &str = "var outside = 0, inside = 0, made = 0, last = null;
+        function inner(last) { inside++; return { last }; }
+        function outer(last) { outside++; return inner(last); }
+        for (;;) { last = outer(last); made++; }";
+    for jit in [false, true] {
+        let vm = Vm::new(HeapStore::with_heap_most(1 << 16, 32 << 20)).expect("vm");
+        vm.set_jit_enabled(jit);
+        sg_builtins::install(&vm).expect("builtins");
+        // Loaded while there is room; it makes room before it prints.
+        let look = sg_bytecode::compile("last = null; print(outside - made, inside - made, made > 1000);", 1 << 20).expect("compiles");
+        let look = vm.load(&look).expect("verifies");
+        assert_eq!(run(&vm, FILL), Err(Halt::Unsupported("out of memory")), "jit {jit}");
+        vm.run(look).expect("goes on");
+        assert_eq!(vm.output(), ["1 1 true"], "jit {jit}");
     }
 }
 
