@@ -717,22 +717,9 @@ impl layout_ctx::LayoutCtx {
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
             return miss("no kept tree");
         };
-        // A running transition or animation moves boxes no write reached: their kept boxes hold
-        // last frame's values (#1246 R1 item 1, carried into the splice).
-        if lay.animations.borrow().running() || lay.animations.borrow().svg_moving() {
-            return miss("animations running");
-        }
-        // One that moved while the kept tree was built may have moved on or ended since, in frames
-        // no build saw (a paint-only animation frame patches the laid-out tree, not the kept one):
-        // the boxes no write reaches would keep its value (#1247 R1 item 2).
-        if lay.script_unlaid_animated.get() {
-            return miss("the kept tree was built while animations ran");
-        }
-        // `running()` covers CSS transitions and animations only. A script animation is applied
-        // from the view's script layer, and can start, move or fill in frames no build saw: any
-        // write to that layer since the kept tree was built refuses it (#1247 delta R1).
-        if lay.animated.borrow().generation != lay.script_unlaid_generation.get() {
-            return miss("script animations moved since the kept tree was built");
+        // An svg's moving paint is in its raster, not in a box that could be built alone.
+        if lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get() {
+            return miss("an svg's paint moves");
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
@@ -742,7 +729,12 @@ impl layout_ctx::LayoutCtx {
         // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
         // as that ancestor.
         let mut drawn_by: Vec<usize> = Vec::with_capacity(written.len());
-        for raw in written {
+        // What animates, now or when the kept tree was built, moved with no write and maybe in frames no build saw: it
+        // is built again as a written element is.
+        let mut animated = lay.animated_now();
+        animated.extend(lay.script_unlaid_animated.borrow().iter());
+        animated.retain(|raw| Engine::node_connected(document, *raw));
+        for raw in written.iter().chain(&animated) {
             let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
             if !drawn_by.contains(&raw) {
                 drawn_by.push(raw);
@@ -800,6 +792,8 @@ impl layout_ctx::LayoutCtx {
         if let Some(why) = build.refused {
             return miss(why);
         }
+        let lost = unstyled_since(&lay.animations.borrow(), document, &plan.roots);
+        lay.animations.borrow_mut().end_part(&lost);
         // Backstop for any other way the plan's path and the build's walk differ: a root with a
         // kept box that the build never reached has no fresh box, and is not one whose box went.
         if plan.roots.iter().any(|root| !build.reached.contains(root) && box_of_node(&tree, *root).is_some()) {
@@ -1073,9 +1067,8 @@ impl layout_ctx::LayoutCtx {
             lay.forced_splice_stamp.borrow_mut().take();
             let keep = forced || (lay.want_script_unlaid.get() && lay.retain_script_unlaid_now.get());
             lay.script_unlaid_unpublished.set(keep && forced);
-            lay.script_unlaid_animated
-                .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
-            lay.script_unlaid_generation.set(lay.animated.borrow().generation);
+            *lay.script_unlaid_animated.borrow_mut() = if keep { lay.animated_now() } else { Vec::new() };
+            lay.script_unlaid_svg_moved.set(keep && lay.animations.borrow().svg_moving());
             lay.script_unlaid_images.set(self.image_generation(lay));
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
@@ -2551,4 +2544,22 @@ impl Engine {
             .collect()
     }
 
+}
+
+/// What a build of the subtrees of `roots` found no style for, there and among what animated and has left the document:
+/// keys of elements and their pseudo-elements (`Animations::end_part`).
+fn unstyled_since(anims: &animations::Animations, document: &Document, roots: &[usize]) -> std::collections::HashSet<usize> {
+    let mut lost: std::collections::HashSet<usize> =
+        anims.record_nodes().into_iter().filter(|key| !Engine::node_connected(document, animations::split_key(*key).0)).collect();
+    let mut open: Vec<Rc<Node>> = roots.iter().filter_map(|root| document.get_node(rustkit_dom::NodeId::new(*root))).collect();
+    while let Some(node) = open.pop() {
+        if node.is_element() {
+            let raw = node.id.raw();
+            let keys = [raw, animations::pseudo_key(raw, "::before"), animations::pseudo_key(raw, "::after")];
+            lost.extend(keys.into_iter().filter(|key| anims.visited(*key) && !anims.visited_this_build(*key)));
+        }
+        open.extend(node.children());
+        open.extend(node.shadow_root());
+    }
+    lost
 }

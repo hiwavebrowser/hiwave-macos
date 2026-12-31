@@ -854,7 +854,8 @@ impl Engine {
                     let laid = lay.forced_laid.borrow().as_ref().and_then(|(forced, serial)| {
                         let kept = lay.script_unlaid.borrow().is_some()
                             && *serial == lay.script_unlaid_serial.get()
-                            && !lay.script_unlaid_animated.get()
+                            && lay.script_unlaid_animated.borrow().is_empty()
+                            && !lay.script_unlaid_svg_moved.get()
                             // The splice's own guards (`spliced_build`): what moves boxes no write
                             // reached. Script animations are in the stamp (`animated`).
                             && !lay.animations.borrow().running()
