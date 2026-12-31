@@ -4849,6 +4849,11 @@ impl DomBindings {
             .set_loop_iteration_limit(max_iterations);
     }
 
+    /// The same, with its own limit while a watchdog turn is open (see [`JsRuntime::set_loop_iteration_limits`]).
+    pub fn set_loop_iteration_limits(&self, max_iterations: u64, in_a_turn: u64) {
+        self.runtime.borrow_mut().set_loop_iteration_limits(max_iterations, in_a_turn);
+    }
+
     /// Stop script still running at `at` at its next host call (see
     /// [`JsRuntime::set_execution_deadline`]); `None` lifts it.
     pub fn set_execution_deadline(&self, at: Option<std::time::Instant>) {
