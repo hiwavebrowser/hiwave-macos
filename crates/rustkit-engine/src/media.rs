@@ -1738,9 +1738,8 @@ impl MediaElements {
                 // Chrome 148 (rate_limits, pending_play_*): `abort` when the old
                 // resource had data, `emptied`, `timeupdate`, `ratechange` when the rate
                 // was reset, at NETWORK_NO_SOURCE and paused; a pending play() is
-                // rejected at `emptied` (dom.rs). Then the new load's events. With no
-                // source there is none, and `emptied` reads NETWORK_EMPTY.
-                entry.state.network_state = if selected.is_some() { 3 } else { 0 };
+                // rejected at `emptied` (dom.rs). Then the new load's events.
+                entry.state.network_state = 3;
                 // An attached MediaSource is a load under way, which aborts even with
                 // no data yet (Chrome 148, media_mse_cft148 close: `abort` at rs 0).
                 // A second load in the turn finds the first at NETWORK_NO_SOURCE and drops
@@ -2612,15 +2611,15 @@ impl MediaElements {
             .any(|e| e.video && !e.state.paused && e.state.ready_state >= 2 && e.state.error.is_none())
     }
 
-    /// The elements whose state changed with no event this turn: their state, to push
-    /// with no event (a playing element's `currentTime`).
+    /// The elements whose state changed with no event this turn, or after the last one: their state, to
+    /// push with no event (a playing element's `currentTime`).
     pub(crate) fn take_quiet_states(&mut self) -> Vec<(usize, String)> {
-        let fired: std::collections::HashSet<usize> = self.events.iter().map(|e| e.node).collect();
+        let said: HashMap<usize, &str> = self.events.iter().map(|e| (e.node, e.state.as_str())).collect();
         self.elements
             .iter_mut()
             .filter_map(|(node, e)| {
                 let dirty = std::mem::take(&mut e.play.dirty);
-                (dirty && !fired.contains(node)).then(|| (*node, e.state.json()))
+                dirty.then(|| (*node, e.state.json())).filter(|(node, state)| said.get(node) != Some(&state.as_str()))
             })
             .collect()
     }
