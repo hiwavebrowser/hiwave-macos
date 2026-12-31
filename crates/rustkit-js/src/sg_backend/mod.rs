@@ -382,7 +382,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn total_parses(&self) -> u64 {
-        self.total_parses.get()
+        self.total_parses.get().wrapping_add(self.modules.borrow().parses())
     }
 
     pub(crate) fn kept_parses(&self) -> usize {

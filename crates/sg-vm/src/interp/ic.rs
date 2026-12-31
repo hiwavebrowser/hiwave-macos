@@ -101,8 +101,8 @@ impl<S: Store> Vm<S> {
         self.ic_epoch.set(epoch);
     }
 
-    /// The running function, for the getter, setter or proxy trap an access of its may call: such a call has no
-    /// [`Trace`](super::Trace) to say who made it. Only the slow paths take one, and it holds no text.
+    /// The running function, for the getter, setter or proxy trap an access of its may call: nothing else says who
+    /// made such a call. Only the slow paths take one, and it holds no text.
     pub(super) fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
         let into = std::ptr::from_ref(op).addr().wrapping_sub(at.f.code.as_ptr().addr());
         self.origin.enter_interpreted(at.id, (into / size_of::<sg_bytecode::Op>()) as u32)
@@ -462,8 +462,7 @@ impl<S: Store> Vm<S> {
         calls: &mut u64,
         bounded: bool,
         remaining: &mut u64,
-        callers: &[Frame<'_>],
-        bridge: Bridge<'_>,
+        under: usize,
     ) -> Option<(sg_jit::JitExit, Option<Halt>)> {
         let hot = at.hotness.get().saturating_add(1);
         at.hotness.set(hot);
@@ -476,7 +475,7 @@ impl<S: Store> Vm<S> {
         }
         self.sync_all_ics();
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
-        let host = Host { vm: self, callers, bridge, under: self.origin.under(), stopped: Cell::new(None) };
+        let host = Host { vm: self, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
             &host,
@@ -494,7 +493,7 @@ impl<S: Store> Vm<S> {
             self.loop_limit,
             &mut jit_rem,
             self.store.nursery_range(),
-            (bridge.frames() + callers.len()) as u32,
+            under as u32,
             self.stack_limit(),
             self.store.script_function_tag(self.store.active_realm()),
         );
@@ -516,7 +515,7 @@ impl<S: Store> Vm<S> {
         base: usize,
         argc: usize,
         construct: bool,
-        bridge: Bridge<'_>,
+        bridge: Bridge,
     ) -> Result<S::V, Halt> {
         if !construct
             && !self.counting.get()
@@ -554,7 +553,7 @@ impl<S: Store> Vm<S> {
         base: usize,
         argc: usize,
         end: usize,
-        bridge: Bridge<'_>,
+        bridge: Bridge,
     ) -> Result<S::V, Halt> {
         self.jit_windows.set(self.jit_windows.get() + 1);
         let registers = self.store.registers();
@@ -569,12 +568,12 @@ impl<S: Store> Vm<S> {
         let top = prev_top.max(end);
         self.store.set_top(top);
         self.sync_all_ics();
-        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, matches!(bridge, Bridge::Method(..)));
+        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, false, bridge == Bridge::Method);
         let mut fuel = FUEL;
         let mut refuels = 0u64;
         let mut calls = 0u64;
         let mut remaining = self.loop_limit;
-        let host = Host { vm: self, callers: &[], bridge, under: self.origin.under(), stopped: Cell::new(None) };
+        let host = Host { vm: self, under: self.origin.under(), stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
             &host,
@@ -650,10 +649,10 @@ impl<S: Store> Vm<S> {
         bounded: bool,
         remaining: &mut u64,
         frames: &mut Vec<Frame<'a>>,
-        bridge: Bridge<'_>,
+        bridge: Bridge,
     ) -> Option<JitStep<S::V>> {
         let (exit, stopped) = self.try_enter_jit(
-            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames, bridge,
+            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, bridge.frames() + frames.len(),
         )?;
         Some(match exit {
             sg_jit::JitExit::Return(bits) => {

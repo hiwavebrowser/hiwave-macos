@@ -82,10 +82,6 @@ fn an_uncaught_exception_is_placed_where_chrome_places_it() {
     for (name, source) in CASES {
         let uncaught = &chrome["cases"][name]["uncaught"][0];
         let mut want: Vec<String> = serde_json::from_value(uncaught["at"].clone()).unwrap();
-        if name == "getter_throws" {
-            // The frames an error is made with end at a getter here.
-            assert_eq!(want.pop().as_deref(), Some(" /getter_throws.js:2:5"));
-        }
         if name == "computed_name" {
             // A method whose name is worked out has none in a stack here.
             assert_eq!(want[0], "a b /computed_name.js:1:28");

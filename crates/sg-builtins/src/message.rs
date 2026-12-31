@@ -49,7 +49,11 @@ fn fail<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -
         Ok(error)
     })();
     match made {
-        Ok(error) => scope.throw(error),
+        Ok(error) => {
+            // A new one: its place is not that of an exception that was caught before.
+            scope.vm().clear_throw_site();
+            scope.throw(error)
+        }
         Err(halt) => halt,
     }
 }

@@ -48,22 +48,22 @@ impl<S: Store> Vm<S> {
         self.store.set_slot(proxy, HANDLER, S::V::null());
     }
 
-    /// `GetPrototypeFromConstructor` for a script constructor's `new.target`, firing proxy `get` traps when needed.
+    /// `GetPrototypeFromConstructor` for a script constructor's `new.target`. Script functions that construct have a plain
+    /// one of their own; a proxy is asked for it, and a bound function may have a getter or inherit it.
     pub(crate) fn construct_proto(&self, target: S::V) -> R<S::V> {
-        if self.store.class(target) == Class::Proxy {
-            let registers = self.store.registers();
-            let cx = Scope::open(self);
-            let saved = cx.root(registers[intrinsic::SCRATCH].get())?;
-            let rooted = cx.root(target)?;
-            let res = self.get(cx.cell(rooted)?, names::PROTOTYPE);
-            registers[intrinsic::SCRATCH].set(cx.peek(saved));
-            return res;
+        if self.store.class(target) != Class::Proxy {
+            if let Some(own) = self.store.own(target, names::PROTOTYPE).filter(|p| !p.attrs.accessor()) {
+                return Ok(own.value);
+            }
         }
-        let own = self.store.own(target, names::PROTOTYPE);
-        if own.as_ref().is_some_and(|p| p.attrs.accessor()) {
-            return Err(Halt::Unsupported("a getter for prototype"));
-        }
-        Ok(own.map(|p| p.value).unwrap_or(S::V::undefined()))
+        let _frame = self.origin.enter_aside();
+        let registers = self.store.registers();
+        let cx = Scope::open(self);
+        let saved = cx.root(registers[intrinsic::SCRATCH].get())?;
+        let rooted = cx.root(target)?;
+        let res = self.get(cx.cell(rooted)?, names::PROTOTYPE);
+        registers[intrinsic::SCRATCH].set(cx.peek(saved));
+        res
     }
 
     fn proxy_parts(&self, proxy: S::V, trap: &str) -> R<(S::V, S::V)> {
@@ -491,6 +491,7 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_define_own(&self, proxy: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        let _frame = self.origin.enter_aside();
         if matches!(key, Key::Private(_)) {
             return Ok(false);
         }
