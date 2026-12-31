@@ -1,6 +1,132 @@
 {
  "chrome": "148.0.7778.216",
  "cases": {
+  "left_after_another_source_and_play": {
+   "state": {
+    "paused": true,
+    "rs": 0,
+    "ns": 2,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "order": [
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "pause",
+    "<play AbortError>"
+   ]
+  },
+  "left_after_a_load_and_play": {
+   "state": {
+    "paused": true,
+    "rs": 0,
+    "ns": 3,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "order": [
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "pause",
+    "<play AbortError>",
+    "error"
+   ]
+  },
+  "left_after_what_a_player_sets": {
+   "state": {
+    "paused": true,
+    "rs": 0,
+    "ns": 2,
+    "at": 0,
+    "volume": 0.25,
+    "defaultRate": 1.5,
+    "first": "closed"
+   },
+   "order": [
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "pause",
+    "<play AbortError>"
+   ]
+  },
+  "left_after_a_source_taken_back": {
+   "state": {
+    "paused": true,
+    "rs": 0,
+    "ns": 3,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "order": [
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "error"
+   ]
+  },
+  "left_and_put_back_at_once": {
+   "state": {
+    "paused": false,
+    "rs": 0,
+    "ns": 2,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "order": [
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart"
+   ]
+  },
+  "left_and_put_back_later": {
+   "state": {
+    "paused": true,
+    "rs": 0,
+    "ns": 2,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "back": {
+    "paused": true,
+    "rs": 0,
+    "ns": 2,
+    "at": 0,
+    "volume": 1,
+    "defaultRate": 1,
+    "first": "closed"
+   },
+   "order": [
+    "abort",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "pause",
+    "<play AbortError>",
+    "<play back>"
+   ]
+  },
   "play_with_the_source": {
    "order": [
     "play",

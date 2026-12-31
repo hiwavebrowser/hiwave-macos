@@ -90,6 +90,13 @@ fn early_play(case: &str) {
     early_play_but(case, &[]);
 }
 
+fn without(ours: &mut serde_json::Value, want: &mut serde_json::Value, but: &[&str]) {
+    for answer in [want, ours] {
+        let order = answer["order"].as_array_mut().expect("order");
+        order.retain(|entry| !but.contains(&entry.as_str().unwrap_or_default()));
+    }
+}
+
 /// `early_play` without the entries `but` of the order.
 fn early_play_but(case: &str, but: &[&str]) {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
@@ -98,10 +105,7 @@ fn early_play_but(case: &str, but: &[&str]) {
     let mut page = Page::open_with(Some(Arc::new(SilentHost)));
     page.engine.execute_script(page.view, CASES).expect("cases");
     let mut ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
-    for answer in [&mut want, &mut ours] {
-        let order = answer["order"].as_array_mut().expect("order");
-        order.retain(|entry| !but.contains(&entry.as_str().unwrap_or_default()));
-    }
+    without(&mut ours, &mut want, but);
     assert_eq!(ours, want, "{case}");
 }
 
@@ -189,4 +193,55 @@ fn a_play_after_a_load_that_did_not_come_is_answered() {
          return { first, second: await second, third: await ended(r.v.play()), paused: r.v.paused };",
     );
     assert_eq!(ours, serde_json::json!({"first": "played", "second": "played", "third": "played", "paused": false}));
+}
+
+/// One that plays leaves the document in the task that gave it something else to load and called play():
+/// the load comes, the play() is that resource's, and the pause for leaving comes last.
+fn left(case: &str) {
+    left_but(case, &[]);
+}
+
+/// `left` without the entries `but` of the order.
+fn left_but(case: &str, but: &[&str]) {
+    let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    let mut want = receipt["cases"][case].clone();
+    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
+    page.engine.execute_script(page.view, CASES).expect("cases");
+    let mut ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
+    without(&mut ours, &mut want, but);
+    assert_eq!(ours, want, "{case}");
+    let media = &page.engine.views[&page.view].media;
+    assert!(!media.awaits_load(), "{case}: calls are left");
+    assert!(!media.audible(), "{case}");
+}
+
+#[test]
+fn a_video_that_leaves_after_another_source_and_a_play_stays_paused() {
+    left("left_after_another_source_and_play");
+    left("left_after_what_a_player_sets");
+}
+
+#[test]
+fn a_video_that_leaves_after_a_load_and_a_play_stays_paused() {
+    // The source cannot be attached a second time: its error comes at once here, before the pause.
+    left_but("left_after_a_load_and_play", &["error", "pause", "<play AbortError>", "<play NotSupportedError>"]);
+}
+
+#[test]
+fn a_video_put_back_at_once_plays_and_later_stays_paused() {
+    left("left_and_put_back_at_once");
+    left("left_and_put_back_later");
+}
+
+/// Its source taken back too, no load comes here (Chrome loads it twice): it pauses where it is.
+#[test]
+fn a_video_that_leaves_with_its_source_taken_back_stays_paused() {
+    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
+    page.engine.execute_script(page.view, CASES).expect("cases");
+    let ours = page.case(
+        "const out = await AUTOPLAY_CASES.left_after_a_source_taken_back(), at = window.__rig.v.currentTime; await sleep(300); \
+         return { paused: out.state.paused, still: window.__rig.v.currentTime === at, \
+         play: out.order.filter((l) => l[0] === '<'), last: out.order.filter((l) => l[0] !== '<').pop() };",
+    );
+    assert_eq!(ours, serde_json::json!({"paused": true, "still": true, "play": ["<play AbortError>"], "last": "pause"}));
 }
