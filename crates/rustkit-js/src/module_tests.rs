@@ -795,3 +795,62 @@ fn an_import_map_does_not_change_an_elements_src() {
     rt.evaluate_script("import('rk-module-src:https://site.test/other.js').catch(function (e) { log.push(e.name); });").unwrap();
     assert!(rt.take_module_requests().iter().all(|w| w.url.starts_with("rk-module-src:")));
 }
+
+// ---- a frame's module that waits, settled while the page's realm is the active one
+
+/// A frame, and `log` in it. The page has it as `frame`.
+fn frame_of(rt: &mut JsRuntime) -> crate::RealmId {
+    let page = rt.current_realm();
+    let frame = rt.create_realm().unwrap();
+    rt.expose_realm_global(page, "frame", frame).unwrap();
+    rt.evaluate_script("frame.log = new frame.Array();").unwrap();
+    frame
+}
+
+/// Starts `url` in `frame`: what it needs waits for a call of the `go` it leaves in its global.
+fn start_in(rt: &mut JsRuntime, frame: crate::RealmId, url: &str) -> ModuleHandle {
+    let mut site = Site::new(&[
+        ("https://site.test/dep.js", "log.push('waits'); export const v = await new Promise(a => { globalThis.go = a; }); log.push('goes on');"),
+        ("https://site.test/main.js", "import { v } from './dep.js'; log.push('main ' + v);"),
+        ("https://site.test/later.js", "import { v } from './dep.js'; await 0; log.push('later ' + v);"),
+    ]);
+    let page = rt.enter_realm(frame);
+    let (handle, state) = run(rt, &mut site, url);
+    rt.enter_realm(page);
+    assert_eq!(state, ModuleState::Evaluating);
+    handle
+}
+
+/// The logs are Chrome 148's. `modules`: whether the page has modules of its own.
+#[test]
+fn a_frames_module_that_waited_ends_in_the_frame() {
+    for modules in [false, true] {
+        for (url, went_on) in [("https://site.test/main.js", "main 5"), ("https://site.test/later.js", "later 5")] {
+            let mut rt = runtime();
+            if modules {
+                let mut own = Site::new(&[("https://site.test/own.js", "import './two.js'; log.push('own');"), ("https://site.test/two.js", "log.push('two');")]);
+                assert_eq!(run(&mut rt, &mut own, "https://site.test/own.js").1, ModuleState::Done);
+            }
+            let page_log = log(&mut rt);
+            let frame = frame_of(&mut rt);
+            let handle = start_in(&mut rt, frame, url);
+            rt.evaluate_script("frame.go(5);").unwrap();
+            assert_eq!(rt.poll_module(&handle), ModuleState::Done, "{url}, {modules}");
+            assert_eq!(realm_log(&mut rt, frame), format!("waits,goes on,{went_on}"));
+            assert_eq!(log(&mut rt), page_log, "nothing ran in the page");
+        }
+    }
+}
+
+/// Chrome 148 lets a removed frame's modules go on. Here a dropped realm is over, and its modules with it.
+#[test]
+fn a_dropped_frames_module_that_waited_does_nothing() {
+    let mut rt = runtime();
+    let frame = frame_of(&mut rt);
+    start_in(&mut rt, frame, "https://site.test/main.js");
+    rt.evaluate_script("var go = frame.go, theirs = frame.log;").unwrap();
+    assert!(rt.drop_realm(frame));
+    rt.evaluate_script("go(5);").unwrap();
+    rt.evaluate_script("log.push(theirs.includes('main 5'), log.includes('main 5'));").unwrap();
+    assert!(log(&mut rt).ends_with("false,false"), "{}", log(&mut rt));
+}
