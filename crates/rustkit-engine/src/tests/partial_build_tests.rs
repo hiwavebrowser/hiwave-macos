@@ -291,3 +291,24 @@ fn the_comparison_sees_a_write_that_was_lost() {
     let found = (0..4).filter(|lost| compare(page, 1, 4, &["style", "insert"], Some(*lost), &mut 0).is_some()).count();
     assert!(found >= 2, "{found} of 4");
 }
+
+/// A counter's text keeps or loses its edge spaces by the text beside it, which a write may change.
+#[test]
+fn a_counters_edge_spaces_follow_the_text_beside_it() {
+    let html = "<!doctype html><style>h2{float:left;counter-increment:c}h2::after{content:\" (\" counter(c) \") \"}</style><h2 id=h>x</h2>";
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
+    let before = splices_for_test().0;
+    for (first, then) in [("x", "x "), ("x ", "x"), ("x ", "")] {
+        let (mut partial, mut whole) = (Page::new(html), Page::new(html));
+        for text in [first, then] {
+            let script = format!("var h = document.getElementById('h'); h.textContent = '{text}'; h.getBoundingClientRect().width");
+            whole.run(&script);
+            whole.engine.relayout(whole.view).expect("relayout");
+            let want = whole.run("h.getBoundingClientRect().width");
+            assert_eq!(partial.run_partly(&script, &mut 0), want, "{first:?} then {then:?}");
+            assert_eq!(partial.painted(), whole.painted(), "{first:?} then {then:?}");
+        }
+    }
+    set_retained_styles_for_test(None);
+    assert!(splices_for_test().0 > before, "nothing was spliced: {:?}", splices_for_test().1);
+}
