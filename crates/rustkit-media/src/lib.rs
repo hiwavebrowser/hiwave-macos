@@ -61,8 +61,6 @@ pub mod avf {
         pub fn new() -> Arc<MediaSource> {
             Arc::new(MediaSource)
         }
-        /// Never called back: without a player nothing asks for bytes.
-        pub fn set_on_want(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
         pub fn set_info(&self, _content_type: Option<String>, _total: u64) {}
         /// macOS AVF registers a live-turn poke here; off-macOS media never wants bytes.
         pub fn set_on_want(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
