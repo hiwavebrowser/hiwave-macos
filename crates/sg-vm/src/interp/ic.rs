@@ -409,9 +409,12 @@ impl<S: Store> Vm<S> {
             return Ok(v);
         }
         // Nor does a unit of a string run code; what is past its end may be found in the prototype.
-        let index = key.get().as_int32().filter(|_| object.get().kind() == crate::store::Kind::String);
-        let unit = index.is_some_and(|i| self.store.with_string(object.get(), |s| usize::try_from(i).is_ok_and(|i| i < s.len())));
-        let _frame = (!unit).then(|| self.accessor_frame(at, op));
+        if let (crate::store::Kind::String, Some(i)) = (object.get().kind(), key.get().as_int32()) {
+            if let Some(unit) = self.store.with_string(object.get(), |s| s.get(usize::try_from(i).ok()?).copied()) {
+                return self.single_unit_string(unit);
+            }
+        }
+        let _frame = self.accessor_frame(at, op);
         self.get_element(object, key)
     }
 
