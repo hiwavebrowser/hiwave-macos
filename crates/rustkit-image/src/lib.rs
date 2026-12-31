@@ -69,6 +69,9 @@ pub enum ImageError {
 }
 
 #[cfg(test)]
+mod lock_order_tests;
+
+#[cfg(test)]
 mod svg_content_type_tests {
     use super::is_svg_content_type;
 

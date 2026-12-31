@@ -20,6 +20,9 @@ pub(crate) struct MseDecoder {
     /// Pictures out and not shown yet (presentation time, picture): with frames
     /// reordered, a picture comes out before the frames shown ahead of it.
     pictures: Vec<(f64, RgbaFrame)>,
+    /// How many frames were decoded.
+    #[cfg(test)]
+    decoded: usize,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -73,6 +76,8 @@ pub(crate) fn decode_shown(
             fed: 0,
             last_pts: f64::NEG_INFINITY,
             pictures: Vec::new(),
+            #[cfg(test)]
+            decoded: 0,
         });
     }
     let Some(d) = decoder.as_mut() else {
@@ -103,6 +108,10 @@ pub(crate) fn decode_shown(
         if d.fed < need {
             let batch = &gop[d.fed..need];
             d.fed = need;
+            #[cfg(test)]
+            {
+                d.decoded += batch.len();
+            }
             let res = if batch.len() > 1 {
                 d.vt.decode_batch_since(batch, min_pts)
             } else {
@@ -119,6 +128,10 @@ pub(crate) fn decode_shown(
         while d.fed < limit && !d.pictures.iter().any(|(t, _)| near(*t)) {
             let frame = gop[d.fed];
             d.fed += 1;
+            #[cfg(test)]
+            {
+                d.decoded += 1;
+            }
             match d.vt.decode_since(frame, min_pts) {
                 Ok(pictures) => d.pictures.extend(pictures),
                 Err(_) => {
@@ -188,3 +201,7 @@ pub(crate) fn decode_shown(
 ) -> Result<Option<RgbaFrame>, Undecodable> {
     Ok(None)
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "tests/mse_decode_tests.rs"]
+mod tests;
