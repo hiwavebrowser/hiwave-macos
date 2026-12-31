@@ -116,7 +116,8 @@ impl layout_ctx::ViewLayout {
 
     /// Forget the style of every element under `node`, which has no box: what reads left of them, and what
     /// builds left while they were shown. A read of one has it styled again. For whatever builds a part
-    /// of the page and keeps the rest.
+    /// of the page and keeps the rest. `held` stays as it is until the next build looks: this runs for each
+    /// hidden element that a build comes to.
     pub(crate) fn forget_hidden_notes(&self, node: &Rc<Node>) {
         let mut notes = self.boxless_styles.borrow_mut();
         if notes.is_empty() {
@@ -130,7 +131,6 @@ impl layout_ctx::ViewLayout {
             stack.extend(n.children().iter().cloned());
             stack.extend(n.shadow_root());
         }
-        self.hidden_styles.held.set(notes.values().any(|n| n.hidden));
     }
 
     /// Whether a read left a style of this hidden element. Not svg content's.
