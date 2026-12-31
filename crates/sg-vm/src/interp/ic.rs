@@ -458,7 +458,6 @@ impl<S: Store> Vm<S> {
     ) -> Result<S::V, Halt> {
         if !construct
             && !self.counting.get()
-            && self.loop_limit == u64::MAX
             && self.jit_enabled.get()
             && self.resuming.get().is_none()
         {
@@ -494,6 +493,7 @@ impl<S: Store> Vm<S> {
         end: usize,
         bridge: Bridge<'_>,
     ) -> Result<S::V, Halt> {
+        self.jit_windows.set(self.jit_windows.get() + 1);
         let registers = self.store.registers();
         if let Some(t) = this {
             registers[base + 1].set(t);
@@ -510,7 +510,7 @@ impl<S: Store> Vm<S> {
         let mut fuel = FUEL;
         let mut refuels = 0u64;
         let mut calls = 0u64;
-        let mut remaining = u64::MAX;
+        let mut remaining = self.loop_limit;
         let exit = sg_jit::execute(
             compiled,
             self,
@@ -550,7 +550,8 @@ impl<S: Store> Vm<S> {
             sg_jit::JitExit::Interrupted { pc } => {
                 if let Some(h) = at.f.finally_handler(pc as usize) {
                     registers[base + usize::from(h.value)].set(S::V::hole());
-                    self.resuming.set(Some(h.target));
+                    let stop_grace = Some(super::STOP_GRACE);
+                    self.resuming.set(Some(super::GoingOn { pc: h.target, remaining: Some(remaining), stop_grace }));
                     let res = self.execute_from(at, this, base, argc, false, bridge);
                     self.store.set_top(prev_top);
                     return res;
@@ -559,7 +560,7 @@ impl<S: Store> Vm<S> {
                 Err(Halt::Interrupted)
             }
             sg_jit::JitExit::Bailout { pc } => {
-                self.resuming.set(Some(pc));
+                self.resuming.set(Some(super::GoingOn { pc, remaining: Some(remaining), stop_grace: None }));
                 let res = self.execute_from(at, this, base, argc, false, bridge);
                 self.store.set_top(prev_top);
                 res
