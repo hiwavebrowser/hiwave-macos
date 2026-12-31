@@ -476,6 +476,8 @@ pub fn emit(n: &ir::Regex) -> CompiledRegex {
             group_names: Box::new([]),
             flags: n.flags,
             start_pred: startpredicate::predicate_for_re(n),
+            #[cfg(feature = "utf16")]
+            first_unit: crate::firstunit::first_unit(n),
         },
     };
     emitter.emit_node(&n.node);
