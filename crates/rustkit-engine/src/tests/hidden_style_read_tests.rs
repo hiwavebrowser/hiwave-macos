@@ -69,6 +69,45 @@ fn hidden_elements_read_as_in_chrome() {
     assert_eq!(different, DIFFERENT);
 }
 
+/// What reads as nothing: a shadow tree under a hidden element (`docs/layout/HIDDEN_STYLES.md`, Limits).
+fn in_hidden_shadow_tree(name: &str, step: usize, element: &str) -> bool {
+    name == "shadow_tree_in_hidden" && (1..=2).contains(&step) && ["k", "m", "l"].contains(&element)
+}
+
+/// Each step a task of its own, and the reads in a later one: after every step, or only after the last,
+/// the innermost elements first. A build between them keeps or forgets what reads and builds left.
+#[test]
+fn hidden_elements_read_as_in_chrome_in_later_tasks() {
+    let mut wrong = Vec::new();
+    for case in cases() {
+        let name = case["name"].as_str().unwrap();
+        let steps: Vec<&str> = case["chrome"].as_str().unwrap().split(" | ").collect();
+        for cold in [false, true] {
+            let (mut engine, view) = load(case["html"].as_str().unwrap());
+            for (step, chrome) in steps.iter().enumerate() {
+                eval(&mut engine, view, &format!("step({step}); 1"));
+                if cold && step + 1 < steps.len() {
+                    continue;
+                }
+                let order = if cold { ".reverse()" } else { "" };
+                let read = format!("every(document,[]).filter(function(e){{return e.id&&e.id!='s'}}){order}.map(one){order}.join(' / ')");
+                let got = eval(&mut engine, view, &read);
+                assert_eq!(got.split(" / ").count(), chrome.split(" / ").count(), "{name} step {step}");
+                for (got, chrome) in got.split(" / ").zip(chrome.split(" / ")) {
+                    let element = chrome.split(' ').next().unwrap();
+                    let known = DIFFERENT.contains(&&*format!("{name} {step} {element}"));
+                    let nothing = in_hidden_shadow_tree(name, step, element);
+                    let nothing = nothing && got.trim_start_matches(element).trim_matches([' ', ';']) == "none";
+                    if got != chrome && !known && !nothing {
+                        wrong.push(format!("{name} step {step} cold {cold}: chrome {chrome:?}, engine {got:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} reads differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// Every hidden element has the same style, every property of it, whether the elements are read one by
 /// one or styled all in one build: read forwards, backwards, and each with nothing styled before it.
 #[test]
@@ -175,12 +214,14 @@ fn many_reads_style_every_hidden_element_once() {
     let elements = 2_001;
     assert!(styled() - before <= elements + 2 * READS_ONE_BY_ONE as usize, "{} styled", styled() - before);
 
-    // That was for the page as it was: after a write, a read has only the way to its element styled.
-    for i in 0..3 {
+    // It may read as many after a write: the next build that a read asks for has them all. It did not, so
+    // from then on a read has only the way to its element styled.
+    for i in 0..4 {
         let before = styled();
         let read = format!("document.getElementById('v').style.width = '{i}px'; getComputedStyle(document.querySelector('.c50 b')).color");
         assert_eq!(eval(&mut engine, view, &read), "rgb(1, 2, 3)");
-        assert_eq!(styled() - before, 3, "round {i}: the list, the item and its content");
+        let expected = if i == 0 { elements } else { 3 };
+        assert_eq!(styled() - before, expected, "round {i}");
     }
 }
 
@@ -213,4 +254,43 @@ fn an_svg_read_while_hidden_has_its_content_styled_when_shown() {
     assert_eq!(read(&mut engine, "g"), "16px");
     eval(&mut engine, view, "document.getElementById('h').style.color = 'red'; document.getElementById('h').className = ''; 1");
     assert_eq!(read(&mut engine, "r"), "19px");
+}
+
+/// Script for `writes` writes with `reads` reads of hidden elements after each: how many read the wrong value.
+fn writes_with_reads(writes: usize, reads: usize) -> String {
+    format!(
+        "var h = document.getElementById('h'), li = document.querySelectorAll('#h li'), wrong = 0; \
+         for (var w = 0; w < {writes}; w++) {{ var c = 'rgb(' + w + ', 9, 9)'; h.style.color = c; \
+         for (var r = 0; r < {reads}; r++) if (getComputedStyle(li[r]).color !== c) wrong++; }} String(wrong)"
+    )
+}
+
+/// A page that reads many hidden elements after each write pays one build for a write, not two, and does
+/// not come to the end of a task's forced builds sooner. When it reads few again, a read styles few again.
+#[test]
+fn many_reads_after_each_write_cost_one_build_a_write() {
+    let builds = |engine: &Engine, view| {
+        let stats = engine.relayout_stats(view).unwrap();
+        stats.forced_layouts + stats.forced_styles
+    };
+    for reads in [17, 18, 40] {
+        let (mut engine, view) = load(&hidden_list(100));
+        assert_eq!(eval(&mut engine, view, &writes_with_reads(200, reads)), "0", "{reads} reads: wrong values");
+        let one_task = builds(&engine, view);
+        assert!(one_task <= 201, "{reads} reads: {one_task} builds for 200 writes");
+        // The same with a task for each write: the build after the task has no read and changes nothing.
+        for _ in 0..5 {
+            assert_eq!(eval(&mut engine, view, &writes_with_reads(1, reads)), "0");
+        }
+        let tasks = builds(&engine, view) - one_task;
+        assert!(tasks <= 5, "{reads} reads: {tasks} builds for 5 tasks");
+
+        let before = styled();
+        eval(&mut engine, view, "document.getElementById('v').style.width = '10px'; 1");
+        assert_eq!(styled() - before, 0, "{reads} reads: a build with no read styled hidden elements");
+        eval(&mut engine, view, &writes_with_reads(1, 1));
+        let before = styled();
+        eval(&mut engine, view, &writes_with_reads(1, 1));
+        assert_eq!(styled() - before, 2, "{reads} reads: the list and the item");
+    }
 }
