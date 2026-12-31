@@ -154,3 +154,39 @@ fn an_empty_element_given_a_source_and_played_in_one_task_plays() {
     early_play("the_source_and_play_on_an_empty_element");
     early_play_but("load_then_the_source_and_play", &["emptied"]);
 }
+
+/// A load that comes after the play() ends it: the video stays paused when its data is there. The first
+/// resource's `abort` fires here and not in Chrome.
+#[test]
+fn a_load_after_the_play_ends_it() {
+    for case in [
+        "a_load_after_another_source_and_play",
+        "a_play_between_a_load_and_another_source",
+        "two_sources_and_a_load",
+        "what_a_load_after_the_calls_keeps",
+    ] {
+        early_play_but(case, &["abort"]);
+    }
+}
+
+/// Taken back, the source is loaded again, and a MediaSource attaches once (Chrome's order; `abort` as above).
+#[test]
+fn a_source_taken_back_is_loaded_again() {
+    early_play_but("a_source_taken_back", &["abort"]);
+}
+
+/// Taken back with no call after it, no load comes here: what plays plays on, and play() is answered.
+#[test]
+fn a_play_after_a_load_that_did_not_come_is_answered() {
+    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
+    page.engine.execute_script(page.view, CASES).expect("cases");
+    let ours = page.case(
+        "const r = new Rig(); await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
+         await r.append(0, '/av/init.mp4'); for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`); \
+         const ended = (p) => Promise.race([p.then(() => 'played', (e) => e.name), sleep(1000).then(() => 'nothing')]); \
+         const first = await ended(r.v.play()), url = r.v.src; \
+         r.v.src = URL.createObjectURL(new MediaSource()); const second = ended(r.v.play()); r.v.src = url; \
+         return { first, second: await second, third: await ended(r.v.play()), paused: r.v.paused };",
+    );
+    assert_eq!(ours, serde_json::json!({"first": "played", "second": "played", "third": "played", "paused": false}));
+}

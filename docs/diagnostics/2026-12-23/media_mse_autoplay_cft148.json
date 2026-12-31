@@ -216,6 +216,84 @@
    "rs": 4,
    "moved": true
   },
+  "a_load_after_another_source_and_play": {
+   "order": [
+    "loadstart",
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false
+  },
+  "a_play_between_a_load_and_another_source": {
+   "order": [
+    "loadstart",
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false
+  },
+  "two_sources_and_a_load": {
+   "order": [
+    "loadstart",
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false
+  },
+  "what_a_load_after_the_calls_keeps": {
+   "order": [
+    "loadstart",
+    "<play AbortError>",
+    "emptied",
+    "loadstart",
+    "<data>",
+    "loadeddata",
+    "canplay"
+   ],
+   "paused": true,
+   "rs": 4,
+   "moved": false,
+   "volume": 0.5,
+   "muted": true,
+   "rate": 1.5,
+   "defaultRate": 1.5
+  },
+  "a_source_taken_back": {
+   "order": [
+    "<play AbortError>",
+    "emptied",
+    "play",
+    "waiting",
+    "loadstart",
+    "error",
+    "<play again NotSupportedError>",
+    "pause",
+    "<play later NotSupportedError>"
+   ],
+   "paused": true,
+   "rs": 0,
+   "ns": 3,
+   "error": 4,
+   "ms": "closed"
+  },
   "muted": {
    "kinds": [
     "loadeddata",

@@ -225,6 +225,21 @@ fn pause_seek_and_mute_do_not_wait_for_the_turn() {
     assert!(!muted(&page), "and heard again");
 }
 
+/// A page that goes on to another source, or loads again, does not play the old sound while it works on.
+#[test]
+fn a_load_and_another_source_do_not_wait_for_the_turn() {
+    let runs = |page: &Page| queue(page).expect("an output").1;
+    let mut page = playing(3);
+    script(&mut page, "window.url = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play()");
+    assert!(!runs(&page), "another source");
+    // Taken back with no call after it: no load comes, and it is heard again.
+    script(&mut page, "r.v.src = url");
+    run(&mut page, 400);
+    assert!(runs(&page), "plays on");
+    script(&mut page, "r.v.load()");
+    assert!(!runs(&page), "load()");
+}
+
 /// The tab is closed or muted while the page is busy: the window's thread silences it, and the
 /// page's does not start it again before it got to that (`PageSound`; the commands that do this are
 /// in `page_sound_tests`).

@@ -111,6 +111,64 @@ window.AUTOPLAY_CASES = (() => {
       play('play again');
       r.v.pause();
     }),
+    // A load after the play() ends it, whichever way script asks for that load.
+    a_load_after_another_source_and_play: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      await sleep(150);
+      r.v.src = url;
+      play('play');
+      r.v.load();
+    }),
+    a_play_between_a_load_and_another_source: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      await sleep(150);
+      r.v.load();
+      play('play');
+      r.v.src = url;
+      r.v.load();
+    }),
+    two_sources_and_a_load: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      await sleep(150);
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      r.v.src = url;
+      r.v.load();
+    }),
+    what_a_load_after_the_calls_keeps: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      await sleep(150);
+      r.v.src = url;
+      play('play');
+      r.v.volume = 0.5;
+      r.v.muted = true;
+      r.v.defaultPlaybackRate = 1.5;
+      r.v.playbackRate = 2;
+      r.v.load();
+    }).then((x) => { const v = window.__rig.v; return { ...x, volume: v.volume, muted: v.muted, rate: v.playbackRate, defaultRate: v.defaultPlaybackRate }; }),
+    // The new source is taken back before the task ends, on one that plays.
+    a_source_taken_back: async () => {
+      const r = new Rig();
+      window.__rig = r;
+      await r.open();
+      r.add(AV);
+      await fill(r);
+      const play = (name) => r.v.play().then(() => r.mark(`${name} resolved`), (e) => r.mark(`${name} ${e.name}`));
+      await r.v.play();
+      await sleep(200);
+      r.mark('play it');
+      const url = r.v.src;
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      r.v.src = url;
+      play('play again');
+      await sleep(400);
+      play('play later');
+      await sleep(200);
+      const all = r.log.slice(r.log.indexOf('<play it>') + 1);
+      const order = all.filter((l) => /^(v:(abort|emptied|loadstart|error|play|waiting|playing|pause):|<play)/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
+      return { order, paused: r.v.paused, rs: r.v.readyState, ns: r.v.networkState, error: r.v.error && r.v.error.code, ms: r.ms.readyState };
+    },
     // One that plays, then the next, as a player goes on to another video.
     another_source_while_it_plays: () => early(async (r, url, play) => {
       const one = new Rig();
