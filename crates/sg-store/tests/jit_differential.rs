@@ -877,28 +877,62 @@ fn jit_element_read_into_its_own_object_register_fills_the_cache() {
     assert_eq!(vm.ics_filled("named"), Some(2), "both keyed reads of m[i][j] are cached");
 }
 
+/// The output, how the program ended, and how many calls compiled code made through the VM.
+fn run_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vec<String>, Result<(), Halt>, u64) {
+    let mut vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(jit);
+    if let Some(limit) = limit {
+        vm.set_loop_iteration_limit(limit);
+    }
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+    let end = vm.run(id).map(|_| ());
+    (vm.output(), end, vm.jit_helper_calls())
+}
+
 /// Under a loop limit every call gets the limit anew and leaves its caller's count alone, also when machine code
-/// calls machine code.
+/// calls machine code, and when the call throws.
 #[test]
 fn jit_calls_under_a_loop_limit_count_per_frame() {
-    let run = |source: &str, jit: bool| {
-        let mut vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
-        vm.set_jit_enabled(jit);
-        vm.set_loop_iteration_limit(32);
-        sg_builtins::install(&vm).expect("builtins");
-        let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
-        let end = vm.run(id).map(|_| ());
-        (vm.output(), end)
-    };
-    for jit in [false, true] {
-        let within = "function step() { for (var k = 0; k < 15; k++) {} } \
-            function all() { for (var i = 0; i < 15; i++) step(); return 'done'; } \
-            for (var r = 0; r < 20; r++) all(); print(all());";
-        assert_eq!(run(within, jit), (vec!["done".to_string()], Ok(())), "jit {jit}");
-        let past = "function step() { for (var k = 0; k < 3; k++) {} } \
-            function all(n) { for (var i = 0; i < n; i++) step(); print('ended', n); } \
-            for (var r = 0; r < 20; r++) all(1); print('warm'); all(40);";
-        let (out, end) = run(past, jit);
-        assert_eq!((out.last().map(String::as_str), end), (Some("warm"), Err(Halt::Interrupted)), "jit {jit}");
+    const LIMIT: u64 = 32;
+    for (step, call) in [("", "step(own)"), ("throw 1;", "try { step(own); } catch (e) {}")] {
+        // Both functions are compiled when `all` runs with the counts asked for.
+        let program = |own: u64, calls: u64| {
+            format!(
+                "function step(own) {{ for (var k = 0; k < own; k++) {{}} {step} }} \
+                 function all(own, calls) {{ for (var i = 0; i < calls; i++) {{ {call}; }} }} \
+                 for (var r = 0; r < 20; r++) all(2, 10); print('warm'); all({own}, {calls}); print('done');"
+            )
+        };
+        let mut done = 0;
+        for own in LIMIT - 2..=LIMIT + 2 {
+            for calls in LIMIT - 2..=LIMIT + 2 {
+                let source = program(own, calls);
+                let (out, end, _) = run_under_limit(&source, Some(LIMIT), true);
+                let (want, want_end, _) = run_under_limit(&source, Some(LIMIT), false);
+                assert_eq!((&out, &end), (&want, &want_end), "{own} rounds in the callee, {calls} calls, {call}");
+                assert_eq!(out[0], "warm");
+                done += usize::from(end.is_ok());
+            }
+        }
+        // Up to the limit in both at once, and never past it in either.
+        assert_eq!(done, 9, "{call}");
+        assert_eq!(run_under_limit(&program(LIMIT + 9, 1), Some(LIMIT), true).1, Err(Halt::Interrupted));
+        assert_eq!(run_under_limit(&program(1, LIMIT + 9), Some(LIMIT), true).1, Err(Halt::Interrupted));
+    }
+}
+
+/// The app always sets a loop limit (`EngineConfig::script_loop_iteration_limit`): compiled code calls compiled code
+/// straight there too.
+#[test]
+fn jit_calls_go_straight_to_compiled_code_under_the_apps_loop_limit() {
+    let source = "function step(n) { return n + 1; } \
+        function all(calls) { var n = 0; for (var i = 0; i < calls; i++) n = step(n); return n; } \
+        for (var r = 0; r < 20; r++) all(10); print(all(20000));";
+    let (out, end, through_the_vm) = run_under_limit(source, Some(1_000_000_000), true);
+    assert_eq!((out, end), (vec!["20000".to_string()], Ok(())));
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        assert!((1..500).contains(&through_the_vm), "{through_the_vm} of 20,200 calls went through the VM");
+        assert_eq!(through_the_vm, run_under_limit(source, None, true).2, "as without a limit");
     }
 }

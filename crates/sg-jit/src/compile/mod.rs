@@ -10,7 +10,7 @@
 //! - `X25`: `T_BOOL_FALSE` (`0xFFF4_0000_0000_0000`)
 //! - `X26`: `helpers: *const JitHelpers`
 //! - `X27`: `call_ic_ptr: *const CallIc`
-//! - `X28`: `remaining: u64` (bounded loop iteration counter; `u64::MAX` when unbounded)
+//! - `X28`: `remaining: u64` (loop rounds left to this frame, from `ctx.loop_limit`; `u64::MAX` without a limit)
 
 mod arith;
 mod call;

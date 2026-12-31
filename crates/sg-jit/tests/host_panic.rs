@@ -65,7 +65,7 @@ fn run(func: &Function, host: &Host, fuel: &mut u32, remaining: &mut u64) -> Jit
     let (mut refuels, mut calls) = (0, 0);
     execute(
         &compiled, host, &registers, &ic, &call_ic, 0, 0, 0, func.frame_size() as u32, false, fuel, &mut refuels,
-        &mut calls, true, remaining, (0, 0), 0, 1,
+        &mut calls, u64::MAX, remaining, (0, 0), 0, 1,
     )
 }
 

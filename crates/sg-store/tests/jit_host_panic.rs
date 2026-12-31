@@ -133,15 +133,18 @@ fn the_vm_goes_on_after_a_panic_as_before_it() {
             function deep(n) { return n ? deep(n - 1) + 1 : 0; } print(deep(50));
             var stopped; try { (function f() { f(); })(); } catch (e) { stopped = e.name; } print(stopped);",
         );
+        // The first run tiers `after` up, and an error's stack does not name every compiled frame: the second is the one
+        // to compare with.
         assert_eq!(payload_of(&vm, after), None);
-        let before = vm.output();
+        let first = vm.output().len();
+        assert_eq!(payload_of(&vm, after), None);
+        let before = vm.output().split_off(first);
         assert!(before[0].starts_with("200 "), "{before:?}");
         assert_eq!(before[1..], ["50", "RangeError"]);
         for _ in 0..10 {
             assert_eq!(payload_of(&vm, hit), Some(Boom("host")), "jit {jit}");
         }
         assert_eq!(payload_of(&vm, after), None);
-        let all = vm.output();
-        assert_eq!(all[before.len()..], before[..], "jit {jit}: the same program answers as before the panics");
+        assert_eq!(vm.output().split_off(first + before.len()), before, "jit {jit}: the same program answers as before the panics");
     }
 }
