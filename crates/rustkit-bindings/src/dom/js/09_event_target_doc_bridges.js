@@ -55,7 +55,7 @@
         list.push({ cb: cb, capture: capture, once: flag(opts, 'once'), passive: passive, removed: false });
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
         if (signal != null && typeof signal.addEventListener === 'function') {
-            signal.addEventListener('abort', function () { t.removeEventListener(type, cb, capture); }, { once: true });
+            signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
         }
     };
     // Does `target` have a listener for `type` right now? For the installs
@@ -78,6 +78,8 @@
             }
         }
     };
+    // For the engine's own removals, which a page's wrapper does not see.
+    var removeFrom = uncurry(EventTarget.prototype.removeEventListener);
     // A listener's exception goes to the engine's error log, not to the
     // dispatcher (as in a browser, where it reaches window.onerror).
     var callNow = uncurry(Function.prototype.call);
@@ -351,7 +353,7 @@
                 var l = list[i];
                 if (l.removed || l.capture !== capture) continue;
                 if (only && !setHas(only.entries, l)) continue;
-                if (l.once) t.removeEventListener(type, l.cb, { capture: l.capture });
+                if (l.once) removeFrom(t, type, l.cb, l.capture);
                 var passiveBefore = passiveNow;
                 passiveNow = l.passive === true ? event : null;
                 try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
