@@ -278,7 +278,7 @@ fn a_slow_request_does_not_hold_the_live_turn() {
 /// The same for an image a script adds after the load (tools/real_window's
 /// `h4_slow`: an image held three seconds stopped the page for three
 /// seconds). The turn that finds the image starts its fetch and returns; a
-/// later turn keeps it and lays the page out again.
+/// later turn keeps it, and the page is laid out again within a frame.
 #[test]
 fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     let page = r#"<html><body style="margin:0"><div style="height:40px">early</div></body></html>"#;
@@ -334,13 +334,22 @@ fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     server.release();
     let released = std::time::Instant::now();
     let mut seen = 0;
-    while seen < 3 {
+    // An image kept and not laid out yet: while others still arrive, one layout per frame takes them.
+    let mut owed = false;
+    while seen < 3 || owed {
         assert!(released.elapsed() < std::time::Duration::from_secs(60), "{seen} of 3 slow images arrived");
         std::thread::sleep(std::time::Duration::from_millis(5));
         let turn = rt.block_on(engine.pump_live(view, 5));
         let now = kept(&engine);
-        assert_eq!(turn.relaid_out, now > seen, "a turn lays the page out again when it keeps an image, and only then");
+        owed |= now > seen;
         seen = now;
+        if turn.relaid_out {
+            assert!(owed, "a turn lays the page out again for an image it kept, and only then");
+            owed = false;
+        } else if owed {
+            assert!(seen < 3, "the last image is laid out in the turn that keeps it");
+            assert!(turn.next_timer_ms.is_some_and(|ms| ms <= LIVE_FRAME_MS), "the next turn is a frame away at most");
+        }
     }
     // The page and each image, once.
     assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);

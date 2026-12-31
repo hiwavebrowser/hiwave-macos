@@ -602,6 +602,11 @@ impl SvgPrepass {
         })
     }
 
+    /// Parsed svgs were given up: the next pre-pass runs in full.
+    pub(crate) fn forget_pass(&mut self) {
+        self.last_pass = None;
+    }
+
     pub(crate) fn note_pass(&mut self, document_root: &Rc<Node>, paint: &Rc<PaintMap>) {
         self.last_pass = Some((
             Rc::downgrade(document_root),
