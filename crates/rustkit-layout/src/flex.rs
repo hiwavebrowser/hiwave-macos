@@ -3763,9 +3763,8 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
         crate::BoxType::Block | crate::BoxType::AnonymousBlock => css_ratio?,
         // IMG1: a row image with an auto height takes it from its USED
         // width through its natural ratio (Chrome 148: a 400x200 image
-        // shrunk to 300 is 150 tall; the engine kept 200). An image with
-        // its own `aspect-ratio` keeps the replaced path; a `<video>` with no
-        // media yet has only that ratio.
+        // shrunk to 300 is 150 tall; the engine kept 200), or through the
+        // page's `aspect-ratio`, the only one of a `<video>` with no media.
         crate::BoxType::Image { .. } => row_replaced_ratio(b)?,
         _ => return None,
     };
@@ -3796,10 +3795,10 @@ fn preferred_ratio(b: &crate::LayoutBox) -> Option<f32> {
 }
 
 /// The ratio that gives an auto-height replaced box its height from its used width in a row: its
-/// natural one, or the page's `aspect-ratio` when it has sizes and no ratio of its own.
+/// natural one, or the page's `aspect-ratio` (`preferred_ratio`).
 fn row_replaced_ratio(b: &crate::LayoutBox) -> Option<f32> {
     match (&b.box_type, preferred_ratio(b)) {
-        (crate::BoxType::Image { url, .. }, Some(ratio)) if crate::key_has_no_ratio(url) => Some(ratio),
+        (crate::BoxType::Image { .. }, Some(ratio)) => Some(ratio),
         (_, Some(_)) => None,
         (_, None) => natural_image_ratio(b),
     }
