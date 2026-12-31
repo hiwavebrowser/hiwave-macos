@@ -126,11 +126,11 @@ impl Model {
         self.heap.borrow().active_realm
     }
 
-    pub(super) fn new_realm_impl(&self) -> u32 {
+    pub(super) fn new_realm_impl(&self) -> Option<u32> {
         let mut heap = self.heap.borrow_mut();
-        let id = u32::try_from(heap.realms.len()).expect("fewer than 2^32 realms");
+        let id = u16::try_from(heap.realms.len()).ok()?;
         heap.realms.push(Some(RealmData::default()));
-        id
+        Some(id.into())
     }
 
     pub(super) fn switch_realm_impl(&self, realm: u32) {
