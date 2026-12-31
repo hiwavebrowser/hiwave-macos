@@ -15,8 +15,10 @@ in V1.8.1. See the merged pull requests linked above.
 
 ## [V1.8.1] - 2026-12-31
 
-V1.8.0 with repairs and the new version number.
+V1.8.0 with repairs, the new look and the new version number.
 
+- Look: the window, tabs, menus, panels and start page have a new design
+  (#2632).
 - Memory: a page that is left lets go of its videos, their data and its
   pictures, and fonts no open page uses are held to a limit (#2625).
 - Video: a player taken out of the page and put back plays on (#2679, #2680).
@@ -24,8 +26,7 @@ V1.8.0 with repairs and the new version number.
 - Video: a stream whose pictures come in another order than they are shown
   keeps the ones it needs, up to 4K.
 - Tabs: closing the last tab unloads its page, and so does every other way a
-  tab is removed (#2628). Nothing of a closed tab's page shows up afterwards,
-  and Close Tab in the command palette shows the next tab.
+  tab is removed (#2628). Nothing of a closed tab's page shows up afterwards.
 - Web fonts: a file that several weights share (a variable font) is used for
   each of them, so bold text is bold, and the memory limit never takes a font
   that an open page declares (#2682, #2683).
