@@ -52,7 +52,7 @@ fn cases() -> Vec<[&'static str; 4]> {
     assert_eq!(version, "Chrome 148.0.7778.216");
     let lines: Vec<&str> = cases.lines().collect();
     let cases: Vec<[&str; 4]> = lines.chunks(4).map(|c| c.try_into().expect("four lines")).collect();
-    assert_eq!(cases.len(), 72);
+    assert_eq!(cases.len(), 74);
     cases
 }
 
@@ -232,5 +232,23 @@ fn the_embedder_s_functions_under_an_operation_are_left_out() {
             let origins: Vec<Option<bool>> = report.iter().map(|(_, withheld)| *withheld).collect();
             assert_eq!(origins, [Some(false), Some(false), None, None, Some(false), Some(false)], "compiled {jit}: {report:?}");
         }
+    }
+}
+
+/// `new.target` gives the new object its prototype: by a getter, or one that it inherits. The answers are Chrome's.
+#[test]
+fn a_bound_function_as_new_target_is_asked_for_its_prototype() {
+    let source = "function K() {} class P {} class Q extends P {} var o = {}, n = 0;
+        var B = function () {}.bind(); Object.defineProperty(B, 'prototype', { get() { n++; return o; } });
+        function proto(f, target) { return Object.getPrototypeOf(Reflect.construct(f, [], target)); }
+        for (var i = 1; i <= 40; i++) {
+            var all = [proto(K, B) === o, proto(class extends P {}, B) === o, n === 2 * i, proto(K, Q.bind()) === P.prototype,
+                proto(K, K.bind()) === Object.prototype];
+            if (all.includes(false)) throw all.join();
+        }";
+    for jit in [false, true] {
+        let vm = vm(jit);
+        let ended = vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies"));
+        assert_eq!(ended.map(|_| ()), Ok(()), "compiled {jit}");
     }
 }

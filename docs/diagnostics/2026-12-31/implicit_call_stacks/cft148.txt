@@ -235,6 +235,14 @@ prototype of a proxy of a class
 class P { constructor() {} } class K extends P { constructor() { super(); } } var X = new Proxy(K, { get(t, k) { if (k === "prototype") say(); return t[k]; } });
 return new X();
 say 1:24 | Object.get 2:137 | new K 2:66 | run 4:10 | 6:1
+prototype of a bound function
+class P { constructor() {} } class K extends P { constructor() { super(); } } var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });
+return Reflect.construct(K, [], B);
+say 1:24 | Function.get 2:158 | new K 2:66 | run 4:18 | 6:1
+prototype of a bound function, no parent
+function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });
+return Reflect.construct(K, [], B);
+say 1:24 | Function.get 2:96 | run 4:18 | 6:1
 a parameter named eval
 function f(eval) { return eval(1); }
 return f(say);

@@ -72,6 +72,8 @@ export const cases = [
   ['field initialiser', 'class K { x = say(); }', 'return new K();'],
   ['field of a proxy', 'class B { constructor() { return new Proxy({}, { defineProperty() { say(); } }); } } class K extends B { x = 1; constructor() { super(); } }', 'return new K();'],
   ['prototype of a proxy of a class', 'class P { constructor() {} } class K extends P { constructor() { super(); } } var X = new Proxy(K, { get(t, k) { if (k === "prototype") say(); return t[k]; } });', 'return new X();'],
+  ['prototype of a bound function', 'class P { constructor() {} } class K extends P { constructor() { super(); } } var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'return Reflect.construct(K, [], B);'],
+  ['prototype of a bound function, no parent', 'function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'return Reflect.construct(K, [], B);'],
   // A call that looks like a direct `eval`.
   ['a parameter named eval', 'function f(eval) { return eval(1); }', 'return f(say);'],
   ['a parameter named eval, spread', 'function f(eval) { return eval(...[1]); }', 'return f(say);'],
