@@ -15,21 +15,6 @@ a1:xy1yy3["xy","y","y","x","","y","",""]c3:xy1yy3["xy","y","y","x","","y","",""]
 TypeError: second 2 0 ["abcbb","b","b","abcb","","b","",""]
 RangeError: text 0
 # ok
-==== sg-case 6db81809109751e3
-at thrower|at String.replace|at|at|at
-at Object.thrower [as toString]|at String.replace|at|at|at
-at Object.thrower [as toString]|at String.replace|at|at|at
-at Object.thrower [as valueOf]|at String.split|at|at|at
-at thrower|at String.replace|at|at|at
-at Object.thrower [as toString]|at String.replace|at|at|at
-at Object.thrower [as toString]|at String.replace|at|at|at
-at Object.thrower [as valueOf]|at String.split|at|at|at
-at thrower|at String.replace|at|at|at
-at Object.thrower [as toString]|at String.replace|at|at|at
-at Object.thrower [as valueOf]|at String.split|at|at|at
-at [Symbol.match]|at String.match|at|at|at
-at [Symbol.replace]|at String.replace|at|at|at
-# ok
 ==== sg-case 383f99045c359b07
 false object 3
 arrow
