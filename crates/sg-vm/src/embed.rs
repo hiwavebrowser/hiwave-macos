@@ -109,6 +109,12 @@ impl<S: Store> Vm<S> {
         self.dynamic_import_with.set(Some(handler));
     }
 
+    /// Installs what is asked when a module's code is interrupted: whether the host did it, and not the engine's own
+    /// limit. [`Vm::module_stopped_by_host`] gives the answer again.
+    pub fn set_module_stop(&self, by_host: fn(&Vm<S>) -> bool) {
+        self.module_stop.set(Some(by_host));
+    }
+
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
     pub fn unpin(&self, handle: Persistent) {
         self.store.unpin(handle.0);
