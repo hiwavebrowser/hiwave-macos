@@ -389,6 +389,22 @@ impl std::ops::Index<&str> for AttrMap {
     }
 }
 
+/// The attributes whose value a selector compares without regard to ASCII case in an HTML document
+/// (HTML §4.17.2, "Case-sensitivity of selectors"), sorted.
+const VALUE_IGNORES_CASE: [&str; 46] = [
+    "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear",
+    "codetype", "color", "compact", "declare", "defer", "dir", "direction", "disabled", "enctype",
+    "face", "frame", "hreflang", "http-equiv", "lang", "language", "link", "media", "method",
+    "multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules",
+    "scope", "scrolling", "selected", "shape", "target", "text", "type", "valign", "valuetype",
+    "vlink",
+];
+
+/// Whether `[name=value]` ignores the case of the value.
+pub fn value_ignores_case(name: &str) -> bool {
+    VALUE_IGNORES_CASE.binary_search(&name).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::AttrMap;

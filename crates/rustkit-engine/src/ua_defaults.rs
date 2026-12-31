@@ -1,8 +1,10 @@
 //! Chrome 148 UA stylesheet defaults for form controls and HTML §15.4.2 replaced-element
 //! `aspect-ratio` presentational hints.
 
+use crate::style_share::html_dimension;
+
 /// HTML §15.4.2 "map to the aspect-ratio property": `img`, `video`, `canvas`, and `input[type=image]`
-/// carrying valid positive non-percentage `width` and `height` attributes contribute a presentational
+/// carrying valid non-percentage `width` and `height` attributes contribute a presentational
 /// hint `aspect-ratio: auto <width> / <height>` (above UA defaults, below author CSS).
 pub(crate) fn replaced_aspect_ratio_hints(
     tag: &str,
@@ -17,18 +19,11 @@ pub(crate) fn replaced_aspect_ratio_hints(
     if !eligible {
         return;
     }
-    let parse_dim = |raw: &str| -> Option<f32> {
-        let s = raw.trim();
-        if s.is_empty() || s.ends_with('%') {
-            return None;
-        }
-        let n: f32 = s.parse().ok()?;
-        (n.is_finite() && n > 0.0).then_some(n)
+    // A length and no percentage: `245`, and as old pages write it `245px`.
+    let length = |name: &str| -> Option<f32> {
+        html_dimension(attributes.get(name)?, false)?.strip_suffix("px")?.parse().ok()
     };
-    if let (Some(w), Some(h)) = (
-        attributes.get("width").and_then(|v| parse_dim(v)),
-        attributes.get("height").and_then(|v| parse_dim(v)),
-    ) {
+    if let (Some(w), Some(h)) = (length("width"), length("height")) {
         out.push(("aspect-ratio", format!("auto {w} / {h}")));
     }
 }
