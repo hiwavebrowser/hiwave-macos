@@ -229,7 +229,7 @@ impl LayoutCtx {
     /// has running records): its style is then more than its cascade.
     pub(crate) fn animate_style(
         &self,
-        element: &Node,
+        element: &rustkit_dom::Node,
         node: usize,
         style: &mut crate::ComputedStyle,
         stylesheets: &[rustkit_css::Stylesheet],
