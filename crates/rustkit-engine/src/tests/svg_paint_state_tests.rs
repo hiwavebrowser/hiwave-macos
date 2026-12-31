@@ -366,3 +366,58 @@ fn the_picture_after_a_hover_is_a_fresh_builds() {
         assert_eq!(icons, want, "{way}");
     }
 }
+
+/// With rules that read an icon's siblings: `(script, whether it changes what the rules read, the fill after it)`.
+const BESIDE: &[(&str, bool, (u8, u8, u8))] = &[
+    ("b.style.transform='translateX(3px)'", false, BLACK),
+    ("b.setAttribute('aria-valuenow','3')", false, BLACK),
+    ("b.className='other'", false, BLACK),
+    ("b.firstChild.data='other'", false, BLACK),
+    ("b.className='other on'", true, RED),
+    ("b.style.setProperty('--x','3px')", false, RED),
+    ("b.className='on'", false, RED),
+    ("b.className=''", true, BLACK),
+    ("b.setAttribute('data-green','')", true, GREEN),
+    ("b.removeAttribute('data-green')", true, BLACK),
+    ("b.setAttribute('disabled','')", true, BLUE),
+    ("b.removeAttribute('disabled')", true, BLACK),
+    ("b.id='orange'", true, ORANGE),
+    ("b.id='b'", true, BLACK),
+    ("b.firstChild.data=''", true, ORANGE),
+    ("b.firstChild.data='text'", true, BLACK),
+    ("b.after(document.createElement('i'))", true, BLACK),
+];
+
+/// The paint map is worked out again for a write that a rule could read, and for no other; what is painted is what
+/// a build from nothing paints.
+#[test]
+fn a_write_no_paint_rule_reads_keeps_the_paint_map() {
+    let html = "<!doctype html><style>body{margin:0}svg path{fill:rgb(0,0,0)}.on ~ p path{fill:rgb(255,0,0)}\
+        [data-green=''] ~ p path{fill:rgb(0,128,0)}button:disabled ~ p path{fill:rgb(0,0,255)}\
+        #orange ~ p path,button:not(.any):empty + p path{fill:rgb(255,165,0)}</style>\
+        <button id=b>text</button><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p>";
+    let (mut engine, view) = page(html);
+    engine.execute_script(view, "var b=document.getElementById('b')").expect("script");
+    for (script, read, fill) in BESIDE {
+        let before = SVG_PAINT_MAPS.with(std::cell::Cell::get);
+        engine.execute_script(view, script).expect("script");
+        engine.relayout(view).expect("relayout");
+        let maps = SVG_PAINT_MAPS.with(std::cell::Cell::get) - before;
+        assert_eq!(maps > 0, *read, "{script}: paint maps worked out: {maps}");
+        assert_eq!(path_fills(&engine, view), [*fill], "{script}");
+        let painted = list(&engine, view);
+        assert_eq!(painted, list_by_a_fresh_build(&mut engine, view), "{script}");
+    }
+}
+
+/// One rule whose answer hangs on more than names: every write is followed.
+#[test]
+fn a_rule_that_cannot_be_told_by_names_follows_every_write() {
+    let html = "<!doctype html><style>button:valid ~ p path{fill:rgb(255,0,0)}</style>\
+        <button id=b>text</button><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p>";
+    let (mut engine, view) = page(html);
+    let before = SVG_PAINT_MAPS.with(std::cell::Cell::get);
+    engine.execute_script(view, "document.getElementById('b').title='x'").expect("script");
+    engine.relayout(view).expect("relayout");
+    assert!(SVG_PAINT_MAPS.with(std::cell::Cell::get) > before);
+}
