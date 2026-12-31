@@ -7,6 +7,11 @@ async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rust
     fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
 }
 
+/// Whether every URL of a script's fetch, redirects included, is of the frame's origin: what a module of a frame must be.
+fn of_the_frame(frame: &Url, response: &rustkit_net::Response) -> bool {
+    !script_error_detail::of_response(Some(frame), response)
+}
+
 fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
     did_work && turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)
 }
@@ -958,6 +963,7 @@ impl Engine {
                         }
                         let fetched = fetch_in_turn(&loader, referrer.get_for(url.clone(), RequestDestination::Script)).await;
                         match fetched {
+                            Ok(response) if is_module && !of_the_frame(&target, &response) => continue,
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
@@ -1011,6 +1017,9 @@ impl Engine {
                             let outcome = match Url::parse(&requested.url) {
                                 Ok(u) if u.origin() == target.origin() => {
                                     match fetch_in_turn(&loader, referrer.get_for(u.clone(), RequestDestination::Script)).await {
+                                        Ok(response) if !of_the_frame(&target, &response) => {
+                                            Err("not same-origin with the frame".to_string())
+                                        }
                                         Ok(response) if response.ok() => {
                                             let final_url = response.url.to_string();
                                             let eligible = script_cors::integrity_eligible(Some(&target), &response, false);

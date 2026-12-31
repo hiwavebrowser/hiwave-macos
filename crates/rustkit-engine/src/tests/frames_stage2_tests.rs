@@ -601,6 +601,28 @@ window.loaded = false; document.getElementById('f').addEventListener('load', fun
     );
 }
 
+/// A frame's modules that are redirected within its origin run, as `src` and as an import.
+#[test]
+fn a_frames_modules_run_after_a_redirect_in_its_origin() {
+    let page = "<!doctype html><body><iframe id=f src=/mod.html></iframe><script>
+window.loaded = false; document.getElementById('f').addEventListener('load', function () { loaded = true; });
+</script></body>";
+    let child = "<!doctype html><body><script>window.order = [];</script><script type=module src=/redir_main.mjs></script></body>";
+    let server = serve_routes(vec![
+        ("/", "text/html", page.to_string()),
+        ("/mod.html", "text/html", child.to_string()),
+        ("/main.mjs", "text/javascript", "import { dep } from './redir_dep.mjs'; order.push(dep, 'main');".to_string()),
+        ("/dep.mjs", "text/javascript", "order.push('dep'); export const dep = 'dep-value';".to_string()),
+    ]);
+    let mut engine = Engine::new(config(true)).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let mut page = Page { engine, view, rt, server };
+    page.turns_until("window.loaded", Duration::from_secs(8));
+    assert_eq!(page.js("document.getElementById('f').contentWindow.order.join()"), r#"String("dep,dep-value,main")"#);
+}
+
 /// A module map is a document's (HTML §8.1.5.5, one per environment
 /// settings object), not the runtime's: a second frame that loads the same
 /// module URLs runs them again in its own window, and a frame's module that
