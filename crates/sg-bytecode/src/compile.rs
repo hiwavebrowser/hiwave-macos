@@ -1775,7 +1775,7 @@ impl<'a> Body<'a, '_> {
     fn declaration(&mut self, d: &Declaration) -> R {
         match d {
             // Created on entry to the function or block; sloppy block/switch decls copy to varEnv here.
-            Declaration::FunctionDeclaration(f) => self.annex_b_copy(f.name().sym()),
+            Declaration::FunctionDeclaration(f) => self.annex_b_copy(f.name().sym(), f.body().span().end()),
             Declaration::Lexical(d) => self.lexical(d),
             Declaration::ClassDeclaration(c) => self.class_declaration(c),
             // Created on entry to the function or block.

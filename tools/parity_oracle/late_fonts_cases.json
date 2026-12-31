@@ -186,6 +186,34 @@
    ]
   },
   {
+   "name": "the family after a file that is no font",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/nofont.ttf);  }@font-face { font-family: M; src: url(/a.ttf);  }span { font: 20px/20px L, M, monospace; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf /nofont.ttf"
+    }
+   ]
+  },
+  {
+   "name": "the family after a file that is no font, at the load",
+   "html": "<!doctype html><style>@font-face { font-family: L; src: url(/nofont.ttf);  }@font-face { font-family: M; src: url(/a.ttf);  }span { font: 20px/20px L, M, monospace; }</style><span id=a>XXXXX</span>",
+   "steps": [],
+   "chrome": [
+    {
+     "ahem": "a",
+     "requests": "/a.ttf /nofont.ttf"
+    }
+   ]
+  },
+  {
    "name": "the family after a subset that failed",
    "html": "<!doctype html><style>@font-face { font-family: L; src: url(/latin.ttf); unicode-range: U+0-7F; }@font-face { font-family: L; src: url(/missing.ttf); unicode-range: U+80-FF; }@font-face { font-family: M; src: url(/a.ttf); unicode-range: U+80-FF; }span { font: 20px/20px L, M, monospace; }</style><span id=a>XXXXX</span>",
    "steps": [
