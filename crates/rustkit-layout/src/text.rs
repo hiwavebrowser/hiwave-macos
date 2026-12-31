@@ -4665,7 +4665,7 @@ impl FontCacheKey {
     }
 }
 
-/// Maximum bytes of loaded webfont payloads retained across all partitions in [`FontLoader`].
+/// The bytes of loaded webfonts past which [`FontLoader::trim`] gives up those no open page declares.
 pub(crate) const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
 const FONT_FAILED_MAX_ENTRIES: usize = 4096;
 
@@ -4677,6 +4677,8 @@ pub struct FontLoader {
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
     pub(crate) failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    /// How many faces were taken out of `loaded`.
+    pub(crate) removals: std::sync::atomic::AtomicU64,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
     /// The order each document declares its faces in.
@@ -4704,6 +4706,7 @@ impl FontLoader {
             loaded: RwLock::new(HashMap::new()),
             access_seq: std::sync::atomic::AtomicU64::new(1),
             failed: RwLock::new(std::collections::HashSet::new()),
+            removals: Default::default(),
             pending: RwLock::new(Vec::new()),
             rule_order: Default::default(),
         }
@@ -4736,7 +4739,7 @@ impl FontLoader {
 
     /// Record a fetched face. The family/weight/style come from the key, so
     /// the bytes can never be filed under a different identity than the rule
-    /// that asked for them.
+    /// that asked for them. The caller trims to the budget ([`Self::trim`]): it knows the open pages.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
         let seq = self
             .access_seq
@@ -4757,10 +4760,7 @@ impl FontLoader {
             last_used: std::sync::atomic::AtomicU64::new(seq),
         };
         self.failed.write().unwrap().remove(&key);
-        let mut loaded = self.loaded.write().unwrap();
-        let insert_partition = key.partition.clone();
-        loaded.insert(key, entry);
-        Self::evict_over_budget(&mut loaded, &insert_partition);
+        self.loaded.write().unwrap().insert(key, entry);
     }
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
