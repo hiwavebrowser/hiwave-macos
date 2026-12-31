@@ -69,6 +69,9 @@ pub enum ImageError {
 }
 
 #[cfg(test)]
+mod lock_order_tests;
+
+#[cfg(test)]
 mod svg_content_type_tests {
     use super::is_svg_content_type;
 
@@ -382,9 +385,10 @@ impl ImageManager {
     /// final URL). Added to what was recorded before, never replacing it:
     /// a response answered from a cache may not repeat its redirects.
     pub fn record_response_urls(&self, url: &Url, urls: impl IntoIterator<Item = Url>) {
+        // `cache`, then `response_urls`: the one lock order, as in `begin_page`.
+        let cache = self.cache.read().unwrap();
         let mut map = self.response_urls.write().unwrap();
         if map.len() >= 2048 && !map.contains_key(url) {
-            let cache = self.cache.read().unwrap();
             map.retain(|u, _| cache.contains(u));
         }
         let kept = map.entry(url.clone()).or_default();
