@@ -121,8 +121,8 @@ fn a_dropped_childs_listeners_do_not_hold_it() {
                      dispatchEvent(new Event('b')); removeEventListener('b', heard); var all = n + ':' + child.own; child = null; all",
                 )
                 .unwrap();
-            // `heard` twice at the child's window is one listener.
-            assert!(matches!(got, JsValue::String(ref s) if s == "3:2"), "{got:?}");
+            // `heard` twice at the child's window is one listener; `mine` captures the second event too.
+            assert!(matches!(got, JsValue::String(ref s) if s == "3:3"), "{got:?}");
             assert!(parent.drop_child(child));
             probe
         })
