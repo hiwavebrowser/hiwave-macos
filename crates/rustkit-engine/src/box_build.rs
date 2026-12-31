@@ -1728,11 +1728,8 @@ impl layout_ctx::LayoutCtx {
         sib: SiblingContext,
         element: &ComputedStyle,
     ) -> Option<Box<rustkit_css::WebkitScrollbar>> {
-        let candidates: Vec<&Rule> = stylesheets
-            .iter()
-            .flat_map(|s| s.rules.iter())
-            .filter(|r| styles_scrollbar(r))
-            .collect();
+        let rules = scrollbar_rules(stylesheets);
+        let candidates: Vec<&Rule> = rules.iter().map(|&(s, r)| &stylesheets[s as usize].rules[r as usize]).collect();
         if candidates.is_empty() {
             return None;
         }
