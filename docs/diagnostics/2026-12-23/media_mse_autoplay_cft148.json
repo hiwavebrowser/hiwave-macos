@@ -1,6 +1,66 @@
 {
  "chrome": "148.0.7778.216",
  "cases": {
+  "play_with_the_source": {
+   "order": [
+    "play",
+    "waiting",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "play_before_the_source": {
+   "order": [
+    "play",
+    "waiting",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "play_when_open": {
+   "order": [
+    "play",
+    "waiting",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
+  "play_then_another_source": {
+   "order": [
+    "play",
+    "waiting",
+    "<play AbortError>",
+    "emptied",
+    "play",
+    "waiting",
+    "<data>",
+    "loadeddata",
+    "canplay",
+    "playing",
+    "<play again resolved>"
+   ],
+   "paused": false,
+   "rs": 4,
+   "moved": true
+  },
   "muted": {
    "kinds": [
     "loadeddata",
