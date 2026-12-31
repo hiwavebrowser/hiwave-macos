@@ -1,6 +1,6 @@
 //! What an instruction of the interpreter does that may run code of the page without being a call: conversions, `...`,
-//! `instanceof`, iterators, proxies. What they call has no [`Trace`](super::Trace) that says who made it, so the
-//! interpreter notes its instruction first. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
+//! `instanceof`, iterators, proxies. The interpreter notes its instruction first, so that a walk over the calls
+//! under way (`origin.rs`) comes by it. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
 //!
 //! Only an operand that can have such code is noted. Numbers, strings and plain fields pay nothing for it.
 

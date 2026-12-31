@@ -417,7 +417,7 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
         let scope = cx.child();
         scope.charge(1)?;
         let Some(value) = find_at(&scope, o, k)? else { continue };
-        let answer = scope.callback(&args, method, f, this, &[value, scope.number(k as f64), o])?;
+        let answer = scope.callback(method, f, this, &[value, scope.number(k as f64), o])?;
         match what {
             Each::Visit => {}
             Each::Every => {
