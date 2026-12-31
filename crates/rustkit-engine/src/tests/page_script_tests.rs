@@ -468,7 +468,7 @@ fn a_stalled_web_font_is_dropped_at_the_subresource_budget() {
         "waited for the stalled web font: {took:?}"
     );
     assert!(
-        engine.lctx.font_loader.is_failed(&key),
+        engine.views[&view].fonts_failed.borrow().contains(&key),
         "timeout must mark the face failed so relayout stops retrying it"
     );
     assert!(

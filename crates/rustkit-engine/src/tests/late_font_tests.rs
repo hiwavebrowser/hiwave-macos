@@ -201,6 +201,26 @@ fn a_font_that_another_view_loaded_is_drawn() {
     assert_eq!(a_font_loaded_in_another_view().0, ["a", "a"]);
 }
 
+/// What is kept from look to look has one limit, whatever the page declares and lists.
+#[test]
+fn what_a_look_keeps_is_bounded() {
+    let sheet: String = (0..500).map(|n| format!("@font-face {{ font-family: L; src: url(/f{n}.ttf); unicode-range: U+{:X}; }}\n", 0x4E00 + 2 * n)).collect();
+    let list = |n: usize| format!("{}, S{n}", vec!["L"; 200].join(", "));
+    let spans: String = (0..600).map(|n| format!("<i style='font-family: {}'>\u{8FFF}</i>", list(n))).collect();
+    let mut page = Page::open(&format!("<!doctype html><div id=t></div><template>{spans}</template>"));
+    page.run(&format!(
+        "var e = document.createElement('style'); e.textContent = {}; document.head.appendChild(e); \
+         document.getElementById('t').appendChild(document.querySelector('template').content);",
+        serde_json::to_string(&sheet).unwrap()
+    ));
+    let late = &page.engine.views[&page.view].late_fonts;
+    assert!(late.looks > 0 && page.state().1.is_empty());
+    let (styles, faces, bytes) = page.engine.views[&page.view].late_fonts.kept();
+    assert!(styles > 0 && bytes <= late_fonts::KEPT, "{styles} styles, {bytes} bytes");
+    // A family listed 200 times is there once.
+    assert_eq!(faces, 500 * styles);
+}
+
 #[test]
 fn the_first_utf8_byte_never_falls() {
     let leads = (0..=0x11_0000).map(late_fonts::utf8_lead);
