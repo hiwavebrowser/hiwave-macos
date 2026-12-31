@@ -220,6 +220,28 @@
    ]
   },
   {
+   "name": "one file for two weights, the second needed later",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; }@font-face { font-family: L; src: url(/a.ttf); font-weight: 700; }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);",
+    "document.getElementById('a').style.fontWeight = '700';"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf /a.ttf"
+    }
+   ]
+  },
+  {
    "name": "one file for two weights at the load",
    "html": "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; }@font-face { font-family: L; src: url(/a.ttf); font-weight: 700; }span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span> <span id=b style=\"font-weight: 700\">XXXXX</span>",
    "steps": [],
@@ -380,6 +402,50 @@
     {
      "ahem": "",
      "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a control asks for the font of what it draws",
+   "html": "<!doctype html><style></style><input type=password value=\"a\">",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+61; }@font-face { font-family: L; src: url(/latin.ttf); unicode-range: U+2022; }input { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/latin.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a control asks for the font of what it draws, typed",
+   "html": "<!doctype html><style></style><input id=i type=password>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+61; }@font-face { font-family: L; src: url(/latin.ttf); unicode-range: U+2022; }input { font-family: L; }\"; document.head.appendChild(e);",
+    "document.getElementById('i').focus();",
+    "TYPE a"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/latin.ttf"
     }
    ]
   },

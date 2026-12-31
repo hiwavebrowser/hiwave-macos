@@ -46,8 +46,12 @@ impl Page {
         }
     }
 
-    fn run(&mut self, script: &str) {
-        self.engine.execute_script(self.view, script).expect("script");
+    /// A step: script, or keys typed.
+    fn run(&mut self, step: &str) {
+        match step.strip_prefix("TYPE ") {
+            Some(keys) => assert!(self.engine.insert_text(self.view, keys)),
+            None => drop(self.engine.execute_script(self.view, step).expect("script")),
+        }
         self.turns();
     }
 
@@ -113,6 +117,37 @@ fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Two views of one site share its fonts, and each looks for itself what its text needs: a font
+/// that failed for the first is passed over in the second, which asks for the next family.
+#[test]
+fn a_view_learns_of_a_font_that_another_view_asked_for() {
+    let rules = |next: &str| {
+        format!(
+            "var e = document.createElement('style'); e.textContent = '@font-face {{ font-family: L; src: url(/missing.ttf); }} \
+             @font-face {{ font-family: M; src: url(/a.ttf); }} span {{ font: 20px/20px L, {next} monospace; }}'; \
+             document.head.appendChild(e);"
+        )
+    };
+    let show = "document.getElementById('a').textContent = 'XXXXX';";
+    let mut page = Page::open("<!doctype html><span id=a></span>");
+    let first = page.view;
+    let second = page.engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 200 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", page.server.port)).unwrap();
+    page.rt.block_on(page.engine.load_url(second, url)).expect("load");
+    // Both know the rules before either has text for them. Only the second names M.
+    for (view, next) in [(first, ""), (second, "M,")] {
+        page.view = view;
+        page.run(&rules(next));
+    }
+    page.view = first;
+    page.run(show);
+    assert_eq!(page.state(), (String::new(), vec!["/missing.ttf".to_string()]), "the first");
+    page.view = second;
+    page.run(show);
+    let asked = vec!["/a.ttf".to_string(), "/missing.ttf".to_string()];
+    assert_eq!(page.state(), ("a".to_string(), asked), "the second");
 }
 
 #[test]

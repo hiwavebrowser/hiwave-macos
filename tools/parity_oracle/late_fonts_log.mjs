@@ -1,5 +1,5 @@
 // Which web fonts a page fetches after its load, and what then shows them (LATE-FONTS). A server
-// logs the font requests; each case is a page and steps of script. After each step: which ids of
+// logs the font requests; each case is a page and steps of script or typed keys. After each step: which ids of
 // the page are drawn in Ahem (five characters at 20px are 100px wide), and the font requests so
 // far. Writes late_fonts_cases.json, which late_font_tests.rs runs through the engine.
 //
@@ -20,6 +20,8 @@ const style = (css) => `var e = document.createElement('style'); e.textContent =
 
 // Only an e with an acute accent needs this face.
 const ACCENT = face('L', '/a.ttf', 'unicode-range: U+E9;');
+
+const DRAWN = face('L', '/a.ttf', 'unicode-range: U+61;') + face('L', '/latin.ttf', 'unicode-range: U+2022;') + 'input { font-family: L; }';
 
 const CASES = [
   ['text a script adds asks for its subset',
@@ -42,6 +44,8 @@ const CASES = [
     face('M', '/a.ttf', 'unicode-range: U+80-FF;') + 'span { font: 20px/20px L, M, monospace; }', '<span id=a>XXXXX</span>'), [text('a', E)]],
   ['one file for two weights', page('', '<span id=a>XXXXX</span> <span id=b style="font-weight: 700">XXXXX</span>'),
     [style(face('L', '/a.ttf', 'font-weight: 400;') + face('L', '/a.ttf', 'font-weight: 700;') + SPAN)]],
+  ['one file for two weights, the second needed later', page('', '<span id=a>XXXXX</span>'),
+    [style(face('L', '/a.ttf', 'font-weight: 400;') + face('L', '/a.ttf', 'font-weight: 700;') + SPAN), "document.getElementById('a').style.fontWeight = '700';"]],
   ['one file for two weights at the load', page(face('L', '/a.ttf', 'font-weight: 400;') + face('L', '/a.ttf', 'font-weight: 700;') + SPAN,
     '<span id=a>XXXXX</span> <span id=b style="font-weight: 700">XXXXX</span>'), []],
   ['only the weight the text has', page('', '<span id=a>XXXXX</span>'),
@@ -54,6 +58,9 @@ const CASES = [
   ['a button', page('', '<input type=button value="&eacute;">'), [style(ACCENT + 'input { font-family: L; }')]],
   ['the option a select shows', page('', '<select><option>&eacute;<option>x</select>'), [style(ACCENT + 'select { font-family: L; }')]],
   ['another option of a select', page('', '<select><option>x<option>&eacute;</select>'), [style(ACCENT + 'select { font-family: L; }')]],
+  ['a control asks for the font of what it draws', page('', '<input type=password value="a">'), [style(DRAWN)]],
+  ['a control asks for the font of what it draws, typed', page('', '<input id=i type=password>'),
+    [style(DRAWN), "document.getElementById('i').focus();", 'TYPE a']],
   ['text in an inline svg', page('', '<svg width=50 height=50><text y=20>&eacute;</text></svg>'), [style(ACCENT + 'text { font-family: L; }')]],
   ['a family after one that has the text', page('', '<span id=a>XXXXX</span>'), [style(face('L', '/a.ttf') + 'span { font: 20px/20px monospace, L; }')]],
 ];
@@ -85,7 +92,7 @@ for (const [name, source, steps] of CASES) {
   await p.goto(base + '/');
   const chrome = [await read(p)];
   for (const step of steps) {
-    await p.evaluate(fill(step));
+    if (step.startsWith('TYPE ')) await p.keyboard.type(step.slice(5)); else await p.evaluate(fill(step));
     chrome.push(await read(p));
   }
   console.log(name, JSON.stringify(chrome));
