@@ -202,6 +202,7 @@
             // is the one it has. A play() waits for nothing where that one plays.
             if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {
                 l.owed = 0;
+                if (target.src === st.src) l.asked = null;
                 if (!st.paused && st.rs >= 3) l.pending.splice(0).forEach(function (x) { x[0](); });
             }
         }
@@ -214,6 +215,7 @@
         var after = [];
         if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
             reset.owed = 0;
+            reset.asked = null;
             after = reset.pending;   // `loadOwed` ended the earlier ones
             reset.pending = [];
         }

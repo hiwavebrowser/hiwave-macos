@@ -251,12 +251,14 @@
             });
         }
         // The load that a `src` set since the last call means: `newSource` for another URL than the engine
-        // last loaded, seen for the first time; `load` where script took such a one back.
+        // last loaded, seen for the first time; `load` where script takes such a one back before the engine
+        // got to it (`asked` is given up with `owed`).
         function newSource(el) {
             var l = mediaLocalOf(el), now = mstate(el).src, src = el.hasAttribute('src') ? el.src : now, asked = l.asked;
+            if (!now || src === asked) return null;
             l.asked = src === now ? null : src;
-            if (src === now) return asked === null ? null : 'load';
-            return !now || src === asked ? null : 'newSource';
+            if (src !== now) return 'newSource';
+            return asked === null ? null : 'load';
         }
         media.load = function load() {
             newSource(this);
