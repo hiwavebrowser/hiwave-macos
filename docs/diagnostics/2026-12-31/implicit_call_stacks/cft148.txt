@@ -263,3 +263,27 @@ five deep by operations
 function e(w) { if (!w) say(); } function d() { e(...[0]); } function c(w) { if (!w) +{ valueOf: d }; } function b() { c(...[0]); } function a(w) { if (!w) +{ valueOf: b }; } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }
 a();
 say 1:24 | e 2:25 | Object.d [as valueOf] 2:49 | c 2:86 | Object.b [as valueOf] 2:120 | a 2:157 | run 4:3 | 6:1
+nested: a spread in valueOf in sort
+var o = { valueOf() { return say(...[1]); } };
+[2, 1].sort(() => +o);
+say 1:24 | Object.valueOf 2:30 | 4:21 | Array.sort (<anonymous>) | run 4:10 | 6:1
+nested: a getter in toString in forEach
+var p = { get x() { say(); } }, o = { toString() { return p.x; } };
+[1].forEach(() => `${o}`);
+say 1:24 | get x 2:21 | Object.toString 2:61 | 4:21 | Array.forEach (<anonymous>) | run 4:7 | 6:1
+nested: replace in a spread
+function f(s) { return s.replace("a", () => say()); }
+return f(...["a"]);
+say 1:24 | 2:45 | String.replace (<anonymous>) | f 2:26 | run 4:10 | 6:1
+nested: an iterator in Array.from in valueOf
+var l = { [Symbol.iterator]() { return { next() { say(); } }; } }, o = { valueOf() { return Array.from(l); } };
+return o * 2;
+say 1:24 | Object.next 2:51 | Array.from (<anonymous>) | Object.valueOf 2:99 | run 4:12 | 6:1
+nested: call in apply with spreads
+function g() { say(); } function f() { g.call(...[null]); }
+return f.apply(null, [...[1]]);
+say 1:24 | g 2:16 | f 2:42 | run 4:12 | 6:1
+nested: a proxy in JSON.stringify
+var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });
+return JSON.stringify(p);
+say 1:24 | Object.get 2:56 | JSON.stringify (<anonymous>) | run 4:15 | 6:1

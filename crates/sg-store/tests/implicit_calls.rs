@@ -4,7 +4,7 @@
 //! record.mjs beside it.
 
 use sg_store::HeapStore;
-use sg_vm::{Halt, Vm};
+use sg_vm::{Halt, ScriptOrigin, Vm};
 
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-31/implicit_call_stacks/cft148.txt");
 
@@ -12,12 +12,35 @@ const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-31/implicit
 /// closed counts as a new one, at the pattern; a class's default constructor has no place in the source.
 const NOT_YET: [&str; 3] = ["array pattern", "rest of an array pattern", "field initialiser"];
 
+/// As [`NOT_YET`], for the text.
+const TEXT_NOT_YET: [&str; 3] = NOT_YET;
+
+/// Native methods that have no line in a stack yet, as Chrome names them.
+const NATIVE_NOT_YET: [&str; 6] = [
+    "Array.sort (<anonymous>)",
+    "String.replace (<anonymous>)",
+    "Array.from (<anonymous>)",
+    "JSON.stringify (<anonymous>)",
+    "o.next (<anonymous>)",
+    "g.next (<anonymous>)",
+];
+
 fn vm(jit: bool) -> Vm<HeapStore> {
     let vm = Vm::new(HeapStore::new(1 << 18, 0)).expect("vm");
     vm.set_jit_enabled(jit);
     sg_builtins::install(&vm).expect("builtins");
     vm.set_allow_unworded_messages(true);
     vm
+}
+
+/// Name, lines 2 and 4 of the script, and the frames of its `Error`.
+fn cases() -> Vec<[&'static str; 4]> {
+    let (version, cases) = CHROME.split_once('\n').expect("a first line");
+    assert_eq!(version, "Chrome 148.0.7778.216");
+    let lines: Vec<&str> = cases.lines().collect();
+    let cases: Vec<[&str; 4]> = lines.chunks(4).map(|c| c.try_into().expect("four lines")).collect();
+    assert_eq!(cases.len(), 72);
+    cases
 }
 
 /// The lines of the script's frames, the innermost first. `turns`: how often `run` has run and thrown before.
@@ -38,11 +61,8 @@ fn thrown(jit: bool, turns: u32, declared: &str, does: &str) -> (Vec<u32>, Vec<S
 
 #[test]
 fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
-    let mut lines = CHROME.lines();
-    assert_eq!(lines.next(), Some("Chrome 148.0.7778.216"));
-    let (mut wrong, mut cases) = (Vec::new(), 0);
-    while let (Some(name), Some(declared), Some(does), Some(stack)) = (lines.next(), lines.next(), lines.next(), lines.next()) {
-        cases += 1;
+    let mut wrong = Vec::new();
+    for [name, declared, does, stack] in cases() {
         // A native method has no line, and is no frame of a report.
         let chrome: Vec<u32> = stack
             .split(" | ")
@@ -55,7 +75,6 @@ fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
             }
         }
     }
-    assert_eq!(cases, 66);
     assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
 }
 
@@ -71,5 +90,125 @@ fn a_script_that_writes_a_global_by_a_declaration_is_in_the_frames() {
         assert_eq!((run(first), run(second)), (Ok(()), Err(Halt::Throw)));
         let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| format!("{} {}:{}", f.function, f.line, f.column)).collect();
         assert_eq!(frames, ["say 1:18", "set 2:51", " 2:19"], "compiled {jit}");
+    }
+}
+
+/// The frames of `e.stack`, as the recording has them. `turns` as for [`thrown`].
+fn stack(jit: bool, turns: u32, declared: &str, does: &str) -> String {
+    let vm = vm(jit);
+    // The Error is made in the column where it is in the recording.
+    let source = format!(
+        "function say(){{throw E=new Error('m'); }}\n{declared}\nfunction run() {{\n  {does}\n}} for (var i = 0; i < {turns}; i++) try {{ run(); }} catch (e) {{}}\nrun();\n"
+    );
+    let _ = vm.run(vm.load(&sg_bytecode::compile(&source, 1 << 20).expect("compiles")).expect("verifies"));
+    let told = vm.run(vm.load(&sg_bytecode::compile("print(E.stack);", 1 << 20).expect("compiles")).expect("verifies"));
+    assert_eq!(told.map(|_| ()), Ok(()), "{does}");
+    let text = vm.output().join("\n");
+    let frames = text.lines().skip(1).map(|line| line.trim_start().trim_start_matches("at ").replace("(<anonymous>:", "").replace("<anonymous>:", ""));
+    frames.map(|f| if f.contains("(<") { f } else { f.replace(')', "") }).collect::<Vec<_>>().join(" | ")
+}
+
+#[test]
+fn a_stack_goes_on_with_the_function_that_runs_page_code_by_an_operation() {
+    let mut wrong = Vec::new();
+    for [name, declared, does, chrome] in cases() {
+        // Ours has no name for the kind of `this`, and few native methods have a line yet.
+        let page = |frame: &&str| !NATIVE_NOT_YET.contains(frame);
+        let own = |frame: &str| match frame.split_once(' ') {
+            Some((function, at)) if !frame.contains("(<") => format!("{} {at}", function.rsplit('.').next().unwrap_or("")),
+            _ => frame.to_owned(),
+        };
+        let chrome = chrome.split(" | ").filter(page).map(own).collect::<Vec<_>>().join(" | ");
+        for (jit, turns) in [(false, 0), (true, 0), (true, 40)] {
+            let ours = stack(jit, turns, declared, does);
+            if (ours != chrome) != TEXT_NOT_YET.contains(&name) {
+                wrong.push(format!("{name}, compiled {jit}, after {turns} turns:\n    ours   {ours}\n    Chrome {chrome}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Runs `scripts`, each as code of its origin, and the last has to throw. The frames of `e.stack`, and those of the report.
+fn both(jit: bool, scripts: &[(&str, Option<bool>, &str)]) -> (Vec<String>, Vec<(String, Option<bool>)>) {
+    let vm = vm(jit);
+    let mut ended = Ok(());
+    for (name, withheld, source) in scripts {
+        let main = sg_bytecode::compile(source, 1 << 20).expect("compiles");
+        ended = vm.run(vm.load_with_origin(&main, ScriptOrigin { name: (*name).into(), withheld: *withheld }).expect("verifies")).map(|_| ());
+    }
+    assert_eq!(ended, Err(Halt::Throw));
+    let report = vm.take_throw_frames().into_iter().map(|f| (format!("{}:{}", f.origin.name, f.line), f.origin.withheld)).collect();
+    let cx = vm.scope();
+    let error = cx.caught().expect("an error");
+    let text = cx.get(error, cx.key("stack").expect("a key")).and_then(|text| cx.to_units(text)).expect("a stack");
+    let text = String::from_utf16_lossy(&text);
+    (text.lines().skip(1).map(|line| line.trim_start().trim_start_matches("at ").to_owned()).collect(), report)
+}
+
+const SAY: &str = "function say() { throw new Error('m'); }";
+
+/// How often the last script has run its function before: not at all, and until it is compiled.
+fn turns(body: &str) -> [String; 2] {
+    [0, 40].map(|n| format!("{body}\nfor (var i = 0; i < {n}; i++) try {{ run(); }} catch (e) {{}}\nrun();"))
+}
+
+/// Every operation and native method counts for `Error.stackTraceLimit`: a shorter stack is the start of the long one.
+#[test]
+fn the_limit_of_a_stack_counts_the_frames_under_an_operation() {
+    let body = "var o = { valueOf() { return say(...[1]); } };\nfunction run() { [1].forEach(() => +o); }";
+    for jit in [false, true] {
+        for source in turns(body) {
+            let limited = |limit: u32| both(jit, &[("a.js", Some(false), &format!("{SAY}\nError.stackTraceLimit = {limit};")), ("b.js", Some(false), &source)]).0;
+            let all = limited(50);
+            let names: Vec<&str> = all.iter().map(|frame| frame.split(" (").next().unwrap_or("")).collect();
+            assert_eq!(names, ["say", "valueOf", "b.js:2:41", "Array.forEach", "run", "b.js:4:1"], "compiled {jit}");
+            for limit in 0..all.len() {
+                assert_eq!(limited(limit as u32), all[..limit], "compiled {jit}, limit {limit}");
+            }
+        }
+    }
+}
+
+/// `Error.captureStackTrace(error, f)` leaves out `f` and what is above it also where operations are between.
+#[test]
+fn a_function_under_an_operation_can_be_left_out() {
+    let body = "var o = { valueOf() { var e = new Error('m'); Error.captureStackTrace(e, inner); throw e; } };
+function inner() { return +o; }\nfunction run() { return inner(...[1]); }";
+    for jit in [false, true] {
+        for source in turns(body) {
+            let (text, _) = both(jit, &[("a.js", Some(false), &source)]);
+            assert_eq!(text, ["run (a.js:3:25)", "a.js:5:1"], "compiled {jit}");
+        }
+    }
+}
+
+/// A script of another origin whose errors are withheld keeps its frames in the text, which only the page's own code can
+/// read, and the report says of each frame whether it is withheld.
+#[test]
+fn a_withheld_script_s_frames_under_an_operation_say_so() {
+    let theirs = "var theirs = { valueOf() { return say(...[1]); } };";
+    for jit in [false, true] {
+        for source in turns("function run() { return +theirs; }") {
+            let (text, report) = both(jit, &[("own.js", Some(false), SAY), ("their.js", Some(true), theirs), ("page.js", Some(false), &source)]);
+            assert_eq!(text, ["say (own.js:1:24)", "valueOf (their.js:1:35)", "run (page.js:1:25)", "page.js:3:1"], "compiled {jit}");
+            let frames = [("own.js:1", false), ("their.js:1", true), ("page.js:1", false), ("page.js:3", false)];
+            assert_eq!(report, frames.map(|(at, withheld)| (at.to_owned(), Some(withheld))), "compiled {jit}");
+        }
+    }
+}
+
+/// What the embedder's code does between two functions of the page is not in the text, nor are the native methods that it
+/// calls. The report has its frames, marked as such.
+#[test]
+fn the_embedder_s_functions_under_an_operation_are_left_out() {
+    let theirs = "function dispatch(f) { [1].forEach(function each() { return +{ valueOf: f }; }); }";
+    for jit in [false, true] {
+        for source in turns("function heard() { say(...[1]); }\nfunction run() { dispatch(...[heard]); }") {
+            let (text, report) = both(jit, &[("own.js", Some(false), SAY), ("host.js", None, theirs), ("page.js", Some(false), &source)]);
+            assert_eq!(text, ["say (own.js:1:24)", "heard (page.js:1:20)", "run (page.js:2:18)", "page.js:4:1"], "compiled {jit}");
+            let origins: Vec<Option<bool>> = report.iter().map(|(_, withheld)| *withheld).collect();
+            assert_eq!(origins, [Some(false), Some(false), None, None, Some(false), Some(false)], "compiled {jit}: {report:?}");
+        }
     }
 }

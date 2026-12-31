@@ -82,6 +82,13 @@ export const cases = [
   ['generator that goes on', 'function* o() { yield 1; say(); }', 'for (var x of o()) ;'],
   ['five deep', 'function e(w) { if (!w) say(); } function d() { e(); } function c(w) { if (!w) d(); } function b() { c(); } function a(w) { if (!w) b(); } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
   ['five deep by operations', 'function e(w) { if (!w) say(); } function d() { e(...[0]); } function c(w) { if (!w) +{ valueOf: d }; } function b() { c(...[0]); } function a(w) { if (!w) +{ valueOf: b }; } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
+  // One in another.
+  ['nested: a spread in valueOf in sort', 'var o = { valueOf() { return say(...[1]); } };', '[2, 1].sort(() => +o);'],
+  ['nested: a getter in toString in forEach', 'var p = { get x() { say(); } }, o = { toString() { return p.x; } };', '[1].forEach(() => `${o}`);'],
+  ['nested: replace in a spread', 'function f(s) { return s.replace("a", () => say()); }', 'return f(...["a"]);'],
+  ['nested: an iterator in Array.from in valueOf', 'var l = { [Symbol.iterator]() { return { next() { say(); } }; } }, o = { valueOf() { return Array.from(l); } };', 'return o * 2;'],
+  ['nested: call in apply with spreads', 'function g() { say(); } function f() { g.call(...[null]); }', 'return f.apply(null, [...[1]]);'],
+  ['nested: a proxy in JSON.stringify', 'var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });', 'return JSON.stringify(p);'],
 ];
 
 // Two scripts, one after the other: [name, the first, the second].
