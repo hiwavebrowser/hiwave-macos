@@ -5,9 +5,10 @@ use super::{
     T_UNDEFINED,
 };
 use crate::arm64::*;
+use crate::frames::SaveArea;
 use crate::{CallIc, CallIcSlot, JitCtx, JitHelpers, CALL_IC_LEXICAL, CALL_IC_WAYS, EXIT_RETURN};
 use sg_bytecode::{Function, Op};
-use std::mem::offset_of;
+use std::mem::{offset_of, size_of};
 
 pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue: Label) -> bool {
     match op {
@@ -174,6 +175,12 @@ fn emit_direct_call_fast(
     a.cmp_w(W11, W12);
     a.b_cond(Cond::Hs, slow_call);
 
+    // Past the VM's share of the native stack the host makes the call, which ends in a RangeError.
+    a.mov_x(X0, SP);
+    a.ldr_x(X1, X20, offset_of!(JitCtx, stack_limit) as u32);
+    a.cmp_x(X0, X1);
+    a.b_cond(Cond::Lo, slow_call);
+
     a.ldr_w(W12, X20, offset_of!(JitCtx, frame_base) as u32);
     a.add_w_imm(W12, W12, u16::from(w));
     a.ldrh(W15, X10, offset_of!(CallIc, frame_size) as u32);
@@ -221,19 +228,21 @@ fn emit_direct_call_fast(
     a.b(fill_loop);
     a.bind(fill_done);
 
-    // Save caller metadata on stack (48 bytes, 16-byte aligned).
-    a.sub_x_imm(SP, SP, 48);
+    // Save caller metadata on stack. `JitFrame::caller` reads it.
+    a.sub_x_imm(SP, SP, size_of::<SaveArea>() as u16);
     a.ldr_w(W0, X20, offset_of!(JitCtx, frame_base) as u32);
     a.ldr_w(W1, X20, offset_of!(JitCtx, frame_top) as u32);
     a.ldr_w(W2, X20, offset_of!(JitCtx, loaded_id) as u32);
     a.ldr_w(W3, X20, offset_of!(JitCtx, constructing) as u32);
-    a.str_w(W0, SP, 0);
-    a.str_w(W1, SP, 4);
-    a.str_w(W2, SP, 8);
-    a.str_w(W3, SP, 12);
-    a.str_x(X22, SP, 16);
-    a.str_x(X27, SP, 24);
-    a.str_w(W11, SP, 32);
+    a.str_w(W0, SP, offset_of!(SaveArea, base) as u32);
+    a.str_w(W1, SP, offset_of!(SaveArea, top) as u32);
+    a.str_w(W2, SP, offset_of!(SaveArea, loaded_id) as u32);
+    a.str_w(W3, SP, offset_of!(SaveArea, constructing) as u32);
+    a.str_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
+    a.str_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
+    a.str_w(W11, SP, offset_of!(SaveArea, depth) as u32);
+    a.mov_imm32(W0, pc as u32);
+    a.str_w(W0, SP, offset_of!(SaveArea, pc) as u32);
 
     // Install callee metadata into ctx.
     let top_ok = a.label();
@@ -265,14 +274,14 @@ fn emit_direct_call_fast(
 
     // Reload fuel and restore caller metadata.
     a.ldr_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
-    a.ldr_w(W1, SP, 0);
-    a.ldr_w(W2, SP, 4);
-    a.ldr_w(W3, SP, 8);
-    a.ldr_w(W4, SP, 12);
-    a.ldr_x(X22, SP, 16);
-    a.ldr_x(X27, SP, 24);
-    a.ldr_w(W5, SP, 32);
-    a.add_x_imm(SP, SP, 48);
+    a.ldr_w(W1, SP, offset_of!(SaveArea, base) as u32);
+    a.ldr_w(W2, SP, offset_of!(SaveArea, top) as u32);
+    a.ldr_w(W3, SP, offset_of!(SaveArea, loaded_id) as u32);
+    a.ldr_w(W4, SP, offset_of!(SaveArea, constructing) as u32);
+    a.ldr_x(X22, SP, offset_of!(SaveArea, ic_ptr) as u32);
+    a.ldr_x(X27, SP, offset_of!(SaveArea, call_ic_ptr) as u32);
+    a.ldr_w(W5, SP, offset_of!(SaveArea, depth) as u32);
+    a.add_x_imm(SP, SP, size_of::<SaveArea>() as u16);
 
     a.str_w(W1, X20, offset_of!(JitCtx, frame_base) as u32);
     a.str_w(W2, X20, offset_of!(JitCtx, frame_top) as u32);

@@ -246,16 +246,14 @@ fn frames<S: Store>(
 ) -> Vec<u16> {
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
-    let mut depth = 0;
-    let mut caller = args;
+    let mut calls = args.frames();
     while left > 0 {
         *visited += 1;
-        let Some((callee, f, pc, construct)) = caller.frame(depth) else {
-            let Some((method, parent)) = caller.callback_parent() else {
+        let Some(call) = calls.next() else {
+            let Some((method, parent)) = calls.method() else {
                 break;
             };
-            caller = parent;
-            depth = 0;
+            calls = parent.frames();
             if skip.is_none() {
                 if write!(text, "\n    at {method} (<anonymous>)").is_err() {
                     break;
@@ -264,23 +262,22 @@ fn frames<S: Store>(
             }
             continue;
         };
-        let frame_depth = depth;
-        depth += 1;
-        let script = cx.is_undefined(callee);
+        let f = call.function;
+        let script = cx.is_undefined(call.callee);
         if let Some(until) = skip {
             if script {
                 return text.0;
             }
-            if cx.same(until, callee) {
+            if cx.same(until, call.callee) {
                 skip = None;
             }
             continue;
         }
-        let file = caller.frame_origin(frame_depth).filter(|s| !s.is_empty()).unwrap_or("<anonymous>");
+        let file = if call.origin.name.is_empty() { "<anonymous>" } else { &*call.origin.name };
         let async_prefix = if !script && f.flags.async_fn { "async " } else { "" };
-        let prefix = if construct { "new " } else { "" };
+        let prefix = if call.construct { "new " } else { "" };
         let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
-        let wrote = match f.position(pc as usize) {
+        let wrote = match call.position {
             Some(at) => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:{}:{}{close}", at.line, at.column),
             None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:1:1{close}"),
         };

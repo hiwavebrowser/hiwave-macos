@@ -46,6 +46,9 @@ pub(super) const FUEL_RELOAD: u32 = 4096;
 /// Mirror of `sg_vm::MAX_FRAMES` and `RESERVE`.
 pub(super) const MAX_FRAMES: u32 = 10_000;
 pub(super) const RESERVE: u32 = 64;
+/// What a compiled function takes on the native stack. Nothing else moves the stack pointer but the save area of a
+/// direct call: [`crate::frames`] finds the save areas by that.
+pub(crate) const FRAME_BYTES: usize = 112;
 
 /// Object slot byte offsets matching `sg-heap` (`HEADER_WORDS = 2`) and `sg-store` (`INLINE = 4`).
 pub(super) const OFF_SHAPE_ID: u32 = 8;
@@ -117,8 +120,13 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     let pc_labels: Vec<Label> = (0..n).map(|_| a.label()).collect();
     let epilogue = a.label();
 
+    // `execute` enters here, compiled code after it.
+    a.mov_x(X9, SP);
+    a.str_x(X9, X0, offset_of!(JitCtx, entry_sp) as u32);
+    let direct_entry = a.byte_pos();
+
     // ---- Prologue (112-byte 16-aligned frame) ----
-    a.stp_pre(FP, LR, -112);
+    a.stp_pre(FP, LR, -(FRAME_BYTES as i32));
     a.mov_x(FP, SP);
     a.stp_off(X19, X20, 16);
     a.stp_off(X21, X22, 32);
@@ -186,13 +194,14 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
     a.ldp_off(X23, X24, 48);
     a.ldp_off(X21, X22, 32);
     a.ldp_off(X19, X20, 16);
-    a.ldp_post(FP, LR, 112);
+    a.ldp_post(FP, LR, FRAME_BYTES as i32);
     a.ret();
 
     let words = a.finish().ok()?;
-    let entry = arena.emit(&words).ok()?;
+    let host_entry = arena.emit(&words).ok()?;
     Some(CompiledFn {
-        entry,
+        entry: host_entry.wrapping_add(direct_entry),
+        host_entry,
         pc_offsets: pc_offsets.into_boxed_slice(),
         fast_callable: is_fast_callable(func),
         needs_this_obj: func.flags.this && !func.flags.strict && !func.flags.arrow,

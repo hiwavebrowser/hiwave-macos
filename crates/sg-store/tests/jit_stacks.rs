@@ -1,0 +1,175 @@
+//! Stack traces and the depth of calls are the same whether code runs in the interpreter, in machine code, or in a mix
+//! of both. (Where there is no machine code, both runs are the interpreter's.)
+
+use sg_store::HeapStore;
+use sg_vm::{Halt, ThrowFrame, Vm};
+
+const COMPILED: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+fn vm(jit: bool, gc_stress: u32) -> Vm<HeapStore> {
+    let vm = Vm::new(HeapStore::new(1 << 18, gc_stress)).expect("vm");
+    vm.set_jit_enabled(jit);
+    sg_builtins::install(&vm).expect("builtins");
+    vm
+}
+
+fn run(vm: &Vm<HeapStore>, source: &str) -> Result<(), Halt> {
+    let main = sg_bytecode::compile(source, 1 << 20).expect("program compiles");
+    vm.run(vm.load(&main).expect("verifies")).map(|_| ())
+}
+
+/// Definitions of `run()`, which gives a stack or throws.
+const PROGRAMS: &[(&str, &str)] = &[
+    ("new Error", "function c() { return new Error('m').stack; }\nfunction b(x) {\n  return c(x);\n}\nfunction run() { return b(1); }"),
+    ("new Error in a branch", "function c(n) { if (n) return new Error('m').stack; return '' + c(n + 1); }\nfunction run() { return c(0); }"),
+    ("a property of null", "function c(o) { return o.x; }\nfunction b(o) { return 1 + c(o); }\nfunction run() { return b(null); }"),
+    ("a property set on null", "function c(o) { o.x = 1; }\nfunction b(o) { c(o); }\nfunction run() { b(null); }"),
+    ("an element of null", "function c(o, k) { return o[k]; }\nfunction b(o) { return 1 + c(o, 'k'); }\nfunction run() { return b(null); }"),
+    ("an element set on null", "function c(o, k) { o[k] = 1; }\nfunction b(o) { c(o, 'k'); }\nfunction run() { b(null); }"),
+    ("an unknown name", "function c() { return nowhere; }\nfunction b() { return 1 + c(); }\nfunction run() { return b(); }"),
+    ("an assignment to a constant", "const k = 1;\nfunction c() { k = 2; }\nfunction b() { c(); }\nfunction run() { b(); }"),
+    ("a name before its declaration", "function c() { x; let x; }\nfunction b() { c(); }\nfunction run() { b(); }"),
+    ("a call of no function", "function c(f) { return f(); }\nfunction b() { return 1 + c(3); }\nfunction run() { return b(); }"),
+    ("new of no constructor", "function c(f) { return new f(); }\nfunction b() { return 1 + c(3); }\nfunction run() { return b(); }"),
+    ("a class called without new", "class K {}\nfunction c() { return K(); }\nfunction b() { return 1 + c(); }\nfunction run() { return b(); }"),
+    ("a comparison", "function c(a) { if (a < 1) return 1; return 2; }\nfunction b() { return 1 + c(Symbol()); }\nfunction run() { return b(); }"),
+    ("an operator", "function c(a) { return a * 2; }\nfunction b() { return 1 + c(Symbol()); }\nfunction run() { return b(); }"),
+    ("for-of over a number", "function c(a) { for (var x of a) return x; }\nfunction b() { return 1 + c(5); }\nfunction run() { return b(); }"),
+    ("a throw in a native function", "function c() { return [].reduce(function () {}); }\nfunction b() { return 1 + c(); }\nfunction run() { return b(); }"),
+    ("caught and thrown again", "function c(o) { return o.x; }\nfunction b(o) { try { return c(o); } catch (e) { throw e; } }\nfunction run() { return b(null); }"),
+    ("caught and thrown anew", "function c(o) { return o.x; }\nfunction b(o) { try { return c(o); } catch (e) { return new Error('m').stack; } }\nfunction run() { return b(null); }"),
+    ("no error thrown", "function c() { throw 'text'; }\nfunction b() { c(); }\nfunction run() { b(); }"),
+    ("map", "function c() { return new Error('m').stack; }\nfunction b() { return [1].map(function (v) { return c(v); })[0]; }\nfunction run() { return b(); }"),
+    ("forEach", "function c() { return new Error('m').stack; }\nfunction b() { var s; [1].forEach(function (v) { s = c(v); }); return s; }\nfunction run() { return b(); }"),
+    ("sort", "function c() { return new Error('m').stack; }\nfunction b() { var s; [1, 2].sort(function () { s = c(); return 0; }); return s; }\nfunction run() { return b(); }"),
+    ("a native callback", "function b() { return ['m'].map(Error)[0].stack; }\nfunction run() { return b(); }"),
+    ("call", "function c() { return new Error('m').stack; }\nfunction b() { return c.call(1, 2); }\nfunction run() { return b(); }"),
+    ("call of a native function", "function b() { return Error.call(null, 'm').stack; }\nfunction run() { return b(); }"),
+    ("apply", "function c() { return new Error('m').stack; }\nfunction b() { return c.apply(1, [2]); }\nfunction run() { return b(); }"),
+    ("a bound function", "function c() { return new Error('m').stack; }\nvar g = c.bind(1);\nfunction b() { return g(2); }\nfunction run() { return b(); }"),
+    ("a getter", "function c() { return new Error('m').stack; }\nvar o = { get g() { return c(); } };\nfunction b() { return o.g; }\nfunction run() { return b(); }"),
+    ("a getter of a prototype", "class P { get g() { return new Error('m').stack; } }\nvar o = new P;\nfunction b() { return o.g; }\nfunction run() { return b(); }"),
+    ("a setter of a prototype", "class P { set g(v) { throw new Error('m'); } }\nvar o = new P;\nfunction b() { o.g = 1; }\nfunction run() { b(); }"),
+    ("a conversion", "function c() { return new Error('m').stack; }\nvar o = { toString() { return c(); } };\nfunction b() { return '' + o; }\nfunction run() { return b(); }"),
+    ("a proxy", "function c() { return new Error('m').stack; }\nvar p = new Proxy({}, { get() { return c(); } });\nfunction b() { return p.x; }\nfunction run() { return b(); }"),
+    ("a constructor", "function K() { this.s = new Error('m').stack; }\nfunction b() { return new K().s; }\nfunction run() { return b(); }"),
+    ("a class", "class A { constructor() { this.s = new Error('m').stack; } }\nclass K extends A {}\nfunction b() { return new K().s; }\nfunction run() { return b(); }"),
+    ("captureStackTrace", "function c(o) { Error.captureStackTrace(o, b); return o.stack; }\nfunction b() { return c({}); }\nfunction a() { return b(); }\nfunction run() { return a(); }"),
+    ("captureStackTrace without its function", "function c(o) { Error.captureStackTrace(o, Map); return o.stack; }\nfunction b() { return c({}); }\nfunction run() { return b(); }"),
+    ("ten frames of many", "function c(n) { return n ? c(n - 1) : new Error('m').stack; }\nfunction run() { return c(40); }"),
+    ("all of many frames", "Error.stackTraceLimit = Infinity;\nfunction c(n) { return n ? c(n - 1) : new Error('m').stack; }\nfunction run() { return c(90); }"),
+    ("many frames in turn", "Error.stackTraceLimit = 60;\nfunction c(n) { return n ? [n].map(d)[0] : new Error('m').stack; }\nfunction d(n) { return c(n - 1); }\nfunction run() { return c(20); }"),
+    ("more arguments than registers near", "function c() { return new Error('m').stack; }\nfunction b(x) { return c(x, x, x, x, x, x, x, x); }\nfunction run() { return b(1); }"),
+];
+
+/// Calls `run()` 40 times, so that all of its functions are compiled on the way, and prints every new answer.
+const WARM_UP: &str = "\nvar seen = '';\nfor (var i = 0; i < 40; i++) {\n  var s;\n  try { s = run(); } catch (e) { s = 'thrown ' + (e && e.stack || e); }\n  if (s !== seen) print(s);\n  seen = s;\n}\n";
+
+#[test]
+fn a_stack_is_the_same_in_compiled_code() {
+    for (name, program) in PROGRAMS {
+        let source = format!("{program}{WARM_UP}");
+        let plain = vm(false, 0);
+        assert_eq!(run(&plain, &source), Ok(()), "{name}");
+        assert_eq!(plain.output().len(), 1, "{name}: one stack: {:?}", plain.output());
+        for gc_stress in [0, 31] {
+            let compiled = vm(true, gc_stress);
+            assert_eq!(run(&compiled, &source), Ok(()), "{name}");
+            assert_eq!(compiled.output(), plain.output(), "{name}, collecting: {}", gc_stress != 0);
+        }
+    }
+}
+
+/// What the traces above say, for some of them: with V8's names and places.
+#[test]
+fn a_stack_goes_through_native_calls() {
+    let last = |name: &str| {
+        let (_, program) = PROGRAMS.iter().find(|(n, _)| *n == name).expect("a program");
+        let vm = vm(true, 0);
+        run(&vm, &format!("{program}{WARM_UP}")).expect("runs");
+        let lines: Vec<String> = vm.output().last().expect("a stack").lines().skip(1).map(|l| l.trim().to_owned()).collect();
+        lines
+    };
+    assert_eq!(last("new Error"), ["at c (<anonymous>:1:23)", "at b (<anonymous>:3:10)", "at run (<anonymous>:5:25)", "at <anonymous>:9:13"]);
+    assert_eq!(last("a property of null"), ["at c (<anonymous>:1:26)", "at b (<anonymous>:2:28)", "at run (<anonymous>:3:25)", "at <anonymous>:7:13"]);
+    assert_eq!(last("call"), ["at c (<anonymous>:1:23)", "at b (<anonymous>:2:25)", "at run (<anonymous>:3:25)", "at <anonymous>:7:13"]);
+    let map = last("map");
+    assert_eq!(map[0], "at c (<anonymous>:1:23)");
+    assert_eq!(map[2..], ["at Array.map (<anonymous>)", "at b (<anonymous>:2:27)", "at run (<anonymous>:3:25)", "at <anonymous>:7:13"]);
+}
+
+/// The frames of an uncaught exception, for a page's error report.
+#[test]
+fn the_frames_of_a_throw_are_the_same_in_compiled_code() {
+    let frames = |jit: bool, thrown: &str| -> Vec<ThrowFrame> {
+        let vm = vm(jit, 0);
+        let source = format!(
+            "function c(o) {{ if (o) return 1; {thrown} }}\nfunction b(o) {{\n  return c(o) + 1;\n}}\n\
+             function a(o) {{ return b(o); }}\nfor (var i = 0; i < 40; i++) a(1);\n[0].forEach(function (z) {{ a(z); }});"
+        );
+        assert_eq!(run(&vm, &source), Err(Halt::Throw), "{thrown}");
+        let site = vm.take_throw_site().expect("a place");
+        let frames = vm.take_throw_frames();
+        assert_eq!((site.line, site.column), (frames[0].line, frames[0].column), "{thrown}");
+        frames
+    };
+    for thrown in ["throw 5;", "throw new Error('m');", "return o.x.y;", "nowhere;", "[].reduce(a);"] {
+        let plain = frames(false, thrown);
+        let names: Vec<&str> = plain.iter().map(|f| f.function.as_str()).collect();
+        assert_eq!(names[..3], ["c", "b", "a"], "{thrown}");
+        assert_eq!(frames(true, thrown), plain, "{thrown}");
+    }
+}
+
+/// How deep `down` gets before its RangeError.
+fn depth(vm: &Vm<HeapStore>, down: &str) -> u32 {
+    let source = format!(
+        "var n = 0, end = 1e9, name;\n{down}\nfor (var i = 0; i < 40; i++) {{ n = 0; end = 20; down(); }}\n\
+         n = 0; end = 1e9; try {{ down(); }} catch (e) {{ name = e.name + ': ' + e.message; }}\nprint(name); print(n);"
+    );
+    assert_eq!(run(vm, &source), Ok(()), "{down}");
+    let output = vm.output();
+    assert_eq!(output[0], "RangeError: Maximum call stack size exceeded", "{down}");
+    output[1].parse().expect("a number")
+}
+
+#[test]
+fn compiled_calls_get_as_deep_as_interpreted_ones() {
+    let run = || {
+        for down in [
+            "function down() { if (++n < end) down(); }",
+            "function down() { if (++n < end) other(); }\nfunction other() { if (++n < end) down(); }",
+            "function down() { if (++n < end) { if (n % 2) down(); else new Down(); } }\nfunction Down() { down(); }",
+        ] {
+            let at = |jit: bool| {
+                let mut vm = vm(jit, 0);
+                vm.set_native_stack(48 << 20);
+                depth(&vm, down)
+            };
+            let plain = at(false);
+            assert!(plain > 5_000, "{down}: {plain}");
+            assert_eq!(at(true), plain, "{down}");
+        }
+    };
+    std::thread::Builder::new().stack_size(64 << 20).spawn(run).expect("a thread").join().expect("ends");
+}
+
+/// Compiled code uses the native stack for its calls, so there the VM's share of it is a limit too.
+#[test]
+fn compiled_calls_keep_to_the_native_stack_limit() {
+    for (down, bytes) in [
+        ("function down() { if (++n < end) down(); }", 160),
+        ("function down() { if (++n < end) other(); }\nfunction other() { if (++n < end) down(); }", 160),
+        ("function down() { if (++n < end) [1].forEach(down); }", 160),
+        ("var o = { get g() { down(); return 1; } };\nfunction down() { if (++n < end) o.g; }", 160),
+    ] {
+        const SHARE: usize = 256 << 10;
+        let mut vm = vm(true, 0);
+        vm.set_native_stack(SHARE);
+        let depth = depth(&vm, down);
+        assert!(depth > 50, "{down}: {depth}");
+        if COMPILED {
+            assert!(depth as usize <= SHARE / bytes, "{down}: {depth}");
+        }
+    }
+}

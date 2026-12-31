@@ -1,7 +1,7 @@
 //! Script provenance (`ScriptOrigin`) and throw-site tracking (`ThrowSite`) for HTML error and
 //! `unhandledrejection` reporting (`P0-3`).
 
-use super::{Loaded, Trace, Vm};
+use super::{CompiledCall, Site, Trace, Vm, Walk};
 use crate::store::{Store, Word};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -38,6 +38,23 @@ pub struct ThrowFrame {
     pub column: u32,
 }
 
+/// The most frames a report has.
+const MAX_FRAMES: usize = 64;
+
+impl ThrowSite {
+    fn of(site: Site<'_>) -> Self {
+        let pos = site.at.f.position(site.pc as usize);
+        ThrowSite { origin: site.at.origin.clone(), line: pos.map_or(0, |p| p.line), column: pos.map_or(0, |p| p.column) }
+    }
+}
+
+impl ThrowFrame {
+    fn of(site: Site<'_>) -> Self {
+        let ThrowSite { origin, line, column } = ThrowSite::of(site);
+        ThrowFrame { origin, function: site.at.f.name.clone(), line, column }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ActiveCall {
     pub(crate) base: u32,
@@ -50,7 +67,8 @@ impl ActiveCall {
 }
 
 enum OriginEntry {
-    Jit { loaded_id: u32, pc: u32 },
+    /// One script frame of a call that compiled code makes.
+    Script { loaded_id: u32, pc: u32 },
     Origin { origin: ScriptOrigin },
     Trace { immediate: ScriptOrigin, page_site: Option<ThrowSite>, frames: Vec<ThrowFrame> },
 }
@@ -75,57 +93,50 @@ impl Drop for CallStackGuard<'_> {
     }
 }
 
-/// RAII guard popping the pushed [`OriginEntry`] on return or unwind (zero heap cloning on hot JIT paths).
+/// RAII guard taking back the pushed [`OriginEntry`]s on return or unwind (zero heap cloning on hot JIT paths).
 pub(crate) struct OriginGuard<'a> {
     state: &'a OriginState,
+    saved: usize,
 }
 
 impl Drop for OriginGuard<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.state.entries.borrow_mut().pop();
+        self.state.entries.borrow_mut().truncate(self.saved);
     }
 }
 
 impl OriginState {
+    /// `None` for a trace without a frame of the interpreter: what calls has made its entries.
     pub(crate) fn enter_trace(&self, trace: Option<&Trace<'_>>) -> Option<OriginGuard<'_>> {
         let trace = trace?;
-        let immediate = trace.current.at.origin.clone();
-        let mut page_site = None;
-        let mut captured = Vec::new();
-        let mut depth = 0;
-        while let Some((at, pc)) = trace.origin_frame(depth) {
-            let pos = at.f.position(pc as usize);
-            let line = pos.map_or(0, |p| p.line);
-            let column = pos.map_or(0, |p| p.column);
-            if page_site.is_none() && at.origin.withheld.is_some() {
-                page_site = Some(ThrowSite { origin: at.origin.clone(), line, column });
-            }
-            if captured.len() < 64 {
-                captured.push(ThrowFrame {
-                    origin: at.origin.clone(),
-                    function: at.f.name.clone(),
-                    line,
-                    column,
-                });
-            }
-            depth += 1;
-        }
-        self.entries.borrow_mut().push(OriginEntry::Trace { immediate, page_site, frames: captured });
-        Some(OriginGuard { state: self })
+        let immediate = trace.current.as_ref()?.at.origin.clone();
+        let page_site = trace.walk().find(|site| site.at.origin.withheld.is_some()).map(ThrowSite::of);
+        let frames = trace.own().take(MAX_FRAMES).map(ThrowFrame::of).collect();
+        Some(self.enter(OriginEntry::Trace { immediate, page_site, frames }))
+    }
+
+    fn enter(&self, entry: OriginEntry) -> OriginGuard<'_> {
+        let mut entries = self.entries.borrow_mut();
+        let saved = entries.len();
+        entries.push(entry);
+        OriginGuard { state: self, saved }
     }
 
     pub(crate) fn enter_origin(&self, origin: ScriptOrigin) -> OriginGuard<'_> {
-        self.entries.borrow_mut().push(OriginEntry::Origin { origin });
-        OriginGuard { state: self }
+        self.enter(OriginEntry::Origin { origin })
     }
 
-    /// Pushes the active JIT frame's `(loaded_id, pc)` with zero allocations; source position and
-    /// `ThrowFrame` materialization happen lazily only if an error or stack trace is inspected.
+    /// Notes the innermost script frames of a call that compiled code makes, with the calling instructions and
+    /// nothing else: what a report wants of them is made only if there is one.
     #[inline]
-    pub(crate) fn enter_jit_frame(&self, loaded_id: u32, pc: u32) -> OriginGuard<'_> {
-        self.entries.borrow_mut().push(OriginEntry::Jit { loaded_id, pc });
-        OriginGuard { state: self }
+    pub(super) fn enter_compiled(&self, call: &CompiledCall<'_>) -> OriginGuard<'_> {
+        let mut entries = self.entries.borrow_mut();
+        let saved = entries.len();
+        let frames = Walk::of_run(call).take(MAX_FRAMES);
+        entries.extend(frames.map(|site| OriginEntry::Script { loaded_id: site.at.id, pc: site.pc }));
+        entries[saved..].reverse();
+        OriginGuard { state: self, saved }
     }
 
     pub(crate) fn clear_throw(&self) {
@@ -139,15 +150,8 @@ impl OriginState {
                 break;
             }
             match entry {
-                OriginEntry::Jit { loaded_id, pc } => {
-                    let at = vm.loaded(*loaded_id);
-                    let pos = at.f.position(*pc as usize);
-                    out.push(ThrowFrame {
-                        origin: at.origin.clone(),
-                        function: at.f.name.clone(),
-                        line: pos.map_or(0, |p| p.line),
-                        column: pos.map_or(0, |p| p.column),
-                    });
+                OriginEntry::Script { loaded_id, pc } => {
+                    out.push(ThrowFrame::of(Site { at: vm.loaded(*loaded_id), pc: *pc, base: 0, construct: false }));
                 }
                 OriginEntry::Trace { frames, .. } => {
                     let room = limit - out.len();
@@ -158,59 +162,23 @@ impl OriginState {
         }
     }
 
-    pub(super) fn record_throw_in<S: Store>(&self, vm: &Vm<S>, at: &Loaded, pc: u32, frames: &[super::Frame<'_>]) {
-        let mut slot = self.last_throw.borrow_mut();
-        if slot.is_some() {
+    /// Notes where a throw is, unless it is noted already. The frames of `trace` that are not its own are entries.
+    fn record_throw<S: Store>(&self, vm: &Vm<S>, trace: &Trace<'_>) {
+        if self.last_throw.borrow().is_some() {
             return;
         }
-        let mut stack = Vec::with_capacity(1 + frames.len());
-        let top_pos = at.f.position(pc as usize);
-        stack.push(ThrowFrame {
-            origin: at.origin.clone(),
-            function: at.f.name.clone(),
-            line: top_pos.map_or(0, |p| p.line),
-            column: top_pos.map_or(0, |p| p.column),
-        });
-        for caller in frames.iter().rev() {
-            if stack.len() >= 64 {
-                break;
-            }
-            let pos = caller.at.f.position(caller.pc.saturating_sub(1) as usize);
-            stack.push(ThrowFrame {
-                origin: caller.at.origin.clone(),
-                function: caller.at.f.name.clone(),
-                line: pos.map_or(0, |p| p.line),
-                column: pos.map_or(0, |p| p.column),
-            });
-        }
-        if stack.len() < 64 {
-            self.collect_active_frames(vm, &mut stack, 64);
-        }
-        *self.last_throw_frames.borrow_mut() = stack;
+        let mut stack: Vec<ThrowFrame> = trace.own().take(MAX_FRAMES).map(ThrowFrame::of).collect();
+        self.collect_active_frames(vm, &mut stack, MAX_FRAMES);
         // If an embedder frame (`withheld: None`) threw on behalf of a page caller (e.g. DOMException),
         // attribute the throw to the innermost page frame on the call stack (or enclosing re-entrant native call).
-        if at.origin.withheld.is_none() {
-            for caller in frames.iter().rev() {
-                if caller.at.origin.withheld.is_some() {
-                    let pos = caller.at.f.position(caller.pc.saturating_sub(1) as usize);
-                    *slot = Some(ThrowSite {
-                        origin: caller.at.origin.clone(),
-                        line: pos.map_or(0, |p| p.line),
-                        column: pos.map_or(0, |p| p.column),
-                    });
-                    return;
-                }
-            }
-            if let Some(site) = self.active_page_site(vm) {
-                *slot = Some(site);
-                return;
-            }
-        }
-        *slot = Some(ThrowSite {
-            origin: at.origin.clone(),
-            line: top_pos.map_or(0, |p| p.line),
-            column: top_pos.map_or(0, |p| p.column),
-        });
+        let site = trace
+            .own()
+            .find(|site| site.at.origin.withheld.is_some())
+            .map(ThrowSite::of)
+            .or_else(|| self.active_page_site(vm))
+            .or_else(|| trace.walk().next().map(ThrowSite::of));
+        *self.last_throw.borrow_mut() = site;
+        *self.last_throw_frames.borrow_mut() = stack;
     }
 
     pub(crate) fn set_throw(&self, site: Option<ThrowSite>) {
@@ -231,13 +199,13 @@ impl OriginState {
 
     pub(crate) fn current_frames<S: Store>(&self, vm: &Vm<S>) -> Vec<ThrowFrame> {
         let mut out = Vec::new();
-        self.collect_active_frames(vm, &mut out, 64);
+        self.collect_active_frames(vm, &mut out, MAX_FRAMES);
         out
     }
 
     pub(crate) fn active_origin<S: Store>(&self, vm: &Vm<S>) -> Option<ScriptOrigin> {
         match self.entries.borrow().last()? {
-            OriginEntry::Jit { loaded_id, .. } => Some(vm.loaded(*loaded_id).origin.clone()),
+            OriginEntry::Script { loaded_id, .. } => Some(vm.loaded(*loaded_id).origin.clone()),
             OriginEntry::Origin { origin } => Some(origin.clone()),
             OriginEntry::Trace { immediate, .. } => Some(immediate.clone()),
         }
@@ -246,15 +214,10 @@ impl OriginState {
     pub(crate) fn active_page_site<S: Store>(&self, vm: &Vm<S>) -> Option<ThrowSite> {
         for entry in self.entries.borrow().iter().rev() {
             match entry {
-                OriginEntry::Jit { loaded_id, pc } => {
+                OriginEntry::Script { loaded_id, pc } => {
                     let at = vm.loaded(*loaded_id);
                     if at.origin.withheld.is_some() {
-                        let pos = at.f.position(*pc as usize);
-                        return Some(ThrowSite {
-                            origin: at.origin.clone(),
-                            line: pos.map_or(0, |p| p.line),
-                            column: pos.map_or(0, |p| p.column),
-                        });
+                        return Some(ThrowSite::of(Site { at, pc: *pc, base: 0, construct: false }));
                     }
                 }
                 OriginEntry::Trace { page_site, .. } => return page_site.clone(),
@@ -382,32 +345,12 @@ impl<S: Store> Vm<S> {
         self.store.set_pending(cx.peek(error));
     }
 
+    /// Notes where the pending exception was thrown and gives an `Error` of the VM's own its stack.
     #[cold]
-    pub(super) fn capture_in_frame<'a>(
-        &self,
-        at: &'a Loaded,
-        pc: usize,
-        base: usize,
-        top: usize,
-        constructing: bool,
-        bridge: super::Bridge<'a>,
-        frames: &'a [super::Frame<'a>],
-    ) {
-        if !self.pending_needs_stack() {
-            return;
+    pub(super) fn note_throw(&self, trace: &Trace<'_>) {
+        self.origin.record_throw(self, trace);
+        if self.pending_needs_stack() {
+            self.capture_pending_stack(Some(trace));
         }
-        let current = super::Frame {
-            remaining: u64::MAX,
-            at,
-            pc: pc as u32,
-            base: base as u32,
-            top: top as u32,
-            d: 0,
-            construct: constructing,
-            realm: self.store.active_realm() as u16,
-            argc: 0,
-        };
-        let trace = Trace { bridge, current, callers: frames };
-        self.capture_pending_stack(Some(&trace));
     }
 }
