@@ -135,7 +135,7 @@ pub(crate) struct Roots {
     pub(crate) turn_symbols: RefCell<Vec<Value>>,
     /// The active realm's globals, swapped in O(1) on realm switch so `global_get`/`global_put` stay a single index.
     pub(crate) globals: RefCell<Vec<Global>>,
-    pub(crate) realms: RefCell<Vec<Option<RealmData>>>,
+    pub(crate) realms: RefCell<Vec<Option<Box<RealmData>>>>,
     pub(crate) active_realm: Cell<u32>,
     pub(crate) global_atoms: RefCell<Vec<u32>>,
     pub(crate) pins: RefCell<Vec<Option<Value>>>,
@@ -255,7 +255,7 @@ impl HeapStore {
             shape_symbols: RefCell::default(),
             turn_symbols: RefCell::default(),
             globals: RefCell::default(),
-            realms: RefCell::new(vec![Some(RealmData::default())]),
+            realms: RefCell::new(vec![Some(Box::default())]),
             active_realm: Cell::new(0),
             global_atoms: RefCell::default(),
             pins: RefCell::default(),
@@ -1075,11 +1075,11 @@ impl Store for HeapStore {
         self.roots.active_realm.get()
     }
 
-    fn new_realm(&self) -> u32 {
+    fn new_realm(&self) -> Option<u32> {
         let mut realms = self.roots.realms.borrow_mut();
-        let id = u32::from(u16::try_from(realms.len()).expect("fewer than 65536 realms"));
-        realms.push(Some(RealmData::default()));
-        id
+        let id = u16::try_from(realms.len()).ok()?;
+        realms.push(Some(Box::default()));
+        Some(id.into())
     }
 
     fn switch_realm(&self, realm: u32) {
