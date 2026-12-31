@@ -398,16 +398,26 @@ impl TabViews {
         gone
     }
 
-    /// No tab is shown any more (the last one closed, or went to another workspace): drop the closed tabs'
-    /// views, and the first time blank `self.current`, so its DOM, JS heap, media players, and GPU
-    /// textures release immediately. A tab still open that had it loads again when it is shown.
-    pub(crate) fn clear_active(&mut self, open: impl Fn(TabId) -> bool) -> Vec<TabId> {
+    /// No tab is shown any more: drop the closed tabs' views, and the first time put an empty view on screen.
+    /// A tab still open (its workspace was left, or it went to another) keeps its page, hidden, as in a tab
+    /// switch, and the empty view is a new one from `make`. A closed tab's view is blanked, so its DOM, JS heap,
+    /// media players, and GPU textures release immediately; so is an open tab's when there is no new view, and
+    /// that tab loads again when it is shown.
+    pub(crate) fn clear_active(
+        &mut self,
+        open: impl Fn(TabId) -> bool,
+        make: impl FnOnce() -> Option<Arc<UnifiedContentWebView>>,
+    ) -> Vec<TabId> {
         use crate::content_webview_trait::ContentWebViewOps;
-        if let Some(shown) = self.active.take() {
-            self.current.unload_to_blank();
-            if let Some(live) = self.live.get_mut(&shown) {
+        if let Some(left) = self.active.take() {
+            if let Some(empty) = open(left).then(make).flatten() {
+                show(&empty, true);
+                show(&self.current, false);
+                self.current = empty;
+            } else if let Some(live) = self.live.get_mut(&left) {
                 live.fresh = true;
             }
+            self.current.unload_to_blank();
         }
         self.retain(open)
     }

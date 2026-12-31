@@ -233,10 +233,8 @@ impl Engine {
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
-                                without_detail = match Url::parse(&final_url) {
-                                    Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
-                                    Err(_) => true,
-                                };
+                                // CORS let the page read it.
+                                without_detail = false;
                                 label = final_url;
                                 (timing, source)
                             }),
