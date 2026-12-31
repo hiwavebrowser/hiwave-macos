@@ -36,12 +36,11 @@ fn window_listens_as_chromes_does() {
         }
         pump(&mut engine, view, 32, 16);
     }
-    let mut wrong = Vec::new();
-    for (n, chrome) in recorded["answers"].as_array().expect("answers").iter().enumerate() {
-        let ours = read(&mut engine, view, &format!("typeof done === 'string' ? done.split('\\n')[{n}] : 'not done: ' + out.join(' / ')"));
-        if Some(ours.as_str()) != chrome.as_str() {
-            wrong.push(format!("{ours}\n    Chrome: {chrome}"));
-        }
-    }
+    let ours = read(&mut engine, view, "typeof done === 'string' ? done : 'not done: ' + out.join(' / ')");
+    let mut ours = ours.split("\\n");
+    let wrong: Vec<String> = recorded["answers"].as_array().expect("answers").iter().filter_map(|chrome| {
+        let (ours, chrome) = (ours.next().unwrap_or("nothing"), chrome.as_str().expect("text"));
+        (ours != chrome).then(|| format!("{ours}\n    Chrome: {chrome}"))
+    }).collect();
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
