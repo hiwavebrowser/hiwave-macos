@@ -115,6 +115,14 @@ fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn the_first_utf8_byte_never_falls() {
+    let leads = (0..=0x11_0000).map(late_fonts::utf8_lead);
+    assert!(leads.clone().is_sorted());
+    let encoded = |c: char| c.encode_utf8(&mut [0; 4]).as_bytes()[0];
+    assert!(('\0'..=char::MAX).all(|c| late_fonts::utf8_lead(c as u32) == encoded(c)));
+}
+
 /// A variable font is one file with a rule per weight: each rule gets the file, from one fetch.
 #[test]
 fn each_weight_of_one_variable_font_file_is_drawn_at_its_weight() {

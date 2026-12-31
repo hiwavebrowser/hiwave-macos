@@ -87,19 +87,26 @@ impl LateFonts {
 
     /// The `Missing` faces the text under `root` would be drawn from.
     fn wanted(&self, root: &LayoutBox) -> Vec<(String, usize)> {
-        let ascii_needs_none = self.lowest_missing() > 0x7F;
+        let first_byte = utf8_lead(self.lowest_missing());
         let mut wanted: HashSet<(&str, usize)> = HashSet::new();
-        let mut styles: HashMap<(&str, u16, bool), Tried> = HashMap::new();
+        let mut styles: HashMap<(&str, u16, bool), Rc<Tried>> = HashMap::new();
+        let mut last: Option<((&str, u16, bool), Rc<Tried>)> = None;
         each_text(root, |text, style| {
-            // Most text, on a page whose unused subsets stay missing.
-            if ascii_needs_none && text.is_ascii() {
+            // Most text, on a page whose unused subsets stay missing: no byte, so no character,
+            // from the lowest missing one up.
+            if text.bytes().max().is_none_or(|byte| byte < first_byte) {
                 return;
             }
             let (weight, italic) = (style.font_weight.0, style.font_style != rustkit_css::FontStyle::Normal);
             // The options (`font-stretch`) are part of `font_family`.
-            let tried = styles.entry((&style.font_family, weight, italic)).or_insert_with(|| {
-                self.tried(style.font_families(), (weight, italic, style.font_options().stretch))
-            });
+            let key = (style.font_family.as_str(), weight, italic);
+            let tried = match last.take().filter(|(of, _)| *of == key) {
+                Some((_, tried)) => tried,
+                None => styles.entry(key).or_insert_with(|| {
+                    Rc::new(self.tried(style.font_families(), (weight, italic, style.font_options().stretch)))
+                }).clone(),
+            };
+            last = Some((key, tried.clone()));
             let Some(&(lowest, _)) = tried.open.first() else {
                 return;
             };
@@ -119,6 +126,17 @@ impl LateFonts {
             }
         });
         wanted.into_iter().map(|(name, i)| (name.to_string(), i)).collect()
+    }
+}
+
+/// The first byte of character `c` in UTF-8; it never falls as `c` rises.
+pub(crate) fn utf8_lead(c: u32) -> u8 {
+    match c {
+        0..=0x7F => c as u8,
+        0x80..=0x7FF => 0xC0 | (c >> 6) as u8,
+        0x800..=0xFFFF => 0xE0 | (c >> 12) as u8,
+        0x1_0000..=0x10_FFFF => 0xF0 | (c >> 18) as u8,
+        _ => u8::MAX,
     }
 }
 
