@@ -237,6 +237,15 @@ impl HeapStore {
 
     /// As [`HeapStore::new`], with the number a test wants its hashes to start from. No program can tell which it is.
     pub fn with_seed(registers: usize, stress: u32, seed: u64) -> Self {
+        HeapStore::build(registers, stress, seed, 1 << 30)
+    }
+
+    /// As [`HeapStore::new`], with `most` bytes for old objects, so that a test can fill the heap.
+    pub fn with_heap_most(registers: usize, most: usize) -> Self {
+        HeapStore::build(registers, 0, RandomState::new().build_hasher().finish(), most)
+    }
+
+    fn build(registers: usize, stress: u32, seed: u64, max_old_bytes: usize) -> Self {
         let roots = Rc::new(Roots {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
@@ -258,7 +267,7 @@ impl HeapStore {
             young_pins: RefCell::default(),
             young_globals: RefCell::default(),
         });
-        let heap = Rc::new(Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() }));
+        let heap = Rc::new(Heap::new(Config { stress, max_old_bytes, ..Config::default() }));
         heap.set_root_source(roots.clone());
         let store = HeapStore {
             heap,
