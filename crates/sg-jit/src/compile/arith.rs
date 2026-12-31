@@ -1,8 +1,8 @@
 //! Constants, register moves, arithmetic, bitwise, and unary op codegen for ARM64 JIT.
 
 use super::{
-    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback, CANON_NAN, T_BOOL_FALSE,
-    T_BOOL_TRUE, T_HOLE, T_NULL, T_UNDEFINED,
+    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback, emit_exit_kind, CANON_NAN,
+    T_BOOL_FALSE, T_BOOL_TRUE, T_HOLE, T_NULL, T_UNDEFINED,
 };
 use crate::arm64::*;
 use crate::JitHelpers;
@@ -11,7 +11,7 @@ use sg_value::Value;
 use std::mem::offset_of;
 
 pub(super) fn try_emit(a: &mut Asm, func: &Function, pc: usize, op: Op, epilogue: Label) -> bool {
-    if try_emit_moves(a, func, op) {
+    if try_emit_moves(a, func, op, epilogue) {
         return true;
     }
     if try_emit_binary_arith(a, pc, op, epilogue) {
@@ -59,7 +59,7 @@ fn emit_store_f64(a: &mut Asm, d: u8) {
     a.str_x(X2, X19, u32::from(d) * 8);
 }
 
-fn try_emit_moves(a: &mut Asm, func: &Function, op: Op) -> bool {
+fn try_emit_moves(a: &mut Asm, func: &Function, op: Op, epilogue: Label) -> bool {
     match op {
         Op::LoadInt { d, i } => {
             a.mov_imm64(X0, Value::int32(i).bits());
@@ -86,6 +86,10 @@ fn try_emit_moves(a: &mut Asm, func: &Function, op: Op) -> bool {
                 a.mov_imm32(W1, u32::from(k));
                 a.ldr_x(X16, X26, offset_of!(JitHelpers, load_const_atom) as u32);
                 a.blr(X16);
+                let ok = a.label();
+                a.cbnz_x(X0, ok);
+                emit_exit_kind(a, epilogue);
+                a.bind(ok);
                 a.str_x(X0, X19, u32::from(d) * 8);
             }
         },
@@ -303,7 +307,7 @@ fn try_emit_imm_and_unary(a: &mut Asm, pc: usize, op: Op, epilogue: Label) -> bo
             let is_false = a.label();
             let done = a.label();
             a.ldr_x(X0, X19, u32::from(ra) * 8);
-            emit_branch_truthy(a, X0, is_true, is_false);
+            emit_branch_truthy(a, X0, is_true, is_false, epilogue);
             a.bind(is_true);
             a.str_x(X25, X19, u32::from(d) * 8);
             a.b(done);

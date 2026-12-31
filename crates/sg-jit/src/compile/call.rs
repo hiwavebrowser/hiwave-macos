@@ -253,16 +253,18 @@ fn emit_direct_call_fast(
     a.ldr_x(X0, X10, offset_of!(CallIc, call_ic_ptr) as u32);
     a.str_x(X0, X20, offset_of!(JitCtx, call_ic_ptr) as u32);
     a.str_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
-    a.str_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
+    // Every frame counts its loops from the limit. This frame's count stays in X28, which the callee saves and puts back
+    // however it leaves, so it is not read from `ctx.remaining` afterwards: that is the callee's.
+    a.ldr_x(X0, X20, offset_of!(JitCtx, loop_limit) as u32);
+    a.str_x(X0, X20, offset_of!(JitCtx, remaining) as u32);
 
     // Direct native call.
     a.mov_x(X0, X20);
     a.movz_x(X1, 0, 0);
     a.blr(X14);
 
-    // Reload fuel/remaining and restore caller metadata.
+    // Reload fuel and restore caller metadata.
     a.ldr_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
-    a.ldr_x(X28, X20, offset_of!(JitCtx, remaining) as u32);
     a.ldr_w(W1, SP, 0);
     a.ldr_w(W2, SP, 4);
     a.ldr_w(W3, SP, 8);

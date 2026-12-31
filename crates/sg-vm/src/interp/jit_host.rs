@@ -269,7 +269,8 @@ impl<S: Store> JitHost for Vm<S> {
             Ok(v) => v,
             Err(h) => return halt_to_exit(h),
         };
-        r[usize::from(d)].set(v);
+        // Plan before writing `r[d]`: it is often the same register as `r[o]` (`m[i][j]`) or `r[k]`. Planning
+        // allocates nothing on the heap, so `v` may wait outside the registers.
         self.sync_all_ics();
         let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
         let plan = if key.as_int32().is_some_and(|i| i >= 0) {
@@ -287,6 +288,7 @@ impl<S: Store> JitHost for Vm<S> {
                 self.note_ic_populated(at);
             }
         }
+        r[usize::from(d)].set(v);
         0
     }
 
@@ -368,6 +370,7 @@ impl<S: Store> JitHost for Vm<S> {
 
     fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
         self.store.set_top(top as usize);
+        self.jit_helper_calls.set(self.jit_helper_calls.get() + 1);
         let at = self.loaded(loaded_id);
         let _origin = self.origin.enter_jit_frame(loaded_id, pc);
         let registers = self.store.registers();
