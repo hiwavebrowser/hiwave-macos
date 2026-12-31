@@ -29,7 +29,7 @@ use url::Url;
 
 use crate::nav_cancel::NavCanceller;
 use crate::page_health::{PageFailure, Progress};
-use crate::page_protocol::adopt;
+use crate::page_protocol::{adopt, Silence};
 #[cfg(test)]
 use crate::page_protocol::{coalesce, runs_mid_load};
 use crate::devtools_service::{
@@ -148,9 +148,10 @@ struct CmdSender {
 impl CmdSender {
     fn send(&self, cmd: PageCmd) -> Result<(), mpsc::SendError<PageCmd>> {
         let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
-        // A page that is left, closed or muted is silent now, however long it takes to hear of it.
-        if cmd.silences() {
-            to.2.stop();
+        match cmd.silence() {
+            Silence::No => {}
+            Silence::IfHeld => to.2.stop(),
+            Silence::Now => to.2.stop(),
         }
         let sent = to.0.send(cmd);
         // A permit is kept when the thread is not waiting yet, so a

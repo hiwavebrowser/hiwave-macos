@@ -109,7 +109,7 @@ pub enum PageCmd {
         reply: oneshot::Sender<Result<String, String>>,
     },
     /// Run `script`, which mutes the page. The sound is stopped when this is sent
-    /// ([`PageCmd::silences`]) and starts again after it, muted.
+    /// ([`PageCmd::silence`]) and starts again after it, muted.
     Mute {
         script: String,
     },
@@ -916,7 +916,7 @@ impl EndpointSide {
                 if let Err(error) = engine.execute_script(self.view, &script) {
                     tracing::debug!(%error, "muting the page failed");
                 }
-                engine.page_sound.resume();
+                engine.page_sound.got_to_one();
             }
             PageCmd::SetVisible { visible } => {
                 let shown = visible && !self.visible;
@@ -1930,10 +1930,9 @@ impl EndpointSide {
             for _ in 0..self.deferred.len() {
                 let Some(cmd) = self.deferred.pop_front() else { break };
                 let close = matches!(cmd, PageCmd::Close);
-                // Got to: the stop sent with it is over. A closed page stays silent, and a mute has
-                // to run first.
-                if cmd.silences() && !close && !matches!(cmd, PageCmd::Mute { .. }) {
-                    engine.page_sound.resume();
+                // A closed page stays silent, and a mute has to run first.
+                if cmd.silence() != Silence::No && !close && !matches!(cmd, PageCmd::Mute { .. }) {
+                    engine.page_sound.got_to_one();
                 }
                 self.apply_async(engine, cmd).await;
                 if close {
@@ -2542,16 +2541,27 @@ fn translate_events(
     pending
 }
 
+#[derive(PartialEq)]
+pub(crate) enum Silence {
+    No,
+    /// The page plays on until the next one commits, but not while its thread is held.
+    IfHeld,
+    Now,
+}
+
 impl PageCmd {
     /// Whether the view gets another document, or none, by this one.
     fn leaves_the_page(&self) -> bool {
         matches!(self, PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close)
     }
 
-    /// Whether the page's sound stops when this is sent, not when a busy page gets to it
-    /// ([`rustkit_media::page_sound`]).
-    pub(crate) fn silences(&self) -> bool {
-        self.leaves_the_page() || matches!(self, PageCmd::EmptyView | PageCmd::Mute { .. })
+    /// What sending this does to the page's sound ([`rustkit_media::page_sound`]).
+    pub(crate) fn silence(&self) -> Silence {
+        match self {
+            PageCmd::Close | PageCmd::EmptyView | PageCmd::Mute { .. } => Silence::Now,
+            _ if self.leaves_the_page() => Silence::IfHeld,
+            _ => Silence::No,
+        }
     }
 }
 

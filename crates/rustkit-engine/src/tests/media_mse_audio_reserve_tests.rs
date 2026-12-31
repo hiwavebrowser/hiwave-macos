@@ -230,7 +230,7 @@ fn the_window_silences_a_busy_page() {
     assert!(!runs(&page), "silent at once");
     run(&mut page, 300);
     assert!(!runs(&page), "started again");
-    sound.resume();
+    sound.got_to_one();
     run(&mut page, 400);
     assert!(runs(&page), "plays on");
     let (audio, position) = in_turn();
@@ -251,4 +251,35 @@ fn a_page_that_is_closed_as_its_sound_starts_stays_silent() {
         assert!(queue(&page).is_none_or(|(_, runs, _)| !runs), "it plays");
     }
     assert!(queue(&page).is_some(), "the output was made");
+}
+
+/// A download link while the sound plays: the page stays, and nothing is started again. The same
+/// from a page that was held when it was asked to go: it plays on once the load is over.
+#[test]
+fn a_download_leaves_the_sound() {
+    let mut page = playing(4);
+    let runs = |page: &Page| queue(page).expect("an output").1;
+    let file = page.read("new URL('/a/seg1.m4s', location).href");
+    let load = |page: &mut Page| {
+        let url = url::Url::parse(&file).unwrap();
+        let Page { engine, view, rt, .. } = page;
+        let _ = rt.block_on(engine.load_url(*view, url));
+    };
+    page.engine.page_sound.stop_if_held();
+    page.engine.page_sound.got_to_one();
+    load(&mut page);
+    assert!(runs(&page));
+    run(&mut page, 400);
+    assert!(runs(&page));
+    assert_eq!((flushes(), starts()), (0, 1), "(flushed, started)");
+
+    page.engine.page_sound.stop_if_held();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!runs(&page), "held");
+    page.engine.page_sound.got_to_one();
+    load(&mut page);
+    run(&mut page, 400);
+    assert!(runs(&page), "plays on");
+    let (audio, position) = in_turn();
+    assert!((audio - position).abs() < IN_STEP, "sound {audio}, position {position}");
 }
