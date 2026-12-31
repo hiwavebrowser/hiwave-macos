@@ -90,9 +90,16 @@ impl<S: Store> Vm<S> {
         self.modules.borrow_mut().graph.set_target(module, n, target);
     }
 
-    /// The host may ask for a module of a realm that is not the active one.
+    /// Enters the realm of `module`, where what is kept of it is. A dropped realm cannot be entered.
+    fn enter_realm_of(&self, module: ModuleId) -> Result<RealmGuard<'_, S>, Halt> {
+        let realm = self.modules.borrow().made[module.0 as usize].realm;
+        let guard = RealmGuard::enter(&self.store, realm);
+        if self.store.active_realm() == realm { Ok(guard) } else { Err(Halt::Unsupported("a module that was not kept")) }
+    }
+
+    /// The active realm may be another: the host asks from its own.
     fn kept(&self, module: ModuleId, kept: Kept) -> Result<S::V, Halt> {
-        let _realm_guard = RealmGuard::enter(&self.store, self.modules.borrow().made[module.0 as usize].realm);
+        let _realm_guard = self.enter_realm_of(module)?;
         let all = self.store.registers()[intrinsic::MODULES].get();
         self.store.own(all, kept.of(module)).map(|own| own.value).ok_or(Halt::Unsupported("a module that was not kept"))
     }
@@ -277,11 +284,7 @@ impl<S: Store> Vm<S> {
     /// runs. The rest of the module's graph goes on in its own. If that was dropped, so was the module.
     pub(crate) fn on_module_settled(&self, id: u32, value: S::V, throws: bool) -> Result<(), Halt> {
         let module = ModuleId(id);
-        let realm = self.modules.borrow().made[id as usize].realm;
-        let _realm_guard = RealmGuard::enter(&self.store, realm);
-        if self.store.active_realm() != realm {
-            return Ok(());
-        }
+        let Ok(_realm_guard) = self.enter_realm_of(module) else { return Ok(()) };
         if throws {
             let cx = Scope::open(self);
             let err = cx.root(value)?;
