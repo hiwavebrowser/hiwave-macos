@@ -742,6 +742,96 @@ const CASES = {
     steps.end = r.state();
     return { log: r.log, steps };
   },
+  // An attached element taken out of the document while it plays and put back in a later
+  // task, as single-page apps move a player: it is paused, and nothing else changes.
+  reinsert: async (AV) => {
+    const r = new Rig();
+    const read = () => ({ ...r.state(), t: +r.v.currentTime.toFixed(1), paused: r.v.paused, sourceBuffers: r.ms.sourceBuffers.length, ns: r.v.networkState, error: r.v.error && r.v.error.code });
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    const playing = r.until('playing', 5000);
+    await r.v.play();
+    await playing;
+    await sleep(600);
+    r.mark('remove');
+    const at = r.v.currentTime;
+    r.v.remove();
+    const sync = { paused: r.v.paused };
+    await sleep(300);
+    const out = read();
+    out.moved = Math.abs(r.v.currentTime - at) > 0.15; out.t = null;
+    r.mark('append');
+    document.body.appendChild(r.v);
+    await sleep(300);
+    const back = read();
+    back.moved = Math.abs(r.v.currentTime - at) > 0.15; back.t = null;
+    let append = null;
+    try { await r.append(0, '/av/seg3.m4s'); } catch (e) { append = e.name; }
+    r.mark('play');
+    const from = r.v.currentTime;
+    const again = r.until('playing', 2000);
+    let played = null;
+    r.v.play().then(() => { played = 'resolved'; }, (e) => { played = e.name; });
+    await again;
+    await sleep(400);
+    const end = read();
+    end.t = null;
+    return { log: r.log, sync, out, back, append, played, went_on: r.v.currentTime > from + 0.1, end };
+  },
+  // The same element in use while it is out: an append and a play() reach it.
+  reinsert_used_outside: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await sleep(200);
+    r.mark('remove');
+    r.v.remove();
+    await sleep(200);
+    let append = null;
+    try { await r.append(0, '/av/seg2.m4s'); } catch (e) { append = e.name; }
+    const out = r.state();
+    r.mark('play');
+    let played = null;
+    r.v.play().then(() => { played = 'resolved'; }, (e) => { played = e.name; });
+    await r.until('playing', 2000);
+    await sleep(400);
+    const went_on = r.v.currentTime > 0.1;
+    r.mark('append');
+    document.body.appendChild(r.v);
+    await sleep(100);
+    const paused = r.v.paused;
+    r.v.pause();
+    await sleep(100);
+    return { log: r.log, append, out, played, went_on, paused, back: r.state() };
+  },
+  // Taken out and put back in one task: it plays on.
+  reinsert_same_task: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    const playing = r.until('playing', 5000);
+    await r.v.play();
+    await playing;
+    await sleep(300);
+    r.mark('move');
+    const at = r.v.currentTime;
+    const div = document.body.appendChild(document.createElement('div'));
+    r.v.remove();
+    div.appendChild(r.v);
+    await sleep(400);
+    const out = { paused: r.v.paused, went_on: r.v.currentTime > at + 0.1, sourceBuffers: r.ms.sourceBuffers.length, ms_state: r.ms.readyState };
+    r.v.pause();
+    await sleep(100);
+    return { log: r.log, out };
+  },
   // Detaching: src removed, the MediaSource closes.
   close: async (AV) => {
     const r = new Rig();
@@ -756,7 +846,7 @@ const CASES = {
   },
 };
 
-const ARGS = { init_audio_first: [V, A], init_video_first: [V, A], init_audio_only: [V, A], init_added_later: [V, A], init_other_removed: [V, A], duration_below: [AV], decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { reinsert: [AV], reinsert_used_outside: [AV], reinsert_same_task: [AV], init_audio_first: [V, A], init_video_first: [V, A], init_audio_only: [V, A], init_added_later: [V, A], init_other_removed: [V, A], duration_below: [AV], decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || ONLY.includes(n))) {
   const page = await servedPage();

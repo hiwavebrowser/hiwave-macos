@@ -572,3 +572,123 @@ fn video_inside_shadow_root_attaches_media_source_and_controls() {
         "media_sizes should track the shadow-root video's dimensions"
     );
 }
+
+/// The oracle's function `name` (tools/parity_oracle/media_mse_log.mjs), its body.
+fn oracle_body(name: &str) -> String {
+    const SCRIPT: &str = include_str!("../../../../tools/parity_oracle/media_mse_log.mjs");
+    let start = SCRIPT.find(&format!("\n  {name}: async (AV) => {{\n")).expect(name);
+    let body = &SCRIPT[start..];
+    let body = &body[body.find("=> {\n").expect("open") + 5..body.find("\n  },\n").expect("close")];
+    body.replace("const r = new Rig();", "const r = new Rig(); window.__rig = r;")
+}
+
+/// The element's events after `<mark>`; when `timeupdate` and `progress` come is timing.
+fn element_events_after(value: &serde_json::Value, mark: &str) -> Vec<String> {
+    let all = log(value);
+    let from = all.iter().position(|l| *l == format!("<{mark}>")).expect("the mark");
+    all[from..].iter().filter(|l| l.starts_with("v:") && !l.starts_with("v:timeupdate")).cloned().collect()
+}
+
+/// A `<video>` taken out of the document and put back is paused and nothing else: its
+/// MediaSource stays open with its SourceBuffers and data, takes an append, and plays on.
+#[test]
+fn an_attached_element_taken_out_and_put_back_keeps_its_source() {
+    let mut page = Page::open();
+    let ours = page.case(&oracle_body("reinsert"));
+    let want = chrome("reinsert");
+    for key in ["sync", "out", "back", "append", "played", "went_on", "end"] {
+        assert_eq!(ours[key], want[key], "{key}: {:#?}", ours["log"]);
+    }
+    assert_eq!(element_events_after(&ours["log"], "remove"), element_events_after(&want["log"], "remove"));
+}
+
+/// While it is out it takes appends and plays, and it plays on when it is put back.
+#[test]
+fn an_attached_element_outside_the_document_is_still_in_use() {
+    let mut page = Page::open();
+    let ours = page.case(&oracle_body("reinsert_used_outside"));
+    let want = chrome("reinsert_used_outside");
+    for key in ["append", "out", "played", "went_on", "paused", "back"] {
+        assert_eq!(ours[key], want[key], "{key}: {:#?}", ours["log"]);
+    }
+    assert_eq!(element_events_after(&ours["log"], "remove"), element_events_after(&want["log"], "remove"));
+}
+
+/// Moved in one task it is not even paused.
+#[test]
+fn an_attached_element_moved_in_one_task_plays_on() {
+    let mut page = Page::open();
+    let ours = page.case(&oracle_body("reinsert_same_task"));
+    let want = chrome("reinsert_same_task");
+    assert_eq!(ours["out"], want["out"], "{:#?}", ours["log"]);
+    assert_eq!(element_events_after(&ours["log"], "move"), element_events_after(&want["log"], "move"));
+}
+
+/// Taken out and put back with no data yet: open all along, one `sourceopen`, no new load
+/// (the parts of `reinsert` a build without a decoder can run).
+#[test]
+fn an_open_source_stays_open_while_its_element_is_out() {
+    let mut page = Page::open();
+    let out = page.case_without_decoder(
+        "const r = new Rig(); window.__rig = r;
+         await r.open();
+         URL.revokeObjectURL(r.url);
+         r.mark('remove');
+         r.v.remove();
+         await sleep(200);
+         const out = r.ms.readyState;
+         r.mark('append');
+         document.body.appendChild(r.v);
+         await sleep(200);
+         return { out, back: r.ms.readyState, error: r.v.error, ns: r.v.networkState,
+           events: r.log.slice(r.log.indexOf('<remove>')) };",
+    );
+    let want = serde_json::json!({ "out": "open", "back": "open", "error": null, "ns": 2,
+        "events": ["<remove>", "<append>"] });
+    assert_eq!(out, want);
+}
+
+/// The other side of keeping it: a player the page removed and dropped is freed, and its
+/// MediaSource with it, though the MediaSource's own listeners name the element, with no
+/// navigation and no layout.
+#[test]
+fn an_attached_element_nothing_holds_lets_its_source_go() {
+    let mut page = Page::open();
+    let out = page.case_without_decoder(
+        "const start = () => new Promise((opened) => {
+           const v = document.createElement('video'), ms = new MediaSource(), url = URL.createObjectURL(ms);
+           v.muted = true;
+           ms.addEventListener('sourceopen', () => { v.title = 'open'; URL.revokeObjectURL(url); opened(); });
+           v.src = url;
+           document.body.appendChild(v);
+           window.made = new WeakRef(ms);
+         });
+         await start();
+         await sleep(100);
+         document.querySelector('video').remove();
+         await sleep(100);
+         return made.deref().readyState;",
+    );
+    assert_eq!(out, "open");
+    // It has its metadata (with no decoder here, no init segment could bring it).
+    let attached = |page: &Page| page.engine.views[&page.view].media.mse_attached();
+    let node = attached(&page)[0].0;
+    page.engine
+        .views
+        .get_mut(&page.view)
+        .unwrap()
+        .media
+        .mse_metadata_for_test(node);
+    for _ in 0..50 {
+        page.rt.block_on(page.engine.pump_live(page.view, 16));
+        page.read("0");
+        rustkit_js::collect();
+        if attached(&page).is_empty() {
+            break;
+        }
+    }
+    assert!(attached(&page).is_empty(), "the element nothing holds is kept");
+    page.read("0");
+    rustkit_js::collect();
+    assert_eq!(page.read("made.deref() === undefined"), "true");
+}
