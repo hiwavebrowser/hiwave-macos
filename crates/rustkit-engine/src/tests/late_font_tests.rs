@@ -25,6 +25,7 @@ impl Page {
             font("/greek.ttf"),
             font("/regular.ttf"),
             font("/bold.ttf"),
+            ("/var.ttf", "font/ttf", include_bytes!("../../../rustkit-text/tests/fixtures/VarProbe.ttf").to_vec()),
         ]);
         // As the app runs: no load waits for a font.
         let config = EngineConfig { post_load_requests_live: true, ..EngineConfig::default() };
@@ -113,14 +114,17 @@ fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
 
 /// A variable font is one file with a rule per weight: each rule gets the file, from one fetch.
 #[test]
-fn every_rule_of_one_file_gets_the_font() {
-    let mut page = Page::open(
-        "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; } \
-         @font-face { font-family: L; src: url(/a.ttf); font-weight: 700; } span { font-family: L; }</style>\
-         <span id=a>X</span> <span id=b style='font-weight: 700'>X</span>",
-    );
-    let (faces, _) = page.engine.lctx.font_loader.set_version(&page.engine.font_site(page.view));
-    assert_eq!((faces, page.state().1), (2, vec!["/a.ttf".to_string()]));
+fn each_weight_of_one_variable_font_file_is_drawn_at_its_weight() {
+    // Compiled everywhere; only the macOS faces have axes to set.
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let recorded: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    let chrome = &recorded["weights"];
+    let mut page = Page::open(chrome["html"].as_str().unwrap());
+    let widths = page.read("['a', 'b'].map(function (id) { return Math.round(document.getElementById(id).getBoundingClientRect().width); }).join()");
+    let expected: Vec<String> = chrome["widths"].as_array().unwrap().iter().map(|w| w.to_string()).collect();
+    assert_eq!((widths, page.state().1.join(" ")), (expected.join(","), chrome["requests"].as_str().unwrap().to_string()));
 }
 
 const EDITS: &str = "document.getElementById('a').textContent += 'X';";

@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { getDeterministicLaunchOptions } from './deterministic.mjs';
 
 const AHEM = readFileSync(new URL('../../crates/rustkit-text/tests/fixtures/Ahem.ttf', import.meta.url));
+const VAR = readFileSync(new URL('../../crates/rustkit-text/tests/fixtures/VarProbe.ttf', import.meta.url));
 const face = (family, src, more = '') => `@font-face { font-family: ${family}; src: url(${src}); ${more} }`;
 const SPAN = 'span { font: 20px/20px L, monospace; }';
 const page = (css, body) => `<!doctype html><style>${css}</style>${body}`;
@@ -49,7 +50,7 @@ const server = createServer((req, res) => {
   if (!path.endsWith('.ttf')) { res.writeHead(404); res.end(); return; }
   requests.push(path);
   if (path.startsWith('/missing')) { res.writeHead(404); res.end(); return; }
-  setTimeout(() => { res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'no-store' }); res.end(AHEM); }, path.startsWith('/slow') ? 300 : 0);
+  setTimeout(() => { res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'no-store' }); res.end(path === '/var.ttf' ? VAR : AHEM); }, path.startsWith('/slow') ? 300 : 0);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port;
@@ -75,6 +76,22 @@ for (const [name, source, steps] of CASES) {
   out.cases.push({ name, html: source, steps, chrome });
   await p.close();
 }
+
+// A variable font with a rule per weight, as font services serve it: the width of a `w` run, whose
+// glyph follows the weight axis.
+requests = [];
+html = page(face('V', '/var.ttf', 'font-weight: 400;') + face('V', '/var.ttf', 'font-weight: 700;') + 'span { font: 20px/20px V, monospace; }',
+  '<span id=a>wwwww</span> <span id=b style="font-weight: 700">wwwww</span>');
+const v = await browser.newPage();
+await v.goto(base + '/');
+await v.waitForTimeout(400);
+out.weights = {
+  html,
+  widths: await v.evaluate(() => ['a', 'b'].map((id) => +document.getElementById(id).getBoundingClientRect().width.toFixed(2))),
+  requests: requests.join(' '),
+};
+console.log(out.weights);
+await v.close();
 
 // document.fonts while a late font loads. Recorded only: the engine's set is a stand-in that never loads.
 html = page('', '<span id=a>XXXXX</span>');
