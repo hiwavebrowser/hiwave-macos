@@ -59,7 +59,7 @@ fn a_full_heap_ends_compiled_calls_where_they_are() {
         function outer(last) { outside++; return inner(last); }
         for (;;) { last = outer(last); made++; }";
     for jit in [false, true] {
-        let vm = Vm::new(HeapStore::with_heap_most(1 << 16, 32 << 20)).expect("vm");
+        let vm = Vm::new(HeapStore::with_heap_most(1 << 16, 4 << 20)).expect("vm");
         vm.set_jit_enabled(jit);
         sg_builtins::install(&vm).expect("builtins");
         // Loaded while there is room; it makes room before it prints.
