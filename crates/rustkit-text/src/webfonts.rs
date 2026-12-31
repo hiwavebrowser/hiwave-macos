@@ -323,6 +323,9 @@ pub fn parse_unicode_range(value: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
+mod declared;
+pub use declared::matched_faces;
+
 /// The character a run-level selection is made for when none is named: the CSS "first available
 /// font" of a family is its first face whose `unicode-range` includes U+0020 (CSS Fonts 4 §5.4).
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
@@ -405,19 +408,6 @@ fn matched_by<'a, F>(faces: &'a [F], asked: (u16, bool, f32), desc: impl Fn(&F) 
     let distance = move |f: &F| desc(f).distance(asked);
     let best = faces.iter().map(&distance).min();
     faces.iter().rev().filter(move |f| Some(distance(f)) == best)
-}
-
-impl WebFontFace {
-    pub fn covers(&self, ch: char) -> bool {
-        covers(&self.unicode_range, ch)
-    }
-}
-
-/// Which of a family's faces, in the order declared, a character may be drawn from in the style
-/// `asked` for (weight, italic, stretch in percent), in the order they are tried ([`matched_by`]).
-pub fn matched_faces(faces: &[WebFontFace], asked: (u16, bool, f32)) -> Vec<usize> {
-    let indexed: Vec<(usize, Matched)> = faces.iter().map(Matched::of).enumerate().collect();
-    matched_by(&indexed, asked, |f| f.1).map(|f| f.0).collect()
 }
 
 /// The face of a family `ch` is drawn from: the first of [`matched_by`]'s set whose `unicode-range`
