@@ -91,7 +91,37 @@ export const cases = [
   ['nested: an iterator in Array.from in valueOf', 'var l = { [Symbol.iterator]() { return { next() { say(); } }; } }, o = { valueOf() { return Array.from(l); } };', 'return o * 2;'],
   ['nested: call in apply with spreads', 'function g() { say(); } function f() { g.call(...[null]); }', 'return f.apply(null, [...[1]]);'],
   ['nested: a getter that forEach reads', 'var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });', 'l.forEach(function () {});'],
+  ['after a new that threw', 'var a = () => 1; function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new a(); } catch (e) {} return Reflect.construct(K, [], B);'],
+  ['after a field that threw', 'class F { constructor() { return Object.freeze({}); } } class G extends F { x = 1; } function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new G(); } catch (e) {} return Reflect.construct(K, [], B);'],
   ['nested: a proxy in JSON.stringify', 'var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });', 'return JSON.stringify(p);'],
+];
+
+// As `cases`, for errors that the engine makes itself: `say` is not called.
+export const own = [
+  ['new of a native function', '', 'new Math.max();'],
+  ['new of a native function, one deeper', 'function f() { new Math.max(); }', 'f();'],
+  ['new of a native function, at the top', 'new Math.max();', ''],
+  ['spread new of a native function', '', 'new Math.max(...[1]);'],
+  ['Reflect.construct of a native function', '', 'Reflect.construct(Math.max, []);'],
+  ['new of a bound native function', 'var B = Math.max.bind();', 'new B();'],
+  ['new of a proxy of a native function', 'var P = new Proxy(Math.max, {});', 'new P();'],
+  ['super of a native function', 'class K extends Object { constructor() { super(); } } Object.setPrototypeOf(K, Math.max);', 'new K();'],
+  ['new of an arrow function', 'var a = () => 1;', 'new a();'],
+  ['call of a number', 'var x = 1;', 'x();'],
+  ['spread call of a number', 'var x = 1;', 'x(...[1]);'],
+  ['call of a class', 'class C {}', 'C();'],
+  ['spread call of a class', 'class C {}', 'C(...[1]);'],
+  ['a class as valueOf', 'class C {} var o = { valueOf: C };', '+o;'],
+  ['a class as a callback', 'class C {}', '[1].forEach(C);'],
+  ['a number as a callback', '', '[1].forEach(1);'],
+  ['a derived class that returns a number', 'class K extends Object { constructor() { return 1; } }', 'new K();'],
+  ['a derived class that returns a number, spread', 'class K extends Object { constructor() { return 1; } }', 'new K(...[1]);'],
+  ['a derived class that returns a number, Reflect.construct', 'class K extends Object { constructor() { return 1; } }', 'Reflect.construct(K, []);'],
+  ['a derived class without super', 'class K extends Object { constructor() {} }', 'new K();'],
+  ['a derived class without super, spread', 'class K extends Object { constructor() {} }', 'new K(...[1]);'],
+  ['too deep by calls', 'function f() { f(); }', 'f();'],
+  ['too deep by new', 'function F() { new F(); }', 'new F();'],
+  ['too deep by valueOf', 'var o = { valueOf() { return +o; } };', '+o;'],
 ];
 
 // Two scripts, one after the other: [name, the first, the second].

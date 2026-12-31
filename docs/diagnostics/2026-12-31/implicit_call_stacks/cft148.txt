@@ -295,6 +295,14 @@ nested: a getter that forEach reads
 var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });
 l.forEach(function () {});
 say 1:24 | Array.get 2:52 | Array.forEach (<anonymous>) | run 4:5 | 6:1
+after a new that threw
+var a = () => 1; function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });
+try { new a(); } catch (e) {} return Reflect.construct(K, [], B);
+say 1:24 | Function.get 2:113 | run 4:48 | 6:1
+after a field that threw
+class F { constructor() { return Object.freeze({}); } } class G extends F { x = 1; } function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });
+try { new G(); } catch (e) {} return Reflect.construct(K, [], B);
+say 1:24 | Function.get 2:181 | run 4:48 | 6:1
 nested: a proxy in JSON.stringify
 var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });
 return JSON.stringify(p);

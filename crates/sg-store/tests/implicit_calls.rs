@@ -7,6 +7,8 @@ use sg_store::HeapStore;
 use sg_vm::{Halt, ScriptOrigin, Vm};
 
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-31/implicit_call_stacks/cft148.txt");
+/// The same for errors that the engine makes itself: from `new` of what is no constructor to a stack that is too deep.
+const CHROME_OWN: &str = include_str!("../../../docs/diagnostics/2026-12-31/implicit_call_stacks/own148.txt");
 
 /// Wrong for another reason, and right one day: then the name goes from here. The compiler's own throw after an iterator is
 /// closed counts as a new one, at the pattern; a class's default constructor has no place in the source.
@@ -47,13 +49,11 @@ fn vm(jit: bool) -> Vm<HeapStore> {
 }
 
 /// Name, lines 2 and 4 of the script, and the frames of its `Error`.
-fn cases() -> Vec<[&'static str; 4]> {
-    let (version, cases) = CHROME.split_once('\n').expect("a first line");
+fn cases(recorded: &'static str) -> Vec<[&'static str; 4]> {
+    let (version, cases) = recorded.split_once('\n').expect("a first line");
     assert_eq!(version, "Chrome 148.0.7778.216");
     let lines: Vec<&str> = cases.lines().collect();
-    let cases: Vec<[&str; 4]> = lines.chunks(4).map(|c| c.try_into().expect("four lines")).collect();
-    assert_eq!(cases.len(), 75);
-    cases
+    lines.chunks(4).map(|c| c.try_into().expect("four lines")).collect()
 }
 
 /// The lines of the script's frames, the innermost first. `turns`: how often `run` has run and thrown before.
@@ -75,7 +75,8 @@ fn thrown(jit: bool, turns: u32, declared: &str, does: &str) -> (Vec<u32>, Vec<S
 #[test]
 fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
     let mut wrong = Vec::new();
-    for [name, declared, does, stack] in cases() {
+    assert_eq!(cases(CHROME).len(), 77);
+    for [name, declared, does, stack] in cases(CHROME) {
         // A native method has no line, and is no frame of a report.
         let chrome: Vec<u32> = stack
             .split(" | ")
@@ -134,7 +135,7 @@ fn stack(jit: bool, turns: u32, declared: &str, does: &str) -> String {
 #[test]
 fn a_stack_goes_on_with_the_function_that_runs_page_code_by_an_operation() {
     let mut wrong = Vec::new();
-    for [name, declared, does, chrome] in cases() {
+    for [name, declared, does, chrome] in cases(CHROME) {
         let chrome = chrome.split(" | ").filter(|frame| !NATIVE_NOT_YET.contains(frame)).map(function_and_line).collect::<Vec<_>>().join(" | ");
         for (jit, turns) in [(false, 0), (true, 0), (true, 40)] {
             let ours = stack(jit, turns, declared, does);
@@ -252,4 +253,27 @@ fn a_bound_function_as_new_target_is_asked_for_its_prototype() {
         let ended = vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies"));
         assert_eq!(ended.map(|_| ()), Ok(()), "compiled {jit}");
     }
+}
+
+/// The function at work is in the stack of an error that the engine makes itself, also where it is made before anything is
+/// called, and what comes next is its caller.
+#[test]
+fn an_error_of_the_engine_s_own_starts_where_chrome_s_does() {
+    let mut wrong = Vec::new();
+    assert_eq!(cases(CHROME_OWN).len(), 24);
+    for [name, declared, does, chrome] in cases(CHROME_OWN) {
+        let chrome: Vec<String> = chrome.split(" | ").map(function_and_line).collect();
+        let lines: Vec<&str> = chrome.iter().filter(|frame| !frame.contains("(<")).filter_map(|frame| frame.rsplit(' ').next()).collect();
+        for (jit, turns) in [(false, 0), (true, 0), (true, 40)] {
+            let source = format!("{SAY}\n{declared}\nfunction run() {{\n  {does}\n}} for (var i = 0; i < {turns}; i++) try {{ run(); }} catch (e) {{}}\nrun();\n");
+            let (text, report) = both(jit, &[("a.js", Some(false), &source)]);
+            let text: Vec<String> = text.iter().map(|f| if f.contains("(<") { f.clone() } else { function_and_line(&f.replace("(a.js:", "").replace("a.js:", "").replace(')', "")) }).collect();
+            // A report has more frames than a stack.
+            let report: Vec<&str> = report.iter().filter_map(|(at, _)| at.strip_prefix("a.js:")).take(lines.len()).collect();
+            if text != chrome || report != lines {
+                wrong.push(format!("{name}, compiled {jit}, after {turns} turns:\n    text   {text:?}\n    report {report:?}\n    Chrome {chrome:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
 }
