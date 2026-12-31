@@ -504,6 +504,17 @@ impl Node {
         generation
     }
 
+    /// Changes when this node or anything it is in, shadow hosts too, is inserted or removed.
+    pub fn place_generation(&self) -> u64 {
+        let mut generation = self.connection_generation.get();
+        let mut node = self.parent();
+        while let Some(ancestor) = node {
+            generation = generation.wrapping_add(ancestor.connection_generation.get());
+            node = ancestor.parent().or_else(|| ancestor.shadow_host());
+        }
+        generation
+    }
+
     fn end_sheet(&self) {
         self.sheet_generation.set(self.sheet_generation.get().wrapping_add(1));
     }
