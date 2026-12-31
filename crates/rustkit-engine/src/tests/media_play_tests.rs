@@ -859,6 +859,16 @@ fn a_source_taken_back_and_a_removal_leave_it_paused() {
     assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
 }
 
+/// The same with a seek after the play(): the seek reads as made, and the element still says it is paused.
+#[test]
+fn a_seek_before_the_source_is_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.currentTime = 1; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.seeking, v.ended]"), "true,false,false");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
+}
+
 /// The same with an element whose node was freed: its calls go with it and make no new record of it.
 #[test]
 fn calls_that_wait_for_a_load_go_with_a_freed_element() {
