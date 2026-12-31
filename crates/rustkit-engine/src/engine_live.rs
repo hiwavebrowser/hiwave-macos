@@ -1904,7 +1904,7 @@ impl Engine {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             #[cfg(test)]
                             timer_turn_tests_hook::at("module");
-                            bindings.supply_module(&wanted, outcome)
+                            bindings.supply_cors_module(&wanted, outcome)
                         }))
                     });
                     if supplied.is_err() {

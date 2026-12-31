@@ -5414,6 +5414,16 @@ impl DomBindings {
         self.runtime.borrow_mut().supply_module(&requested, outcome);
     }
 
+    /// [`Self::supply_module`] for a module that was fetched with the CORS check on every hop
+    /// (`rustkit_net::policy::FetchPolicy::fetch_module`): whatever its origin, this document may read it, and it is
+    /// reported in full.
+    pub fn supply_cors_module(&self, requested: impl Into<rustkit_js::WantedModule>, outcome: Result<rustkit_js::FetchedModule, String>) {
+        if let Ok(fetched) = &outcome {
+            self.register_script(&fetched.final_url, &fetched.final_url, false);
+        }
+        self.runtime.borrow_mut().supply_module(requested, outcome);
+    }
+
     /// This document's URL, as [`Self::set_location`] last gave it.
     pub fn document_url(&self) -> Option<Url> {
         Url::parse(&self.window.borrow().location.href).ok()
