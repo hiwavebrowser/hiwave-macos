@@ -29,7 +29,7 @@ impl<S: Store> Vm<S> {
         }
         let target = self.loaded(code);
         let Some(compiled) = self.ensure_compiled(target) else { return };
-        if !compiled.fast_callable || lexical != target.f.flags.arrow {
+        if !compiled.fast_callable || compiled.has_finally || lexical != target.f.flags.arrow {
             return;
         }
         let expected_tag = self.store.script_function_tag(u32::from(realm));
