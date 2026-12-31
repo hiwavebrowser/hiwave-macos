@@ -26,8 +26,8 @@ pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
 pub use error_names::{standard_name, STANDARD_ERROR_NAMES};
 pub use import_map::ImportMap;
 pub use limits::{
-    diag_job, diag_nav, diag_turn, interrupt_attribution, outside_script_us, reentry_stack_used, set_diag_job,
-    set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
+    diag_job, diag_nav, diag_turn, interrupt_attribution, native_stack_budget_for, outside_script_us,
+    reentry_stack_used, set_diag_job, set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
 };
 pub use module_rules::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
 pub use types::{
