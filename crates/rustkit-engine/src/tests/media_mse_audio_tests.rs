@@ -31,7 +31,7 @@ impl MediaBackend for NoPlayers {
 }
 
 thread_local! {
-    /// The engine this thread last pumped (its address), when, and the fraction of a
+    /// The engine this thread last pumped, when, and the fraction of a
     /// millisecond its page's clock is owed. Another engine starts afresh.
     static PUMPED: std::cell::Cell<Option<(usize, Instant, f64)>> = const { std::cell::Cell::new(None) };
 }
@@ -45,7 +45,8 @@ pub(crate) fn run(page: &mut Page, ms: u64) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(ms) {
         let now = Instant::now();
-        let engine = &page.engine as *const _ as usize;
+        // Of the engine, and the same after the page is moved.
+        let engine = Arc::as_ptr(&page.engine.page_sound) as usize;
         let owed = PUMPED.with(|p| match p.get() {
             Some((pumped, at, carry)) if pumped == engine => {
                 (now - at).as_secs_f64() * 1000.0 + carry

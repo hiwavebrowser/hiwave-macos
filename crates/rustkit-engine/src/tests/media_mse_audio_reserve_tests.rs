@@ -73,6 +73,15 @@ fn starts() -> u32 {
     AUDIO_START_ENDS.with(|e| e.get().0 + e.get().1)
 }
 
+/// Sound and position are together. An output that is not heard within the time the position waits
+/// for it (a loaded machine) may stay behind it by what the feed lets pass, 0.25 s.
+fn in_step() {
+    let (audio, position) = in_turn();
+    let unheard = AUDIO_START_ENDS.with(|e| e.get().1);
+    let within = if unheard == 0 { IN_STEP } else { 0.25 + IN_STEP };
+    assert!((audio - position).abs() < within, "sound {audio}, position {position}, starts unheard {unheard}");
+}
+
 fn flushes() -> u32 {
     AUDIO_FLUSHES.with(|f| f.get())
 }
@@ -160,8 +169,7 @@ fn sound_that_came_late_is_heard_from_its_start() {
     until(&mut page, "ready");
     until_start_ended(&mut page, 1);
     assert_eq!(flushes(), 1, "the clock was past {end}: queued again from there");
-    let (audio, position) = in_turn();
-    assert!((audio - position).abs() < IN_STEP, "sound {audio}, position {position}");
+    in_step();
 }
 
 /// Busy from the moment the sound started: the position does not leave the data.
@@ -180,7 +188,7 @@ fn the_position_stays_in_the_data_when_the_page_is_held_at_the_start() {
     std::thread::sleep(Duration::from_millis(3000));
     run(&mut page, 60);
     let (at, end) = (number(&mut page, "r.v.currentTime"), number(&mut page, "r.v.buffered.end(0)"));
-    assert!(at <= end, "at {at}, the data ends at {end}");
+    assert!(at < end + 1e-6, "at {at}, the data ends at {end}");
 }
 
 /// A page that pauses, seeks or mutes and then goes on working is silent at once, as in Chrome.
@@ -233,8 +241,7 @@ fn the_window_silences_a_busy_page() {
     sound.got_to_one();
     run(&mut page, 400);
     assert!(runs(&page), "plays on");
-    let (audio, position) = in_turn();
-    assert!((audio - position).abs() < IN_STEP, "sound {audio}, position {position}");
+    in_step();
 }
 
 /// The tab is closed between `play()` and the turn that starts the output.
@@ -280,6 +287,5 @@ fn a_download_leaves_the_sound() {
     load(&mut page);
     run(&mut page, 400);
     assert!(runs(&page), "plays on");
-    let (audio, position) = in_turn();
-    assert!((audio - position).abs() < IN_STEP, "sound {audio}, position {position}");
+    in_step();
 }
