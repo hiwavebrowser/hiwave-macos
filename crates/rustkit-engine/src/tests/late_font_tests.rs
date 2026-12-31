@@ -111,6 +111,18 @@ fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A variable font is one file with a rule per weight: each rule gets the file, from one fetch.
+#[test]
+fn every_rule_of_one_file_gets_the_font() {
+    let mut page = Page::open(
+        "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; } \
+         @font-face { font-family: L; src: url(/a.ttf); font-weight: 700; } span { font-family: L; }</style>\
+         <span id=a>X</span> <span id=b style='font-weight: 700'>X</span>",
+    );
+    let (faces, _) = page.engine.lctx.font_loader.set_version(&page.engine.font_site(page.view));
+    assert_eq!((faces, page.state().1), (2, vec!["/a.ttf".to_string()]));
+}
+
 const EDITS: &str = "document.getElementById('a').textContent += 'X';";
 
 /// The boxes are looked at only while a declared remote face is not asked for.
