@@ -35,7 +35,9 @@ Such a page often does the same after its next write. So the next build that a r
 hidden element at once, and goes on doing so while the page reads `READS_ONE_BY_ONE` or more of them after
 each (`HiddenReads`): one build a write, not one for the write and one for the reads. After fewer reads than
 that, reads are answered one by one again. A build that no read asked for still styles none of them, and does
-not count: the build at a task's end comes between a write's reads and the next write.
+not count: the build at a task's end comes between a write's reads and the next write. (The build for a write
+runs before the read that has it made asks for a hidden element. While the page reads many, that read is
+looked at first: `ViewLayout::expect_hidden_reads`.)
 
 ## What it replaced
 

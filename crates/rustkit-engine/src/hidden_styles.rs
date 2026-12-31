@@ -61,11 +61,17 @@ pub(crate) struct HiddenReads {
     pub(crate) one_by_one: Cell<u32>,
     /// The hidden elements read since then, also those that had a style.
     pub(crate) elements: Cell<u32>,
-    /// Between the last two builds with reads after them, more than `READS_ONE_BY_ONE` were read.
+    /// `READS_ONE_BY_ONE` or more were read between the last two builds with a read between them.
     many: Cell<bool>,
 }
 
 impl HiddenReads {
+    /// Whether the page, going by what it did before, reads many after the next build.
+    fn expected_many(&self) -> bool {
+        let read = self.elements.get();
+        self.one_by_one.get() >= READS_ONE_BY_ONE || self.many.get() && (read == 0 || read >= READS_ONE_BY_ONE)
+    }
+
     /// A build of the page starts, `asked` for by a read or not: whether it styles every hidden element.
     /// A build with no read after it says nothing about the page (the one at a task's end).
     fn at_build(&self, asked: bool) -> bool {
@@ -83,6 +89,31 @@ impl HiddenReads {
 }
 
 impl layout_ctx::ViewLayout {
+    /// A read has the page built for the writes before it, which happens before anything asks for hidden
+    /// elements. Ask for the one read, when it was in a hidden part and the page reads many of them: the
+    /// build then styles them all.
+    pub(crate) fn expect_hidden_reads(&self, document: &Document, probe: &rustkit_bindings::ForcedReadProbe) {
+        let mut wanted = self.hidden_styles.wanted.borrow_mut();
+        if probe.read != "computed_style" || !wanted.is_empty() || !self.hidden_reads.expected_many() {
+            return;
+        }
+        let Some(node) = probe.read_node else {
+            return;
+        };
+        let head = document.head().map(|head| head.id.raw());
+        let notes = self.boxless_styles.borrow();
+        let mut up = document.get_node(rustkit_dom::NodeId::new(node)).and_then(|n| n.parent());
+        while let Some(n) = up {
+            let root = n.id.raw();
+            let top = |b: &layout_ctx::BoxlessStyle| !b.hidden && b.box_.style.display == rustkit_css::Display::None;
+            if Some(root) == head || notes.get(&root).is_some_and(top) {
+                wanted.push(rustkit_bindings::HiddenRead { root, node });
+                return;
+            }
+            up = n.parent();
+        }
+    }
+
     /// Forget the style of every element under `node`, which has no box: what reads left of them, and what
     /// builds left while they were shown. A read of one has it styled again. For whatever builds a part
     /// of the page and keeps the rest.
