@@ -136,7 +136,7 @@ fn a_rejection_s_handler_can_let_an_import_finish() {
     let mut rt = imported("await new Promise(function (go) { globalThis.go = go; }); globalThis.ended = true;");
     rt.evaluate_with_host("__rk.fireRejection = function () { go(); return true; };").unwrap();
     rt.evaluate_script("globalThis.log = ''; import('./m.js').then(function () { log += 'settled'; }); 0").unwrap();
-    rt.evaluate_script("Promise.reject(1); 0").unwrap();
+    rt.evaluate_document_script("Promise.reject(1);").unwrap();
     assert_eq!(text(&mut rt, "ended + ' ' + log"), "true settled");
 }
 
