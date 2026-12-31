@@ -72,6 +72,8 @@ export const cases = [
   ['field initialiser', 'class K { x = say(); }', 'return new K();'],
   ['field of a proxy', 'class B { constructor() { return new Proxy({}, { defineProperty() { say(); } }); } } class K extends B { x = 1; constructor() { super(); } }', 'return new K();'],
   ['prototype of a proxy of a class', 'class P { constructor() {} } class K extends P { constructor() { super(); } } var X = new Proxy(K, { get(t, k) { if (k === "prototype") say(); return t[k]; } });', 'return new X();'],
+  ['prototype of a bound function', 'class P { constructor() {} } class K extends P { constructor() { super(); } } var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'return Reflect.construct(K, [], B);'],
+  ['prototype of a bound function, no parent', 'function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'return Reflect.construct(K, [], B);'],
   // A call that looks like a direct `eval`.
   ['a parameter named eval', 'function f(eval) { return eval(1); }', 'return f(say);'],
   ['a parameter named eval, spread', 'function f(eval) { return eval(...[1]); }', 'return f(say);'],
@@ -82,6 +84,44 @@ export const cases = [
   ['generator that goes on', 'function* o() { yield 1; say(); }', 'for (var x of o()) ;'],
   ['five deep', 'function e(w) { if (!w) say(); } function d() { e(); } function c(w) { if (!w) d(); } function b() { c(); } function a(w) { if (!w) b(); } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
   ['five deep by operations', 'function e(w) { if (!w) say(); } function d() { e(...[0]); } function c(w) { if (!w) +{ valueOf: d }; } function b() { c(...[0]); } function a(w) { if (!w) +{ valueOf: b }; } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
+  // One in another.
+  ['nested: a spread in valueOf in sort', 'var o = { valueOf() { return say(...[1]); } };', '[2, 1].sort(() => +o);'],
+  ['nested: a getter in toString in forEach', 'var p = { get x() { say(); } }, o = { toString() { return p.x; } };', '[1].forEach(() => `${o}`);'],
+  ['nested: replace in a spread', 'function f(s) { return s.replace("a", () => say()); }', 'return f(...["a"]);'],
+  ['nested: an iterator in Array.from in valueOf', 'var l = { [Symbol.iterator]() { return { next() { say(); } }; } }, o = { valueOf() { return Array.from(l); } };', 'return o * 2;'],
+  ['nested: call in apply with spreads', 'function g() { say(); } function f() { g.call(...[null]); }', 'return f.apply(null, [...[1]]);'],
+  ['nested: a getter that forEach reads', 'var l = [1]; Object.defineProperty(l, 0, { get() { say(); } });', 'l.forEach(function () {});'],
+  ['after a new that threw', 'var a = () => 1; function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new a(); } catch (e) {} return Reflect.construct(K, [], B);'],
+  ['after a field that threw', 'class F { constructor() { return Object.freeze({}); } } class G extends F { x = 1; } function K() {} var B = function () {}.bind(); Object.defineProperty(B, "prototype", { get() { say(); } });', 'try { new G(); } catch (e) {} return Reflect.construct(K, [], B);'],
+  ['nested: a proxy in JSON.stringify', 'var p = new Proxy({}, { get(t, k) { if (k == "toJSON") say(); } });', 'return JSON.stringify(p);'],
+];
+
+// As `cases`, for errors that the engine makes itself: `say` is not called.
+export const own = [
+  ['new of a native function', '', 'new Math.max();'],
+  ['new of a native function, one deeper', 'function f() { new Math.max(); }', 'f();'],
+  ['new of a native function, at the top', 'new Math.max();', ''],
+  ['spread new of a native function', '', 'new Math.max(...[1]);'],
+  ['Reflect.construct of a native function', '', 'Reflect.construct(Math.max, []);'],
+  ['new of a bound native function', 'var B = Math.max.bind();', 'new B();'],
+  ['new of a proxy of a native function', 'var P = new Proxy(Math.max, {});', 'new P();'],
+  ['super of a native function', 'class K extends Object { constructor() { super(); } } Object.setPrototypeOf(K, Math.max);', 'new K();'],
+  ['new of an arrow function', 'var a = () => 1;', 'new a();'],
+  ['call of a number', 'var x = 1;', 'x();'],
+  ['spread call of a number', 'var x = 1;', 'x(...[1]);'],
+  ['call of a class', 'class C {}', 'C();'],
+  ['spread call of a class', 'class C {}', 'C(...[1]);'],
+  ['a class as valueOf', 'class C {} var o = { valueOf: C };', '+o;'],
+  ['a class as a callback', 'class C {}', '[1].forEach(C);'],
+  ['a number as a callback', '', '[1].forEach(1);'],
+  ['a derived class that returns a number', 'class K extends Object { constructor() { return 1; } }', 'new K();'],
+  ['a derived class that returns a number, spread', 'class K extends Object { constructor() { return 1; } }', 'new K(...[1]);'],
+  ['a derived class that returns a number, Reflect.construct', 'class K extends Object { constructor() { return 1; } }', 'Reflect.construct(K, []);'],
+  ['a derived class without super', 'class K extends Object { constructor() {} }', 'new K();'],
+  ['a derived class without super, spread', 'class K extends Object { constructor() {} }', 'new K(...[1]);'],
+  ['too deep by calls', 'function f() { f(); }', 'f();'],
+  ['too deep by new', 'function F() { new F(); }', 'new F();'],
+  ['too deep by valueOf', 'var o = { valueOf() { return +o; } };', '+o;'],
 ];
 
 // Two scripts, one after the other: [name, the first, the second].

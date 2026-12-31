@@ -1,12 +1,13 @@
 // node record.mjs <chrome.sh>: writes cft148.txt, which crates/sg-store/tests/implicit_calls.rs reads: after the first line four
-// for each case, its name, lines 2 and 4 of its script, and the frames of its Error as "function line:column". And
+// for each case, its name, lines 2 and 4 of its script, and the frames of its Error as "function line:column". own148.txt: the
+// same for the errors that the engine makes itself. And
 // pairs148.json: for two scripts each, the frames as "function script line:column", the scripts being 1 and 2.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { cases, pairs, script } from './cases.mjs';
+import { cases, own, pairs, script } from './cases.mjs';
 
-const scripts = [...cases.map(([, declared, does]) => [script(declared, does)]), ...pairs.map(([, first, second]) => [first, second])];
+const scripts = [...[...cases, ...own].map(([, declared, does]) => [script(declared, does)]), ...pairs.map(([, first, second]) => [first, second])];
 const seen = {};
 let browser;
 const place = /\(?http:\/\/[^/]*\/s\d+\.(\d)\.js:(\d+:\d+)\)?/;
@@ -38,17 +39,19 @@ const server = http.createServer((request, response) => {
     request.on('data', (d) => (body += d)).on('end', () => {
       response.end();
       const { ua, all } = JSON.parse(body);
-      cases.forEach(([name], i) => {
+      [...cases, ...own].forEach(([name], i) => {
         const lines = (all[i] || '').split('\n').slice(1).map((l) => l.trim().replace(/^at /, ''));
         seen[name] = lines.map((l) => l.replace(place, '$2'));
       });
       const two = pairs.map(([name, first, second], i) => {
-        const lines = (all[cases.length + i] || '').split('\n').slice(1).map((l) => l.trim().replace(/^at /, ''));
+        const lines = (all[cases.length + own.length + i] || '').split('\n').slice(1).map((l) => l.trim().replace(/^at /, ''));
         return { name, first, second, frames: lines.map((l) => l.replace(place, '$1 $2')) };
       });
       writeFileSync(new URL('./pairs148.json', import.meta.url), JSON.stringify({ chrome: ua, pairs: two }, null, 1) + '\n');
-      const text = cases.map(([name, declared, does]) => [name, declared, does, seen[name].join(' | ')].join('\n') + '\n');
-      writeFileSync(new URL('./cft148.txt', import.meta.url), `Chrome ${ua}\n${text.join('')}`);
+      for (const [file, list] of [['./cft148.txt', cases], ['./own148.txt', own]]) {
+        const text = list.map(([name, declared, does]) => [name, declared, does, seen[name].join(' | ')].join('\n') + '\n');
+        writeFileSync(new URL(file, import.meta.url), `Chrome ${ua}\n${text.join('')}`);
+      }
       browser.kill('SIGTERM');
       server.close();
       server.closeAllConnections();

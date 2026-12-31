@@ -1,0 +1,97 @@
+Chrome 148.0.7778.216
+new of a native function
+
+new Math.max();
+run 4:3 | 6:1
+new of a native function, one deeper
+function f() { new Math.max(); }
+f();
+f 2:16 | run 4:3 | 6:1
+new of a native function, at the top
+new Math.max();
+
+2:1
+spread new of a native function
+
+new Math.max(...[1]);
+run 4:3 | 6:1
+Reflect.construct of a native function
+
+Reflect.construct(Math.max, []);
+run 4:11 | 6:1
+new of a bound native function
+var B = Math.max.bind();
+new B();
+run 4:3 | 6:1
+new of a proxy of a native function
+var P = new Proxy(Math.max, {});
+new P();
+run 4:3 | 6:1
+super of a native function
+class K extends Object { constructor() { super(); } } Object.setPrototypeOf(K, Math.max);
+new K();
+new K 2:42 | run 4:3 | 6:1
+new of an arrow function
+var a = () => 1;
+new a();
+run 4:3 | 6:1
+call of a number
+var x = 1;
+x();
+run 4:3 | 6:1
+spread call of a number
+var x = 1;
+x(...[1]);
+run 4:3 | 6:1
+call of a class
+class C {}
+C();
+run 4:3 | 6:1
+spread call of a class
+class C {}
+C(...[1]);
+run 4:3 | 6:1
+a class as valueOf
+class C {} var o = { valueOf: C };
++o;
+run 4:3 | 6:1
+a class as a callback
+class C {}
+[1].forEach(C);
+Array.forEach (<anonymous>) | run 4:7 | 6:1
+a number as a callback
+
+[1].forEach(1);
+Array.forEach (<anonymous>) | run 4:7 | 6:1
+a derived class that returns a number
+class K extends Object { constructor() { return 1; } }
+new K();
+run 4:3 | 6:1
+a derived class that returns a number, spread
+class K extends Object { constructor() { return 1; } }
+new K(...[1]);
+run 4:3 | 6:1
+a derived class that returns a number, Reflect.construct
+class K extends Object { constructor() { return 1; } }
+Reflect.construct(K, []);
+run 4:11 | 6:1
+a derived class without super
+class K extends Object { constructor() {} }
+new K();
+new K 2:37 | run 4:3 | 6:1
+a derived class without super, spread
+class K extends Object { constructor() {} }
+new K(...[1]);
+new K 2:37 | run 4:3 | 6:1
+too deep by calls
+function f() { f(); }
+f();
+f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16 | f 2:16
+too deep by new
+function F() { new F(); }
+new F();
+new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16 | new F 2:16
+too deep by valueOf
+var o = { valueOf() { return +o; } };
++o;
+Object.valueOf 2:23 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30 | Object.valueOf 2:30

@@ -2456,10 +2456,12 @@ impl MediaElements {
         } else if mse {
             // Completed by the MediaSource's status once its target is buffered.
             if let Some(MediaElement {
-                stage: Stage::Mse { changed, clock, .. },
+                stage: Stage::Mse { changed, clock, shown, .. },
                 ..
             }) = self.elements.get_mut(&node)
             {
+                // At the same time there may be another frame by now.
+                *shown = None;
                 *changed = true;
                 *clock = None;
             }
