@@ -233,10 +233,8 @@ impl Engine {
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
-                                without_detail = match Url::parse(&final_url) {
-                                    Ok(landed) => script_error_detail::without_detail(page_url.as_ref(), requested.iter(), &landed),
-                                    Err(_) => true,
-                                };
+                                // CORS let the page read it.
+                                without_detail = false;
                                 label = final_url;
                                 (timing, source)
                             }),
@@ -729,7 +727,7 @@ impl Engine {
         let Some(bindings) = slot.as_ref() else { return };
         let horizon_ms = self.config.timer_horizon_ms;
         let post_load_live = self.config.post_load_requests_live;
-        let loop_limit = self.config.script_loop_iteration_limit;
+        let (loop_limit, armed_loop_limit) = loop_limits(&self.config);
         let net_rounds = self.config.script_network_rounds;
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
@@ -742,7 +740,7 @@ impl Engine {
         if view.view_blurred {
             let _ = bindings.set_view_focused(false);
         }
-        bindings.set_loop_iteration_limit(loop_limit);
+        bindings.set_loop_iteration_limits(loop_limit, armed_loop_limit);
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
 
@@ -1398,9 +1396,8 @@ impl Engine {
             let after_load = post_load_live && source != "event:DOMContentLoaded";
             let leaving = self.config.follows_script_navigation && bindings.navigation_requested();
             // E54: before the window's `load`, every image that has settled
-            // hears its own `load` or `error`. The images of the markup
-            // arrived before the scripts ran; what the scripts added is
-            // waited for here (as the app loads a page), one subresource
+            // hears its own `load` or `error`. Join the live markup images
+            // with what the scripts added here (as the app loads a page), one subresource
             // budget at most, and an image still out then goes on as live
             // work and hears its event when it arrives. A handler may name
             // another image (a placeholder's `onload` setting the real
@@ -1421,6 +1418,8 @@ impl Engine {
                             info!(count, "Loaded images added by page scripts before load");
                             if let Err(e) = self.relayout_for(id, RelayoutCause::ImageLoaded { count }) {
                                 warn!(?e, "relayout after images added before load failed");
+                            } else {
+                                self.publish_script_layout(id, bindings);
                             }
                         }
                         Some(Err(e)) => warn!(?e, "Failed to load images added by page scripts"),
@@ -1530,7 +1529,8 @@ impl Engine {
             // `load` still fires before this call returns.
             if index == 0
                 && yield_inserted
-                && self.inserted_chain_pending(id, bindings, &loader, &referrer, &inspector)
+                && (self.inserted_chain_pending(id, bindings, &loader, &referrer, &inspector)
+                    || self.views.get(&id).is_some_and(|v| v.markup_images.is_some()))
             {
                 if let Some(watch) = watch {
                     if let Some(view) = self.views.get_mut(&id) {
@@ -1743,8 +1743,8 @@ impl Engine {
             },
             None => return false,
         };
-        let loop_limit = self.config.script_loop_iteration_limit;
-        bindings.set_loop_iteration_limit(loop_limit);
+        let (loop_limit, armed_loop_limit) = loop_limits(&self.config);
+        bindings.set_loop_iteration_limits(loop_limit, armed_loop_limit);
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);

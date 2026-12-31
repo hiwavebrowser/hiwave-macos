@@ -20,6 +20,8 @@ use crate::webview_rustkit::RustKitView;
 use crate::EVENT_LIMIT;
 use crate::UnifiedContentWebView;
 
+mod empty_workspace_tests;
+
 #[derive(Debug, Clone, Copy)]
 enum Mode {
     ContentThread,
@@ -219,6 +221,74 @@ fn closing_a_tab_drops_its_view() {
         // The shown tab is untouched.
         assert_eq!(read(&views.active_content(), "document.title"), "B", "{mode:?}");
     }
+}
+
+/// `views` after a turn of the event loop (`reconcile_tab_views`): the view on screen.
+fn turn(views: &std::cell::RefCell<TabViews>, state: &Arc<std::sync::Mutex<crate::AppState>>) -> Arc<UnifiedContentWebView> {
+    let chrome = crate::internal_nav_tests::RecordingChrome::default();
+    crate::reconcile_tab_views(views, state, || Some(make(Mode::ContentThread)), &chrome)
+}
+
+/// Closing the shown tab shows the next one's own live page, not the closed one's view loaded again; a next tab
+/// that was never shown gets a view of its own.
+#[test]
+fn closing_the_shown_tab_leaves_the_next_one_its_own_view() {
+    for next_is_live in [true, false] {
+        let (state, _dir) = crate::internal_nav_tests::state_with_tab("http://127.0.0.1/a");
+        let a = state.lock().unwrap().shell.get_active_tab().unwrap().id;
+        let first = make(Mode::ContentThread);
+        load(&first, &page("A"));
+        let views = std::cell::RefCell::new(TabViews::new(true, next_is_live.then_some(a), Arc::clone(&first)));
+        if next_is_live {
+            assert_eq!(read(&first, "window.counter = 41"), "41");
+        }
+        let b = crate::open_page_tab(&state, "http://127.0.0.1/b").expect("tab B");
+        let page_b = turn(&views, &state);
+        load(&page_b, &page("B"));
+        views.borrow_mut().mark_loaded(b);
+        assert_eq!(Arc::ptr_eq(&page_b, &first), !next_is_live, "the startup view goes to the first tab shown");
+
+        state.lock().unwrap().close_tab(b).unwrap();
+        let shown = turn(&views, &state);
+        assert_eq!(views.borrow().active_tab(), Some(a));
+        assert_eq!(views.borrow().live_count(), 1);
+        assert!(!Arc::ptr_eq(&shown, &page_b), "live {next_is_live}: the closed tab's view");
+        assert_eq!(views.borrow_mut().take_fresh(a), !next_is_live, "live {next_is_live}: whether it loads");
+        assert!(rk(&shown).page_visible());
+        if next_is_live {
+            assert!(Arc::ptr_eq(&shown, &first));
+            assert_eq!(read(&shown, "window.counter"), "41", "its page was not loaded again");
+        }
+        drop(first);
+        assert_eq!(Arc::strong_count(&page_b), 1, "live {next_is_live}: the closed tab's view is dropped");
+    }
+}
+
+/// With no tab left the closed one's view is emptied on one turn, not on each.
+#[test]
+fn the_last_tabs_view_is_unloaded_once() {
+    let (state, _dir) = crate::internal_nav_tests::state_with_tab("http://127.0.0.1/a");
+    let a = state.lock().unwrap().shell.get_active_tab().unwrap().id;
+    let views = std::cell::RefCell::new(TabViews::new(true, Some(a), make(Mode::ContentThread)));
+    load(&views.borrow().active_content(), &page("A"));
+    state.lock().unwrap().close_tab(a).unwrap();
+    let shown = turn(&views, &state);
+    assert_eq!(rk(&shown).take_chrome_updates().url.as_deref(), Some(""));
+    assert_eq!(views.borrow().live_count(), 0);
+    turn(&views, &state);
+    assert_eq!(rk(&shown).take_chrome_updates().url, None, "unloaded again");
+}
+
+/// The shown tab went to another workspace and left none here, and no new view could be built: its own is emptied, so
+/// it loads when it is shown.
+#[test]
+fn a_tab_whose_view_was_emptied_loads_again() {
+    let (a, b) = (TabId(9133), TabId(9134));
+    let mut views = two_tabs(Mode::ContentThread, a, b);
+    assert!(views.clear_active(|_| true, || None).is_empty());
+    assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "tab A was not touched");
+    assert_eq!(read(&views.active_content(), "document.title"), "A");
+    assert_eq!(views.activate(b, || None), Activation::Shown { load: true });
 }
 
 /// The shown view stays while its tab is the active one, even when the
@@ -1284,7 +1354,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                     assert_eq!(echoes(1).len(), 1, "{what}");
                     let id = state.lock().unwrap().shell.get_active_tab().map(|t| t.id.0.to_string()).expect("a tab");
                     send(IpcMessage::DuplicateTab { id });
-                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    handle(crate::active_tab_event(&state).expect("the copy"));
                     assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}");
                     continue;
                 }
@@ -1350,7 +1420,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 assert_eq!(echoes(1), [PAGES], "{what}: the new tab");
                 if case == "copy" {
                     send(IpcMessage::DuplicateTab { id: b.0.to_string() });
-                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    handle(crate::active_tab_event(&state).expect("the copy"));
                     assert_eq!(echoes(2), [PAGES, PAGES], "{what}");
                     continue;
                 }
@@ -1365,8 +1435,9 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 send(IpcMessage::ActivateWorkspace { id: away.0.to_string() });
                 send(IpcMessage::CreateTab { url: Some(format!("{ours}/away")) });
                 typed(format!("{ours}/away"));
+                let before = crate::tab_close_lifecycle::current_active_tab(&state);
                 send(IpcMessage::ActivateWorkspace { id: home.0.to_string() });
-                handle(crate::active_tab_event(&state, per_tab).expect("tab b again"));
+                handle(crate::tab_close_lifecycle::active_tab_change_event(&state, before).expect("tab b again"));
                 // A tab with a view of its own is not loaded again.
                 let want = if per_tab { vec![PAGES] } else { vec![PAGES, PAGES] };
                 assert_eq!(echoes(want.len()), want, "{what}");

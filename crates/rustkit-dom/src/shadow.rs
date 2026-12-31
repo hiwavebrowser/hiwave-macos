@@ -243,6 +243,7 @@ impl Document {
         // `:defined` is cascade input outside the tree: a change to it is one to what a
         // build of the document builds (`mutation_generation`).
         crate::note_mutation();
+        crate::svg_track::note_all();
         self.defined_custom_elements
             .borrow_mut()
             .insert(name.to_string());
@@ -289,6 +290,7 @@ impl Document {
         if !settled.is_empty() {
             // As `define_custom_element`: the cascade's `:defined` changed.
             crate::note_mutation();
+            crate::svg_track::note_all();
         }
         !settled.is_empty()
     }
@@ -355,6 +357,7 @@ impl Document {
     ) -> Result<Rc<Node>, DomError> {
         let not_supported = || DomError::InvalidOperation("NotSupportedError".into());
         crate::note_mutation();
+        crate::svg_track::note_all();
         if let Some(existing) = host.shadow_root() {
             match &mut *existing.shadow.borrow_mut() {
                 Some(ShadowLink::Host(_, current, still_declarative))

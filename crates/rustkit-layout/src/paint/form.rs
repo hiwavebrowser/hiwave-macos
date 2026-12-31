@@ -23,7 +23,7 @@ impl DisplayList {
                 };
 
                 // Parse object-fit from style
-                let object_fit = match layout_box.style.object_fit.as_str() {
+                let object_fit = match layout_box.style.object_fit.as_ref() {
                     "fill" => ObjectFit::Fill,
                     "contain" => ObjectFit::Contain,
                     "cover" => ObjectFit::Cover,

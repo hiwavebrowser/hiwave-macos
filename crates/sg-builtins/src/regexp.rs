@@ -201,16 +201,19 @@ fn flags<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         let parts = [Part::Text("RegExp.prototype.flags getter called on non-object "), Part::Value(this)];
         return Err(tell(cx, ErrorKind::Type, &parts));
     }
-    let mut there = Vec::new();
+    let mut there = [0u8; 8];
+    let mut len = 0usize;
     for (letter, name) in ASKED {
         let each = cx.child();
         if each.to_boolean(each.get_named(this, name)?) {
-            there.push(letter);
+            there[len] = letter;
+            len += 1;
         }
     }
     // They are shown by the alphabet.
-    there.sort_unstable();
-    cx.string(&there.into_iter().map(char::from).collect::<String>())
+    there[..len].sort_unstable();
+    let s = std::str::from_utf8(&there[..len]).expect("ASCII regexp flags");
+    cx.string(s)
 }
 
 fn letters<'s, S: Store>(cx: &'s Scope<'_, S>, flags: Flags) -> Out<'s> {

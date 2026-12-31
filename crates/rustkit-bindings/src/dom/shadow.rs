@@ -251,12 +251,12 @@ fn shadow_including_defined(
             if node.tag_name().is_some_and(|tag| document.has_defined_custom_element(tag)) {
                 out.push(node.clone());
             }
-            stack.extend(node.children().into_iter().rev());
+            stack.extend(node.borrow_children().iter().rev().cloned());
             if let Some(shadow) = node.shadow_root() {
                 stack.push(shadow);
             }
         } else {
-            stack.extend(node.children().into_iter().rev());
+            stack.extend(node.borrow_children().iter().rev().cloned());
         }
     }
     out
@@ -274,12 +274,12 @@ fn shadow_including_named(root: &Rc<rustkit_dom::Node>, name: &str) -> Vec<Rc<ru
                 out.push(node.clone());
             }
             // The children go on first so the shadow tree, pushed last, is walked first.
-            stack.extend(node.children().into_iter().rev());
+            stack.extend(node.borrow_children().iter().rev().cloned());
             if let Some(shadow) = node.shadow_root() {
                 stack.push(shadow);
             }
         } else {
-            stack.extend(node.children().into_iter().rev());
+            stack.extend(node.borrow_children().iter().rev().cloned());
         }
     }
     out

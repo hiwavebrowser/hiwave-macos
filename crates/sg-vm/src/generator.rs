@@ -5,6 +5,7 @@
 //! register stack, wherever that is by then, and enters the loop at the instruction kept beside them; stopping
 //! copies them out again. Nothing holds a place in the register stack across the two.
 
+use crate::embed::RealmGuard;
 use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::{intrinsic, kept};
 use crate::scope::{Local, Scope};
@@ -124,9 +125,10 @@ impl<S: Store> Vm<S> {
         }
         self.charge(1)?;
         let frame = store.slot(generator.get(), FRAME);
-        let Some(Callable::Script { code, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
+        let Some(Callable::Script { code, realm, .. }) = store.callable(store.env_get(frame, 0, 0)) else {
             return Err(Halt::Unsupported("a generator without its function"));
         };
+        let _realm_guard = RealmGuard::enter(store, u32::from(realm));
         let loaded = self.loaded(code);
         let (registers, base, size) = (store.registers(), store.top(), loaded.f.frame_size());
         if base + size + 4 * RESERVE > registers.len() {
@@ -139,7 +141,7 @@ impl<S: Store> Vm<S> {
         store.set_slot(generator.get(), VALUE, value.get());
         store.set_slot(generator.get(), STATE, S::V::int32(RUNNING));
         let pc = store.slot(generator.get(), PC).as_int32().unwrap_or(0);
-        self.resuming.set(Some(pc as u32));
+        self.resuming.set(Some(crate::interp::GoingOn::at(pc as u32)));
         let result = self.execute(loaded, None, base, 0, false);
         store.set_top(base);
         match result {

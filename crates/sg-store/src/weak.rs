@@ -20,6 +20,16 @@ fn mix_u32(mut x: u32) -> u32 {
     x ^ (x >> 16)
 }
 
+/// Whether a weak-cell or ephemeron key slot has been cleared: `sg-heap` writes `W::EMPTY`
+/// (`Value::undefined()`) when GC collects the target, and explicit deletes write `Value::hole()`.
+#[inline(always)]
+fn is_dead_weak_key(v: Value) -> bool {
+    matches!(v.kind(), sg_value::Kind::Hole | sg_value::Kind::Undefined)
+}
+
+/// Maximum dead slots a `WeakMap`/`WeakSet` write probe will tolerate before compacting & shrinking.
+const WEAK_REHASH_TOMBSTONES: u32 = 8;
+
 impl HeapStore {
     pub(crate) fn alloc_host_impl(
         &self,
@@ -93,6 +103,66 @@ impl HeapStore {
         Ok(table)
     }
 
+    /// Removes slot `hole` (`0..cap`) from open-addressed linear-probing `table` using Knuth
+    /// Algorithm R (zero allocations), preserving every live entry's probe chain and decrementing
+    /// `table[0]` (`used`).
+    fn remove_weak_slot(&self, scope: &Scope<Value>, table: Local, mut hole: u32) {
+        let cap = scope.slots(table) - 1;
+        let mask = cap - 1;
+        let undef = scope.immediate(Value::undefined());
+        let scratch = scope.immediate(Value::undefined());
+        let key_scratch = scope.immediate(Value::undefined());
+        scope.store(table, 1 + hole, undef);
+        let mut cur = (hole + 1) & mask;
+        while cur != hole {
+            scope.load_into(scratch, table, 1 + cur);
+            if scope.get(scratch).is_undefined() {
+                break;
+            }
+            scope.load_into(key_scratch, scratch, 0);
+            if !is_dead_weak_key(scope.get(key_scratch)) {
+                let home = self.weak_key_hash(scope, key_scratch) & mask;
+                if ((hole.wrapping_sub(home)) & mask) < ((cur.wrapping_sub(home)) & mask) {
+                    scope.store(table, 1 + hole, scratch);
+                    scope.store(table, 1 + cur, undef);
+                    hole = cur;
+                }
+            }
+            cur = (cur + 1) & mask;
+        }
+        let used = scope.peek(table, 0).as_int32().unwrap_or(0);
+        if used > 0 {
+            scope.store(table, 0, scope.immediate(Value::int32(used - 1)));
+        }
+    }
+
+    /// Clears dead slots immediately preceding an empty slot `end_pos` (zero allocations), so
+    /// read-only probes over GC-cleared clusters shrink dead tails without breaking live chains.
+    fn prune_weak_tail(&self, scope: &Scope<Value>, table: Local, end_pos: u32, max_steps: u32) {
+        let cap = scope.slots(table) - 1;
+        let mask = cap - 1;
+        let undef = scope.immediate(Value::undefined());
+        let scratch = scope.immediate(Value::undefined());
+        let mut removed = 0i32;
+        let mut pos = end_pos.wrapping_sub(1) & mask;
+        for _ in 0..max_steps.min(cap) {
+            scope.load_into(scratch, table, 1 + pos);
+            if scope.get(scratch).is_undefined() {
+                break;
+            }
+            if !is_dead_weak_key(scope.peek(scratch, 0)) {
+                break;
+            }
+            scope.store(table, 1 + pos, undef);
+            removed += 1;
+            pos = pos.wrapping_sub(1) & mask;
+        }
+        if removed > 0 {
+            let used = scope.peek(table, 0).as_int32().unwrap_or(0);
+            scope.store(table, 0, scope.immediate(Value::int32((used - removed).max(0))));
+        }
+    }
+
     fn rehash_weak_table<'s>(
         &self,
         scope: &'s Scope<Value>,
@@ -101,16 +171,19 @@ impl HeapStore {
     ) -> Result<Local<'s>, OutOfMemory> {
         let old_cap = scope.slots(old) - 1;
         let mut live = 0u32;
+        let scratch = scope.immediate(Value::undefined());
         for i in 1..=old_cap {
-            let entry = scope.peek(old, i);
-            if entry.is_heap_pointer()
-                && self.heap.read_slot(entry, 0).is_some_and(|k| k.kind() != sg_value::Kind::Hole)
-            {
+            scope.load_into(scratch, old, i);
+            if scope.get(scratch).is_heap_pointer() && !is_dead_weak_key(scope.peek(scratch, 0)) {
                 live += 1;
             }
         }
-        // Keep the same capacity if dead entries were reclaimed; double only when live entries fill >= 50%.
-        let new_cap = if live * 2 < old_cap { old_cap.max(8) } else { old_cap.checked_mul(2).ok_or(OutOfMemory)? };
+        // Compact and shrink when dead entries were reclaimed; double only when live entries fill >= 50%.
+        let new_cap = if live * 2 < old_cap {
+            live.saturating_mul(4).max(8).next_power_of_two().min(old_cap.max(8))
+        } else {
+            old_cap.checked_mul(2).ok_or(OutOfMemory)?
+        };
         let new_table = self.alloc_weak_table(scope, new_cap)?;
         let mask = new_cap - 1;
         let mut inserted = 0u32;
@@ -121,7 +194,7 @@ impl HeapStore {
                 continue;
             }
             let entry_key = inner.load(entry, 0);
-            if inner.get(entry_key).kind() == sg_value::Kind::Hole {
+            if is_dead_weak_key(inner.get(entry_key)) {
                 continue;
             }
             let start = self.weak_key_hash(&inner, entry_key) & mask;
@@ -148,14 +221,23 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
+        let mut tombstones = 0u32;
         for step in 0..cap {
-            let entry = scope.peek(table, 1 + ((start + step) & mask));
-            if entry.is_undefined() {
+            let pos = (start + step) & mask;
+            scope.load_into(cell, table, 1 + pos);
+            if scope.get(cell).is_undefined() {
+                if tombstones > 0 {
+                    self.prune_weak_tail(&scope, table, pos, step);
+                }
                 return None;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("ephemeron key");
+            let entry_key = scope.peek(cell, 0);
             if entry_key.bits() == key_bits {
-                return Some(self.heap.read_slot(entry, 1).expect("ephemeron value"));
+                return Some(scope.peek(cell, 1));
+            }
+            if is_dead_weak_key(entry_key) {
+                tombstones += 1;
             }
         }
         None
@@ -183,32 +265,37 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
         let mut first_tombstone = None;
+        let mut tombstones = 0u32;
         let mut empty_slot = None;
         for step in 0..cap {
             let slot = 1 + ((start + step) & mask);
-            let entry = scope.peek(table, slot);
-            if entry.is_undefined() {
+            scope.load_into(cell, table, slot);
+            if scope.get(cell).is_undefined() {
                 empty_slot = Some(slot);
                 break;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("ephemeron key");
-            if entry_key.kind() == sg_value::Kind::Hole {
+            let entry_key = scope.peek(cell, 0);
+            if is_dead_weak_key(entry_key) {
                 first_tombstone.get_or_insert(slot);
+                tombstones += 1;
             } else if entry_key.bits() == key_bits {
-                let cell = handle(&scope, entry);
                 scope.store(cell, 1, value);
+                if tombstones >= WEAK_REHASH_TOMBSTONES {
+                    let _ = self.rehash_weak_table(&scope, map, table);
+                }
                 return Ok(());
             }
         }
-        if let Some(tomb) = first_tombstone {
-            let cell = scope.load(table, tomb);
+        let used = scope.peek(table, 0).as_int32().unwrap_or(0) as u32;
+        if let Some(tomb) = first_tombstone.filter(|_| tombstones < WEAK_REHASH_TOMBSTONES && used * 10 <= cap * 7) {
+            scope.load_into(cell, table, tomb);
             scope.store(cell, 0, key);
             scope.store(cell, 1, value);
             return Ok(());
         }
-        let used = scope.peek(table, 0).as_int32().unwrap_or(0) as u32;
-        if empty_slot.is_none() || (used + 1) * 10 > cap * 7 {
+        if empty_slot.is_none() || (used + 1) * 10 > cap * 7 || tombstones >= WEAK_REHASH_TOMBSTONES {
             table = self.rehash_weak_table(&scope, map, table)?;
             let new_cap = scope.slots(table) - 1;
             let new_mask = new_cap - 1;
@@ -218,10 +305,10 @@ impl HeapStore {
                 .find(|&slot| scope.peek(table, slot).is_undefined());
         }
         let slot = empty_slot.expect("compacted weak table has empty slot");
-        let cell = scope.alloc_ephemeron(EPHEMERON_KIND, 1).map_err(oom)?;
-        scope.store(cell, 0, key);
-        scope.store(cell, 1, value);
-        scope.store(table, slot, cell);
+        let new_cell = scope.alloc_ephemeron(EPHEMERON_KIND, 1).map_err(oom)?;
+        scope.store(new_cell, 0, key);
+        scope.store(new_cell, 1, value);
+        scope.store(table, slot, new_cell);
         let used = scope.peek(table, 0).as_int32().unwrap_or(0);
         scope.store(table, 0, handle(&scope, Value::int32(used + 1)));
         Ok(())
@@ -236,18 +323,27 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
+        let mut tombstones = 0u32;
         for step in 0..cap {
-            let entry = scope.peek(table, 1 + ((start + step) & mask));
-            if entry.is_undefined() {
+            let pos = (start + step) & mask;
+            scope.load_into(cell, table, 1 + pos);
+            if scope.get(cell).is_undefined() {
+                if tombstones > 0 {
+                    self.prune_weak_tail(&scope, table, pos, step);
+                }
                 return false;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("ephemeron key");
+            let entry_key = scope.peek(cell, 0);
             if entry_key.bits() == key_bits {
-                let cell = handle(&scope, entry);
-                let hole = handle(&scope, Value::hole());
+                let hole = scope.immediate(Value::hole());
                 scope.store(cell, 0, hole);
                 scope.store(cell, 1, hole);
+                self.remove_weak_slot(&scope, table, pos);
                 return true;
+            }
+            if is_dead_weak_key(entry_key) {
+                tombstones += 1;
             }
         }
         false
@@ -262,14 +358,23 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
+        let mut tombstones = 0u32;
         for step in 0..cap {
-            let entry = scope.peek(table, 1 + ((start + step) & mask));
-            if entry.is_undefined() {
+            let pos = (start + step) & mask;
+            scope.load_into(cell, table, 1 + pos);
+            if scope.get(cell).is_undefined() {
+                if tombstones > 0 {
+                    self.prune_weak_tail(&scope, table, pos, step);
+                }
                 return false;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("weak cell key");
+            let entry_key = scope.peek(cell, 0);
             if entry_key.bits() == key_bits {
                 return true;
+            }
+            if is_dead_weak_key(entry_key) {
+                tombstones += 1;
             }
         }
         false
@@ -291,29 +396,35 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
         let mut first_tombstone = None;
+        let mut tombstones = 0u32;
         let mut empty_slot = None;
         for step in 0..cap {
             let slot = 1 + ((start + step) & mask);
-            let entry = scope.peek(table, slot);
-            if entry.is_undefined() {
+            scope.load_into(cell, table, slot);
+            if scope.get(cell).is_undefined() {
                 empty_slot = Some(slot);
                 break;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("weak cell key");
-            if entry_key.kind() == sg_value::Kind::Hole {
+            let entry_key = scope.peek(cell, 0);
+            if is_dead_weak_key(entry_key) {
                 first_tombstone.get_or_insert(slot);
+                tombstones += 1;
             } else if entry_key.bits() == key_bits {
+                if tombstones >= WEAK_REHASH_TOMBSTONES {
+                    let _ = self.rehash_weak_table(&scope, set, table);
+                }
                 return Ok(());
             }
         }
-        if let Some(tomb) = first_tombstone {
-            let cell = scope.load(table, tomb);
+        let used = scope.peek(table, 0).as_int32().unwrap_or(0) as u32;
+        if let Some(tomb) = first_tombstone.filter(|_| tombstones < WEAK_REHASH_TOMBSTONES && used * 10 <= cap * 7) {
+            scope.load_into(cell, table, tomb);
             scope.store(cell, 0, key);
             return Ok(());
         }
-        let used = scope.peek(table, 0).as_int32().unwrap_or(0) as u32;
-        if empty_slot.is_none() || (used + 1) * 10 > cap * 7 {
+        if empty_slot.is_none() || (used + 1) * 10 > cap * 7 || tombstones >= WEAK_REHASH_TOMBSTONES {
             table = self.rehash_weak_table(&scope, set, table)?;
             let new_cap = scope.slots(table) - 1;
             let new_mask = new_cap - 1;
@@ -323,9 +434,9 @@ impl HeapStore {
                 .find(|&slot| scope.peek(table, slot).is_undefined());
         }
         let slot = empty_slot.expect("compacted weak set has empty slot");
-        let cell = scope.alloc_weak(WEAK_CELL_KIND, 0, false).map_err(oom)?;
-        scope.store(cell, 0, key);
-        scope.store(table, slot, cell);
+        let new_cell = scope.alloc_weak(WEAK_CELL_KIND, 0, false).map_err(oom)?;
+        scope.store(new_cell, 0, key);
+        scope.store(table, slot, new_cell);
         let used = scope.peek(table, 0).as_int32().unwrap_or(0);
         scope.store(table, 0, handle(&scope, Value::int32(used + 1)));
         Ok(())
@@ -340,16 +451,25 @@ impl HeapStore {
         let mask = cap - 1;
         let key_bits = scope.get(key).bits();
         let start = self.weak_key_hash(&scope, key) & mask;
+        let cell = scope.immediate(Value::undefined());
+        let mut tombstones = 0u32;
         for step in 0..cap {
-            let entry = scope.peek(table, 1 + ((start + step) & mask));
-            if entry.is_undefined() {
+            let pos = (start + step) & mask;
+            scope.load_into(cell, table, 1 + pos);
+            if scope.get(cell).is_undefined() {
+                if tombstones > 0 {
+                    self.prune_weak_tail(&scope, table, pos, step);
+                }
                 return false;
             }
-            let entry_key = self.heap.read_slot(entry, 0).expect("weak cell key");
+            let entry_key = scope.peek(cell, 0);
             if entry_key.bits() == key_bits {
-                let cell = handle(&scope, entry);
-                scope.store(cell, 0, handle(&scope, Value::hole()));
+                scope.store(cell, 0, scope.immediate(Value::hole()));
+                self.remove_weak_slot(&scope, table, pos);
                 return true;
+            }
+            if is_dead_weak_key(entry_key) {
+                tombstones += 1;
             }
         }
         false
@@ -366,7 +486,7 @@ impl HeapStore {
 
     pub(crate) fn weak_ref_deref_impl(&self, cell: Value) -> Option<Value> {
         let target = self.heap.read_slot(cell, 0)?;
-        if target.kind() == sg_value::Kind::Hole {
+        if is_dead_weak_key(target) {
             None
         } else {
             self.roots.kept_objects.borrow_mut().push(target);
@@ -559,6 +679,8 @@ impl HeapStore {
             .map(|g| (g.atom, g.attrs, handle(&scope, g.value), handle(&scope, g.setter)))
             .collect();
         let mut shapes = self.shapes.borrow_mut();
+        object::to_dictionary(&scope, &mut shapes, target);
+        self.bump_shape_epoch_if_proto(global);
         for (atom, attrs, value, setter) in entries {
             let key = property_key(Key::Name(atom));
             let prop_attrs = attributes(attrs);

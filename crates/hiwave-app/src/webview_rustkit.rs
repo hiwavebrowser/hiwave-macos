@@ -786,7 +786,14 @@ pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) +
 /// request from a page with no URL (same-origin by default) never carries
 /// the user's site cookies (R2 on #1842).
 fn app_engine_builder() -> EngineBuilder {
-    content_engine_builder()
+    let disabled_cache = Arc::new(rustkit_net::MemoryCache::with_config(
+        rustkit_net::CacheConfig {
+            enabled: false,
+            max_size_bytes: 0,
+            ..Default::default()
+        },
+    ));
+    content_engine_builder().http_cache(disabled_cache)
 }
 
 /// The builder for a web content view: [`content_engine_builder`] with the
@@ -1407,8 +1414,58 @@ impl RustKitView {
             if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
                 rustkit_viewhost::set_accessibility_tree(id, None);
             }
+        } else if before.is_none() {
+            self.history.borrow_mut().enter(tab);
         }
         before != Some(tab)
+    }
+
+    /// Unload the current document and blank the presented frame (used when closing the
+    /// last open tab so its DOM, JS runtime, video players, and GPU textures drop at once).
+    /// Until the next navigation nothing its page says is heard, but for a file it sent to save.
+    pub fn unload_to_blank(&self) {
+        let _ = self.stop_load();
+        if let Some(tab) = self.page_tab.take() {
+            self.history.borrow_mut().leave(tab);
+        }
+        self.submit_queued(PageCmd::EmptyView);
+        if let Some(thread) = &self.content {
+            // The id the next navigation will have ([`Self::unloaded`]).
+            self.accepted_nav.set(thread.last_nav_id() + 1);
+        }
+        self.recovery.failed_url.borrow_mut().take();
+        self.recovery.asked_url.borrow_mut().take();
+        // What the page said already is dropped here, not by the next page's first turn.
+        self.harvest();
+        drop(self.dialog.take());
+        self.context_menu.set(None);
+        self.page_focused.set(false);
+        self.page_text_focused.set(false);
+        self.mirror_text_input(None);
+        self.pointer_event(&PageEvent::Cursor("default".to_string()));
+        self.pointer_event(&PageEvent::Tooltip(None));
+        let mut latest = self.latest_commit.borrow_mut();
+        *latest = latest.take().map(|frame| frame.emptied());
+        drop(latest);
+        self.needs_present.set(true);
+        self.emptied.set(true);
+        *self.loading.borrow_mut() = false;
+        *self.current_url.borrow_mut() = None;
+        *self.current_title.borrow_mut() = None;
+        *self.accessibility.borrow_mut() = None;
+        if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
+            rustkit_viewhost::set_accessibility_tree(id, None);
+        }
+        let mut updates = self.chrome_updates.borrow_mut();
+        updates.url = Some(String::new());
+        updates.title = Some(String::new());
+        updates.loading = Some(false);
+        updates.history = true;
+    }
+
+    /// Whether the page was unloaded ([`Self::unload_to_blank`]) and no navigation asked for since. Content thread only.
+    fn unloaded(&self) -> bool {
+        self.content.as_ref().is_some_and(|thread| thread.last_nav_id() < self.accepted_nav.get())
     }
 
     /// The app's tab whose page this view shows, once it has loaded one.
@@ -2517,8 +2574,12 @@ impl Drop for RustKitView {
 impl RustKitView {
     /// PAGE-RECOVERY: when this view's page thread has panicked or hangs,
     /// give the view a new one that shows what happened and offers Reload.
-    /// The other views have their own threads and go on.
+    /// The other views have their own threads and go on. An unloaded view stays empty: its next
+    /// load gives it the new thread ([`Self::revive`]).
     fn recover(&self) {
+        if self.unloaded() {
+            return;
+        }
         if let Some(failure) = self.content.as_ref().and_then(|thread| thread.failure()) {
             self.replace_failed(failure);
         }
@@ -2630,9 +2691,9 @@ impl RustKitView {
             return;
         };
         self.recover();
-        let accepted = self.accepted_nav.get();
+        let (accepted, unloaded) = (self.accepted_nav.get(), self.unloaded());
         for event in thread.poll() {
-            if stale(accepted, &event) {
+            if stale(accepted, unloaded, &event) {
                 continue;
             }
             match event {
@@ -3074,7 +3135,9 @@ fn answer_word(answer: &DialogAnswer) -> &'static str {
     }
 }
 
-fn stale(accepted: u64, event: &PageEvent) -> bool {
+/// Whether `event` comes from a document the view has left. One that names no navigation does when the page was
+/// `unloaded` and no other is on its way.
+fn stale(accepted: u64, unloaded: bool, event: &PageEvent) -> bool {
     let nav_id = match event {
         PageEvent::Title { nav_id, .. }
         | PageEvent::Url { nav_id, .. }
@@ -3085,11 +3148,10 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
-        // Asked for before the page was left: the person still wants the file.
-        PageEvent::Download(_)
-        | PageEvent::Focused(_)
+        // Asked for before the page was left: the person still wants the file, and the menu waits for the chord.
+        PageEvent::Download(_) | PageEvent::KeyEquivalentDone { .. } => 0,
+        PageEvent::Focused(_)
         | PageEvent::TextFocused(_)
-        | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
         | PageEvent::Accessibility(_)
         | PageEvent::Cursor(_)
@@ -3097,7 +3159,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::ContextMenu { .. }
         | PageEvent::Dialog { .. }
         | PageEvent::Unresponsive
-        | PageEvent::Closed => 0,
+        | PageEvent::Closed => return unloaded,
     };
     stale_nav(accepted, nav_id)
 }
@@ -3437,6 +3499,7 @@ mod tests {
             script_budget_ms: 15_000,
             timer_horizon_ms: 0,
             interrupt_scripts_at_budget: true,
+            script_loop_iteration_limit: u64::MAX,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: Some(30_000),
             follows_script_navigation: true,
@@ -4925,7 +4988,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     }
 
     /// Stage 1: a bare `while (true) {}`. The 10M loop-iteration count that
-    /// used to end it first is gone (JS1: the limit is now a 1G backstop), so
+    /// used to end it first is gone (JS1; the app has no such limit now), so
     /// the live stop (the pins' 2 s; 30 s in the app, #1612) ends it, and the log says so
     /// (until H19 nothing in the log said why the load just took longer).
     #[test]

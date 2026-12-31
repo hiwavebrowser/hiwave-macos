@@ -76,6 +76,16 @@ three a text is. Boa still hands over two-byte units.
 
 **Tests.** `a_text_of_one_byte_characters_is_read_in_place` in `crates/rustkit-js/tests/regex_memory.rs`.
 
+## Patch: a long list of alternatives is a balanced tree (`regex-alternatives`)
+
+**Why.** Word lists and tokenizers have thousands of alternatives. Upstream nests each in the one before, and an optimizer
+pass that asks about a whole subtree at every level takes time quadratic in the length of the list.
+
+**What.** `src/parse.rs`, `make_alt`: a list of more than eight is halved until eight or fewer are left, and those nest as
+before. The order in which alternatives are tried is the same, and a pattern of up to eight compiles to the same program.
+
+**Tests.** `crates/rustkit-js/tests/regex_alternatives.rs`.
+
 ## Patches: what a pattern means, as Chrome 148 answers
 
 All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs` (and `crates/rustkit-js/tests/digits_without_sign.rs`): expressions and Chrome's recorded answers in

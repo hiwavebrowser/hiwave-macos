@@ -18,15 +18,16 @@ pub use sg_heap::{BorrowedGuard, BorrowedSpan};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
 use sg_vm::{
-    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put,
-    Room, Store, Word, MOST_BYTES,
+    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own,
+    PropIc, Put, Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
 mod buffer_source;
+mod ic;
 mod metadata;
 mod weak;
 pub use weak::CollectHandle;
@@ -34,6 +35,14 @@ pub use weak::CollectHandle;
 pub(crate) const WELL_KNOWN_SYMBOLS: usize = Key::WELL_KNOWN.len();
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
+// Pinned for `sg-jit`'s inline `LoadEnv`/`StoreEnv` and `ToBoolean` AArch64 fast paths.
+const _: () = assert!(
+    object::OBJECT_KIND == 1
+        && ENV_KIND == 9
+        && Class::ALL.len() <= 128
+        && Class::HtmlDda as u8 == 47
+        && object::CLASS_AT == 33
+);
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
 const WEAK_TABLE_KIND: u16 = object::FIRST_FREE_KIND + 2;
 const WEAK_CELL_KIND: u16 = object::FIRST_FREE_KIND + 3;
@@ -49,27 +58,30 @@ pub(crate) const DESCRIPTION: u32 = 0;
 pub(crate) const NUMBER: u32 = 1;
 
 /// Properties kept in the object itself.
-const INLINE: u8 = 4;
+pub(crate) const INLINE: u8 = 4;
 
 // The store's slots in every object.
-const PROTO: u32 = 0;
+pub(crate) const PROTO: u32 = 0;
 /// What [`Callable`] the object is, as an int32 below; `undefined` when it cannot be called.
-const TAG: u32 = 1;
+pub(crate) const TAG: u32 = 1;
 /// A function's code number; an array's `length`; a map's or set's table, `undefined` while it has none.
-const A: u32 = 2;
+pub(crate) const A: u32 = 2;
 /// A script function's environment; whether an array's `length` can be written (`undefined` until it cannot); the
 /// number of a map's or set's next entry.
-const B: u32 = 3;
+pub(crate) const B: u32 = 3;
 /// An arrow function's `this`.
-const C: u32 = 4;
-const FIXED: u32 = 5;
+pub(crate) const C: u32 = 4;
+pub(crate) const FIXED: u32 = 5;
+// Both normal and host objects have INLINE properties, then overflow and elements.
+pub(crate) const EXTRA: u32 = INLINE as u32 + 2;
+const _: () = assert!(A == TAG + 1 && SCRIPT_WITH_THIS == SCRIPT + 1);
 
-const SCRIPT: i32 = 1;
-const SCRIPT_WITH_THIS: i32 = 2;
+pub(crate) const SCRIPT: i32 = 1;
+pub(crate) const SCRIPT_WITH_THIS: i32 = 2;
 const NATIVE: i32 = 3;
 const TAG_MASK: i32 = 3;
 
-fn pack_tag(tag: i32, realm: u32) -> i32 {
+pub(crate) fn pack_tag(tag: i32, realm: u32) -> i32 {
     debug_assert!(tag & !TAG_MASK == 0);
     let shifted = i32::try_from(realm).expect("fewer than 2^29 realms").checked_shl(2).expect("fewer than 2^29 realms");
     shifted | tag
@@ -147,20 +159,26 @@ impl RootSource<Value> for Roots {
     }
 }
 
+use metadata::FxHashMap;
+
 pub struct HeapStore {
     heap: Rc<Heap<Value>>,
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
-    atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
+    atom_numbers: RefCell<FxHashMap<Box<[u16]>, u32>>,
     meta: metadata::MetadataState,
-    global_numbers: RefCell<HashMap<u32, u32>>,
+    global_numbers: RefCell<FxHashMap<u32, u32>>,
     stamp: Cell<u64>,
     walked: Rc<Cell<u64>>,
     seed: Seed,
     /// The last `object::identity` given.
     identity: Cell<u32>,
+    /// True if `identity` has ever approached its 24-bit wrap ceiling (disables `ProtoId` caching).
+    identity_wrapped: Cell<bool>,
     /// The most places a table may have.
     table_most: u32,
+    /// Cached root and freshly-furnished shape words (`0` = uncached, cleared on shape sweep).
+    cached_shapes: metadata::CachedShapes,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -177,7 +195,7 @@ pub(crate) fn property_key(key: Key) -> PropertyKey {
 }
 
 /// A listed key: never a private one.
-fn vm_key(key: PropertyKey) -> Key {
+pub(crate) fn vm_key(key: PropertyKey) -> Key {
     match key.as_index() {
         Some(i) => Key::Index(i),
         None if key.is_symbol() => Key::Symbol(key.number()),
@@ -185,20 +203,24 @@ fn vm_key(key: PropertyKey) -> Key {
     }
 }
 
-const ATTRIBUTES: [(Attrs, Attributes); 4] = [
-    (Attrs::WRITABLE, Attributes::WRITABLE),
-    (Attrs::ENUMERABLE, Attributes::ENUMERABLE),
-    (Attrs::CONFIGURABLE, Attributes::CONFIGURABLE),
-    (Attrs::ACCESSOR, Attributes::ACCESSOR),
-];
-
+#[inline(always)]
 pub(crate) fn attributes(attrs: Attrs) -> Attributes {
-    let none = Attributes::DATA.without(Attributes::DATA);
-    ATTRIBUTES.iter().filter(|(a, _)| attrs.has(*a)).fold(none, |all, (_, b)| all.with(*b))
+    let mut out = Attributes::DATA.without(Attributes::DATA);
+    if attrs.has(Attrs::WRITABLE) { out = out.with(Attributes::WRITABLE); }
+    if attrs.has(Attrs::ENUMERABLE) { out = out.with(Attributes::ENUMERABLE); }
+    if attrs.has(Attrs::CONFIGURABLE) { out = out.with(Attributes::CONFIGURABLE); }
+    if attrs.has(Attrs::ACCESSOR) { out = out.with(Attributes::ACCESSOR); }
+    out
 }
 
-fn attrs(attributes: Attributes) -> Attrs {
-    ATTRIBUTES.iter().filter(|(_, b)| attributes.contains(*b)).fold(Attrs::NONE, |all, (a, _)| all.with(*a))
+#[inline(always)]
+pub(crate) fn attrs(attributes: Attributes) -> Attrs {
+    let mut bits = 0u8;
+    if attributes.contains(Attributes::WRITABLE) { bits |= Attrs::WRITABLE.0; }
+    if attributes.contains(Attributes::ENUMERABLE) { bits |= Attrs::ENUMERABLE.0; }
+    if attributes.contains(Attributes::CONFIGURABLE) { bits |= Attrs::CONFIGURABLE.0; }
+    if attributes.contains(Attributes::ACCESSOR) { bits |= Attrs::ACCESSOR.0; }
+    Attrs(bits)
 }
 
 impl HeapStore {
@@ -215,6 +237,15 @@ impl HeapStore {
 
     /// As [`HeapStore::new`], with the number a test wants its hashes to start from. No program can tell which it is.
     pub fn with_seed(registers: usize, stress: u32, seed: u64) -> Self {
+        HeapStore::build(registers, stress, seed, 1 << 30)
+    }
+
+    /// As [`HeapStore::new`], with `most` bytes for old objects, so that a test can fill the heap.
+    pub fn with_heap_most(registers: usize, most: usize) -> Self {
+        HeapStore::build(registers, 0, RandomState::new().build_hasher().finish(), most)
+    }
+
+    fn build(registers: usize, stress: u32, seed: u64, max_old_bytes: usize) -> Self {
         let roots = Rc::new(Roots {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
@@ -236,7 +267,7 @@ impl HeapStore {
             young_pins: RefCell::default(),
             young_globals: RefCell::default(),
         });
-        let heap = Rc::new(Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() }));
+        let heap = Rc::new(Heap::new(Config { stress, max_old_bytes, ..Config::default() }));
         heap.set_root_source(roots.clone());
         let store = HeapStore {
             heap,
@@ -249,7 +280,9 @@ impl HeapStore {
             walked: Rc::default(),
             seed: Seed::new(seed),
             identity: Cell::new(0),
+            identity_wrapped: Cell::new(false),
             table_most: Room::MOST,
+            cached_shapes: metadata::CachedShapes::default(),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -280,17 +313,14 @@ impl HeapStore {
     }
 
     /// The store's own slot `index` of an object.
+    #[inline]
     fn fixed(&self, object: Value, index: u32) -> Value {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| object::extra(scope, &shapes, object, index))
+        self.heap.read_slot(object, EXTRA + index).expect("a live object with this internal slot")
     }
 
+    #[inline]
     fn set_fixed(&self, object: Value, index: u32, value: Value) {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let value = handle(scope, value);
-            object::set_extra(scope, &shapes, object, index, value);
-        });
+        assert!(self.heap.write_slot(object, EXTRA + index, value), "a live object with this internal slot");
     }
 
     /// A new object holding `proto`, with `slots` internal slots after the store's.
@@ -339,19 +369,7 @@ impl HeapStore {
 
     /// The realm ID stored on a `Class::Global` object (slot 0, defaulting to 0 if allocated with 0 slots).
     fn global_realm(&self, object: Value) -> u32 {
-        let shapes = self.shapes.borrow();
-        let raw = self.with(object, |scope, obj| {
-            let slots = scope.slots(obj);
-            let inline = u32::from(shapes.inline_slots(object::shape(scope, obj)));
-            // `object::extra` starts at `inline + 2` (after inline properties, overflow, and elements slots).
-            let extra_index = FIXED;
-            if slots > inline + 2 + extra_index {
-                object::extra(scope, &shapes, obj, extra_index)
-            } else {
-                Value::int32(0)
-            }
-        });
-        raw.as_int32().unwrap_or(0) as u32
+        self.heap.read_slot(object, EXTRA + FIXED).and_then(|v| v.as_int32()).unwrap_or(0) as u32
     }
 
     /// The `(realm, atom)` of `key` when it names a global: a name, on a live realm's global object.
@@ -363,10 +381,6 @@ impl HeapStore {
             }
             _ => None,
         }
-    }
-
-    fn is_array_length(&self, object: Value, key: Key) -> bool {
-        key == names::LENGTH && self.class(object) == Class::Array
     }
 
     /// An array's `length` follows its indices.
@@ -516,7 +530,12 @@ impl table::Keys for TableKeys<'_> {
                 hash
             }
             sg_value::Kind::Symbol => seed.word(scope.peek(key, NUMBER).bits()),
-            sg_value::Kind::Object => seed.word(object::identity(scope, key, identity).into()),
+            sg_value::Kind::Object => {
+                if self.0.identity.get() >= 0xFF_FFF0 {
+                    self.0.identity_wrapped.set(true);
+                }
+                seed.word(object::identity(scope, key, identity).into())
+            }
             _ => seed.word(value.bits()),
         }
     }
@@ -630,9 +649,7 @@ impl Store for HeapStore {
     fn atom(&self, atom: u32) -> Value { self.atom_impl(atom) }
 
     fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
-        let scope = self.heap.scope();
-        let outer = self.env_of(&scope, handle(&scope, outer.get()));
-        self.allocate_env(&scope, outer, slots.into())
+        self.new_env_impl(outer, slots)
     }
 
     fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
@@ -648,19 +665,8 @@ impl Store for HeapStore {
         Ok(scope.get(copy))
     }
 
-    fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value {
-        self.with(env, |scope, env| {
-            let at = self.env_at(scope, env, depth);
-            scope.peek(at, u32::from(slot) + 1)
-        })
-    }
-
-    fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) {
-        self.with(env, |scope, env| {
-            let at = self.env_at(scope, env, depth);
-            scope.store(at, u32::from(slot) + 1, handle(scope, value));
-        });
-    }
+    fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value { self.env_get_impl(env, depth, slot) }
+    fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) { self.env_set_impl(env, depth, slot, value); }
 
     fn new_function(
         &self,
@@ -669,20 +675,7 @@ impl Store for HeapStore {
         this: Option<&Cell<Value>>,
         proto: &Cell<Value>,
     ) -> Result<Value, OutOfMemory> {
-        let scope = self.heap.scope();
-        let env = self.env_of(&scope, handle(&scope, env.get()));
-        let this = this.map(|this| handle(&scope, this.get()));
-        let proto = handle(&scope, proto.get());
-        let function = self.object(&scope, proto, Class::Function, 0)?;
-        let shapes = self.shapes.borrow();
-        let tag = pack_tag(if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT }, self.roots.active_realm.get());
-        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(tag)));
-        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(code as i32)));
-        object::set_extra(&scope, &shapes, function, B, env);
-        if let Some(this) = this {
-            object::set_extra(&scope, &shapes, function, C, this);
-        }
-        Ok(scope.get(function))
+        self.new_function_impl(code, env, this, proto)
     }
 
     fn new_native_as(&self, native: u32, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
@@ -697,34 +690,28 @@ impl Store for HeapStore {
     }
 
     fn callable(&self, object: Value) -> Option<Callable<Value>> {
-        if Word::kind(object) != Kind::Object || self.heap.kind_of(object) != Some(object::OBJECT_KIND) {
+        if Word::kind(object) != Kind::Object {
             return None;
         }
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let raw = object::extra(scope, &shapes, object, TAG).as_int32()?;
-            let code = object::extra(scope, &shapes, object, A).as_int32().expect("a function's code") as u32;
-            Some(match raw & TAG_MASK {
-                NATIVE => Callable::Native(code),
-                SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
-                _ => Callable::Script {
-                    code,
-                    realm: (raw >> 2) as u16,
-                    this: Some(object::extra(scope, &shapes, object, C)),
-                },
-            })
+        let (tag, id) = self.heap.read_pair(object, object::OBJECT_KIND, EXTRA + TAG)?;
+        let raw = tag.as_int32()?;
+        let code = id.as_int32().expect("a function's code") as u32;
+        Some(match raw & TAG_MASK {
+            NATIVE => Callable::Native(code),
+            SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
+            _ => Callable::Script { code, realm: (raw >> 2) as u16, this: Some(self.fixed(object, C)) },
         })
     }
 
     fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
-        let scope = self.heap.scope();
-        let proto = handle(&scope, proto.get());
-        let object = self.object(&scope, proto, class, slots)?;
-        Ok(scope.get(object))
+        self.new_object_impl(proto, class, slots)
     }
 
+    #[inline]
     fn class(&self, object: Value) -> Class {
-        self.with(object, |scope, object| self.class_of(scope, object))
+        let bits = self.heap.shape_of(object).expect("a live object");
+        let raw = ((bits >> object::CLASS_AT) & object::CLASS_MASK) as u8;
+        Class::from_u8(raw).expect("a class the store was given")
     }
 
     fn slot(&self, object: Value, slot: u8) -> Value {
@@ -740,12 +727,13 @@ impl Store for HeapStore {
     }
 
     fn set_proto(&self, object: Value, proto: Value) {
-        self.set_fixed(object, PROTO, proto);
+        self.set_proto_impl(object, proto);
     }
 
     fn extensible(&self, object: Value) -> bool {
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| shapes.is_extensible(object::shape(scope, object)))
+        let bits = self.heap.shape_of(object).expect("a live object") as u32;
+        let id = sg_object::ShapeId::from_bits(bits).expect("an object with a shape");
+        self.shapes.borrow().is_extensible(id)
     }
 
     fn prevent_extensions(&self, object: Value) {
@@ -754,23 +742,13 @@ impl Store for HeapStore {
             let next = shapes.prevent_extensions(object::shape(scope, object));
             object::set_shape(scope, object, next);
         });
+        drop(shapes);
+        self.bump_shape_epoch_if_proto(object);
     }
 
+    #[inline]
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
-        if let Some((realm, atom)) = self.global_atom(object, key) {
-            let number = *self.global_numbers.borrow().get(&atom)?;
-            return self.with_realm_globals(realm, |globals| {
-                let g = globals.get(number as usize)?;
-                g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter })
-            })?;
-        }
-        if self.is_array_length(object, key) {
-            let attrs = if self.length_writable(object) { Attrs::WRITABLE } else { Attrs::NONE };
-            return Some(Own { attrs, value: self.fixed(object, A), setter: Value::undefined() });
-        }
-        let shapes = self.shapes.borrow();
-        let own = self.with(object, |scope, object| object::get(scope, &shapes, object, property_key(key)))?;
-        Some(Own { attrs: attrs(own.attributes), value: own.value, setter: own.setter })
+        self.own_impl(object, key)
     }
 
     fn define_data(
@@ -796,6 +774,7 @@ impl Store for HeapStore {
             object::define_data(&scope, &mut shapes, target, property_key(key), attributes(attrs), value)
                 .map_err(oom)?;
         }
+        self.bump_shape_epoch_if_proto(object.get());
         self.cover_index(object, key);
         Ok(())
     }
@@ -825,31 +804,19 @@ impl Store for HeapStore {
             object::define_accessor(&scope, &mut shapes, target, property_key(key), attributes(attrs), getter, setter)
                 .map_err(oom)?;
         }
+        self.bump_shape_epoch_if_proto(object.get());
         self.cover_index(object, key);
         Ok(())
     }
 
+    #[inline]
     fn put(&self, object: Value, key: Key, value: Value) {
-        if let Some((realm, atom)) = self.global_atom(object, key) {
-            let number = self.global(atom) as usize;
-            let wrote = self.with_realm_globals_mut(realm, |globals| {
-                if let Some(g) = globals.get_mut(number) {
-                    g.value = value;
-                    true
-                } else {
-                    false
-                }
-            });
-            if wrote == Some(true) {
-                self.note_young_global(realm, number as u32, value);
-            }
-            return;
-        }
-        let shapes = self.shapes.borrow();
-        self.with(object, |scope, object| {
-            let value = handle(scope, value);
-            object::put(scope, &shapes, object, property_key(key), value);
-        });
+        self.put_impl(object, key, value);
+    }
+
+    #[inline]
+    fn put_element(&self, object: &Cell<Value>, index: u32, value: &Cell<Value>) -> Result<bool, OutOfMemory> {
+        self.put_element_impl(object, index, value)
     }
 
     fn remove(&self, object: Value, key: Key) {
@@ -864,6 +831,8 @@ impl Store for HeapStore {
         }
         let mut shapes = self.shapes.borrow_mut();
         self.with(object, |scope, object| object::remove(scope, &mut shapes, object, property_key(key)));
+        drop(shapes);
+        self.bump_shape_epoch_if_proto(object);
     }
 
     fn own_keys(&self, object: Value, out: &mut Vec<Key>) {
@@ -1158,5 +1127,44 @@ impl Store for HeapStore {
     fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
     fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
     fn drain_cleared_finalizers(&self) { self.drain_cleared_finalizers_impl(); }
+    fn with_elements<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> { self.with_elements_impl(object, f) }
     fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
+    #[inline(always)]
+    fn shape_epoch(&self) -> u64 { self.meta.shape_epoch.get() }
+    #[inline(always)]
+    fn value_registers(&self) -> Option<&[Cell<Value>]> { Some(&self.roots.registers) }
+    #[inline(always)]
+    fn nursery_range(&self) -> (u64, u64) { self.heap.active_nursery_range() }
+    #[inline]
+    fn jit_write_barrier(&self, object: Value, slot: u32, value: Value) { self.heap.write_barrier_after_jit_store(object, slot, value); }
+    #[inline]
+    fn object_shape(&self, object: Value) -> u32 { self.object_shape_impl(object) }
+    #[inline]
+    fn ic_get(&self, object: Value, ic: PropIc) -> Option<Value> { self.ic_get_impl(object, ic) }
+    #[inline]
+    fn ic_set(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_set_impl(object, ic, value) }
+    #[inline]
+    fn ic_define(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_define_impl(object, ic, value) }
+    fn ic_plan_get(&self, object: Value, key: Key) -> Option<PropIc> { self.ic_plan_get_impl(object, key) }
+    fn ic_plan_set(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_set_impl(object, from_shape, key) }
+    fn ic_plan_define(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_define_impl(object, from_shape, key) }
+    #[inline]
+    fn ic_get_elem(&self, object: Value, index: u32) -> Option<Value> { self.ic_get_elem_impl(object, index) }
+    #[inline]
+    fn ic_set_elem(&self, object: Value, index: u32, value: Value) -> bool { self.ic_set_elem_impl(object, index, value) }
+    fn ic_plan_elem(&self, object: Value) -> Option<PropIc> { self.ic_plan_elem_impl(object) }
+    #[inline]
+    fn ic_get_keyed(&self, object: Value, key: Value, ic: PropIc) -> Option<Value> { self.ic_get_keyed_impl(object, key, ic) }
+    #[inline]
+    fn ic_set_keyed(&self, object: Value, key: Value, ic: PropIc, value: Value) -> bool { self.ic_set_keyed_impl(object, key, ic, value) }
+    fn ic_plan_keyed_get(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_get_impl(object, key) }
+    fn ic_plan_keyed_set(&self, object: Value, key: Value) -> Option<PropIc> { self.ic_plan_keyed_set_impl(object, key) }
+    fn own_for_in_keys(&self, object: Value, out: &mut Vec<(Key, bool)>) -> bool { self.own_for_in_keys_impl(object, out) }
+    fn furnish_function(&self, function: &Cell<Value>, length: u16, name: u32, obj_proto: Option<&Cell<Value>>) -> Result<bool, OutOfMemory> { self.furnish_function_impl(function, length, name, obj_proto) }
+    fn new_arguments(&self, proto: &Cell<Value>, callee_or_thrower: &Cell<Value>, array_values: &Cell<Value>, mapped: bool, args: &[Cell<Value>]) -> Result<Option<Value>, OutOfMemory> { self.new_arguments_impl(proto, callee_or_thrower, array_values, mapped, args) }
+    fn with_dense_arguments<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> { self.with_dense_arguments_impl(object, f) }
+    #[inline]
+    fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
+    #[inline(always)]
+    fn script_function_tag(&self, realm: u32) -> u32 { self.script_function_tag_impl(realm) }
 }

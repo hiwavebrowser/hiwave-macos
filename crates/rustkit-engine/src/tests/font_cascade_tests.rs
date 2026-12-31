@@ -21,7 +21,7 @@ fn cascade(css: &str, inline: &str, parent: &ComputedStyle) -> ComputedStyle {
         Some(parent),
     );
     layout.resolve_computed_values(&mut style, Some(parent));
-    style
+    (*style).clone()
 }
 
 #[test]

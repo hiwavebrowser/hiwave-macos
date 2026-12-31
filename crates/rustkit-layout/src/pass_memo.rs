@@ -27,6 +27,7 @@
 //! is never protected and, never begun, its last pass is the oldest, so it is the first view
 //! [`Budget::make_room`] drops: such a thread cannot hold the budget against views that lay out.
 
+use crate::hashers::FxHashMap;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -131,8 +132,8 @@ struct Entry<K, V> {
 }
 
 struct Passes<K, V> {
-    cur: HashMap<u64, Vec<Entry<K, V>>>,
-    prev: HashMap<u64, Vec<Entry<K, V>>>,
+    cur: FxHashMap<u64, Vec<Entry<K, V>>>,
+    prev: FxHashMap<u64, Vec<Entry<K, V>>>,
     cur_bytes: usize,
     prev_bytes: usize,
     /// The thread's begin count at this owner's last begin (for `IDLE_BEGINS`).
@@ -184,7 +185,7 @@ thread_local! {
 
 /// A memo of one kind on one thread: its views' slots.
 pub(crate) struct PassMemo<K, V> {
-    owners: HashMap<u64, Arc<Slot<K, V>>>,
+    owners: FxHashMap<u64, Arc<Slot<K, V>>>,
     current: u64,
     begins: u64,
     budget: &'static Budget,
@@ -195,7 +196,7 @@ pub(crate) struct PassMemo<K, V> {
 impl<K: Send + 'static, V: Clone + Send + 'static> PassMemo<K, V> {
     pub(crate) fn new(budget: &'static Budget) -> Self {
         PassMemo {
-            owners: HashMap::new(),
+            owners: FxHashMap::default(),
             current: 0,
             begins: 0,
             budget,
@@ -212,8 +213,8 @@ impl<K: Send + 'static, V: Clone + Send + 'static> PassMemo<K, V> {
                 last_begin: AtomicU64::new(0),
                 budget,
                 passes: Mutex::new(Passes {
-                    cur: HashMap::new(),
-                    prev: HashMap::new(),
+                    cur: FxHashMap::default(),
+                    prev: FxHashMap::default(),
                     cur_bytes: 0,
                     prev_bytes: 0,
                     last_local: 0,

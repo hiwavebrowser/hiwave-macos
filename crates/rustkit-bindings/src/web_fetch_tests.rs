@@ -199,6 +199,9 @@ fn clone_gives_two_independent_bodies_and_refuses_a_used_one() {
     assert_eq!(ev(&b, "log.join()"), "r:twice,c:twice");
     assert_eq!(thrown(&b, "r.clone();"), "TypeError:TypeError");
     assert_eq!(ev(&b, "var q = new Request('/q', { method: 'POST', body: 'b' }); var qc = q.clone(); [qc.method, qc.url, q.bodyUsed, qc.bodyUsed].join()"), "POST,http://site.test/q,false,false");
+    // A request made from a clone has its own bytes too.
+    b.evaluate("new Request(qc).arrayBuffer().then(function (a) { new Uint8Array(a)[0] = 120; return q.text(); }).then(function (t) { log = [t]; });").unwrap();
+    assert_eq!(ev(&b, "log.join()"), "b");
 }
 
 #[test]

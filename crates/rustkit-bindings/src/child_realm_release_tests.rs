@@ -95,3 +95,83 @@ fn a_live_childs_event_stays_real_in_the_parent_after_another_child_is_dropped()
         .unwrap();
     assert!(matches!(got, JsValue::String(ref s) if s == "true:true"), "{got:?}");
 }
+
+/// The shared `eventProtos` table must not grow with every dropped frame.
+/// REALM-LEAK-FIX leaves a null slot and the next realm reuses it; an
+/// append-only revert would re-inflate the array across Speedometer churn
+/// and keep every realm's `Event.prototype` reachable.
+fn event_protos_census(b: &DomBindings) -> (usize, usize) {
+    let got = b
+        .host_turn(
+            "var t = __rk.shared.eventProtos || [];\
+             var live = 0;\
+             for (var i = 0; i < t.length; i++) if (t[i] !== null) live++;\
+             return t.length + ':' + live;",
+            &[],
+        )
+        .unwrap();
+    match got {
+        JsValue::String(s) => {
+            let (len, live) = s.split_once(':').expect("length:live");
+            (len.parse().unwrap(), live.parse().unwrap())
+        }
+        other => panic!("eventProtos census: {other:?}"),
+    }
+}
+
+#[test]
+fn a_dropped_childs_event_proto_slot_is_reused() {
+    let parent = parent();
+    let (base_len, base_live) = event_protos_census(&parent);
+    assert!(base_live >= 1, "the parent registers its own Event.prototype");
+
+    let (first, _) = child_of(&parent);
+    let (after_first_len, after_first_live) = event_protos_census(&parent);
+    assert_eq!(after_first_live, base_live + 1);
+    assert!(after_first_len >= after_first_live);
+
+    assert!(parent.drop_child(first));
+    let (after_drop_len, after_drop_live) = event_protos_census(&parent);
+    assert_eq!(after_drop_live, base_live, "drop must clear the child's slot");
+    assert_eq!(after_drop_len, after_first_len, "drop nulls the slot; it does not shrink the array");
+
+    for _ in 0..5 {
+        let (child, _) = child_of(&parent);
+        assert!(parent.drop_child(child));
+    }
+    let (final_len, final_live) = event_protos_census(&parent);
+    assert_eq!(final_live, base_live);
+    assert_eq!(
+        final_len, after_first_len,
+        "five more drop/create cycles grew eventProtos from {after_first_len} to {final_len}"
+    );
+    assert_eq!(final_len, base_len.max(base_live + 1));
+}
+
+/// Replacing `Event.prototype` must not keep the realm in the shared table
+/// after `drop_child`: `dropEventProto` clears only when the slot still holds
+/// the prototype registered at install (`=== ownProto`).
+#[test]
+fn replacing_event_prototype_still_clears_the_shared_slot_on_drop() {
+    let parent = parent();
+    let (base_len, base_live) = event_protos_census(&parent);
+    let child = parent.new_child().unwrap();
+    child
+        .set_document(Rc::new(Document::parse_html(CHILD).unwrap()))
+        .unwrap();
+    child
+        .evaluate(
+            "var c = document.getElementById('c'); var heard = 0;\
+             c.addEventListener('ping', function () { heard++; });\
+             c.dispatchEvent(new Event('ping'));\
+             Event.prototype = Object.create(null);\
+             heard;",
+        )
+        .unwrap();
+    let (_, mid_live) = event_protos_census(&parent);
+    assert_eq!(mid_live, base_live + 1);
+    assert!(parent.drop_child(child));
+    let (final_len, final_live) = event_protos_census(&parent);
+    assert_eq!(final_live, base_live);
+    assert_eq!(final_len, base_len.max(base_live + 1));
+}

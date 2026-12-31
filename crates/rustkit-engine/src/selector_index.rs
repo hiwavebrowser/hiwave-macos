@@ -32,6 +32,24 @@ impl PreparedSelector {
         }
     }
 
+    /// Matching reads the subject's DOM node ([`RELATIONAL_NODE`]): a `:has()` on the subject, or a
+    /// compound left of a combinator whose own element is found by climbing from it (its place
+    /// among its siblings, its attributes, its earlier siblings). Without the node those parts
+    /// are permissive, so a query that does not name it matches too much.
+    pub(crate) fn reads_node(&self) -> bool {
+        match self {
+            PreparedSelector::Never => false,
+            PreparedSelector::List(members) => members.iter().any(|m| m.reads_node()),
+            PreparedSelector::Complex { tokens, compounds, subject, .. } => {
+                subject.reads_node()
+                    || tokens
+                        .iter()
+                        .zip(compounds)
+                        .any(|((_, c), compound)| c == "+" || c == "~" || (!c.is_empty() && compound.needs_node()))
+            }
+        }
+    }
+
     /// True when no member can match an element with this tag and these
     /// attributes, decided from each member's subject compound alone where
     /// that compound reads no context. False when unsure.
@@ -273,6 +291,21 @@ impl SubjectCompound {
         }
     }
 
+    /// See [`PreparedSelector::reads_node`].
+    fn reads_node(&self) -> bool {
+        match self {
+            Self::Universal | Self::Root | Self::IdOnly(_) | Self::ClassesOnly(_) => false,
+            Self::General { parts, .. } => parts.iter().any(|part| match part {
+                SubjectPart::Class(_) | SubjectPart::Id(_) | SubjectPart::Attr(_) => false,
+                SubjectPart::Pseudo(name, _) => name == "has",
+                SubjectPart::List { members, .. } => members.iter().any(|m| match m {
+                    ListMember::Compound(m) => m.reads_node(),
+                    ListMember::Complex(p) => p.reads_node(),
+                }),
+            }),
+        }
+    }
+
     pub(crate) fn parse(engine: &SelectorMatcher, selector: &str) -> Self {
         if selector == "*" {
             return Self::Universal;
@@ -366,16 +399,18 @@ impl SubjectCompound {
             Self::Root => tag_name.eq_ignore_ascii_case("html"),
             Self::IdOnly(id) => attributes.get("id").is_some_and(|el_id| el_id == id),
             Self::ClassesOnly(classes) => attributes.get("class").is_some_and(|el_class| {
-                classes.iter().all(|c| el_class.split_whitespace().any(|e| e == c))
+                classes.iter().all(|c| el_class.split_ascii_whitespace().any(|e| e == c))
             }),
             Self::General { tag, parts } => {
                 if !tag.is_empty() && !tag.eq_ignore_ascii_case(tag_name) {
                     return false;
                 }
+                let mut cached_class: Option<Option<&str>> = None;
                 parts.iter().all(|part| match part {
-                    SubjectPart::Class(class) => attributes
-                        .get("class")
-                        .is_some_and(|el_class| el_class.split_whitespace().any(|c| c == class)),
+                    SubjectPart::Class(class) => {
+                        let el_class = *cached_class.get_or_insert_with(|| attributes.get("class").map(String::as_str));
+                        el_class.is_some_and(|cls| cls.split_ascii_whitespace().any(|c| c == class))
+                    }
                     SubjectPart::Id(id) => attributes.get("id") == Some(id),
                     SubjectPart::Attr(attr) => SelectorMatcher.match_attribute_selector(attr, attributes),
                     SubjectPart::Pseudo(name, arg) => {
@@ -695,10 +730,11 @@ pub(crate) struct WalkState {
     pub(crate) focus_visible: bool,
     /// `nearest_earlier_sibling_matching` by (compound address, raw NodeId
     /// it looks back from, inclusive): the nearest element at or before it
-    /// that matches. Valid for one scope: the DOM, checkedness and the
+    /// that ends a matching run, stored as its leftmost sibling.
+    /// Valid for one scope: the DOM, checkedness and the
     /// prepared selectors (kept by the rule index or the query) stand
     /// still in it. None outside a scope: nothing is kept.
-    pub(crate) memo: Option<HashMap<(usize, usize), Option<Rc<Node>>>>,
+    pub(crate) memo: Option<rustkit_layout::hashers::FxHashMap<(usize, usize), Option<Rc<Node>>>>,
 }
 
 thread_local! {
@@ -730,7 +766,7 @@ impl WalkCheckedScope {
                 focus,
                 focus_within,
                 focus_visible,
-                memo: Some(HashMap::new()),
+                memo: Some(Default::default()),
             })
         }))
     }
@@ -746,7 +782,7 @@ impl WalkCheckedScope {
                 focus: state.focus,
                 focus_within: state.focus_within.clone(),
                 focus_visible: state.focus_visible,
-                memo: Some(HashMap::new()),
+                memo: Some(Default::default()),
             })
         }))
     }
@@ -826,6 +862,43 @@ impl Drop for WalkCheckedScope {
     fn drop(&mut self) {
         let previous = std::mem::take(&mut self.0);
         WALK.with(|w| *w.borrow_mut() = previous);
+    }
+}
+
+/// Lightweight per-query walk guard for `node_matches_prepared`: avoids cloning `hover`/`active`/
+/// `focus_within`, skips cloning `checked` when empty or unchanged, and preserves any enclosing
+/// `memo` (e.g. `enter_for_svg_paint`).
+pub(crate) struct QueryWalkGuard {
+    prev_checked: Option<HashMap<usize, bool>>,
+    clear_memo: bool,
+}
+
+impl QueryWalkGuard {
+    pub(crate) fn enter(checked: &HashMap<usize, bool>) -> Self {
+        WALK.with(|w| {
+            let mut w = w.borrow_mut();
+            let prev_checked = (!checked.is_empty() && w.checked != *checked)
+                .then(|| std::mem::replace(&mut w.checked, checked.clone()));
+            let clear_memo = w.memo.is_none();
+            if clear_memo {
+                w.memo = Some(Default::default());
+            }
+            QueryWalkGuard { prev_checked, clear_memo }
+        })
+    }
+}
+
+impl Drop for QueryWalkGuard {
+    fn drop(&mut self) {
+        WALK.with(|w| {
+            let mut w = w.borrow_mut();
+            if let Some(prev) = self.prev_checked.take() {
+                w.checked = prev;
+            }
+            if self.clear_memo {
+                w.memo = None;
+            }
+        });
     }
 }
 
@@ -926,15 +999,16 @@ pub(crate) fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
     Some((tag, classes, attributes.get("id").cloned(), state))
 }
 
-/// The nearest element sibling before `from` that `test` (a `~` step's
-/// compound, as the sibling) accepts. Memoised in the scope's [`WalkState`]:
+/// Return the left edge of the nearest matching sibling run before `from`.
+/// `test` includes any adjacent steps to the left of the general sibling.
+/// Memoised in the scope's [`WalkState`]:
 /// every subject under one parent asks it, and a compound that matches no
 /// sibling (`.absent ~ li span`) would rescan them all per subject. The
 /// siblings share their ancestors, so the answer is the same for all.
 pub(crate) fn nearest_earlier_sibling_matching(
     from: &Rc<Node>,
     compound: &AncestorCompound,
-    test: &dyn Fn(&Rc<Node>) -> bool,
+    test: &dyn Fn(Rc<Node>) -> Option<Rc<Node>>,
 ) -> Option<Rc<Node>> {
     let id = compound as *const AncestorCompound as usize;
     let mut visited: Vec<usize> = Vec::new();
@@ -946,8 +1020,8 @@ pub(crate) fn nearest_earlier_sibling_matching(
             break hit;
         }
         visited.push(n.id.raw());
-        if test(&n) {
-            break Some(n);
+        if let Some(left) = test(n.clone()) {
+            break Some(left);
         }
         at = previous_element_sibling(&n);
     };
@@ -1282,9 +1356,11 @@ pub(crate) fn element_classes(attributes: &rustkit_dom::AttrMap) -> Vec<String> 
         .get("class")
         .map(|c| c.split_whitespace().map(|s| s.to_string()).collect())
         .unwrap_or_default();
-    for mark in STATE_MARKS {
-        if attributes.contains_key(mark) {
-            classes.push(mark.to_string());
+    if attributes.has_state_marks() {
+        for mark in STATE_MARKS {
+            if attributes.contains_key(mark) {
+                classes.push(mark.to_string());
+            }
         }
     }
     classes

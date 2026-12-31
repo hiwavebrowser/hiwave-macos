@@ -157,6 +157,21 @@ fn closing_a_new_tab_gives_the_keyboard_back_to_the_page() {
     assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
 }
 
+/// The command palette's Close Tab shows the tab that is selected next, as Cmd+W does.
+#[test]
+fn the_palettes_close_tab_shows_the_next_tab() {
+    let app = App::with_tabs(2);
+    let response = ipc::commands::handle_message(&app.state, IpcMessage::ExecuteCommand { id: "close_tab".to_string() });
+    let ipc::IpcResponse::Success { data } = response else { panic!("{response:?}") };
+    let content = RecordingContent::default();
+    for event in crate::command_action_events(data.get("result").expect("a result")) {
+        if let crate::UserEvent::ShowSelectedTab(id) = event {
+            crate::show_selected_tab(&app.state, &content, &app.chrome, id);
+        }
+    }
+    assert_eq!(content.loads.borrow().as_slice(), ["url http://127.0.0.1/p0"], "the next tab's page");
+}
+
 /// The same with a switch (Cmd+1) instead of a close.
 #[test]
 fn switching_away_from_a_new_tab_gives_the_keyboard_back_to_the_page() {

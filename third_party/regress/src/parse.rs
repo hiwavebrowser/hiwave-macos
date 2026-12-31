@@ -147,7 +147,16 @@ fn make_cat(nodes: ir::NodeList) -> ir::Node {
     }
 }
 
-fn make_alt(nodes: ir::NodeList) -> ir::Node {
+/// HIWAVE PATCH (regex-alternatives): the most alternatives that nest to the right, one in the other.
+const ALTERNATIVES_IN_A_ROW: usize = 8;
+
+/// Alternatives in their order. HIWAVE PATCH (regex-alternatives): a longer list is halved first, so the tree over `n` of
+/// them is about log2(n) deep. The passes that ask about a whole subtree then take about `n * log2(n)` steps, not `n * n`.
+fn make_alt(mut nodes: ir::NodeList) -> ir::Node {
+    if nodes.len() > ALTERNATIVES_IN_A_ROW {
+        let right = nodes.split_off(nodes.len() / 2);
+        return ir::Node::Alt(Box::new(make_alt(nodes)), Box::new(make_alt(right)));
+    }
     let mut mright = None;
     for node in nodes.into_iter().rev() {
         match mright {

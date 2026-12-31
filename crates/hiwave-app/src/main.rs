@@ -90,6 +90,7 @@ mod crash_reports;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
+mod tab_close_lifecycle;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
@@ -252,6 +253,8 @@ enum UserEvent {
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
     ShowSelectedTab(u64),
+    /// Unload the content view to a blank surface when the last open tab closes.
+    ClearContent,
     PersistTabSelection(u64),
     GoBack,
     GoForward,
@@ -891,7 +894,7 @@ fn reconcile_tab_views(
         return views.active_content();
     };
     let active = s.shell.get_active_tab().map(|tab| tab.id);
-    if let Some(tab) = active {
+    let closed = if let Some(tab) = active {
         if let tab_views::Activation::Shown { load } = views.activate(tab, make) {
             let content = views.active_content();
             if let Some(rect) = last_content_rect() {
@@ -900,8 +903,15 @@ fn reconcile_tab_views(
             chrome.keep_on_top();
             info!(?tab, load, live = views.live_count(), "Tab view shown");
         }
-    }
-    let closed = views.retain(|tab| s.shell.get_tab(tab).is_some());
+        views.retain(|id| s.shell.get_tab(id).is_some())
+    } else {
+        let emptied = views.active_tab().is_some();
+        let closed = views.clear_active(|id| s.shell.get_tab(id).is_some(), make);
+        if emptied {
+            chrome.keep_on_top();
+        }
+        closed
+    };
     drop(s);
     if !closed.is_empty() {
         info!(?closed, live = views.live_count(), "Tab views dropped");
@@ -1431,6 +1441,17 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
         },
         // The command already made the tab (`handle_execute_command`).
         "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "tab_closed" => {
+            let mut events = vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces];
+            match result.get("next_tab").and_then(|v| v.as_u64()) {
+                Some(id) => events.push(UserEvent::ShowSelectedTab(id)),
+                None => events.push(UserEvent::ClearContent),
+            }
+            events
+        }
+        "workspace_created" => vec![UserEvent::SyncWorkspaces],
+        // The command already switched it, as for `IpcMessage::ToggleFocusMode`.
+        "toggle_focus_mode" => vec![UserEvent::ToggleFocusMode],
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
@@ -1453,21 +1474,15 @@ fn created_tab_event(url: Option<String>) -> UserEvent {
     }
 }
 
-/// The active tab's page is shown again: a workspace's tab, or a copy of a tab. `select`: as a selection, so a
-/// tab with a live view of its own does not reload (MULTI-VIEW-TABS).
-fn active_tab_event(state: &Arc<Mutex<AppState>>, select: bool) -> Option<UserEvent> {
-    let mut s = state.lock().ok()?;
-    let (id, url) = s.shell.get_active_tab().map(|tab| (tab.id, tab.url.to_string()))?;
-    if !select {
-        return Some(UserEvent::Navigate(url, NavInitiator::Shown));
-    }
-    s.tab_to_show = Some(id);
-    Some(UserEvent::ShowSelectedTab(id.0))
+/// The active tab, a copy of another, loads its page.
+fn active_tab_event(state: &Arc<Mutex<AppState>>) -> Option<UserEvent> {
+    let url = state.lock().ok()?.shell.get_active_tab().map(|tab| tab.url.to_string())?;
+    Some(UserEvent::Navigate(url, NavInitiator::Shown))
 }
 
 fn handle_chrome_ipc(
     body: &str,
-    chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    chrome_proxy: &impl tab_close_lifecycle::EventSender,
     chrome_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -1516,17 +1531,20 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
                 if matches!(response, ipc::IpcResponse::Success { .. }) {
-                    if let Some(event) = active_tab_event(chrome_state, false) {
+                    if let Some(event) = active_tab_event(chrome_state) {
                         let _ = chrome_proxy.send_event(event);
                     }
                 }
             }
             IpcMessage::CloseTab { .. } => {
+                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Close tab response: {}", ipc_log_shape(body, &response));
                 if let ipc::IpcResponse::Success { data } = response {
                     if let Some(id) = data["next_tab"].as_u64() {
                         let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
+                    } else if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
+                        let _ = chrome_proxy.send_event(ev);
                     }
                 }
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
@@ -1578,23 +1596,10 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
             }
             IpcMessage::ActivateWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Activate workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                #[cfg(target_os = "macos")]
-                let per_tab = tab_views::view_per_tab_enabled();
-                #[cfg(not(target_os = "macos"))]
-                let per_tab = false;
-                if let Some(event) = active_tab_event(chrome_state, per_tab) {
-                    let _ = chrome_proxy.send_event(event);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Activate workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::DeleteWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Delete workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Delete workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::RenameWorkspace { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1620,10 +1625,7 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncShelf(scope));
             }
             IpcMessage::AddToShelf { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Add to shelf response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Add to shelf response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncWorkspaces]);
             }
             IpcMessage::RestoreFromShelf { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1642,12 +1644,7 @@ fn handle_chrome_ipc(
                 }
             }
             IpcMessage::MoveTabToWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Move tab response: {}", ipc_log_shape(body, &response));
-                let _ =
-                    chrome_proxy.send_event(UserEvent::SyncShelf(ShelfScope::Workspace));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Move tab response", body, msg, &[UserEvent::SyncShelf(ShelfScope::Workspace), UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::LockPage { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1762,10 +1759,7 @@ fn handle_chrome_ipc(
                 info!("Remove from focus blocklist response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::BlockAndClose { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Block and close response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncBlocklist]);
             }
             IpcMessage::GetBlocklist => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1886,7 +1880,7 @@ fn handle_chrome_ipc(
 /// feed it the same messages.
 fn handle_shelf_ipc(
     body: &str,
-    shelf_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    shelf_proxy: &impl tab_close_lifecycle::EventSender,
     shelf_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -2009,12 +2003,26 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
     }
 }
 
+/// The chrome asks for the shelf it shows, one workspace's or all: sent after what changes the shelf from outside.
+fn shelf_list_again() -> UserEvent {
+    UserEvent::EvaluateScript("requestShelf();".to_string())
+}
+
 /// The settings window's `window.ipc` messages. A function, not the
 /// handler closure, so the RustKit settings view (CH3.A4) can feed it the
 /// same messages.
-fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopProxy<UserEvent>) {
+fn handle_settings_ipc(
+    body: &str,
+    settings_proxy: &impl tab_close_lifecycle::EventSender,
+    settings_state: &Arc<Mutex<AppState>>,
+) {
     if let Ok(ipc_msg) = serde_json::from_str::<IpcMessage>(body) {
         match ipc_msg {
+            // "View Report", the one page Settings opens: a tab as from the sidebar, and Settings out of its way.
+            IpcMessage::CreateTab { url: Some(url) } if url == REPORT_URL => {
+                handle_chrome_ipc(body, settings_proxy, settings_state);
+                let _ = settings_proxy.send_event(UserEvent::CloseSettings);
+            }
             IpcMessage::CloseSettings => {
                 let _ = settings_proxy.send_event(UserEvent::CloseSettings);
             }
@@ -2044,12 +2052,14 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             }
             IpcMessage::ClearBrowsingData { history, downloads, shelf, cookies } => {
                 let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf, cookies });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::GetCellar => {
                 let _ = settings_proxy.send_event(UserEvent::GetCellar);
             }
             IpcMessage::RestoreFromCellar { id } => {
                 let _ = settings_proxy.send_event(UserEvent::RestoreFromCellar { id });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::ClearCellar => {
                 let _ = settings_proxy.send_event(UserEvent::ClearCellar);
@@ -4817,7 +4827,7 @@ fn main() {
                         Ok(Some((_, settings))) => pump_rustkit_panel(
                             settings,
                             "settings",
-                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy),
+                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy, &chrome_ipc_state),
                             &mut devtools,
                             &*inspector_for_events,
                             &chrome_for_events,
@@ -5090,6 +5100,15 @@ fn main() {
                         on_show_selected_tab(&tab_views, &state_for_events, &content_for_events, &*chrome_for_events, id);
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
+                    }
+                    UserEvent::ClearContent => {
+                        #[cfg(target_os = "macos")]
+                        let shared = !tab_views.borrow().per_tab();
+                        #[cfg(not(target_os = "macos"))]
+                        let shared = true;
+                        if tab_close_lifecycle::clear_content_view(&state_for_events, shared.then_some(&*content_for_events), &*chrome_for_events) {
+                            window.set_title("HiWave");
+                        }
                     }
                     UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]
@@ -6053,28 +6072,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportStateData { data, replace } => {
-                        let result_json = match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
-                            Ok(import_data) => {
-                                let mut state = state_for_events.lock().unwrap();
-                                match state.import_data(&import_data, replace) {
-                                    Ok(result) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "success": result.success,
-                                        "workspaces_created": result.workspaces_created,
-                                        "tabs_created": result.tabs_created,
-                                        "errors": result.errors
-                                    }),
-                                    Err(e) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "error": e.to_string()
-                                    }),
-                                }
-                            }
-                            Err(e) => serde_json::json!({
-                                "type": "import_data_result",
-                                "error": format!("Invalid import format: {}", e)
-                            }),
-                        }.to_string();
+                        let result_json = tab_close_lifecycle::import_state_data(&state_for_events, &proxy, data, replace).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6709,31 +6707,13 @@ fn main() {
                         if mode == "zen" {
                             if let Some(shelf_days) = auto_shelf_days {
                                 if shelf_days > 0 {
-                                    let mut state = state_for_events.lock().unwrap();
-                                    let expired = state.shell.expired_tabs(None, shelf_days);
-
-                                    for tab in expired {
-                                        // Add to shelf
-                                        let workspace_name = state.shell
-                                            .get_workspace(tab.workspace_id)
-                                            .map(|ws| ws.name.clone())
-                                            .unwrap_or_else(|| "Default".to_string());
-
-                                        let shelf_item = crate::state::ShelfItem {
-                                            id: format!("shelf-{}", crate::state::AppState::current_timestamp_secs()),
-                                            url: tab.url.to_string(),
-                                            title: tab.title.clone(),
-                                            workspace: workspace_name.clone(),
-                                            added_at: crate::state::AppState::current_timestamp_secs(),
-                                        };
-
-                                        state.shelves
-                                            .entry(workspace_name)
-                                            .or_default()
-                                            .push(shelf_item);
-
-                                        // Close the tab
-                                        let _ = state.close_tab(tab.id);
+                                    let (closed_any, ev) = tab_close_lifecycle::auto_shelf_expired_tabs(&state_for_events, shelf_days);
+                                    if closed_any {
+                                        let _ = click_proxy.send_event(UserEvent::SyncTabs);
+                                        let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
+                                        if let Some(ev) = ev {
+                                            let _ = click_proxy.send_event(ev);
+                                        }
                                     }
                                 }
                             }

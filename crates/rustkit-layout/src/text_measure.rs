@@ -206,6 +206,19 @@ pub(crate) fn shape_text_metrics(
     let shaper = TextShaper::new();
     let chain = FontFamilyChain::from_css_value(font_family);
 
+    if letter_spacing == 0.0 && word_spacing == 0.0 {
+        return match shaper.shape_shared(
+            text,
+            &chain,
+            font_weight,
+            font_style,
+            rustkit_css::FontStretch::Normal,
+            font_size,
+        ) {
+            Ok(run) => run.metrics.clone(),
+            Err(_) => measure_text_simple(text, font_size),
+        };
+    }
     match shaper.shape(
         text,
         &chain,
@@ -360,7 +373,7 @@ pub(crate) fn paint_line(
     use std::hash::{Hash, Hasher};
     let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
     let generation = rustkit_text::webfonts::generation();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = crate::hashers::fingerprint_hasher();
     text.hash(&mut h);
     style.font_family.hash(&mut h);
     style.font_weight.0.hash(&mut h);

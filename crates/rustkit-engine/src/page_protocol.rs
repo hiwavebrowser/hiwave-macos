@@ -133,6 +133,8 @@ pub enum PageCmd {
     SetStorageTab {
         tab: u64,
     },
+    /// Unload the view's current document back to an empty page (e.g. closing the last tab).
+    EmptyView,
     /// Who asked for `url`, queued ahead of its [`Self::Navigate`] ([`crate::Engine::load_asked_by`]).
     LoadAskedBy {
         url: Url,
@@ -931,6 +933,9 @@ impl EndpointSide {
                 if engine.set_storage_tab(self.view, tab) {
                     engine.empty_view(self.view);
                 }
+            }
+            PageCmd::EmptyView => {
+                engine.empty_view(self.view);
             }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
@@ -2419,6 +2424,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::SetStorageTab { .. }
+        | PageCmd::EmptyView
         | PageCmd::LoadAskedBy { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }

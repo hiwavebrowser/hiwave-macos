@@ -2,7 +2,7 @@
 //! synchronous script runner for the Striped Gorilla backend.
 
 use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
-use super::events::{dynamic_eval_origin, SgDiag};
+use super::events::{dynamic_eval_origin, page_frames, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
@@ -25,6 +25,8 @@ const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
 
 pub(crate) enum Callback {
     Plain { func: HostFunctionWithCaller },
+    /// As `Plain`, for a function that asks where the page called it from.
+    Caller { func: HostFunctionWithCaller },
     Stack { func: HostFunctionWithStack },
     Handle { func: HandleFunction },
     Group { func: GroupFunction },
@@ -88,6 +90,12 @@ pub(crate) fn attach_global_callback(
     cx.define(global, key, f, Attrs::HIDDEN)
 }
 
+/// Where the page's innermost code stands, if it is in a named script.
+fn page_position(cx: &Scope<'_, HeapStore>) -> Option<ScriptPosition> {
+    let site = cx.current_page_site().filter(|site| !site.origin.name.is_empty())?;
+    Some(ScriptPosition { path: site.origin.name.to_string(), line: site.line, column: site.column })
+}
+
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
 /// / `register_group_function` using the GC-owned `Rc<Callback>` attached to the callee under `callback_sym`.
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -110,9 +118,15 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
             let out = func(&given, None);
             to_sg_value(cx, out)
         }
+        Callback::Caller { func } => {
+            let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
+            let out = func(&given, page_position(cx));
+            to_sg_value(cx, out)
+        }
         Callback::Stack { func } => {
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
-            let out = func(&given, Vec::new());
+            // The frames are walked here, for the functions that ask for them, and nowhere else.
+            let out = func(&given, page_frames(&cx.vm().current_frames(), true).0);
             to_sg_value(cx, out)
         }
         Callback::Handle { func } => {
@@ -261,14 +275,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
     note_parse(cx);
-    let main = compile_script(&source, crate::limits::native_stack_budget()).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
-    })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
-    cx.run(prog)
+    run_document_text(cx, &source)
 }
 
 fn note_parse(cx: &Scope<'_, HeapStore>) {
@@ -318,7 +325,7 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| match e {
+    let main = cx.vm().compile_text(|stack| compile_script(&wrapped, stack)).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -342,7 +349,7 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let source = String::from_utf16_lossy(&cx.units(first));
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_direct_eval(&source, &EvalSite::default(), crate::limits::native_stack_budget()).map_err(|e| match e {
+    let main = cx.vm().compile_text(|stack| compile_direct_eval(&source, &EvalSite::default(), stack)).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -659,8 +666,13 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
             return Ok(cx.undefined());
         }
     }
+    run_document_text(cx, &text)
+}
+
+/// Runs `text` in the current realm as a script of the document itself: page code of its origin, without a name.
+fn run_document_text<'s>(cx: &'s Scope<'_, HeapStore>, text: &str) -> Result<Local<'s>, Halt> {
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&text, crate::limits::native_stack_budget()).map_err(|e| {
+    let main = cx.vm().compile_text(|stack| compile_script(text, stack)).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -685,7 +697,7 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
     let body = String::from_utf16_lossy(&cx.units(args.get(1)));
     let wrapped = format!("(function({params}) {{\n{body}\n}})");
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| {
+    let main = cx.vm().compile_text(|stack| compile_script(&wrapped, stack)).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -739,20 +751,12 @@ fn rk_report_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<L
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let value = args.get(0);
     let for_the_page = cx.kind(args.get(1)) == sg_vm::Kind::Bool && cx.to_boolean(args.get(1));
-    let site = if for_the_page { cx.current_page_site() } else { cx.take_throw_site() };
-    let host = if cx.is_object(args.this()) {
-        args.this()
+    let (site, frames) = if for_the_page {
+        (cx.current_page_site(), cx.vm().current_frames())
     } else {
-        let realm = state
-            .diag
-            .realm_index_for_sg(cx.active_realm_id())
-            .unwrap_or(state.diag.current_realm.get());
-        let Some(handle) = state.diag.realm_hosts.borrow().get(&realm).copied() else {
-            return Ok(cx.undefined());
-        };
-        cx.pinned(handle)?
+        (cx.take_throw_site(), cx.vm().take_throw_frames())
     };
-    state.diag.handle_reported_error(cx, host, value, site.as_ref(), &state.deadline);
+    state.diag.handle_reported_error(cx, value, site.as_ref(), &frames, &state.deadline);
     Ok(cx.undefined())
 }
 
@@ -761,12 +765,7 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
     if cx.is_string(args.get(0)) && cx.is_string(args.get(1)) {
         let iface = String::from_utf16_lossy(&cx.units(args.get(0)));
         let member = String::from_utf16_lossy(&cx.units(args.get(1)));
-        let pos = cx.current_page_site().filter(|s| !s.origin.name.is_empty()).map(|s| ScriptPosition {
-            path: s.origin.name.to_string(),
-            line: s.line,
-            column: s.column,
-        });
-        state.diag.record_unsupported(&iface, &member, pos);
+        state.diag.record_unsupported(&iface, &member, page_position(cx));
     }
     Ok(cx.undefined())
 }
@@ -801,5 +800,21 @@ pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local
         let f = e.function(name, len, func)?;
         e.define(host, e.key(name)?, f, Attrs::DATA)?;
     }
+    // FLIGHT-RECORDER: the bindings' timers call it when it is there.
+    if rustkit_flight::on() {
+        cx.define(host, cx.key("fr")?, cx.function("fr", 4, rk_flight)?, Attrs::DATA)?;
+    }
     Ok(host)
+}
+
+/// `fr(kind, a, b, now)`: one event of the script side's, at its virtual clock. A kind of no event only sets the clock.
+fn rk_flight<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let number = |i| cx.to_number(args.get(i));
+    if matches!(cx.kind(args.get(3)), sg_vm::Kind::Int32 | sg_vm::Kind::Double) {
+        rustkit_flight::set_virtual_ms(number(3)?);
+    }
+    if let Some(kind) = rustkit_flight::Kind::from_index(number(0)? as u16) {
+        rustkit_flight::record(kind, number(1)? as u64, number(2)? as u64, "script");
+    }
+    Ok(cx.undefined())
 }

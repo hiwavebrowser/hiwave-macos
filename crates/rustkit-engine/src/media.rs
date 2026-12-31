@@ -77,10 +77,27 @@ pub(crate) fn video_key(node: usize, player: PlayerId) -> String {
 
 /// A new video key for `node`'s attached MediaSource: its frames paint under it. Unique
 /// in the process (the frames are posted to one table for every view), as a player's.
-fn mse_video_key(node: usize) -> String {
+/// RAII key for an MSE element's frame in process-global [`FRAMES`]: dropping
+/// [`Stage::Mse`] on navigation, error, element removal, or view destruction always
+/// releases the last decoded RGBA frame.
+struct MseFrameKey(String);
+
+impl MseFrameKey {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for MseFrameKey {
+    fn drop(&mut self) {
+        forget_frame(&self.0);
+    }
+}
+
+fn mse_video_key(node: usize) -> MseFrameKey {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{VIDEO_KEY_PREFIX}{node}@mse{n}")
+    MseFrameKey(format!("{VIDEO_KEY_PREFIX}{node}@mse{n}"))
 }
 
 pub(crate) fn is_video_key(key: &str) -> bool {
@@ -94,13 +111,24 @@ static FRAMES: std::sync::LazyLock<Mutex<HashMap<String, (Arc<RgbaFrame>, bool)>
 
 fn post_frame(key: &str, frame: RgbaFrame) {
     if let Ok(mut frames) = FRAMES.lock() {
-        frames.insert(key.to_string(), (Arc::new(frame), true));
+        if let Some((prev, _)) = frames.insert(key.to_string(), (Arc::new(frame), true)) {
+            if let Ok(old) = Arc::try_unwrap(prev) {
+                rustkit_media::host::recycle_frame_buffer(old.rgba);
+            }
+        }
     }
 }
 
 fn forget_frame(key: &str) {
     if let Ok(mut frames) = FRAMES.lock() {
-        frames.remove(key);
+        if let Some((prev, _)) = frames.remove(key) {
+            if let Ok(old) = Arc::try_unwrap(prev) {
+                rustkit_media::host::recycle_frame_buffer(old.rgba);
+            }
+        }
+        if frames.is_empty() {
+            rustkit_media::host::clear_frame_buffer_pool();
+        }
     }
 }
 
@@ -122,26 +150,7 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
     Some(frame.clone())
 }
 
-/// An attached MediaSource's video decoder, kept across frames: a run from the same
-/// sync frame decodes only its new frames, and a new run reuses the session while the
-/// stream's configuration stays the same.
-#[cfg(target_os = "macos")]
-struct MseDecoder {
-    config: Codec,
-    vt: rustkit_media::vt::VideoDecoder,
-    /// The decode time of the sync frame the frames fed so far start at.
-    sync_dts: f64,
-    /// How many frames of that GOP were fed.
-    fed: usize,
-    /// Presentation time of the last frame shown from this GOP (detects backward seeks).
-    last_pts: f64,
-    /// Pictures out and not shown yet (presentation time, picture): with frames
-    /// reordered, a picture comes out before the frames shown ahead of it.
-    pictures: Vec<(f64, RgbaFrame)>,
-}
-
-#[cfg(not(target_os = "macos"))]
-struct MseDecoder;
+use crate::mse_decode::{decode_shown, MseDecoder, Undecodable};
 
 /// An attached MediaSource's sound: its AAC through an `AVSampleBufferAudioRenderer`
 /// under a render synchronizer (`rustkit_media::audio_sync`), fed ahead of the position.
@@ -251,131 +260,6 @@ impl MseAudio {
 /// How far ahead of the position audio is queued, in seconds.
 #[cfg(target_os = "macos")]
 const MSE_AUDIO_AHEAD: f64 = 2.0;
-
-/// How many decoded pictures a [`MseDecoder`] keeps ahead of the one shown.
-#[cfg(target_os = "macos")]
-const MSE_PICTURES_KEPT: usize = 16;
-
-/// The stream does not decode: `MEDIA_ERR_DECODE`.
-#[derive(Debug)]
-struct Undecodable;
-
-/// Maximum extra frames to feed ahead of `shown_idx` to flush a reordered P-frame
-/// out of VideoToolbox's B-frame DPB before reaching the end of the GOP.
-#[cfg(target_os = "macos")]
-const MSE_REORDER_AHEAD: usize = 8;
-
-/// The picture `gop` (from a sync frame through the end of its GOP, in decode order)
-/// shows at `pts` (decode-order index `shown_idx`), decoded with `decoder` (made, or
-/// remade for a new configuration). `Ok(None)`: nothing to show; `Err`: the
-/// configuration or a frame does not decode.
-#[cfg(target_os = "macos")]
-fn decode_shown(
-    decoder: &mut Option<MseDecoder>,
-    codec: &Codec,
-    gop: &[&CodedFrame],
-    shown_idx: usize,
-    pts: f64,
-) -> Result<Option<RgbaFrame>, Undecodable> {
-    if !matches!(codec, Codec::Avc(_) | Codec::Hevc(_)) {
-        return Ok(None);
-    }
-    let Some(sync_dts) = gop.first().map(|f| f.dts) else {
-        return Ok(None);
-    };
-    if decoder.as_ref().is_none_or(|d| d.config != *codec) {
-        *decoder = None;
-        let vt = match codec {
-            Codec::Avc(avcc) => rustkit_media::vt::VideoDecoder::h264(avcc),
-            Codec::Hevc(hvcc) => rustkit_media::vt::VideoDecoder::hevc(hvcc),
-            _ => return Ok(None),
-        }
-        .map_err(|_| Undecodable)?;
-        *decoder = Some(MseDecoder {
-            config: codec.clone(),
-            vt,
-            sync_dts,
-            fed: 0,
-            last_pts: f64::NEG_INFINITY,
-            pictures: Vec::new(),
-        });
-    }
-    let Some(d) = decoder.as_mut() else {
-        return Ok(None);
-    };
-    let near = |t: f64| (t - pts).abs() < 1e-3;
-    if d.sync_dts != sync_dts {
-        d.sync_dts = sync_dts;
-        d.fed = 0;
-        d.last_pts = f64::NEG_INFINITY;
-        d.pictures.clear();
-    } else if (pts + 1e-3 < d.last_pts || d.fed > gop.len())
-        && !d.pictures.iter().any(|(t, _)| near(*t))
-    {
-        // Seek backwards within the same GOP or evicted frames: restart from the sync frame.
-        d.fed = 0;
-        d.pictures.clear();
-    }
-    // Fast hit: already decoded and buffered from a prior B-frame reorder.
-    let min_pts = Some(pts - 1e-3);
-    if !d.pictures.iter().any(|(t, _)| near(*t)) {
-        let need = (shown_idx + 1).min(gop.len());
-        let limit = (shown_idx + 1 + MSE_REORDER_AHEAD).min(gop.len());
-        while d.fed < limit {
-            let frame = gop[d.fed];
-            d.fed += 1;
-            match d.vt.decode_since(frame, min_pts) {
-                Ok(pictures) => d.pictures.extend(pictures),
-                Err(_) => {
-                    *decoder = None;
-                    return Err(Undecodable);
-                }
-            }
-            if d.fed >= need && d.pictures.iter().any(|(t, _)| near(*t)) {
-                break;
-            }
-        }
-        // Trailing reference frame at the end of a GOP: flush VideoToolbox's DPB.
-        if !d.pictures.iter().any(|(t, _)| near(*t)) && d.fed >= gop.len() {
-            match d.vt.finish_delayed_frames(min_pts) {
-                Ok(pictures) => d.pictures.extend(pictures),
-                Err(_) => {
-                    *decoder = None;
-                    return Err(Undecodable);
-                }
-            }
-        }
-    }
-    let Some(at) = d
-        .pictures
-        .iter()
-        .position(|(t, _)| near(*t))
-        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))
-    else {
-        return Ok(None);
-    };
-    // Move the selected frame out before `retain` drops frames behind `pts` — avoids
-    // cloning an 8–33 MiB RGBA buffer on every MSE video frame.
-    let picture = d.pictures.swap_remove(at).1;
-    d.last_pts = pts;
-    // What is behind the shown frame is not shown again going forward.
-    d.pictures.retain(|(t, _)| *t > pts + 1e-3);
-    if d.pictures.len() > MSE_PICTURES_KEPT {
-        d.pictures.drain(..d.pictures.len() - MSE_PICTURES_KEPT);
-    }
-    Ok(Some(picture))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn decode_shown(
-    _: &mut Option<MseDecoder>,
-    _: &Codec,
-    _: &[&CodedFrame],
-    _: usize,
-    _: f64,
-) -> Result<Option<RgbaFrame>, Undecodable> {
-    Ok(None)
-}
 
 /// `MEDIA_ERR_DECODE`.
 const DECODE: u16 = 3;
@@ -634,7 +518,7 @@ enum Stage {
         /// The last status changed something: one more turn to see what follows.
         changed: bool,
         /// The display-list key its frames are posted under.
-        key: String,
+        key: MseFrameKey,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
         /// A decoded frame was posted (the stream has decoded once).
@@ -935,12 +819,16 @@ impl MediaElements {
         std::mem::take(&mut self.detaches)
     }
 
-    /// The elements attached to a MediaSource: (node, its id, the playback position).
-    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64)> {
+    /// The elements attached to a MediaSource: (node, its id, the playback position, whether
+    /// it is kept though script held neither: in the document, playing or seeking).
+    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64, bool)> {
         self.elements
             .iter()
             .filter_map(|(n, e)| match e.stage {
-                Stage::Mse { id, .. } => Some((*n, id, e.state.current_time)),
+                Stage::Mse { id, .. } => {
+                    let held = e.connected || !e.state.paused || e.play.seek.is_some();
+                    Some((*n, id, e.state.current_time, held))
+                }
                 _ => None,
             })
             .collect()
@@ -1329,7 +1217,7 @@ impl MediaElements {
     /// decode error ([`MediaElements::mse_decode_error`]).
     pub(crate) fn show_mse_frames(
         &mut self,
-        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
+        with_video: impl Fn(u32, f64, Option<f64>, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
@@ -1348,14 +1236,14 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
-            with_video(*id, e.state.current_time, &mut |codec, gop, shown_idx, pts| {
+            with_video(*id, e.state.current_time, *shown, &mut |codec, gop, shown_idx, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
                 *shown = Some(pts);
                 match decode_shown(decoder, codec, gop, shown_idx, pts) {
                     Ok(Some(picture)) => {
-                        post_frame(key, picture);
+                        post_frame(key.as_str(), picture);
                         *presented = true;
                         posted = true;
                     }
@@ -1433,9 +1321,23 @@ impl MediaElements {
                 }
             }
             let (source_ended, near) = (*source_ended, *near);
+            #[cfg(target_os = "macos")]
+            let audio_clock = audio.as_ref().and_then(|a| {
+                (a.running && a.starting.is_none() && !a.unheard && a.out.rendering())
+                    .then(|| a.out.time())
+                    .filter(|ac| ac.is_finite() && *ac >= 0.0)
+            });
+            #[cfg(not(target_os = "macos"))]
+            let audio_clock: Option<f64> = None;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
-            let next = (t + (now - at) * rate).max(0.0);
+            let wall_next = (t + (now - at) * rate).max(0.0);
+            // Lock MSE video playback position to the hardware AAC render synchronizer
+            // clock when audio is actively rendering to eliminate A/V drift & hard seeks.
+            let next = match audio_clock {
+                Some(ac) if (ac - wall_next).abs() < 0.25 && ac >= t - 0.05 => ac.max(t),
+                _ => wall_next,
+            };
             let range_end = rustkit_media::mse::range_at(&e.state.buffered, t, near).map(|r| r.1);
             let duration = e.state.duration.filter(|d| d.is_finite());
             if let (true, Some(d)) = (source_ended, duration) {
@@ -1561,7 +1463,7 @@ impl MediaElements {
                         player: PlayerLink { key: Some(key), .. },
                         ..
                     } => key.clone(),
-                    Stage::Mse { key, .. } => key.clone(),
+                    Stage::Mse { key, .. } => key.as_str().to_string(),
                     _ => format!("{VIDEO_KEY_PREFIX}{n}"),
                 };
                 (*n, (e.state.width, e.state.height, key))
@@ -1617,6 +1519,14 @@ impl MediaElements {
         self.events.push(MediaEvent { node, kind, state });
     }
 
+    /// An element outside `document` whose node was freed: nothing can put it back or read
+    /// it, so the next [`MediaElements::sync`] lets it and its MediaSource's bytes go.
+    pub(crate) fn lost_element(&self, document: &Document) -> bool {
+        self.elements
+            .iter()
+            .any(|(n, e)| !e.connected && document.get_node(rustkit_dom::NodeId::new(*n)).is_none())
+    }
+
     /// Bring the host in line with `document`: forget elements that left it, and run
     /// the load algorithm for each one whose selected resource changed or whose
     /// `load()` script called (`reload`). `resolve` makes a URL absolute against the
@@ -1628,7 +1538,7 @@ impl MediaElements {
         reload: &[usize],
         resolve: &dyn Fn(&str) -> Option<url::Url>,
         can_play: &dyn Fn(&str) -> &'static str,
-        attach: &dyn Fn(&str) -> MseAttach,
+        attach: &dyn Fn(usize, &str) -> MseAttach,
     ) {
         let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
@@ -1710,10 +1620,7 @@ impl MediaElements {
             // second_element).
             let was_empty = entry.state.network_state == 0;
             let old_source = match &entry.stage {
-                Stage::Mse { id, key, .. } => {
-                    forget_frame(key);
-                    Some(*id)
-                }
+                Stage::Mse { id, .. } => Some(*id),
                 _ => None,
             };
             entry.serial += 1;
@@ -1788,7 +1695,7 @@ impl MediaElements {
             }
             entry.state.network_state = 2;
             if url.starts_with("blob:") {
-                match attach(&url) {
+                match attach(raw, &url) {
                     MseAttach::Attached(id) => {
                         entry.state.mse = Some(id);
                         entry.stage = Stage::Mse {
@@ -1820,6 +1727,7 @@ impl MediaElements {
             match url::Url::parse(&url) {
                 Ok(url) => {
                     let source = rustkit_media::avf::MediaSource::new();
+                    source.set_on_want(Arc::new(crate::script_net::poke_live_turn));
                     entry.stage = Stage::Loading {
                         probe: rustkit_media::avf::Probe::start(source.clone()),
                         source,
@@ -1838,6 +1746,8 @@ impl MediaElements {
         // Chrome 148, reinsert and pending_play_removed: `timeupdate`, `pause`, a
         // pending play() rejected), then its probe, bytes, fetches and player go. What
         // it needs to come back as it was is kept ([`Departed`]).
+        // An attached MediaSource's bytes are in no server to be asked again: its element
+        // stays whole, as one never inserted, until its node is freed (`lost_element`).
         let gone: Vec<usize> = self
             .elements
             .keys()
@@ -1846,9 +1756,21 @@ impl MediaElements {
             .collect();
         for node in gone {
             self.pause(node);
+            if document.get_node(rustkit_dom::NodeId::new(node)).is_some() {
+                let e = self.elements.get_mut(&node).expect("listed");
+                if matches!(e.stage, Stage::Mse { .. }) {
+                    e.connected = false;
+                    continue;
+                }
+            }
             let e = self.elements.remove(&node).expect("listed");
-            if let Stage::Mse { key, .. } = &e.stage {
-                forget_frame(key);
+            if let Stage::Mse { id, .. } = &e.stage {
+                self.detaches.push_back(*id);
+                self.events.push(MediaEvent {
+                    node,
+                    kind: MSE_DETACH,
+                    state: String::new(),
+                });
             }
             self.departures += 1;
             self.departed.insert(
@@ -1957,7 +1879,10 @@ impl MediaElements {
                     self.queue(node, "suspend");
                 }
             }
-            Stage::Playing { player, .. } => player.feed.bytes_changed(),
+            Stage::Playing { source, player, .. } => {
+                source.evict_to(PLAY_HOLD);
+                player.feed.bytes_changed();
+            }
             _ => {}
         }
     }
@@ -2533,6 +2458,13 @@ impl MediaElements {
         }
     }
 
+    /// Whether any media element is currently playing (not paused, has data).
+    pub(crate) fn is_playing_video(&self) -> bool {
+        self.elements
+            .values()
+            .any(|e| e.video && !e.state.paused && e.state.ready_state >= 2 && e.state.error.is_none())
+    }
+
     /// The elements whose state changed with no event this turn: their state, to push
     /// with no event (a playing element's `currentTime`).
     pub(crate) fn take_quiet_states(&mut self) -> Vec<(usize, String)> {
@@ -2555,6 +2487,23 @@ pub(crate) async fn settle_keyed<T>(
 ) -> Vec<T> {
     let mut done = Vec::new();
     if in_flight.is_empty() {
+        return done;
+    }
+    if slice.is_zero() {
+        std::future::poll_fn(|cx| {
+            let mut i = 0;
+            while i < in_flight.len() {
+                match std::future::Future::poll(in_flight[i].2.as_mut(), cx) {
+                    std::task::Poll::Ready(outcome) => {
+                        drop(in_flight.remove(i));
+                        done.push(outcome);
+                    }
+                    std::task::Poll::Pending => i += 1,
+                }
+            }
+            std::task::Poll::Ready(())
+        })
+        .await;
         return done;
     }
     let pause = tokio::time::sleep(slice);
@@ -2671,5 +2620,26 @@ mod tests {
         assert_eq!(Preload::of(Some("AUTO")), Preload::Auto);
         assert_eq!(Preload::of(Some("none")), Preload::None);
         assert_eq!(Preload::of(Some("bogus")), Preload::Metadata);
+    }
+
+    #[test]
+    fn mse_frame_key_drop_clears_global_frame_store() {
+        let key = mse_video_key(999_999);
+        let raw_key = key.as_str().to_string();
+        post_frame(
+            key.as_str(),
+            RgbaFrame {
+                width: 2,
+                height: 2,
+                rgba: vec![0u8; 16],
+                bgra: false,
+            },
+        );
+        assert!(frame_to_upload(&raw_key, false).is_some());
+        drop(key);
+        assert!(
+            frame_to_upload(&raw_key, false).is_none(),
+            "dropping MseFrameKey must release its frame from static FRAMES"
+        );
     }
 }

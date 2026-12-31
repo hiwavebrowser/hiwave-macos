@@ -1,10 +1,49 @@
 use super::*;
 
+/// Whether a document should get a frame spare (SPARE-COST / #1481).
+///
+/// - Any document that already has child frames wants one (the next insertion
+///   can attach it).
+/// - A nested blank (`about:`) document wants one even before it has frames
+///   (JetStream `#magic`, a spare's own spare).
+/// - A nested URL document with no frames does **not** (Speedometer's workload
+///   frame): its first child attaches at the drain instead.
+pub(crate) fn spare_is_wanted(has_child_frames: bool, depth: usize, document_is_about: bool) -> bool {
+    has_child_frames || (depth > 1 && document_is_about)
+}
+
 /// A fetch the page's thread waits for inside a live turn (a frame's document and its scripts). The page does nothing
 /// else meanwhile, so it has a total time.
 async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rustkit_net::Response, NetError> {
     let fetched = tokio::time::timeout(LIVE_REQUEST_TIMEOUT, loader.fetch(request)).await;
     fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
+}
+
+/// Whether every URL of a script's fetch, redirects included, is of the frame's origin: what a module of a frame must be.
+fn of_the_frame(frame: &Url, response: &rustkit_net::Response) -> bool {
+    !script_error_detail::of_response(Some(frame), response)
+}
+
+/// The answer to a module a frame's graph asks for.
+async fn fetch_frame_module(
+    loader: &ResourceLoader,
+    referrer: &SubresourceReferrer,
+    frame: &Url,
+    wanted: &rustkit_js::WantedModule,
+) -> Result<rustkit_js::FetchedModule, String> {
+    let other_origin = || "not same-origin with the frame".to_string();
+    let url = Url::parse(&wanted.url).ok().filter(|url| url.origin() == frame.origin()).ok_or_else(other_origin)?;
+    let response = fetch_in_turn(loader, referrer.get_for(url, RequestDestination::Script)).await.map_err(|e| e.to_string())?;
+    if !of_the_frame(frame, &response) {
+        return Err(other_origin());
+    }
+    if !response.ok() {
+        return Err(format!("status {}", response.status.as_u16()));
+    }
+    let final_url = response.url.to_string();
+    let eligible = script_cors::integrity_eligible(Some(frame), &response, false);
+    let source = response.text_with_integrity(wanted.integrity.as_deref(), eligible).await.map_err(|e| e.to_string())?;
+    Ok(rustkit_js::FetchedModule { final_url, source })
 }
 
 fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
@@ -208,7 +247,7 @@ impl Engine {
         let idle = self
             .views
             .get(&id)
-            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending());
+            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending() && view.markup_images.is_none());
         if idle {
             self.complete_load_tail(id, nav_id).await;
         }
@@ -616,7 +655,14 @@ impl Engine {
             let requests = parent.take_frame_requests();
             let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
             for fid in stale {
-                self.views.remove(&fid);
+                self.destroy_frame_subtree(fid);
+                if let Some(mut child) = self.views.remove(&fid) {
+                    child.doc.bindings = None;
+                    child.doc.media = media::MediaElements::default();
+                    self.lctx.image_manager.forget_view(fid.0);
+                    self.page_commits.remove(&fid);
+                    forget_load_stop(fid);
+                }
             }
             out
         };
@@ -951,6 +997,7 @@ impl Engine {
                         }
                         let fetched = fetch_in_turn(&loader, referrer.get_for(url.clone(), RequestDestination::Script)).await;
                         match fetched {
+                            Ok(response) if is_module && !of_the_frame(&target, &response) => continue,
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
@@ -1001,24 +1048,7 @@ impl Engine {
                             break;
                         }
                         for requested in wanted {
-                            let outcome = match Url::parse(&requested.url) {
-                                Ok(u) if u.origin() == target.origin() => {
-                                    match fetch_in_turn(&loader, referrer.get_for(u.clone(), RequestDestination::Script)).await {
-                                        Ok(response) if response.ok() => {
-                                            let final_url = response.url.to_string();
-                                            let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
-                                            response
-                                                .text_with_integrity(requested.integrity.as_deref(), eligible)
-                                                .await
-                                                .map(|source| rustkit_js::FetchedModule { final_url, source })
-                                                .map_err(|e| e.to_string())
-                                        }
-                                        Ok(response) => Err(format!("status {}", response.status.as_u16())),
-                                        Err(e) => Err(e.to_string()),
-                                    }
-                                }
-                                _ => Err("not same-origin with the frame".to_string()),
-                            };
+                            let outcome = fetch_frame_module(&loader, &referrer, &target, &requested).await;
                             child.supply_module(&requested, outcome);
                         }
                     }
@@ -1114,7 +1144,7 @@ impl Engine {
         // attaches at the drain. Every Speedometer workload is a frameless
         // URL document in a frame, and built a spare it never used.
         let blank = ancestry.first().is_none_or(|url| url.as_ref().is_none_or(|u| u.scheme() == "about"));
-        let wanted = !view.frames.is_empty() || (depth > 1 && blank);
+        let wanted = spare_is_wanted(!view.frames.is_empty(), depth, blank);
         if !wanted {
             debug!(target: "frames_spare", outcome = "not_wanted");
             return;
@@ -1195,10 +1225,19 @@ impl Engine {
     }
 
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
-    /// offscreen view goes, and its realm with it.
+    /// offscreen view (and any nested descendant frames) goes, and its realm with it.
     pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
-        let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
+        self.destroy_frame_subtree(frame.view);
+        self.lctx.image_manager.forget_view(frame.view.0);
+        self.page_commits.remove(&frame.view);
+        forget_load_stop(frame.view);
+        let child = self.views.remove(&frame.view).and_then(|mut v| {
+            let mut svgs = self.lctx.svg_cache.borrow_mut();
+            v.lay.svg_transient_keys.take().iter().for_each(|k| drop(svgs.remove(k)));
+            v.doc.bindings.take()
+        });
+        self.trim_svg_cache();
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);
         }
@@ -1743,7 +1782,12 @@ impl Engine {
             // over waits, in order, for the next turn. Callbacks shelved
             // when the load's script budget ran out are waiting here too.
             let _ = bindings.unshelve_net_requests();
-            let mut answers = script_net::settle_live(live_requests, LIVE_NETWORK_SLICE)
+            let net_slice = if view.doc.media.is_playing_video() {
+                std::time::Duration::ZERO
+            } else {
+                LIVE_NETWORK_SLICE
+            };
+            let mut answers = script_net::settle_live(live_requests, net_slice)
                 .await
                 .into_iter();
             while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
@@ -1883,7 +1927,7 @@ impl Engine {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             #[cfg(test)]
                             timer_turn_tests_hook::at("module");
-                            bindings.supply_module(&wanted, outcome)
+                            bindings.supply_cors_module(&wanted, outcome)
                         }))
                     });
                     if supplied.is_err() {
@@ -2134,6 +2178,7 @@ impl Engine {
                 }
             }
         }
+        out.relaid_out |= self.ask_for_late_fonts(id);
         out.relaid_out |= self.settle_live_fonts(id).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
@@ -2181,6 +2226,7 @@ impl Engine {
         }
         if let Some(view) = self.views.get(&id) {
             out.in_flight += view.live_images.len()
+                + view.markup_images.as_ref().map_or(0, |batch| batch.jobs.len())
                 + view.live_sheets.len()
                 + view.live_fonts.len()
                 + view.live_media.len();

@@ -749,3 +749,28 @@ fn an_unheld_image_is_freed_once_its_load_is_done() {
     turns(&mut page, 5);
     assert!(live(&page) <= before, "{} nodes live after the load, {before} before the image", live(&page));
 }
+
+/// The app can serve input after DCL while markup images still hold window load.
+#[test]
+fn a_yielding_image_load_leaves_the_document_interactive() {
+    let page = format!("<html><head>{HARNESS}</head><body><img id=a src=/a.png?delay=500>\
+        <script>watch($('a'),'a');</script></body></html>");
+    let server = serve_byte_routes(vec![
+        ("/", "text/html", page.into_bytes()),
+        a("/a.png?delay=500"),
+    ]);
+    let mut engine = Engine::new(EngineConfig {
+        post_load_requests_live: true,
+        ..EngineConfig::default()
+    }).unwrap();
+    let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).unwrap();
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let result = runtime().block_on(engine.load_url_yielding(view, url)).unwrap();
+    assert!(matches!(result, LoadYield::Yielded));
+    let mut page = Page { engine, view, server, took: Default::default() };
+    assert_eq!(page.run("document.readyState"), "interactive");
+    assert_eq!(page.log(), "DCL");
+    page.settle();
+    assert_eq!(page.log(), "DCL | a.load{true,40,30,/a.png?delay=500} | winload");
+    assert_eq!(page.server.served("/a.png?delay=500").len(), 1);
+}

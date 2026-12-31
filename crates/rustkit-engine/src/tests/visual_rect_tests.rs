@@ -190,7 +190,7 @@ fn wrapped_inline(
         width,
         line_height * lines as f32,
     );
-    text.text_lines = Some(
+    text.text_lines = Some(std::sync::Arc::new(
         (0..lines)
             .map(|_| rustkit_layout::TextLine {
                 text: "fn main".into(),
@@ -199,7 +199,7 @@ fn wrapped_inline(
                 justify_space: 0.0,
             })
             .collect(),
-    );
+    ));
     inline.children.push(text);
     inline
 }

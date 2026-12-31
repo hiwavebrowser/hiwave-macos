@@ -62,6 +62,8 @@ pub mod avf {
             Arc::new(MediaSource)
         }
         pub fn set_info(&self, _content_type: Option<String>, _total: u64) {}
+        /// macOS AVF registers a live-turn poke here; off-macOS media never wants bytes.
+        pub fn set_on_want(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
         pub fn add(&self, _start: u64, _bytes: bytes::Bytes) {}
         pub fn fail(&self) {}
         pub fn failed(&self) -> bool {
@@ -877,6 +879,7 @@ mod tests {
     #[test]
     fn the_avf_source_has_what_the_engine_calls_on_every_platform() {
         let source = avf::MediaSource::new();
+        source.set_on_want(std::sync::Arc::new(|| {}));
         source.set_info(None, 0);
         source.add(0, bytes::Bytes::new());
         source.evict_to(0);

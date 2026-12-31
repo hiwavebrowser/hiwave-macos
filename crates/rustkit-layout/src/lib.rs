@@ -24,6 +24,7 @@ pub mod images;
 pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
+mod layout_memo_outputs;
 pub mod font_rule_order;
 mod font_stand_ins;
 #[cfg(target_os = "macos")]
@@ -76,6 +77,9 @@ pub(crate) use replaced_forms::{
 mod panel;
 pub use panel::PaintCommands;
 pub mod text;
+mod font_loader_cache;
+#[cfg(test)]
+mod font_loader_tests;
 mod text_memo;
 mod float_ctx;
 pub use float_ctx::{FloatContext, FloatExclusion};
@@ -194,6 +198,10 @@ mod clip_rect_unit_tests;
 mod word_shape_cache_tests;
 #[cfg(test)]
 mod wrapped_inline_align_unit_tests;
+#[cfg(test)]
+mod inline_mid_line_unit_tests;
+#[cfg(test)]
+mod spaced_width_hanging_unit_tests;
 
 pub use flex::{layout_flex_container, Axis, FlexItem, FlexLine};
 pub use forms::{
@@ -889,8 +897,9 @@ pub struct LayoutBox {
     /// blocked click-to-focus and keyboard dispatch — without it a hit test
     /// can locate a box but not the element it came from.
     pub node_id: Option<usize>,
-    /// Wrapped lines for text boxes (`None` = single-run text, no wrap).
-    pub text_lines: Option<Vec<TextLine>>,
+    /// Wrapped lines for text boxes (`None` = single-run text, no wrap). Shared via `Arc` so
+    /// `layout_memo` snapshot/restore clones in O(1) without deep-copying `TextLine` strings.
+    pub text_lines: Option<std::sync::Arc<Vec<TextLine>>>,
     /// FLOW offset of visual line 0 when this text box was laid out
     /// MID-LINE by `layout_text_in_flow` (phase-5 split): line 0 starts at
     /// the inline cursor, not the container origin. `None` = block-path
@@ -1004,6 +1013,8 @@ pub struct LayoutBox {
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
     /// flex and grid containers on their in-flow children.
     pub formatting_root: bool,
+    /// Final grid track sizes for CSSOM. Only grid containers allocate this.
+    pub used_grid_tracks: Option<std::sync::Arc<grid::UsedTracks>>,
     /// SET2: the step between the lines of a WRAPPED text run when it is
     /// larger than the run's own line-height: every line box is the union of
     /// the block's strut and the run's box on the baseline (CSS2 §10.8), so a
@@ -1090,6 +1101,7 @@ impl LayoutBox {
             list_marker: None,
             inside_marker: false,
             formatting_root: false,
+            used_grid_tracks: None,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),
             stack_order: StackOrderCache::default(),

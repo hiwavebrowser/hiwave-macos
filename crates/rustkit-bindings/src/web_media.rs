@@ -77,7 +77,6 @@ pub(crate) struct MediaStore {
 
 impl MediaStore {
     /// The bytes every live MediaSource's buffers hold, and how many MediaSources there are.
-    #[cfg(test)]
     pub(crate) fn mse_held(&self) -> (usize, usize) {
         let bytes = self
             .sources
@@ -126,6 +125,28 @@ impl MediaStore {
             .find(|b| b.codec(true).is_some())?;
         // The shown frame's own configuration, not the latest init segment's (a frame
         // buffered before a quality switch decodes with the configuration it was coded with).
+        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
+        Some(f(codec, &gop, shown_idx, shown))
+    }
+
+    /// Like [`Self::with_mse_video`], returning `None` without allocating a GOP slice when
+    /// the frame at `t` has the same presentation time as `skip_pts`.
+    pub(crate) fn with_mse_video_if_changed<R>(
+        &self,
+        id: u32,
+        t: f64,
+        skip_pts: Option<f64>,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
+    ) -> Option<R> {
+        let buffer = self
+            .sources
+            .get(&id)?
+            .iter()
+            .flatten()
+            .find(|b| b.codec(true).is_some())?;
+        if skip_pts.is_some() && buffer.video_pts_at(t) == skip_pts {
+            return None;
+        }
         let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
         Some(f(codec, &gop, shown_idx, shown))
     }

@@ -15,6 +15,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -22,6 +23,12 @@ sys.path.insert(0, str(REPO / "scripts" / "package"))
 import bundle  # noqa: E402
 
 BUILD_SH = (REPO / "scripts/package/build_app.sh").read_text()
+
+
+def typed_versions(html):
+    """The version numbers a page has typed into it, anywhere but in an SVG path's data ("9.504.5" is two coordinates)."""
+    text = re.sub(r"""(<path\b[^>]*?\sd=)("[^"]*"|'[^']*')""", r"\1", html)
+    return re.findall(r"\bv?\d+\.\d+\.\d+\b", text)
 
 
 class Version(unittest.TestCase):
@@ -52,8 +59,17 @@ class Version(unittest.TestCase):
         self.assertIn("settings.html", pages)
         for page in pages:
             text = (REPO / "crates/hiwave-app/src/ui" / page).read_text()
-            self.assertEqual(re.findall(r"\bv?\d+\.\d+\.\d+\b", text), [], page)
+            self.assertEqual(typed_versions(text), [], page)
         self.assertIn("{{HIWAVE_VERSION}}", (REPO / "crates/hiwave-app/src/ui/settings.html").read_text())
+
+    def test_a_version_typed_into_a_page_is_found_beside_path_data(self):
+        icon = '<svg><path class="i"\n d="M0 9.504.5C5 1.003.07 1 2z" fill="none"/></svg>'
+        self.assertEqual(typed_versions(icon), [])
+        for planted in ("<b>HiWave 1.7.0</b>", '<i title="v1.7.0"></i>', "<script>var v = '1.7.0';</script>",
+                        '<path data-v="1.7.0" d="M0 0"/>'):
+            self.assertEqual([v.lstrip("v") for v in typed_versions(icon + planted + icon)], ["1.7.0"], planted)
+        page = (REPO / "crates/hiwave-app/src/ui/about.html").read_text()
+        self.assertEqual(typed_versions(page.replace("</body>", "<p>Version 1.7.0</p></body>")), ["1.7.0"])
 
     def test_an_untracked_file_refuses_the_build(self):
         # R2: SOURCE names the commit, so a file the commit lacks (untracked, not ignored) could be
@@ -267,7 +283,6 @@ class PersonalData(unittest.TestCase):
             self.assertEqual(len(bundle.scan([dmg], terms)), 1)
 
     def test_terms_cover_host_and_the_physical_path_of_a_linked_dir(self):
-        import socket
         with tempfile.TemporaryDirectory() as t:
             real = Path(t) / "real-checkout"
             real.mkdir()
@@ -276,8 +291,17 @@ class PersonalData(unittest.TestCase):
             terms = bundle.personal_terms([str(link)])
             self.assertIn(str(link), terms)
             self.assertIn(str(real.resolve()), terms)
-            self.assertIn(socket.gethostname().split(".")[0], terms)
             self.assertIn(str(Path.home()), terms)
+        with mock.patch("socket.gethostname", return_value="someones-laptop.example"):
+            terms = bundle.personal_terms([])
+            self.assertIn("someones-laptop.example", terms)
+            self.assertIn("someones-laptop", terms)
+
+    def test_a_host_nobody_named_is_no_term_but_its_full_name_is(self):
+        with mock.patch("socket.gethostname", return_value="Mac.example"):
+            terms = bundle.personal_terms([])
+        self.assertIn("Mac.example", terms)
+        self.assertNotIn("Mac", terms)
 
     def test_the_build_remaps_and_scans_every_build_path(self):
         self.assertIn('REPO=$(cd "$(dirname "$0")/../.." && pwd -P)', BUILD_SH)

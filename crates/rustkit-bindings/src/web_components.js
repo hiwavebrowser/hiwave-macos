@@ -320,9 +320,17 @@
     // Keep appendChild and createElement on the original methods. Calls
     // saved before the first define also pick up these hooks afterwards.
     function appending(node) {
-        var inserted = nodesIn([node]), moving = [];
-        inserted.forEach(function (n) { moving = moving.concat(connectedCustom(n)); });
-        return function () { finishInsertion(moving, inserted); };
+        if (!node || typeof node !== 'object') return null;
+        var nt = node.nodeType;
+        if (nt === 3 || nt === 8) return null;
+        var inserted = nt === 11 ? nodesIn([node]) : [node];
+        if (!inserted.length) return null;
+        var moving = null;
+        for (var i = 0; i < inserted.length; i++) {
+            var c = connectedCustom(inserted[i]);
+            if (c.length) moving = moving ? moving.concat(c) : c;
+        }
+        return function () { finishInsertion(moving || [], inserted); };
     }
     function finishInsertion(moving, inserted) {
         moving.forEach(function (el) {
@@ -344,19 +352,26 @@
             if (typeof native !== 'function' || WRAPPED.has(native)) return;
             var wrapped = function () {
                 if (!names.length) return native.apply(this, arguments);
+                if (firstOnly && name === 'insertBefore') {
+                    var a0 = arguments[0];
+                    if (a0 && (a0.nodeType === 3 || a0.nodeType === 8)) return native.apply(this, arguments);
+                }
                 var inserted = nodesIn(firstOnly ? [arguments[0]] : arguments);
                 // A node that is already connected and is inserted again is a
                 // move: disconnected, then connected at its new place.
-                var moving = [];
-                inserted.forEach(function (n) { moving = moving.concat(connectedCustom(n)); });
+                var moving = null;
+                for (var i = 0; i < inserted.length; i++) {
+                    var c = connectedCustom(inserted[i]);
+                    if (c.length) moving = moving ? moving.concat(c) : c;
+                }
                 // A replacement also removes: collect what leaves first.
                 var leaving = [];
                 if (name === 'replaceChild' && arguments[1]) leaving = connectedCustom(arguments[1]);
                 if (name === 'replaceWith') leaving = connectedCustom(this);
                 if (name === 'replaceChildren') { var self = this; leaving = connectedCustom(this).filter(function (el) { return el !== self; }); }
                 var result = native.apply(this, arguments);
-                afterRemoval(leaving);
-                finishInsertion(moving, inserted);
+                if (leaving.length) afterRemoval(leaving);
+                finishInsertion(moving || [], inserted);
                 return result;
             };
             WRAPPED.add(wrapped);
@@ -372,9 +387,11 @@
             if (typeof native !== 'function' || WRAPPED.has(native)) return;
             var wrapped = function () {
                 if (!names.length) return native.apply(this, arguments);
-                var leaving = connectedCustom(victim(this, arguments));
+                var v = victim(this, arguments);
+                if (!v || v.nodeType === 3 || v.nodeType === 8) return native.apply(this, arguments);
+                var leaving = connectedCustom(v);
                 var result = native.apply(this, arguments);
-                afterRemoval(leaving);
+                if (leaving.length) afterRemoval(leaving);
                 return result;
             };
             WRAPPED.add(wrapped);

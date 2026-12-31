@@ -44,6 +44,7 @@ mod string;
 mod symbol;
 pub(crate) mod temporal;
 mod typed;
+pub use error::own_frames;
 pub use shared_buffer::install as install_shared_array_buffer;
 pub use temporal::tzdb_zone;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
@@ -253,8 +254,42 @@ fn element<S: Store>(cx: &Scope<'_, S>, index: u64) -> Result<Key, Halt> {
     }
 }
 
+// These are handles to rooted values, never raw pointers across getter calls.
+enum ArgumentList<'s> {
+    Short([Local<'s>; 8], usize),
+    Long(Vec<Local<'s>>),
+}
+
+impl<'s> ArgumentList<'s> {
+    fn gather(len: usize, mut get: impl FnMut(usize) -> Result<Local<'s>, Halt>) -> Result<Self, Halt> {
+        let mut short = [Local::undefined(); 8];
+        if len <= short.len() {
+            for (i, slot) in short[..len].iter_mut().enumerate() {
+                *slot = get(i)?;
+            }
+            return Ok(Self::Short(short, len));
+        }
+        let mut list = Vec::with_capacity(len.min(1024));
+        for i in 0..len {
+            list.push(get(i)?);
+        }
+        Ok(Self::Long(list))
+    }
+}
+
+impl<'s> std::ops::Deref for ArgumentList<'s> {
+    type Target = [Local<'s>];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Short(items, n) => &items[..*n],
+            Self::Long(items) => items,
+        }
+    }
+}
+
 /// `CreateListFromArrayLike`.
-fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Result<Vec<Local<'s>>, Halt> {
+fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Result<ArgumentList<'s>, Halt> {
     if !cx.is_object(value) {
         return Err(cx.type_error(what));
     }
@@ -279,12 +314,10 @@ fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Re
         // past it the program stops: a `RangeError` would be an answer, and another engine's limit is not this one.
         return Err(Halt::Unsupported("more arguments than a call can take"));
     }
-    let mut list = Vec::with_capacity(length.min(1024) as usize);
-    for i in 0..length {
+    ArgumentList::gather(length as usize, |i| {
         cx.charge(1)?;
-        list.push(cx.get(value, element(cx, i)?)?);
-    }
-    Ok(list)
+        cx.get(value, element(cx, i as u64)?)
+    })
 }
 
 /// The object a constructor called by `new` makes: its prototype is the `prototype` of what `new` was applied to

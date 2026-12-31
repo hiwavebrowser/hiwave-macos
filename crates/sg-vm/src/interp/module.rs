@@ -13,7 +13,8 @@ use sg_bytecode::{Module, Name, Wanted};
 enum Ended {
     /// With an exception, which is kept with this module.
     Threw(ModuleId),
-    Stopped(Halt),
+    /// `by_host`: as [`Vm::set_module_stop`]'s function said then.
+    Stopped { halt: Halt, by_host: bool },
 }
 
 struct Made {
@@ -152,9 +153,44 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-    /// Runs what has not run yet of `root` and of all it needs, dependencies first. A module that failed fails again the
-    /// same way without running: with the same exception, or stopped as it was.
+    /// Runs what has not run yet of `root` and of all it needs, dependencies first, and the jobs a top-level `await`
+    /// waits for. A module that failed fails again the same way without running: with the same exception, or stopped as
+    /// it was.
     pub fn evaluate(&self, root: ModuleId) -> Result<(), Halt> {
+        self.start_evaluation(root)?;
+        if self.modules.borrow().graph.is_evaluating_async(root) {
+            self.run_jobs()?;
+        }
+        self.module_outcome(root).unwrap_or(Ok(()))
+    }
+
+    /// How the evaluation of `module` ended: with the exception pending when it threw. `None` while a top-level `await`
+    /// waits, and before it was evaluated.
+    pub fn module_outcome(&self, module: ModuleId) -> Option<Result<(), Halt>> {
+        let result = self.modules.borrow().graph.state_result(module)?;
+        Some(self.finish_eval(result))
+    }
+
+    /// Whether the host interrupted `module`, or a module it needs. `None` when neither the host nor a limit did.
+    pub fn module_stopped_by_host(&self, module: ModuleId) -> Option<bool> {
+        match self.modules.borrow().graph.state_result(module)? {
+            Err(Ended::Stopped { halt: Halt::Interrupted, by_host }) => Some(by_host),
+            _ => None,
+        }
+    }
+
+    fn ended_with(&self, halt: Halt) -> Ended {
+        let by_host = halt == Halt::Interrupted && self.module_stop.get().is_some_and(|by_host| by_host(self));
+        Ended::Stopped { halt, by_host }
+    }
+
+    /// Whether a module's code is running now, so that [`Vm::start_evaluation`] would be refused.
+    pub fn is_evaluating(&self) -> bool {
+        self.modules.borrow().running
+    }
+
+    /// [`Vm::evaluate`] up to the first `await`: runs no job. [`Vm::module_outcome`] says how it ends.
+    pub fn start_evaluation(&self, root: ModuleId) -> Result<(), Halt> {
         let mut walk = {
             let mut modules = self.modules.borrow_mut();
             if modules.running {
@@ -183,19 +219,12 @@ impl<S: Store> Vm<S> {
             }
         };
         self.modules.borrow_mut().running = false;
-        self.finish_eval(end)?;
-        if self.modules.borrow().graph.is_evaluating_async(root) {
-            self.run_jobs()?;
-            if let Some(res) = self.modules.borrow().graph.state_result(root) {
-                self.finish_eval(res)?;
-            }
-        }
-        Ok(())
+        self.finish_eval(end)
     }
 
     fn finish_eval(&self, end: Result<(), Ended>) -> Result<(), Halt> {
         end.map_err(|ended| match ended {
-            Ended::Stopped(halt) => halt,
+            Ended::Stopped { halt, .. } => halt,
             Ended::Threw(module) => match self.kept(module, Kept::Error) {
                 Ok(error) => {
                     self.store.set_pending(error);
@@ -208,28 +237,28 @@ impl<S: Store> Vm<S> {
 
     fn run_module(&self, module: ModuleId) -> Result<(), Ended> {
         let cx = Scope::open(self);
-        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(Ended::Stopped)?;
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.ended_with(halt))?;
         match cx.call(code, cx.undefined(), &[]) {
             Ok(_) => Ok(()),
             Err(Halt::Throw) => {
                 let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
-                Err(kept.map_or_else(Ended::Stopped, |()| Ended::Threw(module)))
+                Err(kept.map_or_else(|halt| self.ended_with(halt), |()| Ended::Threw(module)))
             }
-            Err(halt) => Err(Ended::Stopped(halt)),
+            Err(halt) => Err(self.ended_with(halt)),
         }
     }
 
     /// Starts a top-level-`await` module and attaches a waiter notified via [`Vm::on_module_settled`].
     fn start_async_module(&self, module: ModuleId) -> Result<(), Ended> {
         let cx = Scope::open(self);
-        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(Ended::Stopped)?;
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(|halt| self.ended_with(halt))?;
         let promise = match cx.call(code, cx.undefined(), &[]) {
             Ok(p) => p,
             Err(Halt::Throw) => {
                 let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
-                return Err(kept.map_or_else(Ended::Stopped, |()| Ended::Threw(module)));
+                return Err(kept.map_or_else(|halt| self.ended_with(halt), |()| Ended::Threw(module)));
             }
-            Err(halt) => return Err(Ended::Stopped(halt)),
+            Err(halt) => return Err(self.ended_with(halt)),
         };
         let attach = || -> Result<(), Halt> {
             let waiter = cx.object_with(cx.null(), Class::Ordinary, 5)?;
@@ -237,7 +266,7 @@ impl<S: Store> Vm<S> {
             cx.set_slot(waiter, crate::generator::VALUE, cx.int(module.0 as i32));
             (self.promises.get().wait)(&cx, promise, waiter)
         };
-        attach().map_err(Ended::Stopped)
+        attach().map_err(|halt| self.ended_with(halt))
     }
 
     /// Called from the promise job queue when a top-level-`await` module's Promise settles.

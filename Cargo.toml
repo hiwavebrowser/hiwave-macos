@@ -34,6 +34,7 @@ members = [
     "crates/sg-object",
     "crates/sg-store",
     "crates/sg-bytecode",
+    "crates/sg-jit",
     "crates/sg-vm",
     "crates/sg-builtins",
     "crates/sg-intl",
@@ -187,6 +188,8 @@ opt-level = 2
 [profile.dev.package.sg-regexp]
 opt-level = 2
 [profile.dev.package.sg-bytecode]
+opt-level = 2
+[profile.dev.package.sg-jit]
 opt-level = 2
 [profile.dev.package.sg-vm]
 opt-level = 2

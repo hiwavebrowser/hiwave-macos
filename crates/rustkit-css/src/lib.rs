@@ -2453,6 +2453,13 @@ impl Overflow {
         matches!(self, Overflow::Scroll | Overflow::Auto)
     }
 
+    /// Neither `visible` nor `clip`: the box is a scroll container (css-overflow-3 §3.1), so its
+    /// automatic minimum size is zero. `overflow: clip` keeps the content-based one, and Chrome's
+    /// own sheet gives it to `img`, `video`, `canvas`, `iframe` and text fields.
+    pub fn is_scroll_container(self) -> bool {
+        !matches!(self, Overflow::Visible | Overflow::Clip)
+    }
+
     /// Check if content is clipped.
     pub fn clips_content(self) -> bool {
         !matches!(self, Overflow::Visible)
@@ -2687,6 +2694,7 @@ pub enum VerticalAlign {
     Bottom,
     TextBottom,
     Length(f32),
+    Percent(f32),
 }
 
 /// Writing mode.
@@ -2757,11 +2765,13 @@ impl LogicalFlow {
 
 // ==================== Transform Types ====================
 
-/// A single 2D transform operation.
+/// A transform operation, projected onto the page plane for painting.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransformOp {
     /// translate(x, y)
     Translate(Length, Length),
+    /// Preserve depth for computed reads without enlarging every operation.
+    Translate3d(Box<(Length, Length, Length)>),
     /// translateX(x)
     TranslateX(Length),
     /// translateY(y)
@@ -2814,6 +2824,11 @@ impl TransformList {
                 TransformOp::Translate(x, y) => {
                     let tx = x.to_px(16.0, root_font_px(), container_width);
                     let ty = y.to_px(16.0, root_font_px(), container_height);
+                    [1.0, 0.0, 0.0, 1.0, tx, ty]
+                }
+                TransformOp::Translate3d(args) => {
+                    let tx = args.0.to_px(16.0, root_font_px(), container_width);
+                    let ty = args.1.to_px(16.0, root_font_px(), container_height);
                     [1.0, 0.0, 0.0, 1.0, tx, ty]
                 }
                 TransformOp::TranslateX(x) => {
@@ -3222,6 +3237,14 @@ impl CustomProperties {
     const LARGE_LAYER: usize = 64;
     /// The longest chain large layers can build before they are copied too.
     const MAX_LAYERS: u32 = 32;
+
+    /// Shared empty custom-property layer (avoids allocating an `Arc` on every `ComputedStyle::new`).
+    #[inline]
+    pub fn empty_arc() -> std::sync::Arc<Self> {
+        static EMPTY: std::sync::LazyLock<std::sync::Arc<CustomProperties>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(CustomProperties::default()));
+        EMPTY.clone()
+    }
 
     /// One flat layer.
     pub fn from_map(map: std::collections::HashMap<String, String>) -> Self {
@@ -3848,7 +3871,7 @@ pub struct ComputedStyle {
 
     // Image/replaced element
     pub image_url: Option<String>,
-    pub object_fit: String, // "fill", "contain", "cover", "none", "scale-down"
+    pub object_fit: std::borrow::Cow<'static, str>, // "fill", "contain", "cover", "none", "scale-down"
     /// `object-position` as a fraction of the free space per axis…
     pub object_position: (f32, f32),
     /// …plus a pixel offset per axis (`right 10px` is 100% and -10px).
@@ -3859,6 +3882,8 @@ pub struct ComputedStyle {
     pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
+    /// Explicit stretch shares the layout behavior of initial normal.
+    pub align_items_stretch: bool,
     pub align_content: AlignContent,
     pub row_gap: Length,
     pub column_gap: Length,
@@ -4117,49 +4142,42 @@ impl ComputedStyle {
         self.font_size_absolute = other.font_size_absolute;
     }
 
-    /// Create default style.
-    pub fn new() -> Self {
-        Self {
+    /// Create default style with an explicit `font_family` (avoids allocating/dropping the initial family when inheriting).
+    #[inline]
+    pub fn new_with_font_family(font_family: String) -> Self {
+        static TEMPLATE: std::sync::LazyLock<ComputedStyle> = std::sync::LazyLock::new(|| ComputedStyle {
             font_size: Length::Px(16.0),
             font_size_keyword: 4,
             line_height: LineHeight::Normal,
             opacity: 1.0,
             color: Color::BLACK,
             background_color: Color::TRANSPARENT,
-            font_family: INITIAL_FONT_FAMILY.to_string(),
+            font_family: String::new(),
             text_decoration_line: TextDecorationLine::NONE,
             text_decoration_color: None,
             text_decoration_thickness: Length::Auto,
-            // Flexbox item defaults
-            flex_shrink: 1.0, // Default is 1, not 0
-            // Width/height defaults to auto (fill available space)
+            flex_shrink: 1.0,
             width: Length::Auto,
             height: Length::Auto,
-            // CSS 2.1 / Flexbox §4.5: the INITIAL value of min-width and
-            // min-height is `auto`, not zero. The distinction is invisible in
-            // most contexts — Length::Auto and Length::Zero both resolve to
-            // 0.0 in to_px_with_viewport — but it is load-bearing for flex
-            // items, where `auto` means "floor at the content-based minimum"
-            // and an explicitly authored `0` means "you may shrink me to
-            // nothing". Defaulting to Zero made those two indistinguishable,
-            // so every flex item was shrinkable to zero and text got squeezed
-            // below the width it actually paints at.
             min_width: Length::Auto,
             min_height: Length::Auto,
-            max_width: Length::Auto, // No max constraint
+            max_width: Length::Auto,
             max_height: Length::Auto,
-            // Image/replaced element defaults
             image_url: None,
-            // CSS Images 3 §5.5: the initial value of object-fit is FILL.
-            // We defaulted to `contain`, which letterboxes every image that
-            // does not set the property — i.e. almost all of them — and is
-            // why sized images rendered smaller than their box with visible
-            // gaps (Wikipedia globe, live session 2026-08-07).
-            object_fit: "fill".to_string(),
-            object_position: (0.5, 0.5), // center center
+            object_fit: std::borrow::Cow::Borrowed("fill"),
+            object_position: (0.5, 0.5),
             object_position_offset: (0.0, 0.0),
+            custom_properties: CustomProperties::empty_arc(),
             ..Default::default()
-        }
+        });
+        let mut s = TEMPLATE.clone();
+        s.font_family = font_family;
+        s
+    }
+
+    /// Create default style.
+    pub fn new() -> Self {
+        Self::new_with_font_family(INITIAL_FONT_FAMILY.to_string())
     }
 
     /// Create style with inheritance from parent.
@@ -4224,9 +4242,8 @@ impl ComputedStyle {
             text_decoration_style: TextDecorationStyle::Solid,
             text_decoration_thickness: Length::Auto,
 
-            // Non-inherited get defaults
-            // Initial values, not `Default`'s zeroes: `opacity` is 1 and `width` is `auto`.
-            ..Self::new()
+            // Non-inherited get defaults (initial values, not `Default`'s zeroes).
+            ..Self::new_with_font_family(String::new())
         }
     }
 }

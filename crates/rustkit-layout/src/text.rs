@@ -1608,12 +1608,12 @@ enum WordFace {
 
 /// `word_safe` for family lists that resolve to system faces, every thread's (keyed by the
 /// process face epoch).
-static WORD_SAFE_SYSTEM: std::sync::LazyLock<std::sync::Mutex<(u64, HashMap<ShapedKey, WordFace>)>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, HashMap::new())));
+static WORD_SAFE_SYSTEM: std::sync::LazyLock<std::sync::Mutex<(u64, crate::hashers::SeededMap<ShapedKey, WordFace>)>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, Default::default())));
 
 /// One face's words (WORD-SHAPE-CACHE): each word (and space, and boundary pair) shaped alone.
 pub(crate) struct FontWords {
-    words: HashMap<Box<str>, std::sync::Arc<ShapedRun>>,
+    words: crate::hashers::SeededMap<Box<str>, std::sync::Arc<ShapedRun>>,
     bytes: usize,
 }
 
@@ -1638,8 +1638,8 @@ pub fn word_store_bytes() -> usize {
 
 /// Words of faces that resolve to system fonts: the same on every thread, so every thread (each
 /// tab's page) shares them, keyed by the process face epoch.
-static SYSTEM_WORDS: std::sync::LazyLock<std::sync::RwLock<(u64, HashMap<ShapedKey, FontWordsRef>)>> =
-    std::sync::LazyLock::new(|| std::sync::RwLock::new((u64::MAX, HashMap::new())));
+static SYSTEM_WORDS: std::sync::LazyLock<std::sync::RwLock<(u64, crate::hashers::SeededMap<ShapedKey, FontWordsRef>)>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new((u64::MAX, Default::default())));
 
 fn word_entry_bytes(word: &str, run: &ShapedRun) -> usize {
     use std::mem::size_of;
@@ -1650,12 +1650,12 @@ fn word_entry_bytes(word: &str, run: &ShapedRun) -> usize {
 
 thread_local! {
     /// Words of faces that resolve to this thread's web fonts, keyed by its web-font generation.
-    static WEB_WORDS: std::cell::RefCell<(u64, HashMap<ShapedKey, FontWordsRef>)> =
-        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    static WEB_WORDS: std::cell::RefCell<(u64, crate::hashers::SeededMap<ShapedKey, FontWordsRef>)> =
+        std::cell::RefCell::new((u64::MAX, crate::hashers::SeededMap::default()));
     /// Per font (the shaped key without its text) and web-font generation: whether it shapes word
     /// by word, i.e. kerns no pair with a space (`word_safe`).
-    static WORD_SAFE: std::cell::RefCell<(u64, HashMap<ShapedKey, WordFace>)> =
-        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    static WORD_SAFE: std::cell::RefCell<(u64, crate::hashers::SeededMap<ShapedKey, WordFace>)> =
+        std::cell::RefCell::new((u64::MAX, crate::hashers::SeededMap::default()));
     /// Runs the word shaper declined, by reason (no space, another script, the font, parts
     /// unlike), and runs it composed, on this thread.
     static WORD_OUTCOMES: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
@@ -1839,7 +1839,7 @@ pub(crate) struct PassWrapKey {
 }
 
 thread_local! {
-    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, Vec<WrappedLine>>> =
+    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, std::sync::Arc<Vec<WrappedLine>>>> =
         std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
 }
 
@@ -2606,7 +2606,7 @@ impl TextShaper {
         size: f32,
     ) -> FontWordsRef {
         let key = shaped_key("", font_chain, weight, style, stretch, size);
-        let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: HashMap::new(), bytes: 0 }));
+        let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: Default::default(), bytes: 0 }));
         if Self::system_faces_only(font_chain) {
             let epoch = rustkit_text::webfonts::epoch();
             {
@@ -2619,7 +2619,7 @@ impl TextShaper {
             }
             let mut w = SYSTEM_WORDS.write().unwrap_or_else(|e| e.into_inner());
             if w.0 != epoch {
-                *w = (epoch, HashMap::new());
+                *w = (epoch, Default::default());
             }
             w.1.entry(key).or_insert_with(fresh).clone()
         } else {
@@ -2627,7 +2627,7 @@ impl TextShaper {
             WEB_WORDS.with(|w| {
                 let mut w = w.borrow_mut();
                 if w.0 != generation {
-                    *w = (generation, HashMap::new());
+                    *w = (generation, Default::default());
                 }
                 w.1.entry(key).or_insert_with(fresh).clone()
             })
@@ -2706,14 +2706,14 @@ impl TextShaper {
             if system {
                 let mut w = WORD_SAFE_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
                 if w.0 != epoch {
-                    *w = (epoch, HashMap::new());
+                    *w = (epoch, Default::default());
                 }
                 f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
             } else {
                 WORD_SAFE.with(|w| {
                     let mut w = w.borrow_mut();
                     if w.0 != generation {
-                        *w = (generation, HashMap::new());
+                        *w = (generation, Default::default());
                     }
                     f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
                 })
@@ -3790,18 +3790,8 @@ impl TextShaper {
     ) -> Result<Vec<WrappedLine>, TextError> {
         // Legacy proxy: a narrower first line IS the mid-line signal here.
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            first_line_max_width < max_width,
-            WhiteSpace::Normal,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, first_line_max_width < max_width, WhiteSpace::Normal,
         )
     }
 
@@ -3828,18 +3818,8 @@ impl TextShaper {
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            false,
-            white_space,
+            text, font_chain, weight, style, stretch, size, max_width, max_width,
+            word_break, overflow_wrap, false, white_space,
         )
     }
 
@@ -3861,18 +3841,8 @@ impl TextShaper {
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            true,
-            white_space,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, true, white_space,
         )
     }
 
@@ -3899,18 +3869,8 @@ impl TextShaper {
         overflow_wrap: CssOverflowWrap,
     ) -> Result<Vec<WrappedLine>, TextError> {
         self.wrap_text_lines(
-            text,
-            font_chain,
-            weight,
-            style,
-            stretch,
-            size,
-            first_line_max_width,
-            max_width,
-            word_break,
-            overflow_wrap,
-            true,
-            WhiteSpace::Normal,
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, true, WhiteSpace::Normal,
         )
     }
 
@@ -3934,14 +3894,41 @@ impl TextShaper {
         starts_mid_line: bool,
         white_space: WhiteSpace,
     ) -> Result<Vec<WrappedLine>, TextError> {
+        self.wrap_text_lines_shared(
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, starts_mid_line, white_space,
+        )
+        .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn wrap_text_lines_shared(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        first_line_max_width: f32,
+        max_width: f32,
+        word_break: CssWordBreak,
+        overflow_wrap: CssOverflowWrap,
+        starts_mid_line: bool,
+        white_space: WhiteSpace,
+    ) -> Result<std::sync::Arc<Vec<WrappedLine>>, TextError> {
         if text.is_empty() || !pass_memo_on() {
-            return self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
-                first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space);
+            return self
+                .wrap_text_lines_uncached(
+                    text, font_chain, weight, style, stretch, size, first_line_max_width,
+                    max_width, word_break, overflow_wrap, starts_mid_line, white_space,
+                )
+                .map(std::sync::Arc::new);
         }
         use std::hash::{Hash, Hasher};
         let generation = rustkit_text::webfonts::generation();
         let (letter_spacing, word_spacing) = (self.spacing.0.to_bits(), self.spacing.1.to_bits());
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = crate::hashers::fingerprint_hasher();
         text.hash(&mut h);
         font_chain.primary.hash(&mut h);
         font_chain.fallbacks.hash(&mut h);
@@ -3985,7 +3972,7 @@ impl TextShaper {
                     size, first_line_max_width, max_width, word_break, overflow_wrap,
                     starts_mid_line, white_space)
                 {
-                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &lines, &fresh),
+                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &*lines, &fresh),
                     // A mismatch like any other: the memo answered where the wrap fails.
                     Err(e) => panic!(
                         "PASS-MEMO verify: the wrap memo answered {text:?} but the uncached wrap \
@@ -3995,32 +3982,23 @@ impl TextShaper {
             }
             return Ok(lines);
         }
-        let lines = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
-            first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space)?;
+        let lines = std::sync::Arc::new(self.wrap_text_lines_uncached(
+            text, font_chain, weight, style, stretch, size, first_line_max_width, max_width,
+            word_break, overflow_wrap, starts_mid_line, white_space,
+        )?);
         // A wrap whose fonts changed under it is not kept under the generation it started with.
         if rustkit_text::webfonts::generation() == generation {
             let bytes = wrapped_lines_bytes(text, &lines);
             let key = PassWrapKey {
-                text: text.to_owned(),
-                primary: font_chain.primary.clone(),
-                fallbacks: font_chain.fallbacks.clone(),
-                stand_ins: font_chain.stand_ins,
-                weight: weight.0,
-                style,
-                stretch,
-                size: size.to_bits(),
-                first_line_max_width: first_line_max_width.to_bits(),
-                max_width: max_width.to_bits(),
-                word_break,
-                overflow_wrap,
-                starts_mid_line,
-                white_space,
-                letter_spacing,
-                word_spacing,
-                generation,
+                text: text.to_owned(), primary: font_chain.primary.clone(),
+                fallbacks: font_chain.fallbacks.clone(), stand_ins: font_chain.stand_ins,
+                weight: weight.0, style, stretch, size: size.to_bits(),
+                first_line_max_width: first_line_max_width.to_bits(), max_width: max_width.to_bits(),
+                word_break, overflow_wrap, starts_mid_line, white_space,
+                letter_spacing, word_spacing, generation,
             };
             if pass_memo_room(bytes) {
-                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, lines.clone(), bytes));
+                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, std::sync::Arc::clone(&lines), bytes));
             }
         }
         Ok(lines)
@@ -4685,14 +4663,40 @@ impl FontCacheKey {
             unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
     }
+
+    /// The face as text is matched to it, without its bytes.
+    pub fn face(&self) -> rustkit_text::webfonts::WebFontFace {
+        rustkit_text::webfonts::WebFontFace {
+            family: self.family.clone(),
+            weight: self.weight,
+            weights: self.weights,
+            stretches: self.stretches,
+            variations: self
+                .variations
+                .as_deref()
+                .and_then(rustkit_css::font_options::parse_font_variation_settings)
+                .unwrap_or_default(),
+            italic: self.style != "Normal",
+            data: Default::default(),
+            unicode_range: rustkit_text::webfonts::parse_unicode_range(&self.unicode_range),
+        }
+    }
 }
+
+/// The bytes of loaded webfonts past which [`FontLoader::trim`] gives up those no open page declares.
+pub(crate) const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
+const FONT_FAILED_MAX_ENTRIES: usize = 4096;
 
 pub struct FontLoader {
     /// Loaded font faces, keyed by (partition, face identity).
-    loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    pub(crate) loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    /// Monotonic access sequence for LRU eviction of loaded webfonts.
+    access_seq: std::sync::atomic::AtomicU64,
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
-    failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    pub(crate) failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    /// How many faces were taken out of `loaded`.
+    pub(crate) removals: std::sync::atomic::AtomicU64,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
     /// The order each document declares its faces in.
@@ -4701,15 +4705,16 @@ pub struct FontLoader {
 
 /// The bytes of one fetched face plus the descriptors its rule declared.
 /// The bytes are shared, not copied, into the platform registry on install.
-struct LoadedFont {
+pub(crate) struct LoadedFont {
     family: String,
     weight: u16,
     weights: Option<(u16, u16)>,
     stretches: Option<(u32, u32)>,
     variations: Vec<([u8; 4], f32)>,
     italic: bool,
-    data: std::sync::Arc<Vec<u8>>,
+    pub(crate) data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
+    pub(crate) last_used: std::sync::atomic::AtomicU64,
 }
 
 impl FontLoader {
@@ -4717,7 +4722,9 @@ impl FontLoader {
     pub fn new() -> Self {
         Self {
             loaded: RwLock::new(HashMap::new()),
+            access_seq: std::sync::atomic::AtomicU64::new(1),
             failed: RwLock::new(std::collections::HashSet::new()),
+            removals: Default::default(),
             pending: RwLock::new(Vec::new()),
             rule_order: Default::default(),
         }
@@ -4750,21 +4757,27 @@ impl FontLoader {
 
     /// Record a fetched face. The family/weight/style come from the key, so
     /// the bytes can never be filed under a different identity than the rule
-    /// that asked for them.
+    /// that asked for them. The caller trims to the budget ([`Self::trim`]): it knows the open pages.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
+        self.insert_shared(key, std::sync::Arc::new(data));
+    }
+
+    /// [`Self::insert_loaded`] for a file several rules name.
+    pub fn insert_shared(&self, key: FontCacheKey, data: std::sync::Arc<Vec<u8>>) {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let face = key.face();
         let entry = LoadedFont {
-            family: key.family.clone(),
-            weight: key.weight,
-            weights: key.weights,
-            stretches: key.stretches,
-            variations: key
-                .variations
-                .as_deref()
-                .and_then(rustkit_css::font_options::parse_font_variation_settings)
-                .unwrap_or_default(),
-            italic: key.style != "Normal",
-            data: std::sync::Arc::new(data),
-            unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
+            family: face.family,
+            weight: face.weight,
+            weights: face.weights,
+            stretches: face.stretches,
+            variations: face.variations,
+            italic: face.italic,
+            data,
+            unicode_range: face.unicode_range,
+            last_used: std::sync::atomic::AtomicU64::new(seq),
         };
         self.failed.write().unwrap().remove(&key);
         self.loaded.write().unwrap().insert(key, entry);
@@ -4772,7 +4785,11 @@ impl FontLoader {
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
     pub fn mark_failed(&self, key: FontCacheKey) {
-        self.failed.write().unwrap().insert(key);
+        let mut failed = self.failed.write().unwrap();
+        if failed.len() >= FONT_FAILED_MAX_ENTRIES {
+            failed.clear();
+        }
+        failed.insert(key);
     }
 
     pub fn is_failed(&self, key: &FontCacheKey) -> bool {
@@ -4789,11 +4806,18 @@ impl FontLoader {
     /// ever returned — this is the slice the engine installs before laying
     /// out a view of that site, and it is the only way faces leave here.
     pub fn faces_for(&self, partition: &TopLevelSite) -> Vec<rustkit_text::webfonts::WebFontFace> {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let loaded = self.loaded.read().unwrap();
         let mut faces: Vec<(&FontCacheKey, &LoadedFont)> = loaded
             .iter()
             .filter(|(k, _)| k.partition == *partition)
             .collect();
+        for (_, f) in &faces {
+            f.last_used
+                .store(seq, std::sync::atomic::Ordering::Relaxed);
+        }
         // The rules' own order, whatever order their files arrived in; a face no rule names (another
         // document's) first. Where two faces of a family cover one character the later rule wins.
         // Ties go by identity: HashMap order would move the set between relayouts.

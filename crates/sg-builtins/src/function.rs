@@ -19,6 +19,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     // calls under way.
     link(&cx, proto, function)?;
     members(&cx, proto, &on_prototype)?;
+    if let Ok(call_fn) = cx.get(proto, cx.key("call")?) {
+        cx.register_function_call(call_fn);
+    }
     let has_instance = cx.has_instance_function()?;
     cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
     let args_get = cx.function("get arguments", 0, get_arguments::<S>)?;
@@ -137,16 +140,18 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "apply")?;
     let list = args.get(1);
     if cx.is_nullish(list) {
-        return cx.call(f, args.get(0), &[]);
+        return cx.call_through(&args, f, args.get(0), &[]);
+    }
+    if let Some(res) = cx.try_call_dense_array(&args, f, args.get(0), list) {
+        return res;
     }
     let list = list_from(cx, list, "CreateListFromArrayLike called on non-object")?;
-    cx.call(f, args.get(0), &list)
+    cx.call_through(&args, f, args.get(0), &list)
 }
 
 fn call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "call")?;
-    let rest: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
-    cx.call(f, args.get(0), &rest)
+    cx.call_args_tail(f, args.get(0), &args, 1)
 }
 
 fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -155,9 +160,14 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let proto = cx.proto(target)?;
     cx.set_proto(bound, proto)?;
     cx.set_slot(bound, THIS, args.get(0));
-    let first: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
-    let kept_arguments = cx.array_of(&first)?;
-    cx.set_slot(bound, ARGUMENTS, kept_arguments);
+    let bound_argc = args.len().saturating_sub(1);
+    if bound_argc == 0 {
+        cx.set_slot(bound, ARGUMENTS, cx.undefined());
+    } else {
+        let first = crate::ArgumentList::gather(bound_argc, |i| Ok(args.get(i + 1)))?;
+        let kept_arguments = cx.array_of(&first)?;
+        cx.set_slot(bound, ARGUMENTS, kept_arguments);
+    }
 
     let mut length = 0.0;
     if cx.has_own(target, names::LENGTH)? {
@@ -169,7 +179,7 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             } else if n == f64::NEG_INFINITY {
                 0.0
             } else {
-                (cx.to_integer(target_length)? - first.len() as f64).max(0.0)
+                (cx.to_integer(target_length)? - bound_argc as f64).max(0.0)
             };
         }
     }
@@ -188,8 +198,13 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut f = args.callee();
     let mut target = cx.slot(f, TARGET)?;
     let mut this = cx.slot(f, THIS)?;
-    let mut chunks = vec![cx.slot(f, ARGUMENTS)?];
+    let first_args = cx.slot(f, ARGUMENTS)?;
     let mut new_target = args.new_target();
+    // Fast path: single-level `.bind(this)` with no bound arguments and not constructed — zero Vec/Array alloc.
+    if new_target.is_none() && cx.kind(first_args) == Kind::Undefined && cx.stands_for(target).is_none() {
+        return cx.call_args_tail(target, this, &args, 0);
+    }
+    let mut chunks = if cx.kind(first_args) == Kind::Undefined { Vec::new() } else { vec![first_args] };
     if let Some(nt) = new_target {
         if cx.same(nt, f) {
             new_target = Some(target);
@@ -200,7 +215,10 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         f = target;
         target = next_target;
         this = cx.slot(f, THIS)?;
-        chunks.push(cx.slot(f, ARGUMENTS)?);
+        let chunk = cx.slot(f, ARGUMENTS)?;
+        if cx.kind(chunk) != Kind::Undefined {
+            chunks.push(chunk);
+        }
         if let Some(nt) = new_target {
             if cx.same(nt, f) {
                 new_target = Some(target);
@@ -215,9 +233,9 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     list.extend(args.iter());
     if let Some(new_target) = new_target {
-        cx.construct_as(target, new_target, &list)
+        cx.construct_through(&args, target, new_target, &list)
     } else {
-        cx.call(target, this, &list)
+        cx.call_through(&args, target, this, &list)
     }
 }
 

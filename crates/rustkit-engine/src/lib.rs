@@ -118,6 +118,7 @@ pub mod console_file;
 mod relayout_cause;
 mod selection;
 mod focus_pseudo;
+mod type_counts;
 mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
@@ -166,6 +167,9 @@ mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
 mod restyle_invalidation_tests;
+#[cfg(test)]
+#[path = "restyle_last_needed_unit_tests.rs"]
+mod restyle_last_needed_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/incremental_layout_tests.rs"]
 mod incremental_layout_tests;
@@ -413,6 +417,9 @@ mod frame_release_tests;
 #[cfg(test)]
 #[path = "tests/frames_sync_blank_tests.rs"]
 mod frames_sync_blank_tests;
+#[cfg(test)]
+#[path = "spare_wanted_tests.rs"]
+mod spare_wanted_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/frame_round_tests.rs"]
 mod frame_round_tests;
@@ -531,6 +538,12 @@ mod form_submit_entries_engine_tests;
 #[path = "tests/form_data_form_engine_tests.rs"]
 mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_error_detail_tests.rs"]
+mod module_error_detail_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/module_error_event_tests.rs"]
+mod module_error_event_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/module_rejection_engine_tests.rs"]
 mod module_rejection_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -638,6 +651,9 @@ mod inline_wrap_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
+#[cfg(test)]
+#[path = "logical_size_apply_tests.rs"]
+mod logical_size_apply_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
@@ -1334,6 +1350,12 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/late_font_tests.rs"]
+mod late_font_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_budget_tests.rs"]
+mod font_budget_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/paint_only_web_font_tests.rs"]
 mod paint_only_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1375,6 +1397,7 @@ mod computed_snapshot;
 use computed_snapshot::*;
 mod export_json;
 use export_json::*;
+mod query_match;
 mod selector_match;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
@@ -1407,16 +1430,21 @@ pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
 };
 mod engine_live;
+#[cfg(test)]
+pub(crate) use engine_live::spare_is_wanted;
 mod lists;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
+mod engine_teardown;
+mod mse_decode;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
+mod late_fonts;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
@@ -1447,6 +1475,9 @@ mod attr_value_escape_tests;
 #[cfg(test)]
 #[path = "tests/css_has_tests.rs"]
 mod css_has_tests;
+#[cfg(test)]
+#[path = "tests/stylebench_tests.rs"]
+mod stylebench_tests;
 #[cfg(test)]
 #[path = "tests/container_query_tests.rs"]
 mod container_query_tests;
@@ -1528,6 +1559,9 @@ mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_budget_tests.rs"]
 mod script_budget_tests;
+#[cfg(test)]
+#[path = "script_budget_charge_unit_tests.rs"]
+mod script_budget_charge_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/button_fit_content_tests.rs"]
 mod button_fit_content_tests;
@@ -1621,6 +1655,9 @@ mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_paint_state_tests.rs"]
 mod svg_paint_state_tests;
+#[cfg(test)]
+#[path = "svg_paint_rules_keep_tests.rs"]
+mod svg_paint_rules_keep_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/focus_pseudo_tests.rs"]
 mod focus_pseudo_tests;
@@ -2389,8 +2426,9 @@ struct DocState {
     /// for the current document (the page's module cap).
     live_modules: Vec<script_net::LiveModule>,
     live_modules_started: usize,
-    /// Image fetches the live loop has started for what the current
-    /// document's scripts added, and not yet kept.
+    /// Eager markup requests that can still delay window.load.
+    markup_images: Option<engine_resources::MarkupImages>,
+    /// Other image requests, including late arrivals after the load budget.
     live_images: Vec<script_net::LiveFuture<FetchedImages>>,
     /// Coalesced count and arrival timestamp of live images waiting for a frame-aligned relayout.
     pending_image_relayout_count: usize,
@@ -2399,9 +2437,10 @@ struct DocState {
     lazy_images_scroll_y: f32,
     /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
     /// late/dynamically inserted stylesheets).
-    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
-    /// Remote font URLs already started for this document (prevents duplicate background fetches).
-    fonts_requested: std::collections::HashSet<Url>,
+    live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
+    /// The faces `live_fonts` are for.
+    fonts_in_flight: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    late_fonts: late_fonts::LateFonts,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -2451,11 +2490,8 @@ struct DocState {
     live_inserted: script_net::InsertedScripts,
     /// The large scripts the document has run, for the limit on them.
     script_sizes: Rc<script_sizes::ScriptSizes>,
-    /// Navigation whose `window` `load` is waiting on [`Self::live_inserted`].
-    /// Set only by [`Engine::load_url_yielding`], after `DOMContentLoaded`,
-    /// when an inserted script is still queued. `None` for [`Engine::load_url`]
-    /// and for a page that inserted nothing: those fire `load` before they
-    /// return. A newer document clears it without firing `load`.
+    /// Yielded navigation waiting on inserted scripts or eager markup images
+    /// after DOMContentLoaded. A new document abandons it without firing load.
     load_tail: Option<u64>,
     /// POST-NAVIGATION: a form POST handed to the embedder as a navigation to its action URL and
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
@@ -2907,6 +2943,18 @@ impl ViewState {
         self.lay.tree_styles.borrow_mut().clear();
         self.lay.checked_states.borrow_mut().clear();
         self.lay.shown_images.borrow_mut().clear();
+        self.lay.boxless_styles.borrow_mut().clear();
+        self.lay.pseudo_styles.borrow_mut().clear();
+        self.lay.svg_paint.borrow_mut().take();
+        self.lay.svg_inline_display.borrow_mut().clear();
+        self.lay.svg_walked.borrow_mut().clear();
+        self.lay.layout_loan.borrow_mut().take();
+        self.lay.forced_numbering.borrow_mut().take();
+        *self.lay.attr_reads.borrow_mut() = Rc::new(None);
+        *self.lay.select_typeahead.borrow_mut() = (0, crate::select_popup::TypeAhead::default());
+        self.lay.forget_script_restyle();
+        self.bindings = None;
+        self.presented = None;
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
         *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
@@ -2974,12 +3022,14 @@ impl ViewState {
         self.web_sockets.clear();
         self.live_modules.clear();
         self.live_modules_started = 0;
+        self.markup_images = None;
         self.live_images.clear();
         self.pending_image_relayout_count = 0;
         self.pending_image_relayout_since = None;
         self.lazy_images_scroll_y = 0.0;
         self.live_fonts.clear();
-        self.fonts_requested.clear();
+        self.fonts_in_flight.clear();
+        self.late_fonts = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -3089,11 +3139,12 @@ pub struct EngineConfig {
     pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,
-    /// Iterations any single loop in a page script may run before Boa
-    /// throws an error the script cannot catch. It is the guard for a config
-    /// without `interrupt_scripts_at_budget`; with the watchdog on, the time
-    /// budget stops a runaway and this is only a backstop. 10M ended a
-    /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).
+    /// Iterations any single loop in a page script may run before the
+    /// engine stops the script. It is the guard for a config without
+    /// `interrupt_scripts_at_budget`. The app has none (`u64::MAX`): the
+    /// time budget stops a runaway, and a long loop that ends is let run, as
+    /// in Chrome. Script that runs with no watchdog turn open is held to
+    /// [`UNTIMED_LOOP_LIMIT`] all the same ([`loop_limits`]).
     pub script_loop_iteration_limit: u64,
     /// How large a page's scripts may be, one and together. One over the limit is not run: its element hears
     /// `error` and the page's console says so.
@@ -3234,7 +3285,7 @@ impl Default for EngineConfig {
             script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
-            script_loop_iteration_limit: 1_000_000_000,
+            script_loop_iteration_limit: UNTIMED_LOOP_LIMIT,
             script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
@@ -3783,7 +3834,7 @@ pub enum LoadYield {
     /// `window` `load` has fired and `PageLoaded` was sent.
     Complete,
     /// `DOMContentLoaded` has fired. `readyState` is `interactive`.
-    /// Inserted scripts are still arriving; live turns finish the load.
+    /// Inserted scripts or eager images are still arriving; live turns finish the load.
     Yielded,
 }
 
@@ -3829,6 +3880,15 @@ fn end_script_turn(bindings: &DomBindings) {
     SCRIPT_STAMP.with(|stamp| bindings.end_turn(stamp));
 }
 
+/// The most iterations of one loop where no time budget would stop it. 10M ended a legitimate heavy loop in 50 to 70 ms
+/// in an optimized build (JS1).
+const UNTIMED_LOOP_LIMIT: u64 = 1_000_000_000;
+
+/// The loop limit outside a watchdog turn and in one (`JsRuntime::set_loop_iteration_limits`).
+fn loop_limits(config: &EngineConfig) -> (u64, u64) {
+    (config.script_loop_iteration_limit.min(UNTIMED_LOOP_LIMIT), config.script_loop_iteration_limit)
+}
+
 /// How many jobs one microtask drain may run before the executor refuses more (H19c).
 ///
 /// The cap exists so a runaway promise recursion cannot hang the page. It is 100 000 always, and
@@ -3837,8 +3897,8 @@ fn end_script_turn(bindings: &DomBindings) {
 /// endless chain (measured: ~8.6k jobs in a 400 ms budget), and it only runs inside an armed turn.
 /// An evaluation outside one has no deadline, so it keeps the 100 000 cap (Prometheus R1 on
 /// #1031). `Engine::execute_script` is no longer such an evaluation: it arms a live turn (JS1), so
-/// a promise chain there is bounded by the live-turn time budget, and with the 1G default loop
-/// limit by nothing else. What still runs unarmed is what goes straight to the bindings
+/// a promise chain there is bounded by the live-turn time budget, and with the app's
+/// limit (none) by nothing else. What still runs unarmed is what goes straight to the bindings
 /// (turn 0, bookkeeping).
 fn microtask_job_cap(config: &EngineConfig) -> u64 {
     config.script_loop_iteration_limit.min(100_000)
@@ -4617,12 +4677,14 @@ impl Engine {
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),
                 live_modules_started: 0,
+                markup_images: None,
                 live_images: Vec::new(),
                 pending_image_relayout_count: 0,
                 pending_image_relayout_since: None,
                 lazy_images_scroll_y: 0.0,
                 live_fonts: Vec::new(),
-                fonts_requested: std::collections::HashSet::new(),
+                fonts_in_flight: std::collections::HashSet::new(),
+                late_fonts: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
@@ -4821,6 +4883,7 @@ impl Engine {
 
     /// Destroy a view.
     pub fn destroy_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
+        self.destroy_frame_subtree(id);
         let view = self
             .views
             .remove(&id)

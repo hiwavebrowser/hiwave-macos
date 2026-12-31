@@ -215,11 +215,15 @@ mod video_poster_tests;
 #[cfg(test)]
 mod frame_sandbox_tests;
 #[cfg(test)]
+mod frame_prebuild_tests;
+#[cfg(test)]
 mod web_worker_tests;
 #[cfg(test)]
 mod locale_from_host_tests;
 #[cfg(test)]
 mod web_named_access_tests;
+#[cfg(test)]
+mod window_event_path_unit_tests;
 #[cfg(test)]
 mod child_realm_tests;
 #[cfg(test)]
@@ -236,6 +240,8 @@ mod internal_names_tests;
 mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_close_tests;
+#[cfg(test)]
+mod listener_stack_tests;
 #[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
@@ -681,7 +687,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "nodeSlot", "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -2272,6 +2278,12 @@ pub struct FrameRequest {
     pub prebuilt: bool,
 }
 
+/// Whether `__rustkit_frame_prebuild` may mark a pending request as
+/// prebuilt (SPARE-COST / #1489): still pending, unsandboxed about:blank.
+pub(crate) fn frame_prebuild_accepted(r: &FrameRequest) -> bool {
+    !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank")
+}
+
 /// The Storage objects over the engine's store (`DomBindings::set_web_storage`).
 /// Methods live on a per-area prototype under `Storage.prototype`; items are
 /// the Proxy's own properties, so `localStorage.foo`, `Object.keys` and
@@ -2664,7 +2676,7 @@ impl DomBindings {
                 let mut queue = queue.borrow_mut();
                 let pending = queue.iter_mut().rev().find(|r| r.node == node);
                 match pending {
-                    Some(r) if !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank") => {
+                    Some(r) if frame_prebuild_accepted(r) => {
                         r.prebuilt = true;
                         JsValue::Boolean(true)
                     }
@@ -2977,7 +2989,7 @@ impl DomBindings {
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
         runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
-        runtime.install_script(include_str!("web_traversal.js"))?;
+        runtime.install_with_host(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this
@@ -3153,6 +3165,20 @@ impl DomBindings {
         self.media.borrow().with_mse_video(id, t, f)
     }
 
+    /// Zero-allocation fast path of [`Self::with_mse_video`]: skips GOP extraction when
+    /// the frame at `t` matches `skip_pts`.
+    pub fn with_mse_video_if_changed<R>(
+        &self,
+        id: u32,
+        t: f64,
+        skip_pts: Option<f64>,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
+    ) -> Option<R> {
+        self.media
+            .borrow()
+            .with_mse_video_if_changed(id, t, skip_pts, f)
+    }
+
     /// Whether script called `load()` on media element `node` since the engine last took
     /// the loads: that load aborts what the old resource had still to tell the element.
     pub fn media_load_pending(&self, node: usize) -> bool {
@@ -3195,12 +3221,12 @@ impl DomBindings {
     /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
     /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
     /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
-    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
-    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js). `node`: the element.
+    pub fn mse_attach(&self, node: usize, url: &str) -> Result<Option<Option<u32>>, BindingError> {
         let value = self
             .runtime
             .borrow_mut()
-            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(+__a[0], __a[1]) : -1;", &[&node.to_string(), url])?;
         Ok(match value {
             JsValue::Number(n) if n == -1.0 => None,
             JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
@@ -3218,14 +3244,23 @@ impl DomBindings {
 
     /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
     /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
-    /// playback position `now`. `None` once it is detached.
-    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+    /// playback position `now`, and whether the element is in the document or in use
+    /// outside it (`held`; else script alone keeps the two). `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64, held: bool) -> Result<Option<String>, BindingError> {
         let now = if now.is_finite() { now } else { 0.0 };
-        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1]);", &[&id, &now])?;
+        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1], __a[2] === '1');", &[&id, &now, &(held as u8)])?;
         Ok(match value {
             JsValue::String(s) => Some(s),
             _ => None,
         })
+    }
+
+    /// Reads what this document's MediaSources hold natively, (bytes, MediaSources), and
+    /// keeps nothing: (0, 0) once the document is gone. For tests of what is let go.
+    #[doc(hidden)]
+    pub fn mse_held_reader(&self) -> impl Fn() -> (usize, usize) {
+        let media = Rc::downgrade(&self.media);
+        move || media.upgrade().map_or((0, 0), |m| m.borrow().mse_held())
     }
 
     /// The element attached to MediaSource `id` took a decode error (its `error` is not
@@ -4272,7 +4307,17 @@ impl DomBindings {
     /// cascade's), and this crate can't depend on the engine; without one
     /// they fall back to rustkit-dom's single tag/`#id`/`.class` matcher.
     pub fn set_selector_matcher(&self, matcher: SelectorMatchFn) {
-        self.dom_host.borrow_mut().matcher = Some(matcher);
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = false;
+    }
+
+    /// Install the standard CSS selector matcher, enabling the simple-selector fast path
+    /// for bare tag, `.class`, `tag.class`, and `#id` queries in non-quirks documents.
+    pub fn set_standard_selector_matcher(&self, matcher: SelectorMatchFn) {
+        let mut host = self.dom_host.borrow_mut();
+        host.matcher = Some(matcher);
+        host.standard_matcher = true;
     }
 
     /// Publish where the layout put each element (by raw NodeId), for
@@ -4825,6 +4870,11 @@ impl DomBindings {
             .set_loop_iteration_limit(max_iterations);
     }
 
+    /// The same, with its own limit while a watchdog turn is open (see [`JsRuntime::set_loop_iteration_limits`]).
+    pub fn set_loop_iteration_limits(&self, max_iterations: u64, in_a_turn: u64) {
+        self.runtime.borrow_mut().set_loop_iteration_limits(max_iterations, in_a_turn);
+    }
+
     /// Stop script still running at `at` at its next host call (see
     /// [`JsRuntime::set_execution_deadline`]); `None` lifts it.
     pub fn set_execution_deadline(&self, at: Option<std::time::Instant>) {
@@ -5374,6 +5424,16 @@ impl DomBindings {
             self.register_script(&fetched.final_url, &fetched.final_url, muted);
         }
         self.runtime.borrow_mut().supply_module(&requested, outcome);
+    }
+
+    /// [`Self::supply_module`] for a module that was fetched with the CORS check on every hop
+    /// (`rustkit_net::policy::FetchPolicy::fetch_module`): whatever its origin, this document may read it, and it is
+    /// reported in full.
+    pub fn supply_cors_module(&self, requested: impl Into<rustkit_js::WantedModule>, outcome: Result<rustkit_js::FetchedModule, String>) {
+        if let Ok(fetched) = &outcome {
+            self.register_script(&fetched.final_url, &fetched.final_url, false);
+        }
+        self.runtime.borrow_mut().supply_module(requested, outcome);
     }
 
     /// This document's URL, as [`Self::set_location`] last gave it.

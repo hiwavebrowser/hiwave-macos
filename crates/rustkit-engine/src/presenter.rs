@@ -136,6 +136,8 @@ impl FrameCommit {
             modal_popup: false,
             inputs: Vec::new(),
             page_work: None,
+            web_fonts: Default::default(),
+            images: None,
             ..self.clone()
         }
     }
@@ -758,6 +760,8 @@ impl Presenter {
         if let (Some(display_list), Some(images)) = (display_list, &commit.images) {
             self.drop_other_images(images);
             missing_images = self.upload_display_list_images(images, display_list);
+        } else if commit.images.is_none() {
+            self.drop_all_images();
         }
         let presented = PresentedFrame {
             generation,
@@ -947,8 +951,32 @@ impl Presenter {
         self.textures_of = Arc::downgrade(images);
         self.textures_page_gen = gen;
         let gone = std::mem::take(&mut self.image_textures);
-        if let Some(renderer) = self.renderer.as_mut().filter(|_| !gone.is_empty()) {
-            renderer.retain_images(|key| !gone.contains(key));
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.retain_images(|key| {
+                !gone.contains(key)
+                    && !crate::media::is_video_key(key)
+                    && !crate::canvas_paint::is_bitmap_key(key)
+            });
+            renderer.on_navigation();
+        }
+    }
+
+    /// Drop all page-owned GPU textures and renderer scratch caches when presenting an
+    /// emptied/blank frame (`commit.images.is_none()`).
+    fn drop_all_images(&mut self) {
+        let had_page = self.textures_of.strong_count() > 0 || !self.image_textures.is_empty();
+        self.textures_of = std::sync::Weak::new();
+        self.textures_page_gen = 0;
+        let gone = std::mem::take(&mut self.image_textures);
+        if let Some(renderer) = self.renderer.as_mut() {
+            if had_page || !gone.is_empty() {
+                renderer.retain_images(|key| {
+                    !gone.contains(key)
+                        && !crate::media::is_video_key(key)
+                        && !crate::canvas_paint::is_bitmap_key(key)
+                });
+                renderer.on_navigation();
+            }
         }
     }
 
@@ -1511,6 +1539,19 @@ mod present_choice_tests {
             present_choice(Some(shown), &commit(2, 1, true)),
             PresentChoice::Draw
         );
+    }
+
+    #[test]
+    fn emptied_commit_drops_images_and_web_fonts() {
+        let mut c = commit(1, 1, true);
+        let images = Arc::new(ImageManager::new());
+        c.images = Some(Arc::clone(&images));
+        assert_eq!(Arc::strong_count(&images), 2);
+        let emptied = c.emptied();
+        assert!(emptied.images.is_none(), "emptied commit must release ImageManager");
+        assert!(emptied.web_fonts.is_empty(), "emptied commit must release web_fonts");
+        drop(c);
+        assert_eq!(Arc::strong_count(&images), 1);
     }
 }
 

@@ -413,3 +413,21 @@ fn a_script_append_and_remove_restyles_the_anchor() {
         "String(\"rgb(0, 0, 255)\")"
     );
 }
+
+/// Chrome for Testing 148.0.7778.216 shows all five labels. The nearest
+/// candidate fails a child or adjacent step, so the walk has to keep looking.
+#[test]
+fn retry_farther_ancestors_and_siblings_when_a_prefix_fails() {
+    let html = r#"
+<!doctype html><style>
+nav{display:none}
+.a > .b .x, .a + .b ~ .y, .a + .b ~ .c > .z, .a + .b .v, .a > .b .d > .e .w{display:block}
+</style>
+<div class=a><div class=b><div class=b><nav class=x>x</nav></div></div></div>
+<div><i class=a></i><i class=b></i><i class=b></i><nav class=y>y</nav><div class=c><nav class=z>z</nav></div></div>
+<div><i class=a></i><div class=b><div class=b><nav class=v>v</nav></div></div></div>
+<div class=a><div class=b><div class=b><div class=d><div class=e><div class=e><nav class=w>w</nav></div></div></div></div></div></div>
+<div><i class=a></i><i></i><i class=b></i><i class=b></i><nav class=y>bad</nav></div>
+"#;
+    assert_eq!(shown(html), "x y z v w");
+}

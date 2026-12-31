@@ -323,6 +323,9 @@ pub fn parse_unicode_range(value: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
+mod declared;
+pub use declared::matched_faces;
+
 /// The character a run-level selection is made for when none is named: the CSS "first available
 /// font" of a family is its first face whose `unicode-range` includes U+0020 (CSS Fonts 4 §5.4).
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]

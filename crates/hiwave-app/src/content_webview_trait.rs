@@ -38,6 +38,9 @@ pub trait ContentWebViewOps {
     /// WINDOW-CLOSE: what this tab's page may do with `window.close()`
     /// ([`super::webview_rustkit::RustKitView::set_close_rights`]). A view that is not RustKit: nothing.
     fn set_close_rights(&self, _opened_by_page: bool) {}
+    /// Unload the current page to a clean blank surface (closing the last open tab).
+    fn unload_to_blank(&self) {}
+
     /// Who asked for `url`, right before it is loaded here ([`rustkit_engine::AskedBy`]).
     #[cfg(target_os = "macos")]
     fn load_asked_by(&self, _url: &str, _by: rustkit_engine::AskedBy) {}
@@ -80,6 +83,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
 
     fn set_close_rights(&self, opened_by_page: bool) {
         super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
+    }
+
+    fn unload_to_blank(&self) {
+        super::webview_rustkit::RustKitView::unload_to_blank(self);
     }
 
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
@@ -126,6 +133,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
         super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
     }
 
+    fn unload_to_blank(&self) {
+        super::webview_rustkit::RustKitView::unload_to_blank(self);
+    }
+
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
         super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
     }
@@ -168,6 +179,10 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn set_close_rights(&self, opened_by_page: bool) {
         (**self).set_close_rights(opened_by_page)
+    }
+
+    fn unload_to_blank(&self) {
+        (**self).unload_to_blank();
     }
 
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {

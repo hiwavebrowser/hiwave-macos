@@ -966,7 +966,7 @@ pub(crate) fn svg_shape_children_json(
     if !(view_box.width > 0.0 && view_box.height > 0.0) {
         return None;
     }
-    if !matches!(layout_box.style.object_fit.as_str(), "fill" | "") {
+    if !matches!(layout_box.style.object_fit.as_ref(), "fill" | "") {
         return None;
     }
 

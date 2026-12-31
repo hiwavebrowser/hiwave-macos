@@ -529,7 +529,7 @@ fn object_fit_reaches_the_computed_style() {
             .iter()
             .any(|c| matches!(&c.box_type, BoxType::Text(t) if t.trim() == text))
         {
-            return Some(b.style.object_fit.clone());
+            return Some(b.style.object_fit.to_string());
         }
         b.children.iter().find_map(|c| fit_around(c, text))
     }
