@@ -5,16 +5,8 @@ use crate::convert::to_int32;
 use crate::numeric::Operator;
 use crate::store::{Class, ErrorKind, Kind, Store, Word};
 use sg_bytecode::{Op, NEAR};
-use sg_jit::{CallIc, JitFrame, JitHost, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, EXIT_BAILOUT, EXIT_INTERRUPTED, EXIT_THROW};
+use sg_jit::{CallIc, JitFrame, JitHost, EXIT_INTERRUPTED, EXIT_STOPPED, EXIT_THROW};
 use std::cell::Cell;
-
-fn halt_to_exit(h: Halt) -> u32 {
-    match h {
-        Halt::Throw => EXIT_THROW,
-        Halt::Interrupted => EXIT_INTERRUPTED,
-        Halt::Unsupported(_) => EXIT_BAILOUT,
-    }
-}
 
 impl<S: Store> Vm<S> {
     #[inline]
@@ -37,18 +29,8 @@ impl<S: Store> Vm<S> {
             return;
         }
         let Some(slot) = at.ensure_call_ic().get(usize::from(fb)) else { return };
-        let flags = (if lexical { CALL_IC_LEXICAL } else { 0 })
-            | (if compiled.needs_this_obj { CALL_IC_NEEDS_THIS_OBJ } else { 0 });
         let mut bucket = slot.get();
-        bucket.insert(CallIc {
-            code_id: code,
-            frame_size: compiled.frame_size,
-            params: compiled.params as u8,
-            flags,
-            entry: compiled.entry_ptr(),
-            ic_ptr: target.ensure_ic().as_ptr().cast(),
-            call_ic_ptr: target.ensure_call_ic().as_ptr().cast(),
-        });
+        bucket.insert(CallIc::new(code, compiled, target.ensure_ic(), target.ensure_call_ic(), lexical));
         slot.set(bucket);
     }
 
@@ -211,6 +193,8 @@ pub(super) struct Host<'a, S: Store> {
     /// The frames of the interpreter that enters the machine code, without the one that goes on in it.
     pub(super) callers: &'a [Frame<'a>],
     pub(super) bridge: Bridge<'a>,
+    /// Why the run was stopped, after [`sg_jit::JitExit::Stopped`].
+    pub(super) stopped: Cell<Option<Halt>>,
 }
 
 impl<S: Store> std::ops::Deref for Host<'_, S> {
@@ -222,6 +206,18 @@ impl<S: Store> std::ops::Deref for Host<'_, S> {
 }
 
 impl<S: Store> Host<'_, S> {
+    /// How machine code is left for `halt`.
+    fn exit(&self, halt: Halt) -> u32 {
+        match halt {
+            Halt::Throw => EXIT_THROW,
+            Halt::Interrupted => EXIT_INTERRUPTED,
+            Halt::Unsupported(_) => {
+                self.stopped.set(Some(halt));
+                EXIT_STOPPED
+            }
+        }
+    }
+
     /// Does with `f` what `frame` is at, which may run any program and throw. The answer is `f`'s or the way to leave.
     fn at(&self, frame: JitFrame<'_>, f: impl FnOnce(&CompiledCall<'_>) -> Result<u32, Halt>) -> u32 {
         self.store.set_top(frame.top as usize);
@@ -231,18 +227,19 @@ impl<S: Store> Host<'_, S> {
             if halt == Halt::Throw {
                 self.note_throw(&Trace { bridge: Bridge::Compiled(&call), current: None, callers: &[] });
             }
-            halt_to_exit(halt)
+            self.exit(halt)
         })
     }
 
-    /// As [`Host::at`], for a helper whose answers 2 and 3 are the ways to leave.
+    /// As [`Host::at`], for a helper whose answers 2, 3 and 4 are the ways to leave.
     fn answer(&self, frame: JitFrame<'_>, f: impl FnOnce(&CompiledCall<'_>) -> Result<u32, Halt>) -> u32 {
         let mut left = None;
         let answer = self.at(frame, |call| f(call).inspect_err(|halt| left = Some(*halt)));
         match left {
             None => answer,
+            Some(Halt::Throw) => 2,
             Some(Halt::Interrupted) => 3,
-            Some(_) => 2,
+            Some(Halt::Unsupported(_)) => 4,
         }
     }
 
@@ -456,7 +453,7 @@ impl<S: Store> JitHost for Host<'_, S> {
                 registers[base as usize + usize::from(d)].set(obj);
                 0
             }
-            Err(e) => halt_to_exit(Failure::halt(e)),
+            Err(e) => self.exit(Failure::halt(e)),
         }
     }
 
@@ -468,7 +465,7 @@ impl<S: Store> JitHost for Host<'_, S> {
                 registers[base as usize + usize::from(d)].set(arr);
                 0
             }
-            Err(e) => halt_to_exit(Failure::halt(e)),
+            Err(e) => self.exit(Failure::halt(e)),
         }
     }
 

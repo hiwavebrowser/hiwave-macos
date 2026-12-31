@@ -1,0 +1,70 @@
+//! A run that ends or cannot be compiled does what the interpreter does.
+
+use sg_store::HeapStore;
+use sg_vm::{Halt, Vm};
+
+fn vm(jit: bool) -> Vm<HeapStore> {
+    let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(jit);
+    sg_builtins::install(&vm).expect("builtins");
+    vm
+}
+
+fn run(vm: &Vm<HeapStore>, source: &str) -> Result<(), Halt> {
+    let main = sg_bytecode::compile(source, 1 << 20).expect("program compiles");
+    vm.run(vm.load(&main).expect("verifies")).map(|_| ())
+}
+
+/// What the VM does not do stops the run where it is: nothing before it is done again.
+#[test]
+fn a_stop_in_compiled_code_does_nothing_twice() {
+    // This VM stops at the `message` of an error whose text it does not know.
+    for (name, reads) in [
+        ("a property", "return e.message;"),
+        ("in a call of its own", "return [e].map(function (e) { return e.message; });"),
+        ("a comparison", "if (n && { valueOf() { return e.message; } } < 1) return 1;"),
+        ("an operator", "return -{ valueOf() { return e.message; } };"),
+        ("an iterator", "for (var x of { [Symbol.iterator]() { return { next() { return { done: e.message !== 1 }; } }; } }) ;"),
+        ("caught", "try { return e.message; } catch (e) { n += 100; } finally { n += 1000; }"),
+    ] {
+        let source = format!(
+            "var n = 0, bad; try {{ (3)(); }} catch (e) {{ bad = e; }}
+             function inner(e) {{ n++; {reads} }}
+             function outer(e) {{ n += 10; return inner(e); }}
+             for (var i = 0; i < 40; i++) outer({{ message: 0 }});
+             n = 0; outer(bad);"
+        );
+        let after = |jit: bool| {
+            let vm = vm(jit);
+            let end = run(&vm, &source);
+            assert!(matches!(end, Err(Halt::Unsupported(_))), "{name}, jit {jit}: {end:?}");
+            run(&vm, "print(n);").expect("goes on");
+            (end, vm.output())
+        };
+        let plain = after(false);
+        assert_eq!(plain.1, ["11"], "{name}");
+        assert_eq!(after(true), plain, "{name}");
+    }
+}
+
+/// With no memory left for machine code, functions stay in the interpreter, next to those that are compiled.
+#[test]
+fn functions_run_on_without_memory_for_machine_code() {
+    let mut source = String::from("var total = 0; function add(a, b) { return a + b; }\n");
+    for i in 0..300 {
+        let work = "x = add(x, 1); ".repeat(60);
+        source += &format!("function f{i}(x) {{ {work} return add(x, {i}); }}\n");
+    }
+    source += "for (var r = 0; r < 12; r++) {";
+    for i in 0..300 {
+        source += &format!(" total += f{i}(r);");
+    }
+    source += "} print(total);";
+    let expected = (0..12).flat_map(|r| (0..300).map(move |i| r + 60 + i)).sum::<i64>().to_string();
+    for limit in [0, 1 << 20, 2 << 20, usize::MAX] {
+        let vm = vm(true);
+        vm.set_jit_memory_limit(limit);
+        assert_eq!(run(&vm, &source), Ok(()), "{limit} bytes");
+        assert_eq!(vm.output(), [expected.clone()], "{limit} bytes");
+    }
+}

@@ -6,7 +6,7 @@
 //! frame, with [`EXIT_PANIC`]. [`crate::execute`] raises it again. `EXIT_PANIC` is not `EXIT_THROW`: no epilogue
 //! looks for a handler, so the page's `catch` and `finally` do not see it.
 
-use crate::{JitCtx, JitHelpers, JitHost, EXIT_INTERRUPTED, EXIT_PANIC, EXIT_THROW};
+use crate::{JitCtx, JitHelpers, JitHost, EXIT_INTERRUPTED, EXIT_PANIC, EXIT_STOPPED, EXIT_THROW};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// What `cmp_slow`, `for_in_next` and `iterator_step` answer when the frame has to be left: the kind of exit is then
@@ -50,14 +50,18 @@ fn status<H: JitHost>(ctx: *mut JitCtx, pc: u32, f: impl FnOnce(&mut JitCtx, &H)
     })
 }
 
-/// A helper that answers 0 or 1, 2 for a throw or 3 for an interrupt.
+/// A helper that answers 0 or 1, 2 for a throw, 3 for an interrupt or 4 to stop.
 #[inline(always)]
 fn answer<H: JitHost>(ctx: *mut JitCtx, pc: u32, f: impl FnOnce(&mut JitCtx, &H) -> u32) -> u32 {
     enter::<H, _>(ctx, LEAVE, |ctx, host| {
         let rc = f(ctx, host);
         sync_after_gc(ctx, host);
         if rc >= LEAVE {
-            ctx.exit_kind = if rc == 3 { EXIT_INTERRUPTED } else { EXIT_THROW };
+            ctx.exit_kind = match rc {
+                LEAVE => EXIT_THROW,
+                3 => EXIT_INTERRUPTED,
+                _ => EXIT_STOPPED,
+            };
             ctx.exit_pc = pc;
         }
         rc

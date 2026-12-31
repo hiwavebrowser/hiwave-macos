@@ -35,6 +35,9 @@ impl Loaded {
     }
 }
 
+/// For a stop without a reason, which no helper gives.
+const STOPPED: Halt = Halt::Unsupported("compiled code stopped");
+
 impl<S: Store> Vm<S> {
     /// Enables or disables the ARM64 JIT on this VM (useful for differential interpreter-vs-JIT tests).
     pub fn set_jit_enabled(&self, on: bool) {
@@ -44,6 +47,11 @@ impl<S: Store> Vm<S> {
     /// Returns whether the ARM64 JIT is currently enabled on this VM.
     pub fn jit_enabled(&self) -> bool {
         self.jit_enabled.get()
+    }
+
+    /// Gives machine code `bytes` of memory at most. Functions compiled before keep what they have.
+    pub fn set_jit_memory_limit(&self, bytes: usize) {
+        self.jit.replace(sg_jit::JitArena::with_limit(bytes));
     }
 
     /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible.
@@ -405,7 +413,7 @@ impl<S: Store> Vm<S> {
         remaining: &mut u64,
         callers: &[Frame<'_>],
         bridge: Bridge<'_>,
-    ) -> Option<sg_jit::JitExit> {
+    ) -> Option<(sg_jit::JitExit, Option<Halt>)> {
         let hot = at.hotness.get().saturating_add(1);
         at.hotness.set(hot);
         if hot < JIT_TIER_THRESHOLD {
@@ -417,9 +425,10 @@ impl<S: Store> Vm<S> {
         }
         self.sync_all_ics();
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
+        let host = Host { vm: self, callers, bridge, stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
-            &Host { vm: self, callers, bridge },
+            &host,
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -443,7 +452,7 @@ impl<S: Store> Vm<S> {
         }
         self.store.set_top(top);
         self.sync_all_ics();
-        Some(exit)
+        Some((exit, host.stopped.take()))
     }
 
     /// Direct JIT execution fast path from `dispatch_window` for hot `fast_callable` script functions,
@@ -514,9 +523,10 @@ impl<S: Store> Vm<S> {
         let mut refuels = 0u64;
         let mut calls = 0u64;
         let mut remaining = self.loop_limit;
+        let host = Host { vm: self, callers: &[], bridge, stopped: Cell::new(None) };
         let exit = sg_jit::execute(
             compiled,
-            &Host { vm: self, callers: &[], bridge },
+            &host,
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -565,6 +575,10 @@ impl<S: Store> Vm<S> {
                 self.store.set_top(prev_top);
                 res
             }
+            sg_jit::JitExit::Stopped => {
+                self.store.set_top(prev_top);
+                Err(host.stopped.take().unwrap_or(STOPPED))
+            }
         }
     }
 
@@ -587,7 +601,7 @@ impl<S: Store> Vm<S> {
         frames: &mut Vec<Frame<'a>>,
         bridge: Bridge<'_>,
     ) -> Option<JitStep<S::V>> {
-        let exit = self.try_enter_jit(
+        let (exit, stopped) = self.try_enter_jit(
             at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames, bridge,
         )?;
         Some(match exit {
@@ -625,6 +639,7 @@ impl<S: Store> Vm<S> {
                 *pc = p as usize;
                 JitStep::Continue
             }
+            sg_jit::JitExit::Stopped => JitStep::Halt(stopped.unwrap_or(STOPPED)),
         })
     }
 
