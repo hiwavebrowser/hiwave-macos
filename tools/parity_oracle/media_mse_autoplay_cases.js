@@ -82,6 +82,19 @@ window.AUTOPLAY_CASES = (() => {
       await sleep(100);
       play('play again');
     }),
+    // An element that was on the page without a source: emptied, then given one and played, in one task.
+    load_then_the_source_and_play: () => early(async (r, url, play) => {
+      await sleep(150);
+      r.v.load();
+      r.v.load();
+      r.v.src = url;
+      play('play');
+    }),
+    the_source_and_play_on_an_empty_element: () => early(async (r, url, play) => {
+      await sleep(150);
+      r.v.src = url;
+      play('play');
+    }),
     // Loaded and never played, then another source and play() in one task.
     another_source_before_the_first_play: () => early(async (r, url, play) => {
       r.v.src = URL.createObjectURL(new MediaSource());
