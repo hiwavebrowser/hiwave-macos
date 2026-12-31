@@ -905,7 +905,12 @@ fn reconcile_tab_views(
         }
         views.retain(|id| s.shell.get_tab(id).is_some())
     } else {
-        views.clear_active(|id| s.shell.get_tab(id).is_some())
+        let emptied = views.active_tab().is_some();
+        let closed = views.clear_active(|id| s.shell.get_tab(id).is_some(), make);
+        if emptied {
+            chrome.keep_on_top();
+        }
+        closed
     };
     drop(s);
     if !closed.is_empty() {
@@ -1466,16 +1471,10 @@ fn created_tab_event(url: Option<String>) -> UserEvent {
     }
 }
 
-/// The active tab's page is shown again: a workspace's tab, or a copy of a tab. `select`: as a selection, so a
-/// tab with a live view of its own does not reload (MULTI-VIEW-TABS).
-fn active_tab_event(state: &Arc<Mutex<AppState>>, select: bool) -> Option<UserEvent> {
-    let mut s = state.lock().ok()?;
-    let (id, url) = s.shell.get_active_tab().map(|tab| (tab.id, tab.url.to_string()))?;
-    if !select {
-        return Some(UserEvent::Navigate(url, NavInitiator::Shown));
-    }
-    s.tab_to_show = Some(id);
-    Some(UserEvent::ShowSelectedTab(id.0))
+/// The active tab, a copy of another, loads its page.
+fn active_tab_event(state: &Arc<Mutex<AppState>>) -> Option<UserEvent> {
+    let url = state.lock().ok()?.shell.get_active_tab().map(|tab| tab.url.to_string())?;
+    Some(UserEvent::Navigate(url, NavInitiator::Shown))
 }
 
 fn handle_chrome_ipc(
@@ -1529,7 +1528,7 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
                 if matches!(response, ipc::IpcResponse::Success { .. }) {
-                    if let Some(event) = active_tab_event(chrome_state, false) {
+                    if let Some(event) = active_tab_event(chrome_state) {
                         let _ = chrome_proxy.send_event(event);
                     }
                 }
@@ -1594,17 +1593,7 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
             }
             IpcMessage::ActivateWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Activate workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                #[cfg(target_os = "macos")]
-                let per_tab = tab_views::view_per_tab_enabled();
-                #[cfg(not(target_os = "macos"))]
-                let per_tab = false;
-                if let Some(event) = active_tab_event(chrome_state, per_tab) {
-                    let _ = chrome_proxy.send_event(event);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Activate workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::DeleteWorkspace { .. } => {
                 tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Delete workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);

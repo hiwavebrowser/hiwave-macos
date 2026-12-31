@@ -279,12 +279,13 @@ fn the_last_tabs_view_is_unloaded_once() {
     assert_eq!(rk(&shown).take_chrome_updates().url, None, "unloaded again");
 }
 
-/// The shown tab went to another workspace and left none here: its view is emptied, so it loads when it is shown.
+/// The shown tab went to another workspace and left none here, and no new view could be built: its own is emptied, so
+/// it loads when it is shown.
 #[test]
 fn a_tab_whose_view_was_emptied_loads_again() {
     let (a, b) = (TabId(9133), TabId(9134));
     let mut views = two_tabs(Mode::ContentThread, a, b);
-    assert!(views.clear_active(|_| true).is_empty());
+    assert!(views.clear_active(|_| true, || None).is_empty());
     assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "tab A was not touched");
     assert_eq!(read(&views.active_content(), "document.title"), "A");
     assert_eq!(views.activate(b, || None), Activation::Shown { load: true });
@@ -1353,7 +1354,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                     assert_eq!(echoes(1).len(), 1, "{what}");
                     let id = state.lock().unwrap().shell.get_active_tab().map(|t| t.id.0.to_string()).expect("a tab");
                     send(IpcMessage::DuplicateTab { id });
-                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    handle(crate::active_tab_event(&state).expect("the copy"));
                     assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}");
                     continue;
                 }
@@ -1419,7 +1420,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 assert_eq!(echoes(1), [PAGES], "{what}: the new tab");
                 if case == "copy" {
                     send(IpcMessage::DuplicateTab { id: b.0.to_string() });
-                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    handle(crate::active_tab_event(&state).expect("the copy"));
                     assert_eq!(echoes(2), [PAGES, PAGES], "{what}");
                     continue;
                 }
@@ -1434,8 +1435,9 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 send(IpcMessage::ActivateWorkspace { id: away.0.to_string() });
                 send(IpcMessage::CreateTab { url: Some(format!("{ours}/away")) });
                 typed(format!("{ours}/away"));
+                let before = crate::tab_close_lifecycle::current_active_tab(&state);
                 send(IpcMessage::ActivateWorkspace { id: home.0.to_string() });
-                handle(crate::active_tab_event(&state, per_tab).expect("tab b again"));
+                handle(crate::tab_close_lifecycle::active_tab_change_event(&state, before).expect("tab b again"));
                 // A tab with a view of its own is not loaded again.
                 let want = if per_tab { vec![PAGES] } else { vec![PAGES, PAGES] };
                 assert_eq!(echoes(want.len()), want, "{what}");
