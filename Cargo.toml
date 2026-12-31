@@ -65,7 +65,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.8.0"
+version = "1.8.1"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"

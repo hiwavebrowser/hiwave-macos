@@ -5,7 +5,7 @@ RustKit, written in Rust, and executes JavaScript on its own bytecode engine,
 Striped Gorilla (`crates/sg-*`; the parser/AST still uses `boa_parser` /
 `boa_ast` / `boa_interner` in `third_party/`).
 
-Status: alpha. Latest release: V1.8.0 (2026-12-29). Work lands on `develop`
+Status: alpha. Latest release: V1.8.1 (2026-12-31). Work lands on `develop`
 first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 
 ## What it does

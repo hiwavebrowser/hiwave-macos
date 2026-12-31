@@ -10,8 +10,19 @@ This file only summarizes them.
 
 ## [Unreleased]
 
-Everything merged into `develop` since V1.8.0. See the merged pull requests
-linked above.
+Everything merged into `develop` since V1.8.0, except the repairs released
+in V1.8.1. See the merged pull requests linked above.
+
+## [V1.8.1] - 2026-12-31
+
+V1.8.0 with repairs and the new version number.
+
+- Memory: a page that is left lets go of its videos, their data and its
+  pictures, and fonts no open page uses are held to a limit (#2625).
+- Video: a player taken out of the page and put back plays on (#2679, #2680).
+- Icons: a page keeps its icons when a frame goes or another page loads (#2675).
+- Tabs: closing the last tab unloads its page, and so does every other way a
+  tab is removed (#2628).
 
 ## [V1.8.0] - 2026-12-29
 
@@ -154,7 +165,8 @@ Updated about page.
 
 First public release.
 
-[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.8.0...develop
+[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.8.1...develop
+[V1.8.1]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.8.1
 [V1.8.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.8.0
 [V1.7.1]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.1
 [V1.7.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.0
