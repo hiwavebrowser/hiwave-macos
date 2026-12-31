@@ -49,7 +49,7 @@ struct Within {
 enum After {
     /// None but `:is()` and `:where()`, and this one.
     Only(&'static str),
-    /// Not those two either: `::slotted()`.
+    /// Not those two either: `::slotted()`, `::column`.
     Never,
     UserAction,
     /// `::scroll-marker`, `::scroll-marker-group` and `::scroll-button()`.
@@ -91,9 +91,9 @@ impl After {
     fn takes_element(self, of: &str, name: &str) -> bool {
         match (self, of) {
             (After::Element, _) => !matches!(name, "part" | "slotted"),
+            (_, "column") => name == "scroll-marker",
             (After::Never, _) => matches!(name, "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "backdrop"),
             (_, "before" | "after") => name == "marker",
-            (_, "column") => name == "scroll-marker",
             _ => false,
         }
     }
@@ -299,8 +299,8 @@ impl<'a> Parser<'a> {
                 | "lang" | "dir" | "state" | "active-view-transition-type"
         );
         if !function {
-            // The engine knows these three of Selectors 4, which Chrome does not take yet.
-            return !arguments && !matches!(name, "playing" | "paused" | "muted");
+            // The engine knows these four of Selectors 4, which Chrome does not take yet.
+            return !arguments && !matches!(name, "playing" | "paused" | "muted" | "target-within");
         }
         match name {
             "is" | "where" => self.forgiving(),
@@ -362,7 +362,8 @@ impl<'a> Parser<'a> {
         }
         Some(match name {
             "before" | "after" | "first-line" | "first-letter" | "marker" | "placeholder" | "backdrop" | "view-transition" | "spelling-error" | "grammar-error"
-            | "target-text" | "column" | "checkmark" | "picker-icon" | "interest-hint" | "permission-icon" => After::Only(""),
+            | "target-text" | "checkmark" | "picker-icon" | "interest-hint" | "permission-icon" => After::Only(""),
+            "column" => After::Never,
             "selection" => After::Only("window-inactive"),
             "search-text" => After::Only("current"),
             "cue" | "file-selector-button" => After::UserAction,
