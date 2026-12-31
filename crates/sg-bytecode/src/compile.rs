@@ -558,6 +558,22 @@ fn writes_last(e: &Expression) -> bool {
     }
 }
 
+/// The part of `e` that is written first. The parser starts a call's span at its arguments.
+fn leftmost(mut e: &Expression) -> &Expression {
+    loop {
+        e = match e {
+            Expression::Call(c) => c.function(),
+            Expression::TaggedTemplate(t) => t.tag(),
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.target(),
+            Expression::PropertyAccess(PropertyAccess::Private(p)) => p.target(),
+            Expression::Optional(o) => o.target(),
+            Expression::Binary(b) => b.lhs(),
+            Expression::Conditional(c) => c.condition(),
+            _ => return e,
+        };
+    }
+}
+
 /// A function with no name of its own, which takes the name of what it is given to (`IsAnonymousFunctionDefinition`).
 /// Where that name is written in the source the parser has already given it; this is for a key that is computed.
 fn nameless_function(e: &Expression) -> bool {
@@ -1941,6 +1957,7 @@ impl<'a> Body<'a, '_> {
             }
             Statement::Throw(t) => {
                 let a = self.expr(t.target())?;
+                self.mark_before(t.target(), "throw");
                 self.asm.emit(Op::Throw { a });
                 Ok(())
             }
@@ -2126,8 +2143,28 @@ impl<'a> Body<'a, '_> {
 
     /// Records the source position of `e` for stack traces and error locations.
     fn mark(&mut self, e: &Expression) {
-        let at = e.span().start();
+        self.mark_at(e.span().start());
+    }
+
+    fn mark_at(&mut self, at: boa_ast::Position) {
         self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
+    }
+
+    /// What comes next is placed at `token`, which stands before `e`; at `e` when something else does.
+    fn mark_before(&mut self, e: &Expression, token: &str) {
+        let at = leftmost(e).span().start();
+        match self.unit.source.before(at.line_number(), at.column_number(), token) {
+            Some((line, column)) => self.asm.position(line, column),
+            None => self.mark(e),
+        }
+    }
+
+    /// A property is read where its name, or the `[` before its key, stands.
+    fn mark_field(&mut self, field: &PropertyAccessField) {
+        match field {
+            PropertyAccessField::Const(id) => self.mark_at(id.span().start()),
+            PropertyAccessField::Expr(e) => self.mark_before(e, "["),
+        }
     }
 
     /// The value of `e`: a variable's own register, or a new temporary.
@@ -2221,6 +2258,7 @@ impl<'a> Body<'a, '_> {
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 if !self.try_postfix_chain(e, d)? && !self.load_member(p, d)? {
                     let r = self.reference(p, false, false)?;
+                    self.mark_field(p.field());
                     self.load(r, d)?;
                 }
             }
@@ -2352,11 +2390,15 @@ impl<'a> Body<'a, '_> {
                     inner = p.expression();
                 }
                 match inner {
-                    Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
-                        Ref::Named(o, name) => self.emit_delete_prop(d, o, name),
-                        Ref::Keyed(o, k) => self.emit_delete_elem(d, o, k),
-                        Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
-                    },
+                    Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                        let r = self.reference(p, false, false)?;
+                        self.mark_before(e, "delete");
+                        match r {
+                            Ref::Named(o, name) => self.emit_delete_prop(d, o, name),
+                            Ref::Keyed(o, k) => self.emit_delete_elem(d, o, k),
+                            Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
+                        }
+                    }
                     Expression::PropertyAccess(PropertyAccess::Super(s)) => {
                         let _ = self.super_reference(s.field())?;
                         self.asm.emit(Op::DeleteSuper {});
@@ -2494,6 +2536,11 @@ impl<'a> Body<'a, '_> {
             return Ok(());
         }
         let b = self.expr(rhs)?;
+        match op {
+            BinaryOp::Relational(RelationalOp::In) => self.mark_before(rhs, "in"),
+            BinaryOp::Relational(RelationalOp::InstanceOf) => self.mark_before(rhs, "instanceof"),
+            _ => {}
+        }
         self.arithmetic(op, d, a, b)
     }
 
@@ -2540,6 +2587,7 @@ impl<'a> Body<'a, '_> {
                 }
                 let t = self.or_temp(d)?;
                 self.expr_to(a.rhs(), t)?;
+                self.mark_before(a.rhs(), "=");
                 return self.write(name, t);
             }
             AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
@@ -2651,6 +2699,7 @@ impl<'a> Body<'a, '_> {
                 Ref::Keyed(o, k)
             }
         };
+        self.mark_field(field);
         self.load(r, d)?;
         self.top = top;
         Ok(())
@@ -2761,6 +2810,7 @@ impl<'a> Body<'a, '_> {
                 let r = self.reference_of(p, risky, false)?;
                 let t = self.or_temp(d)?;
                 self.expr_to(a.rhs(), t)?;
+                self.mark_before(a.rhs(), "=");
                 self.store(r, t)
             }
             AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {

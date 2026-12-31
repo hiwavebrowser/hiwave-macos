@@ -2,7 +2,7 @@
 //! synchronous script runner for the Striped Gorilla backend.
 
 use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
-use super::events::{dynamic_eval_origin, SgDiag};
+use super::events::{dynamic_eval_origin, page_frames, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
@@ -112,7 +112,8 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
         }
         Callback::Stack { func } => {
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
-            let out = func(&given, Vec::new());
+            // The frames are walked here, for the functions that ask for them, and nowhere else.
+            let out = func(&given, page_frames(&cx.vm().current_frames(), true).0);
             to_sg_value(cx, out)
         }
         Callback::Handle { func } => {
@@ -739,20 +740,12 @@ fn rk_report_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<L
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let value = args.get(0);
     let for_the_page = cx.kind(args.get(1)) == sg_vm::Kind::Bool && cx.to_boolean(args.get(1));
-    let site = if for_the_page { cx.current_page_site() } else { cx.take_throw_site() };
-    let host = if cx.is_object(args.this()) {
-        args.this()
+    let (site, frames) = if for_the_page {
+        (cx.current_page_site(), cx.vm().current_frames())
     } else {
-        let realm = state
-            .diag
-            .realm_index_for_sg(cx.active_realm_id())
-            .unwrap_or(state.diag.current_realm.get());
-        let Some(handle) = state.diag.realm_hosts.borrow().get(&realm).copied() else {
-            return Ok(cx.undefined());
-        };
-        cx.pinned(handle)?
+        (cx.take_throw_site(), cx.vm().take_throw_frames())
     };
-    state.diag.handle_reported_error(cx, host, value, site.as_ref(), &state.deadline);
+    state.diag.handle_reported_error(cx, value, site.as_ref(), &frames, &state.deadline);
     Ok(cx.undefined())
 }
 
@@ -801,5 +794,21 @@ pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local
         let f = e.function(name, len, func)?;
         e.define(host, e.key(name)?, f, Attrs::DATA)?;
     }
+    // FLIGHT-RECORDER: the bindings' timers call it when it is there.
+    if rustkit_flight::on() {
+        cx.define(host, cx.key("fr")?, cx.function("fr", 4, rk_flight)?, Attrs::DATA)?;
+    }
     Ok(host)
+}
+
+/// `fr(kind, a, b, now)`: one event of the script side's, at its virtual clock. A kind of no event only sets the clock.
+fn rk_flight<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let number = |i| cx.to_number(args.get(i));
+    if matches!(cx.kind(args.get(3)), sg_vm::Kind::Int32 | sg_vm::Kind::Double) {
+        rustkit_flight::set_virtual_ms(number(3)?);
+    }
+    if let Some(kind) = rustkit_flight::Kind::from_index(number(0)? as u16) {
+        rustkit_flight::record(kind, number(1)? as u64, number(2)? as u64, "script");
+    }
+    Ok(cx.undefined())
 }
