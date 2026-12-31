@@ -38,8 +38,8 @@ pub(crate) fn active_tab_change_event(
 }
 
 /// `UserEvent::ClearContent`: unload the content view to a clean blank surface and reset the
-/// chrome's URL, title, and loading indicators. `content` is the view all tabs share; a tab's own
-/// view was unloaded as its tab went (`TabViews::clear_active`). Whether it did: a tab opened
+/// chrome's URL, title, and loading indicators. `content` is the view all tabs share; with a view
+/// per tab an empty one is on screen already (`TabViews::clear_active`). Whether it did: a tab opened
 /// since the event was sent keeps its page.
 pub(crate) fn clear_content_view(
     state: &Arc<Mutex<AppState>>,
@@ -58,17 +58,28 @@ pub(crate) fn clear_content_view(
     true
 }
 
-/// Run a chrome IPC command that may close/move/shelve tabs or delete a workspace,
+/// Where the chrome's IPC sends its events: the event loop, or a test's list.
+pub(crate) trait EventSender {
+    fn send_event(&self, event: UserEvent) -> bool;
+}
+
+impl EventSender for tao::event_loop::EventLoopProxy<UserEvent> {
+    fn send_event(&self, event: UserEvent) -> bool {
+        tao::event_loop::EventLoopProxy::send_event(self, event).is_ok()
+    }
+}
+
+/// Run an IPC command that may close/move/shelve tabs or delete a workspace, answer with its response,
 /// emit `sync_events`, and if the active tab changed (or the last tab closed), emit
 /// `ShowSelectedTab` or `ClearContent`.
 pub(crate) fn run_tab_mutation_ipc(
     state: &Arc<Mutex<AppState>>,
-    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    proxy: &impl EventSender,
     label: &str,
     body: &str,
     msg: crate::ipc::IpcMessage,
     sync_events: &[UserEvent],
-) {
+) -> crate::ipc::IpcResponse {
     let before = current_active_tab(state);
     let response = crate::ipc::commands::handle_message(state, msg);
     tracing::info!("{label}: {}", crate::ipc_log_shape(body, &response));
@@ -78,6 +89,26 @@ pub(crate) fn run_tab_mutation_ipc(
     if let Some(ev) = active_tab_change_event(state, before) {
         let _ = proxy.send_event(ev);
     }
+    response
+}
+
+/// Import an export from the settings page, whose tabs may take the shown one's place: what the page is
+/// answered. The new tabs have new ids (`TabId::new` counts up, and an export carries none).
+pub(crate) fn import_state_data(
+    state: &Arc<Mutex<AppState>>,
+    proxy: &impl EventSender,
+    data: String,
+    replace: bool,
+) -> serde_json::Value {
+    let msg = crate::ipc::IpcMessage::ImportData { data, replace };
+    let sync = [UserEvent::SyncWorkspaces, UserEvent::SyncTabs];
+    let response = run_tab_mutation_ipc(state, proxy, "Import data response", r#"{"cmd":"import_data"}"#, msg, &sync);
+    let mut answer = match response {
+        crate::ipc::IpcResponse::Success { data } => data,
+        crate::ipc::IpcResponse::Error { message } => serde_json::json!({ "error": message }),
+    };
+    answer["type"] = "import_data_result".into();
+    answer
 }
 
 /// Auto-shelf expired tabs in Zen mode and return whether any tab was closed plus the
