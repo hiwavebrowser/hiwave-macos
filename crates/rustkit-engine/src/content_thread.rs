@@ -148,6 +148,10 @@ struct CmdSender {
 impl CmdSender {
     fn send(&self, cmd: PageCmd) -> Result<(), mpsc::SendError<PageCmd>> {
         let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        // A page that is left, closed or muted is silent now, however long it takes to hear of it.
+        if cmd.silences() {
+            to.2.stop();
+        }
         let sent = to.0.send(cmd);
         // A permit is kept when the thread is not waiting yet, so a
         // command sent during a turn still ends the sleep after it.
