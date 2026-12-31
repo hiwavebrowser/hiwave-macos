@@ -35,6 +35,15 @@ V1.8.0 with repairs, the new look and the new version number.
   for timers and events that call themselves without end (#2688).
 - Frames: a frame's module scripts come from the frame's own origin.
 - Regular expressions: very long lists of alternatives compile fast (#2674).
+- Sound: the sound of a video plays on while its page is busy, and stops at
+  once when the page is left, closed or muted (#2703).
+- YouTube: a page no longer loads more and more results or comments that nobody
+  can see (#2704, #2705), and a clicked video starts by itself (#2707). It still
+  starts slowly: that needs work that is not in this release.
+- Scripts: a page can read the message and the stack of every error it catches;
+  with some errors that ended the script (#2708).
+- Scrollbars: a page's scrollbar styles are looked up once, not at every layout
+  (#2700).
 
 ## [V1.8.0] - 2026-12-29
 
