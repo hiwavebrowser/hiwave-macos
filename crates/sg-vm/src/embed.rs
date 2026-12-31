@@ -248,8 +248,8 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Compiles `source` as an indirect eval script (preserving completion value) and returns its loaded function ID.
     pub fn compile_script(&self, source: &str) -> Result<u32, Halt> {
-        let stack = self.vm().native_stack;
-        let func = sg_bytecode::compile_direct_eval(source, &sg_bytecode::EvalSite::default(), stack).map_err(|e| match e {
+        let site = sg_bytecode::EvalSite::default();
+        let func = self.vm().compile_text(|stack| sg_bytecode::compile_direct_eval(source, &site, stack)).map_err(|e| match e {
             sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
             sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
@@ -266,8 +266,7 @@ impl<'v, S: Store> Scope<'v, S> {
         params: &str,
         body: &str,
     ) -> Result<Local<'_>, Halt> {
-        let stack = self.vm().native_stack;
-        let func = sg_bytecode::compile_dynamic_function(kind, params, body, stack).map_err(|e| match e {
+        let func = self.vm().compile_text(|stack| sg_bytecode::compile_dynamic_function(kind, params, body, stack)).map_err(|e| match e {
             sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
             sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),

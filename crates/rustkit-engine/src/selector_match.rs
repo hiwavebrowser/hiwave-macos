@@ -16,7 +16,7 @@ impl SelectorMatcher {
         form_state: bool,
         carry: bool,
         reads_siblings: bool,
-        has_relational: bool,
+        reads_node: bool,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
         #[cfg(test)]
@@ -74,7 +74,7 @@ impl SelectorMatcher {
             }
         }
         let attributes = live_own.as_ref().unwrap_or(attributes);
-        let _relational = has_relational.then(|| RelationalNodeScope::enter(Some(node.clone())));
+        let _relational = reads_node.then(|| RelationalNodeScope::enter(Some(node.clone())));
         // A selector that reads neither the ancestors nor the siblings (`.a`,
         // `div`, `#id`, `[data-x]`, `div.a.b`, and lists of those) needs
         // neither: building them walked every ancestor and every sibling of

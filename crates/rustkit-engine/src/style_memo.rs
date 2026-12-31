@@ -572,10 +572,7 @@ impl layout_ctx::LayoutCtx {
             || has_script
             || lay.animations.borrow().has_records(node);
         if !may_animate {
-            let mut anims = lay.animations.borrow_mut();
-            if !anims.captured.is_empty() {
-                anims.captured.remove(&node);
-            }
+            lay.animations.borrow_mut().on_plain_style(node);
             return false;
         }
         self.animate_style(node, style, stylesheets)
