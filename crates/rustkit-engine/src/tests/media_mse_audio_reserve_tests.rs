@@ -192,6 +192,27 @@ fn sound_that_came_late_is_heard_from_its_start() {
     in_step();
 }
 
+/// The same with the data put in by the task that holds the page.
+#[test]
+fn sound_added_by_a_long_task_is_heard_from_its_start() {
+    let mut page = playing(1);
+    script(&mut page, "(async () => { window.more = []; for (let s = 1; s <= 4; s++) more.push(...await r.bytes('/a/seg' + s + '.m4s')); more = new Uint8Array(more); })()");
+    until(&mut page, "more instanceof Uint8Array");
+    script(
+        &mut page,
+        "window.ready = false; setTimeout(() => { r.sbs[0].timestampOffset = 4; r.sbs[0].appendBuffer(more); \
+         const t = performance.now(); while (performance.now() - t < 4500); window.ready = true; }, 0)",
+    );
+    until(&mut page, "ready");
+    let after = Instant::now();
+    until(&mut page, "r.v.buffered.end(0) > 7 && !r.sbs[0].updating && r.v.readyState >= 3");
+    run(&mut page, 300);
+    let (position, after) = (number(&mut page, "r.v.currentTime"), after.elapsed().as_secs_f64());
+    assert!((4.0..4.1 + after).contains(&position), "at {position}, {after} s after the task");
+    assert_eq!(flushes(), 1, "queued again from 4");
+    in_step();
+}
+
 /// Busy from the moment the sound started: the position does not leave the data.
 #[test]
 fn the_position_stays_in_the_data_when_the_page_is_held_at_the_start() {
