@@ -906,7 +906,7 @@ impl ViewLayout {
     /// The elements that animate now: those with a transition or a CSS animation, and those script animates.
     pub(crate) fn animated_now(&self) -> Vec<usize> {
         let mut nodes: Vec<usize> =
-            self.animations.borrow().record_nodes().into_iter().map(|key| animations::split_key(key).0).collect();
+            self.animations.borrow().record_nodes().into_iter().map(|key| crate::animations::split_key(key).0).collect();
         nodes.extend(self.animated.borrow().script.keys());
         nodes
     }
