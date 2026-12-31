@@ -1,26 +1,26 @@
 {
  "chrome": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36",
- "prelude": "window.ev=[];['transitionrun','transitionstart','transitionend','transitioncancel','animationstart','animationend','animationcancel'].forEach(function(k){document.addEventListener(k,function(e){ev.push(k+':'+e.target.id+(e.pseudoElement||'')+':'+(e.propertyName||e.animationName))},true)});\nwindow.$=function(i){return document.getElementById(i)};window.cls=function(i,c){$(i).classList.toggle(c)};\nwindow.rect=function(i){var q=$(i).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};\nwindow.width=function(i){return getComputedStyle($(i)).width};\nwindow.list=function(i){return '['+$(i).getAnimations().map(function(a){return (a.transitionProperty||a.animationName)+' '+a.playState}).join()+']'};\nwindow.seek=function(i,t){var a=$(i).getAnimations()[0];a.pause();a.currentTime=t};\nwindow.keep=function(i){window.before=$(i).getAnimations()[0]};window.same=function(i){return $(i).getAnimations()[0]===window.before};",
+ "prelude": "window.ev=[];['transitionrun','transitionstart','transitionend','transitioncancel','animationstart','animationend','animationcancel'].forEach(function(k){document.addEventListener(k,function(e){ev.push(k+':'+e.target.id+(e.pseudoElement||'')+':'+(e.propertyName||e.animationName))},true)});\nwindow.$=function(i){return document.getElementById(i)};window.cls=function(i,c){$(i).classList.toggle(c)};\nwindow.rect=function(i){var q=$(i).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')};\nwindow.one=function(v){return Math.round(parseFloat(v)*10)/10+'px'};window.width=function(i){return one(getComputedStyle($(i)).width)};\nwindow.list=function(i){return '['+$(i).getAnimations().map(function(a){return (a.transitionProperty||a.animationName)+' '+a.playState}).join()+']'};\nwindow.keep=function(i){window.before=$(i).getAnimations()[0]};window.same=function(i){return $(i).getAnimations()[0]===window.before};",
  "cases": [
   {
    "name": "starts at a read of another element",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "list('a')",
     "frame",
-    "seek('a',2500);width('a')"
+    "width('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "[width running]",
     "events transitionrun:a:width transitionstart:a:width",
-    "125px"
+    "150px"
    ]
   },
   {
    "name": "starts at a read of itself",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');width('a')",
     "list('a')",
@@ -28,7 +28,7 @@
     "ev.join()"
    ],
    "chrome": [
-    "100px",
+    "150px",
     "[width running]",
     "events transitionrun:a:width transitionstart:a:width",
     ""
@@ -36,7 +36,7 @@
   },
   {
    "name": "starts without a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');",
     "list('a')",
@@ -52,61 +52,61 @@
   },
   {
    "name": "goes on over a write and read elsewhere",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "keep('a');seek('a',2500);cls('o','big');rect('o')+' '+width('a')+' '+same('a')",
+    "keep('a');cls('o','big');rect('o')+' '+width('a')+' '+same('a')",
     "frame",
     "same('a')+' '+list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events transitionrun:a:width transitionstart:a:width",
-    "0,10,800,20 125px true",
+    "0,10,800,20 150px true",
     "events ",
-    "true [width paused]"
+    "true [width running]"
    ]
   },
   {
    "name": "goes on over a checkbox and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#c:checked ~ #l{margin-left:9px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#c:checked ~ #l{margin-left:9px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "keep('a');seek('a',5000);$('c').checked=true;rect('l')+' '+width('a')+' '+same('a')",
+    "keep('a');$('c').checked=true;rect('l')+' '+width('a')+' '+same('a')",
     "frame",
     "same('a')+' '+list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events transitionrun:a:width transitionstart:a:width",
-    "29,19,4.5,17 150px true",
+    "9,30,5,5 150px true",
     "events ",
-    "true [width paused]"
+    "true [width running]"
    ]
   },
   {
    "name": "several reads and writes in one task",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#c:checked ~ #l{margin-left:9px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#c:checked ~ #l{margin-left:9px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "keep('a');seek('a',5000);var s='';for(var k=0;k<4;k++){$('c').checked=!$('c').checked;cls('o','big');s+=rect('o')+'/'+rect('l')+'/'+width('a')+';'};s+same('a')",
+    "keep('a');var s='';for(var k=0;k<4;k++){$('c').checked=!$('c').checked;cls('o','big');s+=rect('o')+'/'+rect('l')+'/'+width('a')+';'};s+same('a')",
     "frame",
     "list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events transitionrun:a:width transitionstart:a:width",
-    "0,10,800,20/29,32,4.5,17/150px;0,10,800,7/20,19,4.5,17/150px;0,10,800,20/29,32,4.5,17/150px;0,10,800,7/20,19,4.5,17/150px;true",
+    "0,10,800,20/9,43,5,5/150px;0,10,800,7/0,30,5,5/150px;0,10,800,20/9,43,5,5/150px;0,10,800,7/0,30,5,5/150px;true",
     "events ",
-    "[width paused]"
+    "[width running]"
    ]
   },
   {
    "name": "a write and read before its first frame",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o');cls('o','big');rect('o')+' '+list('a')",
     "frame",
@@ -120,11 +120,11 @@
   },
   {
    "name": "turned round in the middle",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',2500);cls('a','on');rect('o')+' '+width('a')+' '+list('a')",
+    "cls('a','on');rect('o')+' '+width('a')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -138,39 +138,39 @@
   },
   {
    "name": "sent elsewhere in the middle",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);cls('a','up');rect('o')+' '+width('a')+' '+list('a')",
+    "cls('a','up');rect('o')+' '+width('a')+' '+list('a')",
     "frame",
-    "seek('a',5000);width('a')"
+    "width('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events transitionrun:a:width transitionstart:a:width",
-    "0,10,800,7 150px [width running]",
+    "0,10,800,7 225px [width running]",
     "events transitioncancel:a:width transitionrun:a:width transitionstart:a:width",
     "225px"
    ]
   },
   {
    "name": "two writes with a read between",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o');cls('a','up');rect('o')+' '+width('a')+' '+list('a')",
     "frame",
-    "seek('a',5000);width('a')"
+    "width('a')"
    ],
    "chrome": [
-    "0,10,800,7 100px [width running]",
+    "0,10,800,7 225px [width running]",
     "events transitionrun:a:width transitionstart:a:width",
-    "200px"
+    "225px"
    ]
   },
   {
    "name": "a write taken back before a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');cls('a','on');rect('o')+' '+list('a')",
     "frame",
@@ -184,25 +184,25 @@
   },
   {
    "name": "a write taken back after a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o');cls('a','on');rect('o')+' '+list('a')",
     "frame",
     "list('a')"
    ],
    "chrome": [
-    "0,10,800,7 []",
-    "events ",
-    "[]"
+    "0,10,800,7 [width running]",
+    "events transitionrun:a:width transitionstart:a:width",
+    "[width running]"
    ]
   },
   {
    "name": "hidden by a write and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);cls('a','gone');rect('o')+' '+list('a')",
+    "cls('a','gone');rect('o')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -216,11 +216,11 @@
   },
   {
    "name": "its parent hidden by a write and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);cls('p','gone');rect('o')+' '+list('a')",
+    "cls('p','gone');rect('o')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -234,11 +234,11 @@
   },
   {
    "name": "hidden and shown again with a read between",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);cls('p','gone');rect('o');cls('p','gone');rect('o')+' '+width('a')+' '+list('a')",
+    "cls('p','gone');rect('o');cls('p','gone');rect('o')+' '+width('a')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -252,11 +252,11 @@
   },
   {
    "name": "removed by a write and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);window.kept=$('a');kept.remove();rect('o')+' '+kept.getAnimations().length",
+    "window.kept=$('a');kept.remove();rect('o')+' '+kept.getAnimations().length",
     "frame",
     "kept.getAnimations().length"
    ],
@@ -270,11 +270,11 @@
   },
   {
    "name": "moved by a write and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);document.body.prepend($('a'));rect('o')+' '+width('a')+' '+list('a')",
+    "document.body.prepend($('a'));rect('o')+' '+width('a')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -288,29 +288,29 @@
   },
   {
    "name": "a write inside it",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "keep('a');seek('a',5000);$('i').textContent='longer';rect('i')+' '+width('a')+' '+same('a')",
+    "keep('a');$('i').textContent='longer';rect('o')+' '+width('a')+' '+same('a')",
     "frame",
     "list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events transitionrun:a:width transitionstart:a:width",
-    "0,1,44.5,17 150px true",
+    "0,10,800,7 150px true",
     "events ",
-    "[width paused]"
+    "[width running]"
    ]
   },
   {
    "name": "a write inside it to an em width",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#p{font-size:10px;transition:font-size 10s linear}#p.on{font-size:30px}#i{display:block;width:2em;height:1em}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#p{font-size:10px;transition:font-size 1000s linear -500s}#p.on{font-size:30px}#i{display:block;width:2em;height:1em}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','on');rect('o')",
     "frame",
-    "seek('p',5000);$('i').textContent='z';rect('i')+' '+rect('a')",
+    "$('i').textContent='z';rect('i')+' '+rect('a')",
     "frame",
     "rect('i')"
    ],
@@ -324,29 +324,29 @@
   },
   {
    "name": "an animated parent of the written element",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#p.go{animation:g 10s linear}#a{width:50%}#a.on{width:100%}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#p.go{animation:g 1000s linear -500s}#a{width:50%}#a.on{width:100%}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','go');rect('o')",
     "frame",
-    "keep('p');seek('p',5000);cls('a','on');rect('a')+' '+width('p')+' '+same('p')+' '+list('a')",
+    "keep('p');cls('a','on');rect('a')+' '+width('p')+' '+same('p')+' '+list('a')",
     "frame",
     "list('p')+' '+list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events animationstart:p:g",
-    "0,0,100,10 200px true [width running]",
+    "0,0,150,10 200px true [width running]",
     "events transitionrun:a:width transitionstart:a:width",
-    "[g paused] [width running]"
+    "[g running] [width running]"
    ]
   },
   {
    "name": "an animation starts at a read of another element",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 10s linear}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','go');rect('o')+' '+list('a')",
     "frame",
-    "seek('a',5000);width('a')"
+    "width('a')"
    ],
    "chrome": [
     "0,10,800,7 [g running]",
@@ -356,29 +356,29 @@
   },
   {
    "name": "an animation goes on over a checkbox and a read",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#c:checked ~ #l{margin-left:9px}@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 10s linear}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#c:checked ~ #l{margin-left:9px}@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','go');rect('o')",
     "frame",
-    "keep('a');seek('a',2500);$('c').checked=true;rect('l')+' '+width('a')+' '+same('a')",
+    "keep('a');$('c').checked=true;rect('l')+' '+width('a')+' '+same('a')",
     "frame",
     "same('a')+' '+list('a')"
    ],
    "chrome": [
     "0,10,800,7",
     "events animationstart:a:g",
-    "29,19,4.5,17 150px true",
+    "9,30,5,5 200px true",
     "events ",
-    "true [g paused]"
+    "true [g running]"
    ]
   },
   {
    "name": "an animation with an em length under a write to its parent",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>@keyframes g{from{width:0}to{width:10em}}#a.go{animation:g 10s linear}#p.large{font-size:32px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:0}to{width:10em}}#a.go{animation:g 1000s linear -500s}#p.large{font-size:32px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','go');rect('o')",
     "frame",
-    "seek('a',5000);cls('p','large');rect('o')+' '+width('a')",
+    "cls('p','large');rect('o')+' '+width('a')",
     "frame",
     "width('a')"
    ],
@@ -392,11 +392,11 @@
   },
   {
    "name": "an inherited colour in transition",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#p{color:rgb(0,0,0);transition:color 10s linear}#p.on{color:rgb(200,100,0)}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#p{color:rgb(0,0,0);transition:color 1000s linear -500s}#p.on{color:rgb(200,100,0)}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','on');rect('o')",
     "frame",
-    "seek('p',5000);cls('o','big');rect('o')+' '+getComputedStyle($('i')).color+' '+getComputedStyle($('p')).color",
+    "cls('o','big');rect('o')+' '+getComputedStyle($('i')).color+' '+getComputedStyle($('p')).color",
     "frame",
     "list('p')"
    ],
@@ -405,12 +405,12 @@
     "events transitionrun:p:color transitionstart:p:color",
     "0,10,800,20 rgb(100, 50, 0) rgb(100, 50, 0)",
     "events ",
-    "[color paused]"
+    "[color running]"
    ]
   },
   {
    "name": "the inherited colour of an element that has its own transition",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#p{color:rgb(0,0,0)}#p.on{color:rgb(200,100,0)}#i{transition:color 10s linear}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#p{color:rgb(0,0,0)}#p.on{color:rgb(200,100,0)}#i{transition:color 1000s linear -500s}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','on');rect('o')",
     "frame",
@@ -428,12 +428,12 @@
   },
   {
    "name": "a started checkbox part",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#l{margin-left:0;transition:margin-left 10s linear}#c:checked ~ #l{margin-left:100px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#l{margin-left:0;transition:margin-left 1000s linear -500s}#c:checked ~ #l{margin-left:100px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "$('c').checked=true;rect('o')+' '+list('l')",
     "frame",
-    "seek('l',5000);getComputedStyle($('l')).marginLeft",
-    "$('c').checked=false;rect('o')+' '+getComputedStyle($('l')).marginLeft+' '+list('l')",
+    "one(getComputedStyle($('l')).marginLeft)",
+    "$('c').checked=false;rect('o')+' '+one(getComputedStyle($('l')).marginLeft)+' '+list('l')",
     "frame",
     "list('l')"
    ],
@@ -441,18 +441,18 @@
     "0,10,800,7 [margin-left running]",
     "events transitionrun:l:margin-left transitionstart:l:margin-left",
     "50px",
-    "0,10,800,7 50px [margin-left running]",
+    "0,10,800,7 25px [margin-left running]",
     "events transitioncancel:l:margin-left transitionrun:l:margin-left transitionstart:l:margin-left",
     "[margin-left running]"
    ]
   },
   {
    "name": "a transition of ::before",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#a{transition:none}#a::before{content:'';display:block;width:10px;height:3px;transition:width 10s linear}#a.on::before{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#a{transition:none}#a::before{content:'';display:block;width:10px;height:3px;transition:width 1000s linear -500s}#a.on::before{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "var x=document.getAnimations().filter(function(a){return a.effect.pseudoElement})[0];x.pause();x.currentTime=5000;cls('o','big');rect('o')+' '+getComputedStyle($('a'),'::before').width",
+    "cls('o','big');rect('o')+' '+one(getComputedStyle($('a'),'::before').width)",
     "frame",
     "document.getAnimations().length"
    ],
@@ -466,29 +466,31 @@
   },
   {
    "name": "it ended, then a write and a read elsewhere",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#a{transition:width 1000s linear -999.98s}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "$('a').getAnimations()[0].finish();cls('o','big');rect('o')+' '+width('a')+' '+list('a')",
+    "frame",
+    "cls('o','big');rect('o')+' '+width('a')+' '+list('a')",
     "frame",
     "list('a')+' '+width('a')"
    ],
    "chrome": [
     "0,10,800,7",
-    "events transitionrun:a:width transitionstart:a:width",
+    "events transitionrun:a:width transitionstart:a:width transitionend:a:width",
+    "events ",
     "0,10,800,20 200px []",
-    "events transitionend:a:width",
+    "events ",
     "[] 200px"
    ]
   },
   {
    "name": "the declaration of the transition goes",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('a','on');rect('o')",
     "frame",
-    "seek('a',5000);$('a').style.transition='none';rect('o')+' '+width('a')+' '+list('a')",
+    "$('a').style.transition='none';rect('o')+' '+width('a')+' '+list('a')",
     "frame",
     "list('a')"
    ],
@@ -502,11 +504,11 @@
   },
   {
    "name": "a new element with a transition, then a write",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#n{width:10px;height:4px;transition:width 10s linear}#n.on{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#n{width:10px;height:4px;transition:width 1000s linear -500s}#n.on{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "var n=document.createElement('div');n.id='n';$('p').append(n);rect('o');cls('n','on');rect('o')+' '+list('n')",
     "frame",
-    "seek('n',5000);width('n')"
+    "width('n')"
    ],
    "chrome": [
     "0,14,800,7 [width running]",
@@ -516,7 +518,7 @@
   },
   {
    "name": "a new element and its class without a read between",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><style>#n{width:10px;height:4px;transition:width 10s linear}#n.on{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>#n{width:10px;height:4px;transition:width 1000s linear -500s}#n.on{width:110px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "var n=document.createElement('div');n.id='n';$('p').append(n);cls('n','on');rect('o')+' '+list('n')",
     "frame",
@@ -530,7 +532,7 @@
   },
   {
    "name": "hidden, changed, and shown again, with reads between",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','gone');rect('o');cls('a','on');rect('o');cls('p','gone');rect('o')+' '+list('a')",
     "frame",
@@ -544,7 +546,7 @@
   },
   {
    "name": "hidden and shown again, then changed",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "cls('p','gone');rect('o');cls('p','gone');rect('o');cls('a','on');rect('o')+' '+list('a')",
     "frame",
@@ -558,7 +560,7 @@
   },
   {
    "name": "moved and changed in one write",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 10s linear}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
    "steps": [
     "document.body.prepend($('a'));cls('a','on');rect('o')+' '+list('a')",
     "frame",
