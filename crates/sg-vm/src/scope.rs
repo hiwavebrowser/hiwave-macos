@@ -401,7 +401,10 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
     /// in V8 as its first own name. It has [`Class::ERROR_SLOTS`] slots of `undefined`, whose meaning is the library's.
+    ///
+    /// Where the last exception was thrown is forgotten: the next report is of this one.
     pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
+        self.vm.clear_throw_site();
         let error = self.object_with(proto, Class::Error, Class::ERROR_SLOTS)?;
         self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
         Ok(error)
