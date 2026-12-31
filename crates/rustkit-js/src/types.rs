@@ -297,7 +297,7 @@ where
         .name(name.into())
         .stack_size(SCRIPT_THREAD_STACK_SIZE)
         .spawn(move || {
-            crate::limits::set_thread_native_stack_budget(Some(SCRIPT_THREAD_STACK_SIZE / 2));
+            crate::limits::set_thread_native_stack_budget(Some(crate::limits::native_stack_budget_for(SCRIPT_THREAD_STACK_SIZE)));
             f()
         })
 }

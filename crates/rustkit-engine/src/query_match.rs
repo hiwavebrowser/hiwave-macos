@@ -10,7 +10,8 @@ pub(crate) struct PreparedQuery {
     pub(crate) form_state: bool,
     pub(crate) carry: bool,
     pub(crate) reads_siblings: bool,
-    pub(crate) has_relational: bool,
+    /// [`PreparedSelector::reads_node`].
+    pub(crate) reads_node: bool,
 }
 
 impl SelectorMatcher {
@@ -37,7 +38,7 @@ impl SelectorMatcher {
             query.form_state,
             query.carry,
             query.reads_siblings,
-            query.has_relational,
+            query.reads_node,
             checked,
         )
     }
@@ -87,8 +88,8 @@ impl SelectorMatcher {
         let has_focus = selector.contains(":focus");
         let form_state = mentions_form_state(selector);
         let carry = selector.contains(['[', ':']);
-        let has_relational = selector.contains(":has");
-        let reads_siblings = has_relational
+        let reads_node = prepared.reads_node();
+        let reads_siblings = selector.contains(":has")
             || selector.contains(['+', '~', '\\'])
             || selector.contains("child")
             || selector.contains("of-type");
@@ -99,7 +100,7 @@ impl SelectorMatcher {
             form_state,
             carry,
             reads_siblings,
-            has_relational,
+            reads_node,
         });
         LAST.with(|l| *l.borrow_mut() = Some((selector.to_string(), query.clone())));
         query
