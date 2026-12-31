@@ -1335,6 +1335,9 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/late_font_tests.rs"]
+mod late_font_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/font_budget_tests.rs"]
 mod font_budget_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1424,6 +1427,7 @@ mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
+mod late_fonts;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
@@ -2410,9 +2414,10 @@ struct DocState {
     lazy_images_scroll_y: f32,
     /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
     /// late/dynamically inserted stylesheets).
-    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
-    /// Remote font URLs already started for this document (prevents duplicate background fetches).
-    fonts_requested: std::collections::HashSet<Url>,
+    live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
+    /// The faces `live_fonts` are for.
+    fonts_in_flight: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    late_fonts: late_fonts::LateFonts,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -3000,7 +3005,8 @@ impl ViewState {
         self.pending_image_relayout_since = None;
         self.lazy_images_scroll_y = 0.0;
         self.live_fonts.clear();
-        self.fonts_requested.clear();
+        self.fonts_in_flight.clear();
+        self.late_fonts = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -4654,7 +4660,8 @@ impl Engine {
                 pending_image_relayout_since: None,
                 lazy_images_scroll_y: 0.0,
                 live_fonts: Vec::new(),
-                fonts_requested: std::collections::HashSet::new(),
+                fonts_in_flight: std::collections::HashSet::new(),
+                late_fonts: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),

@@ -2107,9 +2107,6 @@ impl Engine {
                 Ok(()) => out.relaid_out = true,
                 Err(e) => debug!(?id, error = %e, "relayout after a stylesheet link change failed"),
             }
-            // A sheet put back needs no fetch; a font of it may have been given up.
-            let fonts = self.demanded_font_face_rules(id);
-            self.start_live_remote_web_fonts(id, fonts);
         }
         // Stylesheets that missed the load's budget (Z row S6) or that a
         // script's link asked for: each lands under its URL and the sheets
@@ -2158,6 +2155,7 @@ impl Engine {
                 }
             }
         }
+        out.relaid_out |= self.ask_for_late_fonts(id);
         out.relaid_out |= self.settle_live_fonts(id).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as

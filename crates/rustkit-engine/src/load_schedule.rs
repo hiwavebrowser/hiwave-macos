@@ -35,7 +35,7 @@ pub(crate) fn stylesheet_media_matches(link: &Node, viewport: Option<(f32, f32)>
 }
 
 /// Normalize a CSS font-family name (trim surrounding quotes and ASCII-lowercase).
-fn normalize_family(raw: &str) -> String {
+pub(crate) fn normalize_family(raw: &str) -> String {
     raw.trim()
         .trim_matches(|c| c == '"' || c == '\'')
         .trim()
@@ -505,15 +505,20 @@ impl Engine {
             return false;
         }
         let mut fonts_loaded = 0usize;
-        for (key, family, outcome) in landed {
-            match outcome {
-                Ok(bytes) => {
-                    self.lctx.font_loader.insert_loaded(key, bytes);
-                    fonts_loaded += 1;
+        for (keys, family, outcome) in landed {
+            if let Err(reason) = &outcome {
+                warn!(%family, %reason, "Async web font not loaded");
+            }
+            for key in keys {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.fonts_in_flight.remove(&key);
                 }
-                Err(reason) => {
-                    warn!(%family, %reason, "Async web font not loaded");
-                    self.lctx.font_loader.mark_failed(key);
+                match &outcome {
+                    Ok(bytes) => {
+                        self.lctx.font_loader.insert_loaded(key, bytes.clone());
+                        fonts_loaded += 1;
+                    }
+                    Err(_) => self.lctx.font_loader.mark_failed(key),
                 }
             }
         }

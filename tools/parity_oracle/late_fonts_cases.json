@@ -1,0 +1,245 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "text a script adds asks for its subset",
+   "html": "<!doctype html><style>@font-face { font-family: L; src: url(/latin.ttf); unicode-range: U+0-7F; }@font-face { font-family: L; src: url(/accents.ttf); unicode-range: U+80-FF; }@font-face { font-family: L; src: url(/greek.ttf); unicode-range: U+370-3FF; }span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span>",
+   "steps": [
+    "document.getElementById('a').textContent = String.fromCharCode(233, 233, 233, 233, 233);"
+   ],
+   "chrome": [
+    {
+     "ahem": "a",
+     "requests": "/latin.ttf"
+    },
+    {
+     "ahem": "a",
+     "requests": "/accents.ttf /latin.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a rule in a style a script adds",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf);  }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a data font in a style a script adds",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(data:font/ttf;base64,AHEM);  }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": ""
+    }
+   ]
+  },
+  {
+   "name": "insertRule",
+   "html": "<!doctype html><style>span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span>",
+   "steps": [
+    "document.styleSheets[0].insertRule(\"@font-face { font-family: L; src: url(/a.ttf);  }\", 0);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "adoptedStyleSheets",
+   "html": "<!doctype html><style>span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span>",
+   "steps": [
+    "var s = new CSSStyleSheet(); s.replaceSync(\"@font-face { font-family: L; src: url(/a.ttf);  }\"); document.adoptedStyleSheets = [s];"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "hidden text asks for nothing until it shows",
+   "html": "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }span { font: 20px/20px L, monospace; }</style><div id=d style=\"display:none\"><span id=a>XXXXX</span></div>",
+   "steps": [
+    "document.getElementById('a').textContent = String.fromCharCode(233, 233, 233, 233, 233);",
+    "document.getElementById('d').style.display = 'block';"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "text hidden from the start asks for nothing",
+   "html": "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf);  }span { font: 20px/20px L, monospace; }</style><div style=\"display:none\"><span id=a>XXXXX</span></div>",
+   "steps": [],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    }
+   ]
+  },
+  {
+   "name": "a family a script names",
+   "html": "<!doctype html><style>@font-face { font-family: M; src: url(/a.ttf);  }span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span>",
+   "steps": [
+    "document.getElementById('a').style.fontFamily = 'M, monospace';"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a face that failed is not asked for again",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/missing.ttf);  }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);",
+    "document.getElementById('a').textContent = 'XXXXXX';",
+    "document.getElementById('a').textContent = 'XXXXX';",
+    "var e = document.createElement('style'); e.textContent = \"i { color: red }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/missing.ttf"
+    },
+    {
+     "ahem": "",
+     "requests": "/missing.ttf"
+    },
+    {
+     "ahem": "",
+     "requests": "/missing.ttf"
+    },
+    {
+     "ahem": "",
+     "requests": "/missing.ttf"
+    }
+   ]
+  },
+  {
+   "name": "one file for two weights",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span> <span id=b style=\"font-weight: 700\">XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; }@font-face { font-family: L; src: url(/a.ttf); font-weight: 700; }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a,b",
+     "requests": "/a.ttf /a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "one file for two weights at the load",
+   "html": "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); font-weight: 400; }@font-face { font-family: L; src: url(/a.ttf); font-weight: 700; }span { font: 20px/20px L, monospace; }</style><span id=a>XXXXX</span> <span id=b style=\"font-weight: 700\">XXXXX</span>",
+   "steps": [],
+   "chrome": [
+    {
+     "ahem": "a,b",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "only the weight the text has",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/regular.ttf); font-weight: 400; }@font-face { font-family: L; src: url(/bold.ttf); font-weight: 700; }span { font: 20px/20px L, monospace; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "a",
+     "requests": "/regular.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a family after one that has the text",
+   "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf);  }span { font: 20px/20px monospace, L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": ""
+    }
+   ]
+  }
+ ],
+ "set": [
+  "before: loaded 0 ",
+  "style added: loaded 1 unloaded",
+  "after a layout: loading 1 loading",
+  "ready is the same promise: false",
+  "the old ready: loading 1 loading",
+  "loading (0): loading 1 loading",
+  "loadingdone (1): loaded 1 loaded",
+  "the new ready: loaded 1 loaded",
+  "end: loaded 1 loaded"
+ ]
+}

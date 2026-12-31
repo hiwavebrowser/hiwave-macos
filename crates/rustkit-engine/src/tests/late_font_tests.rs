@@ -1,0 +1,146 @@
+//! LATE-FONTS: which web fonts a page fetches after its load, against Chrome 148
+//! (`tools/parity_oracle/late_fonts_log.mjs`), and what looking for them costs.
+
+use super::*;
+use crate::script_net_tests::{serve_byte_routes, Server};
+
+const AHEM: &[u8] = include_bytes!("../../../rustkit-text/tests/fixtures/Ahem.ttf");
+const CASES: &str = include_str!("../../../../tools/parity_oracle/late_fonts_cases.json");
+
+struct Page {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    server: Server,
+}
+
+impl Page {
+    fn open(html: &str) -> Self {
+        let font = |path| (path, "font/ttf", AHEM.to_vec());
+        let server = serve_byte_routes(vec![
+            ("/", "text/html", html.as_bytes().to_vec()),
+            font("/a.ttf"),
+            font("/latin.ttf"),
+            font("/accents.ttf"),
+            font("/greek.ttf"),
+            font("/regular.ttf"),
+            font("/bold.ttf"),
+        ]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 200 }).expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        rt.block_on(engine.load_url(view, url)).expect("load");
+        let mut page = Page { engine, view, rt, server };
+        page.turns();
+        page
+    }
+
+    fn turns(&mut self) {
+        for _ in 0..40 {
+            self.rt.block_on(self.engine.pump_live(self.view, 16));
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    }
+
+    fn run(&mut self, script: &str) {
+        self.engine.execute_script(self.view, script).expect("script");
+        self.turns();
+    }
+
+    fn read(&mut self, expression: &str) -> String {
+        let value = self.engine.execute_script(self.view, &format!("String({expression})")).expect("read");
+        value.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+    }
+
+    /// The ids drawn in Ahem, and the font requests so far.
+    fn state(&mut self) -> (String, Vec<String>) {
+        let ahem = self.read(
+            "Array.from(document.querySelectorAll('span[id]')).filter(function (n) { \
+             return n.offsetWidth === 20 * n.textContent.length; }).map(function (n) { return n.id; }).join()",
+        );
+        let log = self.server.requests.lock().unwrap();
+        let mut asked: Vec<String> = log.iter().map(|r| r.path.clone()).filter(|p| p.ends_with(".ttf")).collect();
+        asked.sort();
+        (ahem, asked)
+    }
+
+    fn looks(&self) -> u32 {
+        self.engine.views[&self.view].late_fonts.looks
+    }
+}
+
+/// Where the engine still fetches a font Chrome does not; what is drawn is the same.
+const FETCHES_MORE: [&str; 3] = [
+    // The load goes by the characters and families the document holds, not by its boxes.
+    "hidden text asks for nothing until it shows",
+    "text hidden from the start asks for nothing",
+    // Whether an installed font has the text is not asked.
+    "a family after one that has the text",
+];
+
+#[test]
+fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(AHEM);
+    let recorded: serde_json::Value = serde_json::from_str(CASES).unwrap();
+    let mut wrong = Vec::new();
+    for case in recorded["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let fill = |text: &serde_json::Value| text.as_str().unwrap().replace("AHEM", &data);
+        let mut page = Page::open(&fill(&case["html"]));
+        let steps = case["steps"].as_array().unwrap();
+        for (i, chrome) in case["chrome"].as_array().unwrap().iter().enumerate() {
+            if i > 0 {
+                page.run(&fill(&steps[i - 1]));
+            }
+            let (ahem, asked) = page.state();
+            // Chrome asks twice for one file of two rules here; once is enough.
+            let mut expected: Vec<&str> = chrome["requests"].as_str().unwrap().split_whitespace().collect();
+            expected.dedup();
+            let same_fonts = asked == expected || FETCHES_MORE.contains(&name);
+            if ahem != chrome["ahem"].as_str().unwrap() || !same_fonts {
+                wrong.push(format!("{name}, step {i}: in Ahem [{ahem}], asked for {asked:?}; Chrome {chrome}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const EDITS: &str = "document.getElementById('a').textContent += 'X';";
+
+/// The boxes are looked at only while a declared remote face is not asked for.
+#[test]
+fn a_page_with_nothing_to_fetch_is_never_looked_through() {
+    let pages = [
+        ("no @font-face", "<!doctype html><span id=a>X</span>"),
+        ("every face loaded", "<!doctype html><style>@font-face { font-family: L; src: url(/a.ttf); } span { font-family: L; }</style><span id=a>X</span>"),
+        ("every face failed", "<!doctype html><style>@font-face { font-family: L; src: url(/missing.ttf); } span { font-family: L; }</style><span id=a>X</span>"),
+    ];
+    for (name, html) in pages {
+        let mut page = Page::open(html);
+        for _ in 0..3 {
+            page.run(EDITS);
+        }
+        assert_eq!(page.looks(), 0, "{name}");
+    }
+}
+
+/// With a face left over, once per relayout at most, and not in turns without one.
+#[test]
+fn a_page_with_a_face_left_is_looked_through_once_per_relayout() {
+    let mut page = Page::open(
+        "<!doctype html><style>@font-face { font-family: L; src: url(/greek.ttf); unicode-range: U+370-3FF; } \
+         span { font-family: L; }</style><span id=a>X</span>",
+    );
+    let relayouts = |page: &Page| page.engine.views[&page.view].relayout_stats.relayouts;
+    let start = (page.looks(), relayouts(&page));
+    page.turns();
+    assert_eq!((page.looks(), relayouts(&page)), start, "nothing changed");
+    for _ in 0..3 {
+        page.run(EDITS);
+    }
+    let (looks, layouts) = (page.looks() - start.0, relayouts(&page) - start.1);
+    assert!((3..=layouts).contains(&looks), "{looks} looks in {layouts} relayouts");
+    assert!(page.state().1.is_empty(), "no text needs the face");
+}

@@ -322,6 +322,9 @@ pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
+/// A font file's fetch: the faces it is for, a family of theirs, and the bytes or why there are none.
+pub(crate) type FetchedFont = (Vec<rustkit_layout::FontCacheKey>, String, Result<Vec<u8>, String>);
+
 impl Engine {
     // -----------------------------------------------------------------
     // Web fonts (@font-face)
@@ -395,6 +398,9 @@ impl Engine {
         let mut unplaced: Vec<_> =
             external.iter().zip(placed).filter(|(_, placed)| !placed).flat_map(|(s, _)| s.font_face_rules()).collect();
         unplaced.append(&mut rules);
+        for text in document.root().adopted_styles() {
+            unplaced.extend(Stylesheet::parse(&text).into_iter().flat_map(|sheet| sheet.font_face_rules()));
+        }
         unplaced
     }
 
@@ -507,15 +513,12 @@ impl Engine {
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let loader = self.loader.clone();
 
-        let mut targets = Vec::new();
+        // Rules of one file (a variable font, a face per weight) share its fetch.
+        let mut targets: Vec<(Vec<rustkit_layout::FontCacheKey>, String, Url)> = Vec::new();
         {
             let Some(view) = self.views.get_mut(&id) else {
                 return 0;
             };
-            // With none on its way, one asked for and not there was given up: ask again.
-            if view.live_fonts.is_empty() {
-                view.fonts_requested.clear();
-            }
             for rule in rules {
                 let face = Self::layout_font_face(&rule);
                 let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
@@ -523,8 +526,12 @@ impl Engine {
                     continue;
                 }
                 if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
-                    if view.fonts_requested.insert(url.clone()) {
-                        targets.push((key, rule.family, url));
+                    if !view.fonts_in_flight.insert(key.clone()) {
+                        continue;
+                    }
+                    match targets.iter_mut().find(|(_, _, target)| *target == url) {
+                        Some((keys, _, _)) => keys.push(key),
+                        None => targets.push((vec![key], rule.family, url)),
                     }
                 }
             }
@@ -533,14 +540,13 @@ impl Engine {
         if count == 0 {
             return 0;
         }
-        let mut started: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>> =
-            Vec::with_capacity(count);
-        for (key, family, url) in targets {
+        let mut started: Vec<script_net::LiveFuture<FetchedFont>> = Vec::with_capacity(count);
+        for (keys, family, url) in targets {
             let loader = loader.clone();
             let referrer = referrer.clone();
             let inspector = inspector.clone();
             let family_for_task = family.clone();
-            let key_fallback = key.clone();
+            let keys_fallback = keys.clone();
             let work = async move {
                 info!(%family_for_task, url = %url_for_log(&url), "Loading web font (async)");
                 let load = async {
@@ -581,12 +587,12 @@ impl Engine {
                 let outcome = tokio::time::timeout_at(deadline, load)
                     .await
                     .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
-                (key, family_for_task, outcome)
+                (keys, family_for_task, outcome)
             };
             let fut: script_net::LiveFuture<_> = match script_net::spawn_on_net(work) {
                 Ok(spawned) => Box::pin(async move {
                     spawned.await.unwrap_or_else(|| {
-                        (key_fallback, family, Err("web font task panicked".to_string()))
+                        (keys_fallback, family, Err("web font task panicked".to_string()))
                     })
                 }),
                 Err(inline) => Box::pin(inline),
