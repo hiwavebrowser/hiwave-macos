@@ -27,6 +27,13 @@ pub struct LoadedModule {
     url: Rc<str>,
 }
 
+impl LoadedModule {
+    /// What it was compiled from.
+    pub fn text(&self) -> &str {
+        &self.code.text
+    }
+}
+
 struct Made {
     /// The number of its `setup`.
     setup: u32,

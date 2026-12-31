@@ -215,7 +215,7 @@ impl SgModuleHost {
             Some(code) => code,
             None => {
                 let code = self.compile(vm, served, source)?;
-                self.cache.insert(url, served, source, &code);
+                self.cache.insert(url, served, &code);
                 code
             }
         };
