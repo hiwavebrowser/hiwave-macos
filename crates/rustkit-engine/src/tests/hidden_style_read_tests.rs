@@ -301,3 +301,59 @@ fn many_reads_after_each_write_cost_one_build_a_write() {
         assert_eq!(styled() - before, 2, "{reads} reads: the list and the item");
     }
 }
+
+/// The same whatever the first read after the write is: it has the page built, and the hidden ones follow.
+#[test]
+fn many_reads_after_another_read_cost_one_build_a_write() {
+    let hidden = "for (var i = 0; i < 17; i++) see(li[i])";
+    let rounds = [
+        ("the root first", format!("getComputedStyle(document.documentElement).color; {hidden}")),
+        ("every element", "for (var e of document.querySelectorAll('*')) { if (e.localName == 'li') see(e); else getComputedStyle(e).color }".into()),
+        ("geometry first", format!("document.body.offsetHeight; {hidden}")),
+        ("the top first", format!("getComputedStyle(h).color; {hidden}")),
+        ("style, geometry", format!("getComputedStyle(document.body).color; document.body.offsetHeight; {hidden}")),
+    ];
+    for (name, reads) in rounds {
+        let (mut engine, view) = load(&hidden_list(30));
+        let run = format!(
+            "var h = document.getElementById('h'), li = document.querySelectorAll('#h li'), wrong = 0, c; \
+             function see(e) {{ if (getComputedStyle(e).color !== c) wrong++ }} \
+             for (var w = 0; w < 100; w++) {{ c = 'rgb(' + w + ', 9, 9)'; h.style.color = c; {reads} }} String(wrong)"
+        );
+        assert_eq!(eval(&mut engine, view, &run), "0", "{name}: wrong values");
+        let stats = engine.relayout_stats(view).unwrap();
+        let builds = stats.forced_layouts + stats.forced_styles;
+        // Geometry after a style read has the page laid out, which is a build of its own.
+        let expected = if name == "style, geometry" { 202 } else { 101 };
+        assert!(builds <= expected, "{name}: {builds} builds for 100 writes");
+    }
+}
+
+/// A page that read many hidden elements and reads none any more pays for one more walk of them. One that
+/// does both in turn pays for a walk each time, not for builds.
+#[test]
+fn a_page_that_stops_reading_hidden_elements_stops_paying() {
+    const GEOMETRY: &str = "document.getElementById('v').style.width = (100 + ++n % 50) + 'px'; document.body.offsetHeight;";
+    const MANY: &str = "c = 'rgb(' + ++n % 256 + ', 9, 9)'; h.style.color = c; for (var i = 0; i < 17; i++) if (getComputedStyle(li[i]).color !== c) wrong++;";
+    let script = |rounds: usize, body: &str| {
+        format!(
+            "var h = document.getElementById('h'), li = document.querySelectorAll('#h li'), wrong = 0, n = window.n || 0, c; \
+             for (var w = 0; w < {rounds}; w++) {{ {body} }} window.n = n; String(wrong)"
+        )
+    };
+    let builds = |engine: &Engine, view| {
+        let stats = engine.relayout_stats(view).unwrap();
+        stats.forced_layouts + stats.forced_styles
+    };
+    let (mut engine, view) = load(&hidden_list(100));
+    assert_eq!(eval(&mut engine, view, &script(2, MANY)), "0");
+    let before = styled();
+    assert_eq!(eval(&mut engine, view, &script(200, GEOMETRY)), "0");
+    let walked = styled() - before;
+    assert!(walked <= 201, "{walked} hidden elements styled for 200 writes that read none");
+
+    let (mut engine, view) = load(&hidden_list(100));
+    assert_eq!(eval(&mut engine, view, &script(100, &format!("{GEOMETRY} {MANY}"))), "0");
+    let turns = builds(&engine, view);
+    assert!(turns <= 203, "{turns} builds for 200 writes");
+}
