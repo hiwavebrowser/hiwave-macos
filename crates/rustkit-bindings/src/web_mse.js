@@ -424,9 +424,19 @@
 
     // ---- The element attach (MSE §2.4.1 attaching to a media element). An object URL
     // made for a MediaSource names it until revoked (the URL holds it, as in Chrome);
-    // the engine's load of a blob: URL asks here first. Attached MediaSources are held by
-    // id while their element keeps them.
-    var URLS = new Map(), ATTACHED = new Map();
+    // the engine's load of a blob: URL asks here first.
+    // An attached MediaSource is its element's (OWNED): it lives while script can reach the
+    // element, in the document or out of it. ATTACHED holds it as well only while the engine
+    // says so (`mseStatus`): listeners on a MediaSource mostly name their element, and one
+    // held from here for good would keep an element nothing else holds, and its bytes.
+    var URLS = new Map(), ATTACHED = new Map(), OWNED = new WeakMap();
+    function attached(id) {
+        var a = ATTACHED.get(id);
+        if (!a) return null;
+        var ms = a.held || a.ref.deref();
+        if (!ms) ATTACHED.delete(id);
+        return ms || null;
+    }
     var makeObjectURL = URL.createObjectURL, revokeURL = URL.revokeObjectURL;
     URL.createObjectURL = function createObjectURL(object) {
         var url = makeObjectURL.apply(this, arguments);
@@ -441,12 +451,14 @@
     };
     // -1: no MediaSource's URL (the load fetches it as any URL); -2: that MediaSource is
     // not closed (attached elsewhere): the load fails; else its id, opened.
-    __rk.mseAttach = function (url) {
+    __rk.mseAttach = function (node, url) {
         var ms = URLS.get(String(url).split('#')[0]);
         if (!ms) return -1;
         var m = STATE.get(ms);
         if (m.readyState !== 'closed') return -2;
-        ATTACHED.set(m.id, ms);
+        ATTACHED.set(m.id, { ref: new WeakRef(ms), held: ms });
+        var el = __rk.mediaElement(node);
+        if (el) OWNED.set(el, ms);
         __rk.mseOpen(ms);
         return m.id;
     };
@@ -454,7 +466,7 @@
     // its `abort` and `emptied`, as Chrome 148 orders them): closed, duration NaN, every
     // SourceBuffer removed, then sourceclose.
     __rk.mseDetach = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (!ms) return;
         ATTACHED.delete(id);
         var m = STATE.get(ms);
@@ -484,23 +496,25 @@
     // The attached MediaSource's buffered ranges, for its element's `buffered` getter
     // (dom.rs); null once it is detached.
     __rk.mseRanges = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (!ms) return null;
         var m = STATE.get(ms);
         return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (ms) STATE.get(ms).errored = true;
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
     // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
     // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
-    // playback position, where coded frame eviction keeps data.
-    __rk.mseStatus = function (id, now) {
-        var ms = ATTACHED.get(id);
+    // playback position, where coded frame eviction keeps data. `held`: the element is in
+    // the document or in use outside it, so the MediaSource is kept whoever holds it.
+    __rk.mseStatus = function (id, now, held) {
+        var ms = attached(id);
         if (!ms) return null;
+        ATTACHED.get(id).held = held ? ms : null;
         var m = STATE.get(ms);
         if (typeof now === 'number' && now === now) m.now = now;
         var ended = m.readyState === 'ended';
