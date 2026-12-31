@@ -721,6 +721,8 @@ pub(crate) struct RuleIndex {
     /// their base selector (`pseudo_base_selector`).
     pub(crate) before: RuleBuckets,
     pub(crate) after: RuleBuckets,
+    /// What [`scrollbar_rules`] found, once asked for.
+    pub(crate) scrollbar: std::cell::OnceCell<ScrollbarRules>,
 }
 
 /// Global rule indices filed by subject key. Each list is ascending.
@@ -964,6 +966,7 @@ impl RuleIndex {
             main: RuleBuckets::default(),
             before: RuleBuckets::default(),
             after: RuleBuckets::default(),
+            scrollbar: Default::default(),
         }
     }
 
@@ -1275,6 +1278,7 @@ pub(crate) struct PreparedSheets {
     /// `None` when one cannot be told (`attr(var(--n))`).
     pub(crate) attr_reads: Rc<Option<Vec<String>>>,
     pub(crate) container_first_letter: bool,
+    pub(crate) scrollbar_rules: ScrollbarRules,
     /// The registered custom properties of these sheets (TRANS-F).
     pub(crate) registry: Option<Arc<rustkit_css::PropertyRegistry>>,
 }
