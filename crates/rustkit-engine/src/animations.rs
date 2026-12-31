@@ -1233,6 +1233,9 @@ pub(crate) struct Animations {
     base: HashMap<usize, Vec<(usize, AnimValue)>>,
     transitions: Vec<Transition>,
     events: Vec<AnimationEvent>,
+    /// The records that began since the events were last taken, and those of them that were cancelled.
+    began: std::collections::HashSet<u64>,
+    unseen: std::collections::HashSet<u64>,
     /// The full build in progress (or the last one), and the build each
     /// element was last handed to `on_style` in. An element a full build
     /// did not visit (under a `display: none` ancestor, or gone) has no
@@ -1420,18 +1423,25 @@ impl Animations {
     }
 
     pub(crate) fn take_events(&mut self) -> Vec<AnimationEvent> {
-        std::mem::take(&mut self.events)
+        self.began.clear();
+        let mut events = std::mem::take(&mut self.events);
+        if !self.unseen.is_empty() {
+            let unseen = std::mem::take(&mut self.unseen);
+            events.retain(|e| !unseen.contains(&e.record));
+        }
+        events
     }
 
     /// The page is told of events once a frame. What began and was cancelled since the last frame is not told at all
     /// (Chrome 148).
     fn queue(&mut self, event: AnimationEvent) {
-        let began = |e: &AnimationEvent| e.record == event.record && matches!(e.kind, "transitionrun" | "animationstart");
-        if event.kind.ends_with("cancel") && self.events.iter().any(began) {
-            self.events.retain(|e| e.record != event.record);
-        } else {
-            self.events.push(event);
+        if matches!(event.kind, "transitionrun" | "animationstart") {
+            self.began.insert(event.record);
+        } else if event.kind.ends_with("cancel") && self.began.contains(&event.record) {
+            self.unseen.insert(event.record);
+            return;
         }
+        self.events.push(event);
     }
 
     fn push_event(&mut self, t: &Transition, kind: &'static str, elapsed_s: f32) {
@@ -2736,24 +2746,16 @@ impl Animations {
         out
     }
 
-    /// The properties the running transitions and animations set, per
-    /// element (what a computed read keeps the published row for).
-    pub(crate) fn animated_props(&self) -> HashMap<usize, Vec<String>> {
-        let mut out: HashMap<usize, Vec<String>> = HashMap::new();
-        // A pseudo-element's are not its element's (its reads come from
-        // the pseudo styles, which the frames keep).
-        for t in self.transitions.iter().filter(|t| split_key(t.node).1.is_none()) {
-            out.entry(t.node)
-                .or_default()
-                .push(self.prop_label(t.prop).to_string());
-        }
-        for a in self.css.iter().filter(|a| !a.cancelled && split_key(a.node).1.is_none()) {
-            let props = out.entry(a.node).or_default();
-            for prop in a.props() {
-                props.push(PROPS[prop].name.to_string());
-            }
-        }
-        out
+    /// Whether a running transition or an animation of the element sets
+    /// `property`. A pseudo-element's are not its element's (its reads come
+    /// from the pseudo styles, which the frames keep).
+    pub(crate) fn animates(&self, node: usize, property: &str) -> bool {
+        self.transitions.iter().any(|t| t.node == node && self.prop_label(t.prop) == property)
+            || self
+                .css
+                .iter()
+                .filter(|a| a.node == node && !a.cancelled)
+                .any(|a| a.props().into_iter().any(|prop| PROPS[prop].name == property))
     }
 
     /// Script's `pause()`/`play()`/`cancel()`/`finish()` on one of them,

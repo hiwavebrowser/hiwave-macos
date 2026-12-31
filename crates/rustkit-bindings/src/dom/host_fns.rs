@@ -669,9 +669,9 @@ pub(crate) fn install(
             DomHost::ensure_fresh_style(h, d, "animations", &StyleScope { node: None, subtree: true });
         }
         let host = h.borrow();
-        let layer = host.animated.borrow();
-        let items: Vec<String> = layer
-            .css
+        let css = host.animated.borrow().css.clone();
+        let items: Vec<String> = css
+            .map_or_else(Vec::new, |css| css.list())
             .iter()
             .map(|a| {
                 format!(
@@ -712,11 +712,7 @@ pub(crate) fn install(
             .script
             .get(&raw)
             .is_some_and(|entries| entries.iter().any(|(p, _, _)| p == property));
-        let by_css = layer
-            .css_props
-            .get(&raw)
-            .is_some_and(|props| props.iter().any(|p| p == property));
-        JsValue::Boolean(by_script || by_css)
+        JsValue::Boolean(by_script || layer.css.as_ref().is_some_and(|css| css.animates(raw, property)))
     })?;
     // cssControl(gen, id, kind, animationId, op): script's pause/play/
     // cancel/finish of one of them, by the engine's animation id; the
