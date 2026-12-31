@@ -96,7 +96,7 @@ impl<S: Store> Vm<S> {
 
     /// The running function, for the getter, setter or proxy trap an access of its may call: such a call has no
     /// [`Trace`](super::Trace) to say who made it. Only the slow paths take one, and it holds no text.
-    fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
+    pub(super) fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
         let into = std::ptr::from_ref(op).addr().wrapping_sub(at.f.code.as_ptr().addr());
         self.origin.enter_interpreted(at.id, (into / size_of::<sg_bytecode::Op>()) as u32)
     }

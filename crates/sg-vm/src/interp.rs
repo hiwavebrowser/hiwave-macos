@@ -1438,7 +1438,13 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, under + frames.len()));
+                                let depth = under + frames.len();
+                                let made = if construct && self.is_proxy(registers[from + 1].get()) {
+                                    self.prepare_construct_noted((at, pc), realm, next, this, from, top, usize::from(argc), depth)
+                                } else {
+                                    self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, depth)
+                                };
+                                let (call_base, end, caller_realm) = ok!(made);
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
                                 self.origin.push_call(call_base as u32, number, u32::from(argc), pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
@@ -1511,16 +1517,17 @@ impl<S: Store> Vm<S> {
                     Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
                     | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::DefineProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } => ok!(self.ic_op(op, r, at)),
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. } | Op::CheckGlobalLex { .. }
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::CheckGlobalLex { .. }
                     | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. } | Op::NewObject { .. } | Op::NewArray { .. }
                     | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. }
-                    | Op::Class { .. } | Op::DefineMember { .. } | Op::ProtoOf { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::DefinePrivate { .. }
+                    | Op::Class { .. } | Op::ProtoOf { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::DefinePrivate { .. }
                     | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. } | Op::PushHole { .. } | Op::CheckObject { .. }
                     | Op::MapArgument { .. } | Op::CheckIterResult { .. } | Op::SuppressError { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::EvalVarEnv { .. }
                     | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, at)),
                     Op::GetPrivate { .. } | Op::SetPrivate { .. } => ok!(self.private_op((at, pc), op, r)),
                     Op::ToKey { a, .. } if !get!(a).is_object() => ok!(self.object_op(op, r, at)),
-                    Op::ToKey { .. } | Op::Inherit { .. } | Op::GetWith { .. } | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::Spread { .. }
+                    Op::DefineMember { o, .. } if !self.is_proxy(get!(o)) => ok!(self.object_op(op, r, at)),
+                    Op::ToKey { .. } | Op::DefineMember { .. } | Op::StoreGlobalVar { .. } | Op::Inherit { .. } | Op::GetWith { .. } | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::Spread { .. }
                     | Op::CopyProps { .. } | Op::CallList { .. } | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. }
                     | Op::DeletePropStrict { .. } | Op::DeleteElem { .. } | Op::DeleteElemStrict { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ForInStart { .. }
                     | Op::GetIterator { .. } | Op::GetAsyncIterator { .. } | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. }
@@ -1543,8 +1550,7 @@ impl<S: Store> Vm<S> {
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
                     Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                     Op::Async { d } => ok!(self.async_made(base, d)),
-                    Op::Await { d, a, g, to } => ok!(self.async_await(&at.f, base, d, a, g, to)),
-                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(&at.origin, base, d, g, a, reject)),
+                    Op::Await { .. } | Op::AsyncSettle { .. } => ok!(self.async_op((at, pc), op, base)),
                 }
                 continue 'run;
             };

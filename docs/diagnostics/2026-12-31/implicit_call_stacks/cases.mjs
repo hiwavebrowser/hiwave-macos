@@ -70,4 +70,21 @@ export const cases = [
   ['class heritage', 'var P = Object.defineProperty(function () {}.bind(), "prototype", { get() { say(); } });', 'class K extends P {}'],
   ['prototype of new', 'function F() {} var P = new Proxy(F, { get() { say(); } });', 'return new P();'],
   ['field initialiser', 'class K { x = say(); }', 'return new K();'],
+  ['field of a proxy', 'class B { constructor() { return new Proxy({}, { defineProperty() { say(); } }); } } class K extends B { x = 1; constructor() { super(); } }', 'return new K();'],
+  ['prototype of a proxy of a class', 'class P { constructor() {} } class K extends P { constructor() { super(); } } var X = new Proxy(K, { get(t, k) { if (k === "prototype") say(); return t[k]; } });', 'return new X();'],
+  // A call that looks like a direct `eval`.
+  ['a parameter named eval', 'function f(eval) { return eval(1); }', 'return f(say);'],
+  ['a parameter named eval, spread', 'function f(eval) { return eval(...[1]); }', 'return f(say);'],
+  // Promises.
+  ['await of a getter then', 'var o = { get then() { say(); } };', '(async function a() { await o; })();'],
+  ['return of a getter then', 'var o = { get then() { say(); } };', '(async function a() { return o; })();'],
+  // Where the function goes on, and where every other function is hot.
+  ['generator that goes on', 'function* o() { yield 1; say(); }', 'for (var x of o()) ;'],
+  ['five deep', 'function e(w) { if (!w) say(); } function d() { e(); } function c(w) { if (!w) d(); } function b() { c(); } function a(w) { if (!w) b(); } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
+  ['five deep by operations', 'function e(w) { if (!w) say(); } function d() { e(...[0]); } function c(w) { if (!w) +{ valueOf: d }; } function b() { c(...[0]); } function a(w) { if (!w) +{ valueOf: b }; } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }', 'a();'],
+];
+
+// Two scripts, one after the other: [name, the first, the second].
+export const pairs = [
+  ['a function in a block, declared as a setter', 'function say() { throw new Error("m"); }\nObject.defineProperty(globalThis, "gs", { set() { say(); }, configurable: true });', '\n{ function gs() {} }'],
 ];
