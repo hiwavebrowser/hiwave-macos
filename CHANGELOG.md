@@ -21,13 +21,18 @@ V1.8.0 with repairs and the new version number.
   pictures, and fonts no open page uses are held to a limit (#2625).
 - Video: a player taken out of the page and put back plays on (#2679, #2680).
 - Icons: a page keeps its icons when a frame goes or another page loads (#2675).
+- Video: a stream whose pictures come in another order than they are shown
+  keeps the ones it needs, up to 4K.
 - Tabs: closing the last tab unloads its page, and so does every other way a
-  tab is removed (#2628).
+  tab is removed (#2628). Nothing of a closed tab's page shows up afterwards,
+  and Close Tab in the command palette shows the next tab.
 - Web fonts: a file that several weights share (a variable font) is used for
   each of them, so bold text is bold, and the memory limit never takes a font
   that an open page declares (#2682, #2683).
 - Scripts: code a page compiles from text while it is already deep in calls
-  ends in an answer or an error, no longer in a crash (#2673).
+  ends in an answer or an error, no longer in a crash (#2673). The same goes
+  for timers and events that call themselves without end (#2688).
+- Frames: a frame's module scripts come from the frame's own origin.
 - Regular expressions: very long lists of alternatives compile fast (#2674).
 
 ## [V1.8.0] - 2026-12-29
