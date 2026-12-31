@@ -61,12 +61,14 @@ fn note_named(old: &NodeType, new: &NodeType) {
         ) if tag_name == tag && namespace == ns => {
             let mut changed = |name: &str| {
                 if name.eq_ignore_ascii_case("class") {
+                    // Compared as written: outside quirks mode a class is another in another case.
                     let tokens = |map: &crate::AttrMap| -> Vec<String> {
-                        map.get(name).map_or("", |v| v.as_str()).split_ascii_whitespace().map(str::to_ascii_lowercase).collect()
+                        map.get(name).map_or("", |v| v.as_str()).split_ascii_whitespace().map(str::to_string).collect()
                     };
                     let (was, now) = (tokens(was), tokens(now));
                     let gone = was.iter().filter(|t| !now.contains(t));
-                    names.extend(gone.chain(now.iter().filter(|t| !was.contains(t))).map(|t| format!(".{t}")));
+                    let changed = gone.chain(now.iter().filter(|t| !was.contains(t)));
+                    names.extend(changed.map(|t| format!(".{}", t.to_ascii_lowercase())));
                 }
                 names.push(name.to_ascii_lowercase());
             };

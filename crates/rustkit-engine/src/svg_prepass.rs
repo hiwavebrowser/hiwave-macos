@@ -429,7 +429,7 @@ pub(crate) fn selector_reads(selector: &str, names: &mut HashSet<String>) -> boo
             '[' => {
                 at += selector[at..].len() - selector[at..].trim_start().len();
                 let name = ident(selector, &mut at);
-                if name.is_empty() || selector[at..].starts_with('|') {
+                if name.is_empty() || selector[at..].starts_with(['|', '\\']) {
                     return false;
                 }
                 names.insert(name.to_ascii_lowercase());
