@@ -161,3 +161,26 @@ fn a_target_costs_a_tick_one_host_call_however_deep_it_is_hidden() {
     assert!(deep <= shallow + 10, "{deep} host calls for targets 40 deep, {shallow} for targets 1 deep");
     assert!(shallow <= 201 + 100, "{shallow} host calls for 201 targets");
 }
+
+/// Of a page with 50 targets, script observes one more: the timer's tick and the engine's after it
+/// read that one, not the 51 twice.
+#[test]
+fn one_more_target_is_one_read() {
+    let page = format!(
+        "<!doctype html><style>{BASE}</style><div id=t></div>{OBSERVE}<script>window.seen=0;\
+var io=new IntersectionObserver(function(es){{seen+=es.length}});for(var i=0;i<50;i++)\
+io.observe(document.body.appendChild(document.createElement('i')));\
+var last=document.body.appendChild(document.createElement('b'));</script>"
+    );
+    let (mut engine, view, _server) = load(&page);
+    pump(&mut engine, view, 200, 16);
+    assert_eq!(read(&mut engine, view, "seen"), "50");
+    rustkit_js::set_host_call_timing(true);
+    let before = observed();
+    engine.execute_script(view, "io.observe(last);1").unwrap();
+    pump(&mut engine, view, 100, 16);
+    let reads = observed() - before;
+    rustkit_js::set_host_call_timing(false);
+    assert_eq!(read(&mut engine, view, "seen"), "51", "the new target is reported");
+    assert_eq!(reads, 1);
+}

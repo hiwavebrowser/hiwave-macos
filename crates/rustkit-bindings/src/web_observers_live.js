@@ -159,9 +159,13 @@
         return { x: b.left, y: b.top, w: b.width, h: b.height };
     }
     var NO_BOX = { x: 0, y: 0, w: 0, h: 0 };
-    function observeIntersections(io) {
+    // `fresh`: only the targets that have reported nothing yet (`tick`).
+    function unread(io, target) { var st = io._state.get(target); return !!st && (st.index === -1 || st.w === -1); }
+    function observeIntersections(io, fresh) {
+        var targets = io._targets.filter(function (t) { return !fresh || unread(io, t); });
+        if (!targets.length) return;
         var rb = rootBounds(io), th = io.thresholds, t0 = now();
-        io._targets.slice().forEach(function (target) {
+        targets.forEach(function (target) {
             var box = targetRect(target), boxed = !!box, tr = box || NO_BOX;
             var l = Math.max(tr.x, rb.x), t = Math.max(tr.y, rb.y);
             var r = Math.min(tr.x + tr.w, rb.x + rb.w), bt = Math.min(tr.y + tr.h, rb.y + rb.h);
@@ -221,9 +225,10 @@
     function px(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
     // Whether an observer has a size to report: only then is it held for a frame (with nothing
     // to report, a pending frame holds nothing, and the end of a load runs no frame for it).
-    function sizesChanged(ro) {
+    function sizesChanged(ro, fresh) {
         var t = ro._targets;
         for (var i = 0; i < t.length; i++) {
+            if (fresh && !unread(ro, t[i])) continue;
             var cs = g.getComputedStyle(t[i]), st = ro._state.get(t[i]);
             if (st && (st.w !== px(cs.width) || st.h !== px(cs.height))) return true;
         }
@@ -276,12 +281,12 @@
     var lastKey = null, lastTargets = -1;
     // `key` is what the engine says the tick reads (layout, scroll, sizes): the same key as the
     // last tick's, the same targets and no resize held for a frame means the same readings, so
-    // none are taken (OBSERVER-TICK-SKIP). Without a key every tick reads.
+    // none are taken (OBSERVER-TICK-SKIP). New targets alone are read where only the target set
+    // changed, and by the timer's tick (no key): the engine's own follows it in the same turn.
     function tick(key) {
         if (ticking) return 0;
-        if (typeof key === 'string' && key === lastKey && lastTargets === targetsVersion && resizeWait < 0) {
-            return observers.length;
-        }
+        var keyed = typeof key === 'string', still = resizeWait < 0 && lastKey !== null && (!keyed || key === lastKey);
+        if (keyed && still && lastTargets === targetsVersion) return observers.length;
         var seen = targetsVersion;   // a callback that observes more is read by the next tick
         ticking = true;
         try {
@@ -289,9 +294,9 @@
             // what it changes is seen by the next tick, not this one.
             var sizes = null;
             observers.slice().forEach(function (o) {
-                if (o instanceof IntersectionObserver) { observeIntersections(o); return; }
+                if (o instanceof IntersectionObserver) { observeIntersections(o, still); return; }
                 if (sizes === null) {
-                    if (resizeWait < 0 && !sizesChanged(o)) return;
+                    if (resizeWait < 0 && !sizesChanged(o, still)) return;
                     sizes = resizeDue();
                 }
                 if (sizes) observeSizes(o);
@@ -301,7 +306,7 @@
                 var entries = o._queue.splice(0, o._queue.length);
                 try { o._cb.call(o, entries, o); } catch (e) { report(e); }
             });
-            lastKey = typeof key === 'string' ? key : null;
+            if (keyed) lastKey = key;
             lastTargets = seen;
         } finally {
             ticking = false;
