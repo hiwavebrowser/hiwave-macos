@@ -1287,12 +1287,12 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
-            with_video(*id, e.state.current_time, *shown, &mut |codec, gop, shown_idx, pts| {
+            with_video(*id, e.state.current_time, *shown, &mut |codec, gop, _, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
                 *shown = Some(pts);
-                match decode_shown(decoder, codec, gop, shown_idx, pts) {
+                match decode_shown(decoder, codec, gop, pts) {
                     Ok(Some(picture)) => {
                         post_frame(key.as_str(), picture);
                         *presented = true;

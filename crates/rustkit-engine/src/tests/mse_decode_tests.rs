@@ -42,7 +42,7 @@ fn played(dir: &str, times: [usize; 10]) -> (Vec<Option<usize>>, usize) {
     let mut decoder = None;
     let pictures = (0..10).map(|time| {
         let at = times.iter().position(|t| *t == time).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, at, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts).expect("decodes");
         shown(picture).and_then(|colour| drawn.iter().position(|d| *d == colour))
     });
     let pictures = pictures.collect();
@@ -61,8 +61,8 @@ fn a_stream_with_b_frames_shows_each_frame_at_its_time() {
         let mut decoder = None;
         let mut pictures = Vec::new();
         for n in 0..20 {
-            let (codec, gop, at, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
-            let picture = decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes");
+            let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
+            let picture = decode_shown(&mut decoder, codec, &gop, pts).expect("decodes");
             pictures.push(shown(picture));
         }
         let expected: Vec<_> = (0..20).map(|n| Some(n % 10)).collect();
@@ -108,7 +108,7 @@ fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Opti
     let mut seen = Vec::new();
     for ask in asks {
         let at = times.iter().position(|t| t == ask).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, at, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts).expect("decodes");
         seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().decoded));
     }
     seen
@@ -135,17 +135,14 @@ fn a_jump_past_the_pictures_that_are_out_shows_the_asked_frame() {
     }
 }
 
-/// The frames passed over on the way to a time that shows nothing are there after a seek back.
+/// The frames passed over on the way to a later one are there after a seek back.
 #[test]
-fn a_seek_back_from_a_time_without_a_picture_shows_the_asked_frame() {
+fn a_seek_back_shows_the_asked_frame() {
     let buffer = stream("b1080");
     let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
     let mut decoder = None;
-    let mut show = |at: usize, pts: f64| shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
-    let index = |n: usize| gop.iter().position(|f| (f.pts * 10.0).round() as usize == n).unwrap();
-    assert_eq!(show(index(0), gop[index(0)].pts), Some(0));
-    assert_eq!(show(gop.len() - 1, 0.95), None);
-    assert_eq!(show(index(4), gop[index(4)].pts), Some(4));
+    let mut show = |t: f64| shown(decode_shown(&mut decoder, codec, &gop, t).expect("decodes"));
+    assert_eq!([0.0, 0.9, 0.4, 0.4, 0.5].map(&mut show), [Some(0), Some(9), Some(4), None, Some(5)]);
 }
 
 /// The same bytes appended again, and what a removal leaves: other frames, or fewer than were fed.
@@ -154,14 +151,13 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let mut buffer = stream("b1080");
     let mut decoder = None;
     let mut show = |buffer: &SourceBuffer, t: f64| {
-        let (codec, gop, at, pts) = buffer.video_gop(t).expect("a frame");
-        let picture = shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
-        (picture, at + 1, decoder.as_ref().unwrap().fed)
+        let (codec, gop, _, pts) = buffer.video_gop(t).expect("a frame");
+        shown(decode_shown(&mut decoder, codec, &gop, pts).expect("decodes"))
     };
-    assert_eq!(show(&buffer, 0.55).0, Some(5));
+    assert_eq!(show(&buffer, 0.55), Some(5));
     let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));
     buffer.append(&std::fs::read(&path).expect("fixture")).expect("append");
-    assert_eq!(show(&buffer, 0.65).0, Some(6));
+    assert_eq!(show(&buffer, 0.65), Some(6));
     let decoded = decoder.as_ref().unwrap().decoded;
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }

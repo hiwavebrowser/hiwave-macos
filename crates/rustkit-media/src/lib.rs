@@ -42,8 +42,8 @@ pub mod host;
 pub mod mse;
 /// Silence from the window's thread while the page's is busy.
 pub mod page_sound;
-/// How many decoded pictures a stream makes its decoder hold back.
-pub mod reorder;
+/// Which picture of a MediaSource video is shown when, and what to decode for it.
+pub mod pictures;
 /// VideoToolbox decode of MediaSource's coded video frames (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod vt;
