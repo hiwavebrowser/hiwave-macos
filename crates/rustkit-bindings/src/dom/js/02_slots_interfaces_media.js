@@ -259,6 +259,17 @@
         __rk.mediaSourceWritten = function (el) {
             if (mstate(el).src) loadOwed(el); else if (el.isConnected) mover(el, { ns: 3 });
         };
+        // The MediaSource the element is attached to, or null.
+        function sourceOf(el) {
+            var id = mval(el, 'mse');
+            return id === undefined || !__rk.mseRanges ? null : id;
+        }
+        // Null: not known. A MediaSource's is read live: script reads it straight after `endOfStream()` or a
+        // write of `duration` (Chrome 148, media_new_source_cft148).
+        function lengthOf(el) {
+            var id = sourceOf(el), live = id === null ? null : __rk.mseDuration(id);
+            return live === null ? mval(el, 'duration') : live;
+        }
         media.load = function load() { loadOwed(this); };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
@@ -294,13 +305,13 @@
         getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
         getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
             v = finite(v, 'currentTime');
-            var none = mval(this, 'rs') === 0, duration = mval(this, 'duration');
-            if (mcall(this, 'seek', v) !== 'ok') return;
+            var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id);
+            var end = live ? (live.length ? live[0][1] : 0) : mval(this, 'duration');
+            var to = Math.max(0, !none && end !== null && end < v ? end : v);
+            if (mcall(this, 'seek', none ? v : to) !== 'ok') return;
             // Before metadata it is the default playback start position (Chrome 148:
             // the getter reads it, and the element seeks there once metadata is in).
-            if (none) { mover(this, { t: Math.max(0, v) }); return; }
-            var end = duration === null ? v : Math.min(v, duration);
-            mover(this, { t: Math.max(0, end), seeking: true, ended: false, rs: 1 });
+            mover(this, none ? { t: to } : { t: to, seeking: true, ended: false, rs: 1 });
         });
         getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
             v = finite(v, 'volume');
@@ -379,7 +390,7 @@
         Object.defineProperty(g, 'Audio', { value: Audio, writable: true, configurable: true, enumerable: false });
         getter(media, 'readyState', function () { return mval(this, 'rs'); });
         getter(media, 'networkState', function () { return mval(this, 'ns'); });
-        getter(media, 'duration', function () { var d = mval(this, 'duration'); return d === null ? NaN : d; });
+        getter(media, 'duration', function () { var d = lengthOf(this); return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
         // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
         // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
@@ -427,11 +438,13 @@
         // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
         // as Chrome 148 does at an append's updateend); any other, the engine's state.
         getter(media, 'buffered', function () {
-            var mse = mval(this, 'mse');
-            var live = mse !== undefined && mse !== null && __rk.mseRanges ? __rk.mseRanges(mse) : null;
+            var id = sourceOf(this), live = id === null ? null : __rk.mseRanges(id);
             return ranges(live || mval(this, 'buffered'));
         });
-        getter(media, 'seekable', function () { return ranges(mval(this, 'seekable')); });
+        getter(media, 'seekable', function () {
+            var id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id);
+            return ranges(live || mval(this, 'seekable'));
+        });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mval(this, 'w'); });
         getter(video, 'videoHeight', function () { return mval(this, 'h'); });

@@ -671,6 +671,246 @@
     "source": "second"
    }
   },
+  "the_end_of_the_stream": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "end": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 3,
+    "rs": 1,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 3,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": true,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "another_duration": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "longer": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "shorter": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3.5",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "3.5",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "endless": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "a_duration_before_the_data": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "set": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 0,
+    "seekable": 1,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 0,
+    "seekable": 1,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   }
+  },
   "a_source_after_an_error": {
    "before": {
     "at": 0,

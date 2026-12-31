@@ -2272,7 +2272,14 @@ impl MediaElements {
                 }
             }
             MediaCall::Pause => self.pause(node),
-            MediaCall::Seek(t) => self.seek(node, t),
+            MediaCall::Seek(t) => {
+                // The write held it to the MediaSource's end of that time, which may not be here yet.
+                if self.elements.get(&node).is_some_and(|e| matches!(e.stage, Stage::Mse { .. })) {
+                    self.seek_to(node, t);
+                } else {
+                    self.seek(node, t);
+                }
+            }
             MediaCall::Rate(rate) => {
                 e.play.rate = Some(rate);
                 if rate.is_finite() {
@@ -2444,6 +2451,22 @@ impl MediaElements {
     /// `seeking` at HAVE_METADATA (and `waiting` while playing) now, and the rest when
     /// the host's seek completes.
     fn seek(&mut self, node: usize, time: f64) {
+        let Some(e) = self.elements.get(&node) else {
+            return;
+        };
+        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        if e.state.ready_state == 0 {
+            end = f64::INFINITY;
+        } else if matches!(e.stage, Stage::Mse { .. }) && end.is_infinite() {
+            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
+            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
+            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
+        }
+        self.seek_to(node, time.min(end));
+    }
+
+    /// The same to a time that is known to be in the resource.
+    fn seek_to(&mut self, node: usize, time: f64) {
         let Some(e) = self.elements.get_mut(&node) else {
             return;
         };
@@ -2459,14 +2482,8 @@ impl MediaElements {
             e.play.dirty = true;
             return;
         }
-        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        let time = time.max(0.0);
         let mse = matches!(e.stage, Stage::Mse { .. });
-        if mse && end.is_infinite() {
-            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
-            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
-            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
-        }
-        let time = time.clamp(0.0, end.max(0.0));
         if e.play.seek.is_none() {
             e.play.ready_before_seek = e.state.ready_state;
         }

@@ -501,6 +501,21 @@
         var m = STATE.get(ms);
         return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
+    // Its duration, for the element's `duration`; null once it is detached.
+    __rk.mseDuration = function (id) {
+        var ms = attached(id);
+        return ms ? STATE.get(ms).duration : null;
+    };
+    // The element's `seekable` (MSE §2.4.4): the whole of it, or with no end as far as there is data.
+    __rk.mseSeekable = function (id) {
+        var d = __rk.mseDuration(id);
+        if (d === null) return null;
+        if (d === Infinity) {
+            var list = __rk.mseRanges(id);
+            return list.length ? [[0, list[list.length - 1][1]]] : [];
+        }
+        return d === d ? [[0, d]] : [];
+    };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
         var ms = attached(id);

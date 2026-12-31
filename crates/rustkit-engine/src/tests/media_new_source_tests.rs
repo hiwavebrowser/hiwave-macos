@@ -59,6 +59,11 @@ fn a_source_that_is_removed_changes_nothing() {
 }
 
 #[test]
+fn a_new_duration_reads_at_once() {
+    same_as_chrome(&["the_end_of_the_stream", "another_duration", "a_duration_before_the_data"]);
+}
+
+#[test]
 fn an_empty_source_is_an_error() {
     same_as_chrome(&["an_empty_source"]);
 }

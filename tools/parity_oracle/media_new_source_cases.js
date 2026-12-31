@@ -89,11 +89,23 @@ window.NEW_SOURCE_CASES = (() => {
     a_source_at_the_end: async () => {
       const v = await attached();
       window.__rig.ms.endOfStream();
-      await sleep(100);
       v.currentTime = v.duration;
       await v.play().catch(() => 0);
       for (let i = 0; i < 100 && !v.ended; i++) await sleep(20);
       return after(v, { another });
+    },
+    the_end_of_the_stream: async () => after(await attached(), { end: () => window.__rig.ms.endOfStream(), seek: (v) => { v.currentTime = v.duration; } }),
+    another_duration: async () => after(await attached(), {
+      longer: () => { window.__rig.ms.duration = 30; }, shorter: () => { window.__rig.ms.duration = 3.5; },
+      seek: (v) => { v.currentTime = 9; }, endless: () => { window.__rig.ms.duration = Infinity; },
+    }),
+    a_duration_before_the_data: async () => {
+      const r = new Rig();
+      window.__rig = r;
+      await r.open();
+      names.set(r.v.src, 'first');
+      r.add(AV);
+      return after(r.v, { set: () => { r.ms.duration = 30; } });
     },
     a_source_after_an_error: async () => {
       const v = document.createElement('video');
