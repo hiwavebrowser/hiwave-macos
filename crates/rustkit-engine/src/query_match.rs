@@ -83,7 +83,7 @@ impl SelectorMatcher {
         }) {
             return hit;
         }
-        let valid = Self::selector_list_is_valid(selector) && crate::selector_syntax::is_selector_list(selector);
+        let valid = Self::selector_list_is_valid(selector) && !selector.is_empty();
         let prepared = SelectorMatcher.prepared_selector(selector);
         let has_focus = selector.contains(":focus");
         let form_state = mentions_form_state(selector);
