@@ -101,7 +101,7 @@ pub(crate) fn import_state_data(
     replace: bool,
 ) -> serde_json::Value {
     let msg = crate::ipc::IpcMessage::ImportData { data, replace };
-    let sync = [UserEvent::SyncWorkspaces, UserEvent::SyncTabs];
+    let sync = [UserEvent::SyncWorkspaces, UserEvent::SyncTabs, crate::shelf_list_again()];
     let response = run_tab_mutation_ipc(state, proxy, "Import data response", r#"{"cmd":"import_data"}"#, msg, &sync);
     let mut answer = match response {
         crate::ipc::IpcResponse::Success { data } => data,

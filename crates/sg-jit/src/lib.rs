@@ -4,8 +4,9 @@
 //! - Executable memory allocation is strictly isolated to [`mem::JitArena`] (`MAP_JIT` +
 //!   `pthread_jit_write_protect_np` + `sys_icache_invalidate`; never RWX).
 //! - Kill switch: `HIWAVE_JS_JIT=0` disables JIT compilation globally.
-//! - Exposes a completely safe Rust API (`JitHost`, `JitArena`, `CompiledFn`, `execute`) so
-//!   `sg-vm` retains `#![forbid(unsafe_code)]`.
+//! - `sg-vm` keeps `#![forbid(unsafe_code)]`: nothing here is an `unsafe fn`. Machine code still relies on its one
+//!   caller, the VM, for what neither the types nor a check at entry give. That is listed under "The caller keeps" at
+//!   [`compile_function`], [`CallIc::new`], [`JitHost`] and [`execute`].
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -159,8 +160,10 @@ const _: () = assert!(std::mem::size_of::<CallIc>() == 32);
 
 impl CallIc {
     /// The entry for calls of `compiled`, a function with the number `code_id` and these caches; `lexical` if it takes
-    /// its receiver from the closure. The function and its caches have to stay where they are as long as the slot this
-    /// goes into is in use: the host never unloads a function.
+    /// its receiver from the closure.
+    ///
+    /// The caller keeps: `compiled`, `ic` and `call_ic` belong to the function `code_id`, and stay where they are as long
+    /// as the slot that this goes into is in use, since the entry has their addresses. The VM never unloads a function.
     pub fn new(
         code_id: u32,
         compiled: &CompiledFn,
@@ -359,7 +362,14 @@ pub struct JitHelpers {
     pub iterator_step: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
 }
 
-/// Safe trait implemented by `sg-vm::Vm<S>` to service JIT slow paths with zero `unsafe` in `sg-vm`.
+/// What `sg-vm::Vm<S>` does for compiled code, without `unsafe` of its own.
+///
+/// The caller keeps, in each method:
+/// - what it writes to registers, and the bits it returns as a value, are values of the store that this `execute` runs on;
+/// - a cache entry it fills is true of that store: its shapes, slots and functions exist, and entries go when they do;
+/// - [`JitHost::jit_catch_throw`] answers 0, or the [`CompiledFn::pc_offset`] of an instruction of that same function,
+///   plus 1: machine code goes on there;
+/// - [`JitHost::jit_nursery_range`] is the nursery as it is now.
 pub trait JitHost {
     /// Refuels execution (interrupt check). Returns `0` to continue or `EXIT_INTERRUPTED`.
     fn jit_refuel(&self) -> u32;
@@ -439,15 +449,24 @@ pub trait JitHost {
 }
 
 /// Compiles `func` into ARM64 machine code inside `arena`, returning `None` if the function
-/// is ineligible (e.g. generator/async/direct-eval/too large) or on unsupported targets.
+/// is ineligible (e.g. generator/async/direct-eval/too large), on unsupported targets, or when `arena` has no room left.
+///
+/// The caller keeps: `func` has passed [`sg_bytecode::verify`]. Machine code takes the numbers of registers, constants,
+/// cache slots and jump targets in it as they are.
 pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<CompiledFn> {
     compile::compile_function(arena, func)
 }
 
 /// Executes `compiled` starting at `entry_pc` (`0` for function entry, or a loop target for OSR).
 ///
-/// Safe wrapper: all raw pointers stay within the stack lifetime of this call, `compiled` keeps its code mapped, and the
-/// lengths that machine code relies on are checked here, once.
+/// All raw pointers stay within the stack lifetime of this call, `compiled` keeps its code mapped, and the lengths that
+/// machine code relies on are checked here, once.
+///
+/// The caller keeps:
+/// - `compiled`, `ic` and `call_ic` are those of the function `loaded_id`, and what the caches hold is true of the store
+///   that `host` and `registers` belong to;
+/// - the registers hold values of that store, and `nursery_range` is its nursery;
+/// - `top` is not below the end of the frame, `base` and the function's frame size: what is above `top` can be written over.
 ///
 /// `depth` is how many frames are under this one, `stack_limit` the address on the native stack below which compiled
 /// code no longer calls compiled code itself but asks the host.

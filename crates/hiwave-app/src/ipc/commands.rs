@@ -936,19 +936,13 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             })
         }
         "new_workspace" => {
-            let mut state = state.lock().unwrap();
-            let ws_id = state.shell.create_workspace("New Workspace".to_string());
-            if let Err(e) = state.save_workspace_state() {
-                warn!("Failed to persist workspace state: {}", e);
-            }
-            Some(serde_json::json!({
-                "action": "workspace_created",
-                "workspace_id": ws_id.0.to_string()
-            }))
+            let _ = handle_create_workspace(state, "New Workspace");
+            Some(serde_json::json!({ "action": "workspace_created" }))
         }
-        "focus_mode" => Some(serde_json::json!({
-            "action": "toggle_focus_mode"
-        })),
+        "focus_mode" => {
+            let _ = handle_toggle_focus_mode(state);
+            Some(serde_json::json!({ "action": "toggle_focus_mode" }))
+        }
         "reload" => Some(serde_json::json!({
             "action": "reload"
         })),

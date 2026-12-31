@@ -39,6 +39,10 @@ fn font_loader_enforces_byte_budget_and_evicts_partition() {
         loader.loaded_bytes(),
         FONT_CACHE_MAX_BYTES
     );
+    let (held, file) = (loader.loaded_bytes(), std::sync::Arc::new(vec![0u8; 1000]));
+    loader.insert_shared(face(5), file.clone());
+    loader.insert_shared(face(6), file);
+    assert_eq!(loader.loaded_bytes(), held + 1000, "a file two rules share counts once");
     let rule_b = make_rule("FaceB", "https://b.example/b.woff2");
     loader.insert_loaded(FontCacheKey::new(site_b.clone(), &rule_b), vec![0u8; 1024]);
     loader.evict_partition(&site_a);
