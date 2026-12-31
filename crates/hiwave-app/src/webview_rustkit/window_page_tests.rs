@@ -553,3 +553,113 @@ fn an_emptied_view_has_no_accessibility_tree() {
     w.go("/no-answer", NavInitiator::Page);
     w.holds(Duration::from_millis(500), |w| assert!(w.view.accessibility.borrow().is_none()));
 }
+
+/// Page A says a title, takes the focus, asks for a menu, to go to page B and to close its tab. The window
+/// has heard nothing of it when the last tab closes, and hears nothing of it after.
+#[test]
+fn nothing_of_an_unloaded_page_comes_back() {
+    let w = Window::on_a();
+    let view = &w.view;
+    let _ = view.take_chrome_updates();
+    view.set_close_rights(true);
+    view.secondary_down(20.0, 20.0);
+    let mut said = view.eval_answer(
+        "document.title = 'late'; var f = document.body.appendChild(document.createElement('input')); f.focus(); \
+         window.close(); location.href = '/b'; 'said'",
+    );
+    let deadline = Instant::now() + crate::HELD_LIMIT;
+    while said.try_recv().is_err() {
+        assert!(Instant::now() < deadline, "the page never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    view.unload_to_blank();
+    let mut told = ChromeUpdates::default();
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        view.process_events();
+        let updates = view.take_chrome_updates();
+        told.url = updates.url.or(told.url);
+        told.title = updates.title.or(told.title);
+        assert_eq!(view.take_script_navigation(), None);
+        assert_eq!(view.take_context_menu(), None);
+        assert!(!view.take_close_request());
+        assert!(!view.page_focused.get() && !view.page_text_focused.get(), "the focus");
+        assert_eq!(w.picture(), "blank");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((told.url.as_deref(), told.title.as_deref()), (Some(""), Some("")));
+    assert_eq!((view.current_url.borrow().clone(), view.current_title.borrow().clone()), (None, None));
+    // The next page's own reports do come.
+    view.wry_load_url(&format!("{}/b", w.base)).unwrap();
+    let deadline = Instant::now() + crate::HELD_LIMIT;
+    while w.picture() != "blue" || view.current_title.borrow().as_deref() != Some("B") {
+        assert!(Instant::now() < deadline, "page B never came");
+        view.process_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Back in the tab opened after the last one closed does not lead to the closed tab's pages; a tab that is still
+/// open (moved to another workspace) has its own again.
+#[test]
+fn an_unloaded_view_does_not_go_back_to_the_closed_tabs_pages() {
+    use crate::webview::IWebContent as _;
+    for closed in [true, false] {
+        let mut w = Window::on_a();
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", "page B");
+        assert!(w.view.can_go_back());
+        let tab = w.view.page_tab().unwrap();
+        if closed {
+            w.state.lock().unwrap().close_tab(hiwave_core::types::TabId(tab)).unwrap();
+        }
+        w.view.unload_to_blank();
+        assert!(!w.view.can_go_back(), "closed {closed}: no tab");
+        w.view.set_storage_tab(tab + 1);
+        assert!(!w.view.can_go_back(), "closed {closed}: another tab");
+        w.view.set_storage_tab(tab);
+        assert_eq!(w.view.can_go_back(), !closed, "closed {closed}: the tab");
+    }
+}
+
+/// Page code that panics, for the page `/panic`.
+struct Breaks;
+
+impl rustkit_net::InterceptHandler for Breaks {
+    fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
+        assert!(request.url.path() != "/panic", "page code panics (test)");
+        rustkit_net::InterceptAction::Allow
+    }
+}
+
+/// The page broke and its tab closed before the window saw it: the view stays empty, and the next page has a new thread.
+#[test]
+fn a_page_that_broke_as_it_was_unloaded_shows_no_error_page() {
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(Breaks));
+    let view = RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300));
+    let base = server();
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + crate::EVENT_LIMIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    view.wry_load_url(&format!("{base}/panic")).unwrap();
+    wait_for("the page broke", &|| view.content.as_ref().unwrap().failure().is_some());
+    view.unload_to_blank();
+    for _ in 0..40 {
+        view.process_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((view.current_url.borrow().clone(), view.recovery.failed_url.borrow().clone()), (None, None));
+    assert!(view.recovery.restarts.borrow().is_empty(), "an error page was made");
+    assert!(!view.nav_reload(), "Reload has no page");
+    view.wry_load_url(&format!("{base}/b")).unwrap();
+    wait_for("page B", &|| {
+        view.process_events();
+        view.current_title.borrow().as_deref() == Some("B")
+    });
+}

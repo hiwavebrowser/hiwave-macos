@@ -7,6 +7,33 @@ async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rust
     fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
 }
 
+/// Whether every URL of a script's fetch, redirects included, is of the frame's origin: what a module of a frame must be.
+fn of_the_frame(frame: &Url, response: &rustkit_net::Response) -> bool {
+    !script_error_detail::of_response(Some(frame), response)
+}
+
+/// The answer to a module a frame's graph asks for.
+async fn fetch_frame_module(
+    loader: &ResourceLoader,
+    referrer: &SubresourceReferrer,
+    frame: &Url,
+    wanted: &rustkit_js::WantedModule,
+) -> Result<rustkit_js::FetchedModule, String> {
+    let other_origin = || "not same-origin with the frame".to_string();
+    let url = Url::parse(&wanted.url).ok().filter(|url| url.origin() == frame.origin()).ok_or_else(other_origin)?;
+    let response = fetch_in_turn(loader, referrer.get_for(url, RequestDestination::Script)).await.map_err(|e| e.to_string())?;
+    if !of_the_frame(frame, &response) {
+        return Err(other_origin());
+    }
+    if !response.ok() {
+        return Err(format!("status {}", response.status.as_u16()));
+    }
+    let final_url = response.url.to_string();
+    let eligible = script_cors::integrity_eligible(Some(frame), &response, false);
+    let source = response.text_with_integrity(wanted.integrity.as_deref(), eligible).await.map_err(|e| e.to_string())?;
+    Ok(rustkit_js::FetchedModule { final_url, source })
+}
+
 fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
     did_work && turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)
 }
@@ -958,6 +985,7 @@ impl Engine {
                         }
                         let fetched = fetch_in_turn(&loader, referrer.get_for(url.clone(), RequestDestination::Script)).await;
                         match fetched {
+                            Ok(response) if is_module && !of_the_frame(&target, &response) => continue,
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
                                 child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
@@ -1008,24 +1036,7 @@ impl Engine {
                             break;
                         }
                         for requested in wanted {
-                            let outcome = match Url::parse(&requested.url) {
-                                Ok(u) if u.origin() == target.origin() => {
-                                    match fetch_in_turn(&loader, referrer.get_for(u.clone(), RequestDestination::Script)).await {
-                                        Ok(response) if response.ok() => {
-                                            let final_url = response.url.to_string();
-                                            let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
-                                            response
-                                                .text_with_integrity(requested.integrity.as_deref(), eligible)
-                                                .await
-                                                .map(|source| rustkit_js::FetchedModule { final_url, source })
-                                                .map_err(|e| e.to_string())
-                                        }
-                                        Ok(response) => Err(format!("status {}", response.status.as_u16())),
-                                        Err(e) => Err(e.to_string()),
-                                    }
-                                }
-                                _ => Err("not same-origin with the frame".to_string()),
-                            };
+                            let outcome = fetch_frame_module(&loader, &referrer, &target, &requested).await;
                             child.supply_module(&requested, outcome);
                         }
                     }
