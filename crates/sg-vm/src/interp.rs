@@ -1121,10 +1121,6 @@ impl<S: Store> Vm<S> {
         let mut at = entry;
         let resumed = self.resuming.take();
         let under = bridge.frames();
-        if construct {
-            // What calls has noted itself.
-            self.origin.constructs.set(None);
-        }
         let (mut pc, mut base) = (resumed.map_or(0, |on| on.pc as usize), start);
         let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, under.saturating_sub(1))? });
         store.set_top(top);
@@ -1442,8 +1438,10 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                if construct { self.origin.constructs.set(Some((at.id, (pc as u32).wrapping_sub(1)))); }
-                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, under + frames.len()));
+                                if construct { self.origin.aside.set(Some((at.id, (pc as u32).wrapping_sub(1)))); }
+                                let made = self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, under + frames.len());
+                                if construct { self.origin.aside.set(None); }
+                                let (call_base, end, caller_realm) = ok!(made);
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
                                 self.origin.push_call(call_base as u32, number, u32::from(argc), construct, pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }

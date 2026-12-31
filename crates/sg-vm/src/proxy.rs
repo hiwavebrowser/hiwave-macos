@@ -56,7 +56,7 @@ impl<S: Store> Vm<S> {
                 return Ok(own.value);
             }
         }
-        let _frame = self.origin.constructs.take().map(|(id, pc)| self.origin.enter_interpreted(id, pc));
+        let _frame = self.origin.enter_aside();
         let registers = self.store.registers();
         let cx = Scope::open(self);
         let saved = cx.root(registers[intrinsic::SCRATCH].get())?;
@@ -491,6 +491,7 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_define_own(&self, proxy: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        let _frame = self.origin.enter_aside();
         if matches!(key, Key::Private(_)) {
             return Ok(false);
         }

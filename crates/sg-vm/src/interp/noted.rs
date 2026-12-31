@@ -6,7 +6,7 @@
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Class, Store, Word};
+use crate::store::{Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -110,13 +110,11 @@ impl<S: Store> Vm<S> {
 
     /// A member or a field is defined. A constructor may have put a proxy in the place of the new object.
     #[inline(never)]
-    pub(super) fn member_op(&self, at: At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
-        let Op::DefineMember { o, .. } = *op else { return Ok(()) };
-        let object = r[usize::from(o)].get();
-        if object.is_object() && self.store.class(object) == Class::Proxy {
-            return self.object_op_noted(at, op, r);
-        }
-        self.object_op(op, r, at.0)
+    pub(super) fn member_op(&self, (at, next): At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        self.origin.aside.set(Some((at.id, (next as u32).wrapping_sub(1))));
+        let done = self.object_op(op, r, at);
+        self.origin.aside.set(None);
+        done
     }
 
     /// `await` and what an async function ends with. An object is asked for its `then`.
