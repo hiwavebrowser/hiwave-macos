@@ -224,17 +224,20 @@
     define('ResizeObserver', ResizeObserver);
 
     function px(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
-    // The content box: 0 by 0 for a target with no box, whose style is not read (a read of a hidden
-    // element's has every build style the page's hidden parts), and for inline text (`width: auto`).
-    // An svg shape's is its bounding box.
+    var REPLACED = /^(IMG|VIDEO|CANVAS|IFRAME|INPUT|SELECT|TEXTAREA|BUTTON|OBJECT|EMBED|SVG)$/i;
+    // The content box: 0 by 0 for a target with no box, whose style is not read (a hidden element's
+    // would be made for it), and for inline text, which has no box of its own size. An svg shape's is its
+    // bounding box.
     function contentBox(target) {
+        var none = { w: 0, h: 0, x: 0, y: 0, none: true };
         var plain = target instanceof Element && !(target instanceof SVGElement);
-        if (plain ? !__rk.observedBox(target) : !target.getClientRects().length) return { w: 0, h: 0, x: 0, y: 0 };
+        if (plain ? !__rk.observedBox(target) : !target.getClientRects().length) return none;
         if (!plain && target.ownerSVGElement && typeof target.getBBox === 'function') {
             var b = target.getBBox();
             return { w: b.width, h: b.height, x: 0, y: 0 };
         }
         var cs = g.getComputedStyle(target);
+        if (cs.display === 'inline' && !REPLACED.test(target.localName)) return none;
         return { w: px(cs.width), h: px(cs.height), x: px(cs.paddingLeft), y: px(cs.paddingTop) };
     }
     // Whether an observer has a size to report: only then is it held for a frame (with nothing
@@ -257,7 +260,8 @@
             if (!st || (st.w === w && st.h === h)) return;
             st.w = w; st.h = h;
             // An svg shape has no `offsetWidth`: its bounding box here too.
-            var bw = target.offsetWidth === undefined ? w : target.offsetWidth, bh = target.offsetHeight === undefined ? h : target.offsetHeight;
+            var bw = box.none || target.offsetWidth === undefined ? w : target.offsetWidth;
+            var bh = box.none || target.offsetHeight === undefined ? h : target.offsetHeight;
             var size = function (i, b) { return Object.freeze([Object.freeze({ inlineSize: i, blockSize: b })]); };
             ro._queue.push({
                 target: target,
