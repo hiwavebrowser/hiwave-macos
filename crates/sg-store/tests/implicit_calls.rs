@@ -28,7 +28,9 @@ fn thrown(jit: bool, turns: u32, declared: &str, does: &str) -> (Vec<u32>, Vec<S
     );
     let main = sg_bytecode::compile(&source, 1 << 20).expect("compiles");
     let ended = vm.run(vm.load(&main).expect("verifies"));
-    assert_eq!(ended.map(|_| ()), Err(Halt::Throw), "{does}");
+    // What a promise is made of catches what is thrown there.
+    let caught = matches!(ended, Ok(_)) && does.starts_with("(async");
+    assert!(caught || matches!(ended, Err(Halt::Throw)), "{does}");
     let frames = vm.take_throw_frames();
     let names = frames.iter().map(|f| format!("{} {}:{}", f.function, f.line, f.column)).collect();
     (frames.iter().map(|f| f.line).collect(), names)
@@ -53,6 +55,21 @@ fn the_function_that_runs_page_code_by_an_operation_is_in_the_frames() {
             }
         }
     }
-    assert_eq!(cases, 57);
+    assert_eq!(cases, 66);
     assert!(wrong.is_empty(), "{} not as expected:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A function in a block of a script writes the global `var` of its name, which may have a setter by then. Chrome's
+/// answer is pairs148.json, made with the other one.
+#[test]
+fn a_script_that_writes_a_global_by_a_declaration_is_in_the_frames() {
+    let first = "function say() { throw new Error(\"m\"); }\nObject.defineProperty(globalThis, \"gs\", { set() { say(); }, configurable: true });";
+    let second = "\n{ function gs() {} }";
+    for jit in [false, true] {
+        let vm = vm(jit);
+        let run = |source: &str| vm.run(vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies")).map(|_| ());
+        assert_eq!((run(first), run(second)), (Ok(()), Err(Halt::Throw)));
+        let frames: Vec<_> = vm.take_throw_frames().into_iter().map(|f| (f.function, f.line)).collect();
+        assert_eq!(frames, [("say".to_owned(), 1), ("set".to_owned(), 2), (String::new(), 2)], "compiled {jit}");
+    }
 }
