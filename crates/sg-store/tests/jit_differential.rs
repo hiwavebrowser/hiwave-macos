@@ -972,11 +972,11 @@ fn jit_calls_from_native_code_count_like_the_interpreter() {
     const LIMIT: u64 = 32;
     for (name, each) in FROM_NATIVE {
         for own in LIMIT - 2..=LIMIT + 2 {
-            for (kind, body) in [
-                ("plain", "for (var k = 0; k < own; k++) {}"),
-                ("finally", "try { for (var k = 0; k < own; k++) {} } finally { print('ended', k); }"),
-                ("a loop in finally", "try { for (var k = 0; k < own; k++) {} } finally { for (var j = 0; j < 3; j++) print('round', j); }"),
-                ("catch", "try { for (var k = 0; k < own; k++) {} throw 1; } catch (e) { for (var j = 0; j < 2; j++) {} }"),
+            for (kind, more, body) in [
+                ("plain", 0, "for (var k = 0; k < own; k++) {}"),
+                ("finally", 0, "try { for (var k = 0; k < own; k++) {} } finally { print('ended', k); }"),
+                ("a loop in finally", 3, "try { for (var k = 0; k < own; k++) {} } finally { for (var j = 0; j < 3; j++) print('round', j); }"),
+                ("catch", 2, "try { for (var k = 0; k < own; k++) {} throw 1; } catch (e) { for (var j = 0; j < 2; j++) {} }"),
             ] {
                 let source = format!(
                     "{each} var own = 1; function f() {{ {body} }} for (var i = 0; i < 20; i++) each(f); \
@@ -984,7 +984,7 @@ fn jit_calls_from_native_code_count_like_the_interpreter() {
                 );
                 let (jit, plain) = (run_under_limit(&source, Some(LIMIT), true), run_under_limit(&source, Some(LIMIT), false));
                 assert_eq!((jit.0, &jit.1), (plain.0, &plain.1), "{name}, {kind}, {own} rounds");
-                assert_eq!(jit.1.is_ok(), own <= LIMIT, "{name}, {kind}, {own} rounds");
+                assert_eq!(jit.1.is_ok(), own + more <= LIMIT, "{name}, {kind}, {own} rounds");
             }
         }
     }
