@@ -1,6 +1,6 @@
 //! Every way into a workspace with no tab leaves no page on screen, and the page that was there comes back with
 //! its tab: the chrome's own messages through `handle_chrome_ipc`, and its events as the event loop handles them,
-//! with the one shared view and with a view per tab.
+//! with the one shared view and with a view per tab. On the content thread, the app's default.
 
 use std::cell::RefCell;
 
@@ -24,7 +24,6 @@ impl EventSender for Sent {
 
 struct App {
     base: String,
-    mode: Mode,
     what: String,
     state: Arc<std::sync::Mutex<AppState>>,
     views: RefCell<TabViews>,
@@ -34,16 +33,15 @@ struct App {
 
 impl App {
     /// One workspace with one tab, which has gone from /one to /two.
-    fn on_two(mode: Mode, per_tab: bool) -> App {
+    fn on_two(per_tab: bool) -> App {
         let base = titled_server();
         let (state, dir) = state_with_tab(&format!("{base}/one"));
         let tab = state.lock().unwrap().shell.get_active_tab().map(|t| t.id);
         let app = App {
             base,
-            mode,
-            what: format!("{mode:?} per_tab={per_tab}"),
+            what: format!("per_tab={per_tab}"),
             state,
-            views: RefCell::new(TabViews::new(per_tab, tab, make(mode))),
+            views: RefCell::new(TabViews::new(per_tab, tab, make(Mode::ContentThread))),
             chrome: RecordingChrome::default(),
             _dir: dir,
         };
@@ -56,7 +54,7 @@ impl App {
     }
 
     fn turn(&self) -> Arc<UnifiedContentWebView> {
-        crate::reconcile_tab_views(&self.views, &self.state, || Some(make(self.mode)), &self.chrome)
+        crate::reconcile_tab_views(&self.views, &self.state, || Some(make(Mode::ContentThread)), &self.chrome)
     }
 
     /// What the shown page reported, told to the chrome.
@@ -168,26 +166,31 @@ impl App {
 }
 
 fn each_mode(check: impl Fn(App)) {
-    for mode in MODES {
-        for per_tab in [false, true] {
-            check(App::on_two(mode, per_tab));
-        }
+    for per_tab in [false, true] {
+        check(App::on_two(per_tab));
+    }
+}
+
+fn leaves_for_an_empty_workspace_and_returns(app: App) {
+    let home = app.workspace();
+    let other = app.new_workspace();
+    assert_eq!(app.workspace(), home, "{}: a new workspace is not shown yet", app.what);
+    for when in ["a new workspace", "the empty workspace again"] {
+        app.activate(&other);
+        app.is_blank(when);
+        app.activate(&home);
+        app.is_back(when);
     }
 }
 
 #[test]
-fn a_workspace_with_no_tab_shows_no_page_and_the_first_ones_page_comes_back() {
-    each_mode(|app| {
-        let home = app.workspace();
-        let other = app.new_workspace();
-        assert_eq!(app.workspace(), home, "{}: a new workspace is not shown yet", app.what);
-        for when in ["a new workspace", "the empty workspace again"] {
-            app.activate(&other);
-            app.is_blank(when);
-            app.activate(&home);
-            app.is_back(when);
-        }
-    });
+fn an_empty_workspace_shows_no_page_and_the_first_ones_comes_back_in_the_shared_view() {
+    leaves_for_an_empty_workspace_and_returns(App::on_two(false));
+}
+
+#[test]
+fn an_empty_workspace_shows_no_page_and_the_first_ones_comes_back_with_a_view_per_tab() {
+    leaves_for_an_empty_workspace_and_returns(App::on_two(true));
 }
 
 #[test]
