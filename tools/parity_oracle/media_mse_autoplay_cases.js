@@ -34,7 +34,37 @@ window.AUTOPLAY_CASES = (() => {
     }
     return end(r);
   };
+  // play() before there is data: the events, and how each promise ended, in order.
+  const early = async (start) => {
+    const r = new Rig();
+    window.__rig = r;
+    const open = new Promise((done) => r.ms.addEventListener('sourceopen', done, { once: true }));
+    document.body.appendChild(r.v);
+    const play = (name) => r.v.play().then(() => r.mark(`${name} resolved`), (e) => r.mark(`${name} ${e.name}`));
+    await start(r, URL.createObjectURL(r.ms), play, open);
+    await open;
+    await sleep(150);
+    r.mark('data');
+    r.add(AV);
+    await fill(r);
+    await sleep(700);
+    const t = r.v.currentTime;
+    await sleep(300);
+    const order = r.log.filter((l) => /^(v:(emptied|play|waiting|playing|pause|loadeddata|canplay):|<(play|data))/.test(l)).map((l) => (l[0] === '<' ? l : l.split(':')[1]));
+    return { order, paused: r.v.paused, rs: r.v.readyState, moved: r.v.currentTime > t && t > 0 };
+  };
   return {
+    play_with_the_source: () => early((r, url, play) => { r.v.src = url; play('play'); }),
+    play_before_the_source: () => early(async (r, url, play) => { play('play'); await sleep(150); r.v.src = url; }),
+    play_when_open: () => early(async (r, url, play, open) => { r.v.src = url; await open; play('play'); await sleep(50); }),
+    // A player that changes its mind: a first MediaSource, played, then the one with the data.
+    play_then_another_source: () => early(async (r, url, play) => {
+      r.v.src = URL.createObjectURL(new MediaSource());
+      play('play');
+      await sleep(150);
+      r.v.src = url;
+      play('play again');
+    }),
     muted: () => run(true, 'before'),
     muted_set_when_attached: () => run(true, 'attached'),
     muted_set_when_ready: () => run(true, 'ready'),
