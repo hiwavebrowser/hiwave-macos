@@ -216,3 +216,39 @@ fn pause_seek_and_mute_do_not_wait_for_the_turn() {
     run(&mut page, 40);
     assert!(!muted(&page), "and heard again");
 }
+
+/// The tab is closed or muted while the page is busy: the window's thread silences it, and the
+/// page's does not start it again before it got to that (`PageSound`; the commands that do this are
+/// in `page_sound_tests`).
+#[test]
+fn the_window_silences_a_busy_page() {
+    let mut page = playing(3);
+    let runs = |page: &Page| queue(page).expect("an output").1;
+    let sound = page.engine.page_sound.clone();
+    let window = sound.clone();
+    std::thread::spawn(move || window.stop()).join().unwrap();
+    assert!(!runs(&page), "silent at once");
+    run(&mut page, 300);
+    assert!(!runs(&page), "started again");
+    sound.resume();
+    run(&mut page, 400);
+    assert!(runs(&page), "plays on");
+    let (audio, position) = in_turn();
+    assert!((audio - position).abs() < IN_STEP, "sound {audio}, position {position}");
+}
+
+/// The tab is closed between `play()` and the turn that starts the output.
+#[test]
+fn a_page_that_is_closed_as_its_sound_starts_stays_silent() {
+    let mut page = opened(
+        "r.add('audio/mp4; codecs=\"mp4a.40.2\"'); \
+         for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s']) await r.append(0, '/a/' + s)",
+    );
+    script(&mut page, "r.v.play()");
+    page.engine.page_sound.stop();
+    for _ in 0..20 {
+        run(&mut page, 20);
+        assert!(queue(&page).is_none_or(|(_, runs, _)| !runs), "it plays");
+    }
+    assert!(queue(&page).is_some(), "the output was made");
+}

@@ -22,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rustkit_js::ViewControl;
+use rustkit_media::page_sound::PageSound;
 use rustkit_viewhost::Bounds;
 use tokio::sync::oneshot;
 use url::Url;
@@ -125,6 +126,7 @@ struct ThreadState {
 struct Started {
     tx: Sender<PageCmd>,
     wake: Arc<tokio::sync::Notify>,
+    sound: Arc<PageSound>,
     events: Receiver<PageEvent>,
     boot: Receiver<Result<Boot, String>>,
     join: JoinHandle<()>,
@@ -140,12 +142,16 @@ struct Started {
 /// puts the new thread's channel in.
 #[derive(Clone)]
 struct CmdSender {
-    to: Arc<Mutex<(Sender<PageCmd>, Arc<tokio::sync::Notify>)>>,
+    to: Arc<Mutex<(Sender<PageCmd>, Arc<tokio::sync::Notify>, Arc<PageSound>)>>,
 }
 
 impl CmdSender {
     fn send(&self, cmd: PageCmd) -> Result<(), mpsc::SendError<PageCmd>> {
         let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        // A page that is left, closed or muted is silent now, however long it takes to hear of it.
+        if cmd.silences() {
+            to.2.stop();
+        }
         let sent = to.0.send(cmd);
         // A permit is kept when the thread is not waiting yet, so a
         // command sent during a turn still ends the sleep after it.
@@ -226,7 +232,7 @@ impl ContentThread {
         let accessibility_generation = Arc::new(AtomicU64::new(1));
         let started = Self::start(&builder, bounds, stack_bytes, &nav_seq, &accessibility_generation)?;
         Ok(Self {
-            cmd: CmdSender { to: Arc::new(Mutex::new((started.tx, started.wake))) },
+            cmd: CmdSender { to: Arc::new(Mutex::new((started.tx, started.wake, started.sound))) },
             events: RefCell::new(started.events),
             boot_rx: Mutex::new(Some(started.boot)),
             boot: Mutex::new(None),
@@ -249,6 +255,8 @@ impl ContentThread {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let cmd_wake = Arc::new(tokio::sync::Notify::new());
         let cmd_wake_for_thread = Arc::clone(&cmd_wake);
+        let sound = Arc::<PageSound>::default();
+        let sound_for_thread = Arc::clone(&sound);
         let (ev_tx, ev_rx) = mpsc::channel();
         let (boot_tx, boot_rx) = mpsc::channel();
         let nav_for_thread = Arc::clone(nav_seq);
@@ -272,6 +280,7 @@ impl ContentThread {
                     let mut engine = builder
                         .build_page(nav_for_thread)
                         .map_err(|e| e.to_string())?;
+                    engine.page_sound = sound_for_thread;
                     let view = engine.create_page_view(bounds).map_err(|e| e.to_string())?;
                     let control = engine
                         .view_control(view)
@@ -341,7 +350,7 @@ impl ContentThread {
                 crate::script_net::poke_live_turn();
             })
             .map_err(|e| ContentThreadError::Spawn(e.to_string()))?;
-        Ok(Started { tx: cmd_tx, wake: cmd_wake, events: ev_rx, boot: boot_rx, join, state })
+        Ok(Started { tx: cmd_tx, wake: cmd_wake, sound, events: ev_rx, boot: boot_rx, join, state })
     }
 
     /// Why this page will not answer any more, if so: its thread panicked,
@@ -363,7 +372,7 @@ impl ContentThread {
     pub fn restart(&self, bounds: Bounds) -> Result<(), ContentThreadError> {
         self.shutdown();
         let started = Self::start(&self.builder, bounds, self.stack_bytes, &self.nav_seq, &self.accessibility_generation)?;
-        *self.cmd.to.lock().unwrap_or_else(|e| e.into_inner()) = (started.tx, started.wake);
+        *self.cmd.to.lock().unwrap_or_else(|e| e.into_inner()) = (started.tx, started.wake, started.sound);
         *self.events.borrow_mut() = started.events;
         *self.boot.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.boot_rx.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.boot);
@@ -476,6 +485,16 @@ impl ContentThread {
             reply,
         });
         rx
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sound(&self) -> Arc<PageSound> {
+        Arc::clone(&self.cmd.to.lock().unwrap().2)
+    }
+
+    /// Mute the page with `script`: silent at once, however busy the page is.
+    pub fn mute(&self, script: &str) {
+        self.enqueue(PageCmd::Mute { script: script.to_string() });
     }
 
     /// The Inspector console's input line: cancelled, not run, if the page

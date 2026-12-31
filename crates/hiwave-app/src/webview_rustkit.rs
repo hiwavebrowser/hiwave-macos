@@ -2215,6 +2215,15 @@ impl RustKitView {
         Ok(())
     }
 
+    /// The tab's mute: every media element on the page.
+    pub fn mute_media(&self, muted: bool) {
+        let script = crate::tab_views::mute_script(muted);
+        match &self.content {
+            Some(thread) if muted => thread.mute(&script),
+            _ => drop(self.execute_script_sync(&script)),
+        }
+    }
+
     /// Set bounds (WRY compatibility method).
     pub fn wry_set_bounds(&self, rect: crate::Rect) -> Result<(), String> {
         use rustkit_viewhost::Bounds;

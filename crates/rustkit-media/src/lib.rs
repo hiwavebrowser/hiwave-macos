@@ -40,6 +40,8 @@ pub mod fmp4;
 pub mod host;
 /// MediaSource's coded-frame state machine (MEDIA-AVF Milestone 2).
 pub mod mse;
+/// Silence from the window's thread while the page's is busy.
+pub mod page_sound;
 /// VideoToolbox decode of MediaSource's coded video frames (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod vt;

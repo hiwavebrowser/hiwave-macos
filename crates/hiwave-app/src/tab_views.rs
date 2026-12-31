@@ -209,7 +209,7 @@ impl TabViews {
         let Some(UnifiedContentWebView::RustKit(view)) = content.map(|c| &**c) else {
             return false;
         };
-        let _ = view.wry_evaluate_script(&mute_script(muted));
+        view.mute_media(muted);
         true
     }
 

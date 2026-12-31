@@ -6846,6 +6846,12 @@ fn main() {
                             let _ = proxy.send_event(UserEvent::SyncTabs);
                             return;
                         }
+                        #[cfg(target_os = "macos")]
+                        if is_active {
+                            let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
+                            view.mute_media(new_muted);
+                        }
+                        #[cfg(not(target_os = "macos"))]
                         if is_active {
                             let script = if new_muted {
                                 "document.querySelectorAll('video, audio').forEach(el => el.muted = true);"
