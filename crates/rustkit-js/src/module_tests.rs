@@ -854,3 +854,34 @@ fn a_dropped_frames_module_that_waited_does_nothing() {
     rt.evaluate_script("log.push(theirs.includes('main 5'), log.includes('main 5'));").unwrap();
     assert!(log(&mut rt).ends_with("false,false"), "{}", log(&mut rt));
 }
+
+/// A module's function makes the namespace object at its first use, which may be after its realm was dropped. The page
+/// calls it. Its own modules, if it has any, are not taken for the frame's.
+#[test]
+fn a_dropped_frames_namespace_is_not_made_from_the_pages_modules() {
+    for (modules, dropped) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut rt = runtime();
+        let mut site = Site::new(&[
+            ("https://site.test/own.js", "import * as two from './two.js'; log.push(two.v);"),
+            ("https://site.test/two.js", "export const v = 1;"),
+            ("https://site.test/dep.js", "export const v = 7;"),
+            ("https://site.test/main.js", "import * as ns from './dep.js'; globalThis.look = () => { const all = ns; return Object.keys(all).join() + all.v; };"),
+        ]);
+        if modules {
+            assert_eq!(run(&mut rt, &mut site, "https://site.test/own.js").1, ModuleState::Done);
+        }
+        let frame = frame_of(&mut rt);
+        let page = rt.enter_realm(frame);
+        assert_eq!(run(&mut rt, &mut site, "https://site.test/main.js").1, ModuleState::Done);
+        rt.enter_realm(page);
+        rt.evaluate_script("var look = frame.look;").unwrap();
+        if dropped {
+            assert!(rt.drop_realm(frame));
+        }
+        let answer = rt.evaluate_script("log.push(look());");
+        assert_eq!(answer.is_err(), dropped, "{modules}: {answer:?}");
+        rt.evaluate_script("log.push('on');").unwrap();
+        let expected = [if modules { "1," } else { "" }, if dropped { "" } else { "v7," }, "on"].concat();
+        assert_eq!(log(&mut rt), expected);
+    }
+}
