@@ -383,7 +383,7 @@ fn a_running_animation_on_an_inherited_property_reaches_the_children() {
             "<div id=p><span id=s>x<em id=e>y</em></span></div><div id=w></div>",
             "document.getElementById('w').style.width = (10 + n % 50) + 'px';",
         ),
-        Some(false),
+        Some(true),
     );
 }
 

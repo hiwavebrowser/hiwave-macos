@@ -864,6 +864,9 @@ mod flex_item_child_max_height_tests;
 #[path = "tests/forced_subtree_build_tests.rs"]
 mod forced_subtree_build_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/animated_splice_tests.rs"]
+mod animated_splice_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/flex_item_paint_order_tests.rs"]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]

@@ -734,11 +734,16 @@ impl layout_ctx::LayoutCtx {
         let mut animated = lay.animated_now();
         animated.extend(lay.script_unlaid_animated.borrow().iter());
         animated.retain(|raw| Engine::node_connected(document, *raw));
+        let mut known = std::collections::HashSet::new();
         for raw in written.iter().chain(&animated) {
             let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
-            if !drawn_by.contains(&raw) {
+            if known.insert(raw) {
                 drawn_by.push(raw);
             }
+        }
+        // As for writes (`SCRIPT_RESTYLE_MAX_WRITTEN`): so many roots cost more than the page.
+        if !animated.is_empty() && drawn_by.len() > SCRIPT_RESTYLE_MAX_WRITTEN {
+            return miss("too many animated elements");
         }
         // Cluster D: a kept inline svg whose paint moved with no write reaching it (a `:focus` or
         // `:hover` paint rule, the paint map of another build's element state) is built again: its
