@@ -1,0 +1,127 @@
+//! What an instruction of the interpreter does that may run code of the page without being a call: conversions, `...`,
+//! `instanceof`, iterators, proxies. What they call has no [`Trace`](super::Trace) that says who made it, so the
+//! interpreter notes its instruction first. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
+//!
+//! Only an operand that can have such code is noted. Numbers, strings and plain fields pay nothing for it.
+
+use super::{Halt, Loaded, Relation, Vm};
+use crate::numeric::Operator;
+use crate::store::{Store, Word};
+use sg_bytecode::{Op, NEAR};
+use std::cell::Cell;
+
+/// A function and where it goes on after the instruction it is at.
+type At<'a> = (&'a Loaded, usize);
+type R<T> = Result<T, Halt>;
+
+impl<S: Store> Vm<S> {
+    /// Does `f`, with the function in the frames of what it runs. The loop has no closure of its own for this: one that
+    /// borrows the loop's state would keep that state out of registers.
+    #[inline(always)]
+    pub(super) fn noted<T>(&self, (at, next): At<'_>, f: impl FnOnce() -> T) -> T {
+        let _frame = self.origin.enter_interpreted(at.id, next.saturating_sub(1) as u32);
+        f()
+    }
+
+    /// [`Vm::object_op`] for the instructions that may run code of the page whatever they are given.
+    #[inline(never)]
+    pub(super) fn object_op_noted(&self, at: At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        self.noted(at, move || self.object_op(op, r, at.0))
+    }
+
+    #[inline(always)]
+    pub(super) fn add_at(&self, at: At<'_>, a: S::V, b: S::V) -> R<S::V> {
+        if a.is_object() || b.is_object() { self.add_noted(at, a, b) } else { self.add_values(a, b) }
+    }
+
+    #[inline(never)]
+    fn add_noted(&self, at: At<'_>, a: S::V, b: S::V) -> R<S::V> {
+        self.noted(at, move || self.add_values(a, b))
+    }
+
+    #[inline(always)]
+    pub(super) fn arithmetic_at(&self, at: At<'_>, op: Operator, a: S::V, b: S::V) -> R<S::V> {
+        if a.is_object() || b.is_object() { self.arithmetic_noted(at, op, a, b) } else { self.arithmetic(op, a, b) }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn arithmetic_noted(&self, at: At<'_>, op: Operator, a: S::V, b: S::V) -> R<S::V> {
+        self.noted(at, move || self.arithmetic(op, a, b))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn unary_at(&self, at: At<'_>, op: Operator, a: S::V) -> R<S::V> {
+        if a.is_object() {
+            return self.noted(at, move || self.unary(op, a));
+        }
+        self.unary(op, a)
+    }
+
+    /// `ToNumber`, `ToNumeric` and `ToString`, each as `convert` does it.
+    #[inline(always)]
+    pub(super) fn converted<T>(&self, at: At<'_>, a: S::V, convert: fn(&Self, S::V) -> R<T>) -> R<T> {
+        if a.is_object() { self.converted_noted(at, a, convert) } else { convert(self, a) }
+    }
+
+    #[inline(never)]
+    fn converted_noted<T>(&self, at: At<'_>, a: S::V, convert: fn(&Self, S::V) -> R<T>) -> R<T> {
+        self.noted(at, move || convert(self, a))
+    }
+
+    #[inline(always)]
+    pub(super) fn relation_at(&self, at: At<'_>, a: S::V, b: S::V, relation: Relation) -> R<bool> {
+        if a.is_object() || b.is_object() { self.relation_noted(at, a, b, relation) } else { self.relation(a, b, relation) }
+    }
+
+    #[inline(never)]
+    fn relation_noted(&self, at: At<'_>, a: S::V, b: S::V, relation: Relation) -> R<bool> {
+        self.noted(at, move || self.relation(a, b, relation))
+    }
+
+    /// `==`, which converts an object only against a primitive that is there.
+    #[inline(always)]
+    pub(super) fn loose_equal_at(&self, at: At<'_>, a: S::V, b: S::V) -> R<bool> {
+        let converts = a.is_object() != b.is_object() && !a.is_nullish() && !b.is_nullish();
+        if converts { self.loose_equal_noted(at, a, b) } else { self.loose_equal(a, b) }
+    }
+
+    #[inline(never)]
+    fn loose_equal_noted(&self, at: At<'_>, a: S::V, b: S::V) -> R<bool> {
+        self.noted(at, move || self.loose_equal(a, b))
+    }
+
+    /// `===`, which converts nothing. It has the form of the other for the loop's sake.
+    #[inline(always)]
+    pub(super) fn strict_equal_at(&self, _: At<'_>, a: S::V, b: S::V) -> R<bool> {
+        self.strict_equal(a, b)
+    }
+
+    #[inline(never)]
+    pub(super) fn for_in_next_at(&self, at: At<'_>, state: &Cell<S::V>) -> R<Option<S::V>> {
+        self.noted(at, move || self.for_in_next(state))
+    }
+
+    #[inline(never)]
+    pub(super) fn iterator_step_at(&self, at: At<'_>, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<Option<S::V>> {
+        self.noted(at, move || self.iterator_step(iterator, next))
+    }
+
+    /// `object.#name` and `object.#name = value`. Only an accessor is code.
+    #[inline(never)]
+    pub(super) fn private_op(&self, at: At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        let (Op::GetPrivate { o, k, .. } | Op::SetPrivate { o, k, .. }) = *op else { return self.object_op(op, r, at.0) };
+        let (object, key) = (r[usize::from(o)].get(), Self::private_key(r[usize::from(k)].get()));
+        let found = if object.is_object() { self.store.own(object, key) } else { None };
+        match (*op, found) {
+            (_, Some(p)) if p.attrs.accessor() => return self.object_op_noted(at, op, r),
+            (Op::GetPrivate { d, .. }, Some(p)) => r[usize::from(d)].set(p.value),
+            (Op::SetPrivate { a, .. }, Some(p)) if p.attrs.writable() => {
+                self.store.put(object, key, r[usize::from(a)].get());
+            }
+            _ => return self.object_op(op, r, at.0),
+        }
+        Ok(())
+    }
+}

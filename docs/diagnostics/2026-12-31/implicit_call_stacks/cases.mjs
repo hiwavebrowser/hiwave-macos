@@ -1,0 +1,73 @@
+// Operations of a function that run the page's code without a call in the source. Each case is [name, line 2, line 4]:
+// what is declared, and what `run` does. record.mjs asks Chrome for the stack of the Error that `say` throws in it.
+// crates/sg-store/tests/implicit_calls.rs puts the same script together from cft148.txt.
+export const script = (declared, does) =>
+  `function say() { throw new Error('m'); }\n${declared}\nfunction run() {\n  ${does}\n}\nrun();\n`;
+
+export const cases = [
+  // Calls with a list of arguments.
+  ['spread call', 'function f() { say(); }', 'return f(...[1]);'],
+  ['spread method call', 'var o = { f() { say(); } };', 'return o.f(...[1]);'],
+  ['spread new', 'function F() { say(); }', 'return new F(...[1]);'],
+  ['spread super', 'class P { constructor() { say(); } } class K extends P { constructor(a) { super(...a); } }', 'return new K([1]);'],
+  // Conversions.
+  ['unary plus', 'var o = { valueOf() { say(); } };', 'return +o;'],
+  ['minus', 'var o = { valueOf() { say(); } };', 'return -o;'],
+  ['bit not', 'var o = { valueOf() { say(); } };', 'return ~o;'],
+  ['add left', 'var o = { valueOf() { say(); } };', 'return o + 1;'],
+  ['add right', 'var o = { valueOf() { say(); } };', 'return "a" + o;'],
+  ['multiply', 'var o = { valueOf() { say(); } };', 'return 2 * o;'],
+  ['bit or', 'var o = { valueOf() { say(); } };', 'return o | 0;'],
+  ['increment', 'var o = { valueOf() { say(); } };', 'var a = o; a++;'],
+  ['less', 'var o = { valueOf() { say(); } };', 'return o < 1;'],
+  ['less in a branch', 'var o = { valueOf() { say(); } };', 'if (1 < o) return 1;'],
+  ['equal', 'var o = { valueOf() { say(); } };', 'return o == 1;'],
+  ['equal in a branch', 'var o = { valueOf() { say(); } };', 'if (1 != o) return 1;'],
+  ['template', 'var o = { toString() { say(); } };', 'return `a${o}`;'],
+  ['toPrimitive', 'var o = { [Symbol.toPrimitive]() { say(); } };', 'return o + 1;'],
+  // Keys.
+  ['key read', 'var o = {}, k = { toString() { say(); } };', 'return o[k];'],
+  ['key written', 'var o = {}, k = { toString() { say(); } };', 'o[k] = 1;'],
+  ['key of a literal', 'var k = { toString() { say(); } };', 'return { [k]: 1 };'],
+  ['key asked for', 'var o = {}, k = { toString() { say(); } };', 'return k in o;'],
+  ['key deleted', 'var o = {}, k = { toString() { say(); } };', 'return delete o[k];'],
+  // instanceof.
+  ['hasInstance', 'var C = { [Symbol.hasInstance]() { say(); } };', 'return 1 instanceof C;'],
+  ['prototype of instanceof', 'var C = Object.defineProperty(function () {}.bind(), Symbol.hasInstance, { get() { say(); } });', 'return ({}) instanceof C;'],
+  // Iterators.
+  ['iterator start', 'var o = { [Symbol.iterator]() { say(); } };', 'for (var x of o) ;'],
+  ['iterator next', 'var o = { [Symbol.iterator]() { return { next() { say(); } }; } };', 'for (var x of o) ;'],
+  ['iterator done', 'var o = { [Symbol.iterator]() { return { next() { return { get done() { say(); } }; } }; } };', 'for (var x of o) ;'],
+  ['iterator value', 'var o = { [Symbol.iterator]() { return { next() { return { get value() { say(); } }; } }; } };', 'for (var x of o) ;'],
+  ['iterator return', 'var o = { [Symbol.iterator]() { return { next() { return {}; }, return() { say(); } }; } };', 'for (var x of o) break;'],
+  ['generator', 'function* o() { say(); }', 'for (var x of o()) ;'],
+  ['spread in an array', 'var o = { [Symbol.iterator]() { return { next() { say(); } }; } };', 'return [...o];'],
+  ['spread among arguments', 'function f() {} var o = { [Symbol.iterator]() { return { next() { say(); } }; } };', 'return f(...o);'],
+  ['array pattern', 'var o = { [Symbol.iterator]() { return { next() { say(); } }; } };', 'var [a] = o;'],
+  ['rest of an array pattern', 'var n = 0, o = { [Symbol.iterator]() { return { next() { if (n++) say(); return {}; } }; } };', 'var [a, ...b] = o;'],
+  ['yield star', 'var o = { [Symbol.iterator]() { return { next() { say(); } }; } }; function* g() { yield* o; }', 'return g().next();'],
+  // Properties by other ways.
+  ['copied properties', 'var o = { get x() { say(); } };', 'return { ...o };'],
+  ['rest of an object pattern', 'var o = { a: 1, get x() { say(); } };', 'var { a, ...b } = o;'],
+  ['super read', 'class P { get x() { say(); } } class K extends P { f() { return super.x; } }', 'return new K().f();'],
+  ['super written', 'class P { set x(v) { say(); } } class K extends P { f() { super.x = 1; } }', 'return new K().f();'],
+  ['private read', 'class K { get #x() { say(); } f() { return this.#x; } }', 'return new K().f();'],
+  ['private written', 'class K { set #x(v) { say(); } f() { this.#x = 1; } }', 'return new K().f();'],
+  ['index read', 'var o = { get 0() { say(); } };', 'return o[0];'],
+  ['index written', 'var o = { set 0(v) { say(); } };', 'o[0] = 1;'],
+  ['symbol read', 'var s = Symbol(), o = { get [s]() { say(); } };', 'return o[s];'],
+  ['symbol written', 'var s = Symbol(), o = { set [s](v) { say(); } };', 'o[s] = 1;'],
+  ['global read', 'Object.defineProperty(globalThis, "gg", { get() { say(); }, configurable: true });', 'return gg;'],
+  ['global written', 'Object.defineProperty(globalThis, "gs", { set(v) { say(); }, configurable: true });', 'gs = 1;'],
+  // Proxies.
+  ['proxy has', 'var p = new Proxy({}, { has() { say(); } });', 'return "x" in p;'],
+  ['proxy delete', 'var p = new Proxy({}, { deleteProperty() { say(); } });', 'return delete p.x;'],
+  ['proxy keys', 'var p = new Proxy({}, { ownKeys() { say(); } });', 'for (var x in p) ;'],
+  ['proxy key of for-in', 'var p = new Proxy({ a: 1 }, { getOwnPropertyDescriptor() { say(); } });', 'for (var x in p) ;'],
+  ['proxy call', 'var p = new Proxy(function () {}, { apply() { say(); } });', 'return p();'],
+  ['with', 'var p = new Proxy({}, { has() { say(); } });', 'with (p) x;'],
+  // Classes.
+  ['class heritage', 'var P = Object.defineProperty(function () {}.bind(), "prototype", { get() { say(); } });', 'class K extends P {}'],
+  ['prototype of new', 'function F() {} var P = new Proxy(F, { get() { say(); } });', 'return new P();'],
+  ['field initialiser', 'class K { x = say(); }', 'return new K();'],
+];

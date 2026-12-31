@@ -1,0 +1,229 @@
+Chrome 148.0.7778.216
+spread call
+function f() { say(); }
+return f(...[1]);
+say 1:24 | f 2:16 | run 4:10 | 6:1
+spread method call
+var o = { f() { say(); } };
+return o.f(...[1]);
+say 1:24 | Object.f 2:17 | run 4:12 | 6:1
+spread new
+function F() { say(); }
+return new F(...[1]);
+say 1:24 | new F 2:16 | run 4:10 | 6:1
+spread super
+class P { constructor() { say(); } } class K extends P { constructor(a) { super(...a); } }
+return new K([1]);
+say 1:24 | new P 2:27 | new K 2:75 | run 4:10 | 6:1
+unary plus
+var o = { valueOf() { say(); } };
+return +o;
+say 1:24 | Object.valueOf 2:23 | run 4:10 | 6:1
+minus
+var o = { valueOf() { say(); } };
+return -o;
+say 1:24 | Object.valueOf 2:23 | run 4:10 | 6:1
+bit not
+var o = { valueOf() { say(); } };
+return ~o;
+say 1:24 | Object.valueOf 2:23 | run 4:10 | 6:1
+add left
+var o = { valueOf() { say(); } };
+return o + 1;
+say 1:24 | Object.valueOf 2:23 | run 4:12 | 6:1
+add right
+var o = { valueOf() { say(); } };
+return "a" + o;
+say 1:24 | Object.valueOf 2:23 | run 4:14 | 6:1
+multiply
+var o = { valueOf() { say(); } };
+return 2 * o;
+say 1:24 | Object.valueOf 2:23 | run 4:12 | 6:1
+bit or
+var o = { valueOf() { say(); } };
+return o | 0;
+say 1:24 | Object.valueOf 2:23 | run 4:12 | 6:1
+increment
+var o = { valueOf() { say(); } };
+var a = o; a++;
+say 1:24 | Object.valueOf 2:23 | run 4:14 | 6:1
+less
+var o = { valueOf() { say(); } };
+return o < 1;
+say 1:24 | Object.valueOf 2:23 | run 4:12 | 6:1
+less in a branch
+var o = { valueOf() { say(); } };
+if (1 < o) return 1;
+say 1:24 | Object.valueOf 2:23 | run 4:9 | 6:1
+equal
+var o = { valueOf() { say(); } };
+return o == 1;
+say 1:24 | Object.valueOf 2:23 | run 4:12 | 6:1
+equal in a branch
+var o = { valueOf() { say(); } };
+if (1 != o) return 1;
+say 1:24 | Object.valueOf 2:23 | run 4:9 | 6:1
+template
+var o = { toString() { say(); } };
+return `a${o}`;
+say 1:24 | Object.toString 2:24 | run 4:14 | 6:1
+toPrimitive
+var o = { [Symbol.toPrimitive]() { say(); } };
+return o + 1;
+say 1:24 | [Symbol.toPrimitive] 2:36 | run 4:12 | 6:1
+key read
+var o = {}, k = { toString() { say(); } };
+return o[k];
+say 1:24 | Object.toString 2:32 | run 4:11 | 6:1
+key written
+var o = {}, k = { toString() { say(); } };
+o[k] = 1;
+say 1:24 | Object.toString 2:32 | run 4:8 | 6:1
+key of a literal
+var k = { toString() { say(); } };
+return { [k]: 1 };
+say 1:24 | Object.toString 2:24 | run 4:13 | 6:1
+key asked for
+var o = {}, k = { toString() { say(); } };
+return k in o;
+say 1:24 | Object.toString 2:32 | run 4:12 | 6:1
+key deleted
+var o = {}, k = { toString() { say(); } };
+return delete o[k];
+say 1:24 | Object.toString 2:32 | run 4:19 | 6:1
+hasInstance
+var C = { [Symbol.hasInstance]() { say(); } };
+return 1 instanceof C;
+say 1:24 | [Symbol.hasInstance] 2:36 | run 4:12 | 6:1
+prototype of instanceof
+var C = Object.defineProperty(function () {}.bind(), Symbol.hasInstance, { get() { say(); } });
+return ({}) instanceof C;
+say 1:24 | Function.get 2:84 | run 4:15 | 6:1
+iterator start
+var o = { [Symbol.iterator]() { say(); } };
+for (var x of o) ;
+say 1:24 | [Symbol.iterator] 2:33 | run 4:17 | 6:1
+iterator next
+var o = { [Symbol.iterator]() { return { next() { say(); } }; } };
+for (var x of o) ;
+say 1:24 | Object.next 2:51 | run 4:12 | 6:1
+iterator done
+var o = { [Symbol.iterator]() { return { next() { return { get done() { say(); } }; } }; } };
+for (var x of o) ;
+say 1:24 | get done 2:73 | run 4:12 | 6:1
+iterator value
+var o = { [Symbol.iterator]() { return { next() { return { get value() { say(); } }; } }; } };
+for (var x of o) ;
+say 1:24 | get value 2:74 | run 4:12 | 6:1
+iterator return
+var o = { [Symbol.iterator]() { return { next() { return {}; }, return() { say(); } }; } };
+for (var x of o) break;
+say 1:24 | Object.return 2:76 | run 4:20 | 6:1
+generator
+function* o() { say(); }
+for (var x of o()) ;
+say 1:24 | o 2:17 | o.next (<anonymous>) | run 4:12 | 6:1
+spread in an array
+var o = { [Symbol.iterator]() { return { next() { say(); } }; } };
+return [...o];
+say 1:24 | Object.next 2:51 | run 4:14 | 6:1
+spread among arguments
+function f() {} var o = { [Symbol.iterator]() { return { next() { say(); } }; } };
+return f(...o);
+say 1:24 | Object.next 2:67 | run 4:10 | 6:1
+array pattern
+var o = { [Symbol.iterator]() { return { next() { say(); } }; } };
+var [a] = o;
+say 1:24 | Object.next 2:51 | run 4:8 | 6:1
+rest of an array pattern
+var n = 0, o = { [Symbol.iterator]() { return { next() { if (n++) say(); return {}; } }; } };
+var [a, ...b] = o;
+say 1:24 | Object.next 2:67 | run 4:11 | 6:1
+yield star
+var o = { [Symbol.iterator]() { return { next() { say(); } }; } }; function* g() { yield* o; }
+return g().next();
+say 1:24 | Object.next 2:51 | g 2:84 | g.next (<anonymous>) | run 4:14 | 6:1
+copied properties
+var o = { get x() { say(); } };
+return { ...o };
+say 1:24 | get x 2:21 | run 4:3 | 6:1
+rest of an object pattern
+var o = { a: 1, get x() { say(); } };
+var { a, ...b } = o;
+say 1:24 | get x 2:27 | run 4:15 | 6:1
+super read
+class P { get x() { say(); } } class K extends P { f() { return super.x; } }
+return new K().f();
+say 1:24 | get x 2:21 | K.f 2:71 | run 4:18 | 6:1
+super written
+class P { set x(v) { say(); } } class K extends P { f() { super.x = 1; } }
+return new K().f();
+say 1:24 | set x 2:22 | K.f 2:67 | run 4:18 | 6:1
+private read
+class K { get #x() { say(); } f() { return this.#x; } }
+return new K().f();
+say 1:24 | get #x 2:22 | K.f 2:49 | run 4:18 | 6:1
+private written
+class K { set #x(v) { say(); } f() { this.#x = 1; } }
+return new K().f();
+say 1:24 | set #x 2:23 | K.f 2:43 | run 4:18 | 6:1
+index read
+var o = { get 0() { say(); } };
+return o[0];
+say 1:24 | get 0 2:21 | run 4:11 | 6:1
+index written
+var o = { set 0(v) { say(); } };
+o[0] = 1;
+say 1:24 | set 0 2:22 | run 4:8 | 6:1
+symbol read
+var s = Symbol(), o = { get [s]() { say(); } };
+return o[s];
+say 1:24 | get  2:37 | run 4:11 | 6:1
+symbol written
+var s = Symbol(), o = { set [s](v) { say(); } };
+o[s] = 1;
+say 1:24 | set  2:38 | run 4:8 | 6:1
+global read
+Object.defineProperty(globalThis, "gg", { get() { say(); }, configurable: true });
+return gg;
+say 1:24 | get 2:51 | run 4:3 | 6:1
+global written
+Object.defineProperty(globalThis, "gs", { set(v) { say(); }, configurable: true });
+gs = 1;
+say 1:24 | set 2:52 | run 4:6 | 6:1
+proxy has
+var p = new Proxy({}, { has() { say(); } });
+return "x" in p;
+say 1:24 | Object.has 2:33 | run 4:14 | 6:1
+proxy delete
+var p = new Proxy({}, { deleteProperty() { say(); } });
+return delete p.x;
+say 1:24 | Object.deleteProperty 2:44 | run 4:3 | 6:1
+proxy keys
+var p = new Proxy({}, { ownKeys() { say(); } });
+for (var x in p) ;
+say 1:24 | Object.ownKeys 2:37 | run 4:17 | 6:1
+proxy key of for-in
+var p = new Proxy({ a: 1 }, { getOwnPropertyDescriptor() { say(); } });
+for (var x in p) ;
+say 1:24 | Object.getOwnPropertyDescriptor 2:60 | run 4:12 | 6:1
+proxy call
+var p = new Proxy(function () {}, { apply() { say(); } });
+return p();
+say 1:24 | Object.apply 2:47 | run 4:10 | 6:1
+with
+var p = new Proxy({}, { has() { say(); } });
+with (p) x;
+say 1:24 | Object.has 2:33 | run 4:12 | 6:1
+class heritage
+var P = Object.defineProperty(function () {}.bind(), "prototype", { get() { say(); } });
+class K extends P {}
+say 1:24 | Function.get 2:77 | run 4:19 | 6:1
+prototype of new
+function F() {} var P = new Proxy(F, { get() { say(); } });
+return new P();
+say 1:24 | Object.get 2:48 | run 4:10 | 6:1
+field initialiser
+class K { x = say(); }
+return new K();
+say 1:24 | <instance_members_initializer> 2:15 | new K 2:1 | run 4:10 | 6:1
