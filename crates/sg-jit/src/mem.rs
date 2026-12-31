@@ -191,9 +191,9 @@ mod platform {
                 }
             };
             let chunk = self.chunks.last().ok_or(MemError::OutOfMemory)?;
-            // SAFETY: `offset + bytes == end <= chunk.len` (`Chunk::place`, or a new chunk made for `bytes`), `offset` is 16-byte aligned (and thus 4-byte
-            // aligned), and `WriteGuard` enables thread-local write access to this `MAP_JIT` chunk
-            // only for the duration of the copy, restoring RX immediately on drop.
+            // SAFETY: `offset + bytes == end <= chunk.len` (`Chunk::place`, or a new chunk made for `bytes`),
+            // `offset` is 16-byte aligned (and thus 4-byte aligned), and `WriteGuard` enables thread-local write
+            // access to this `MAP_JIT` chunk only for the duration of the copy, restoring RX immediately on drop.
             let dst = unsafe { chunk.base.add(offset) };
             {
                 let _guard = WriteGuard::enter();
