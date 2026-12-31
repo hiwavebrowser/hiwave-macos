@@ -507,7 +507,7 @@ impl Engine {
         let (mut fonts_loaded, mut failed) = (0usize, false);
         for (keys, family, outcome) in landed {
             // One copy, whichever rules name the file.
-            let outcome = outcome.map(std::sync::Arc::new);
+            let outcome = outcome.and_then(crate::engine_fonts::readable_font).map(std::sync::Arc::new);
             if let Err(reason) = &outcome {
                 warn!(%family, %reason, "Async web font not loaded");
             }
@@ -515,18 +515,19 @@ impl Engine {
                 if let Some(view) = self.views.get_mut(&id) {
                     view.fonts_in_flight.remove(&key);
                     if outcome.is_err() {
-                        view.late_fonts.failed(&key);
+                        view.fonts_failed.get_mut().insert(key.clone());
                         failed = true;
                     }
                 }
-                match &outcome {
-                    Ok(bytes) => {
-                        self.lctx.font_loader.insert_shared(key, bytes.clone());
-                        fonts_loaded += 1;
-                    }
-                    Err(_) => self.lctx.font_loader.mark_failed(key),
+                if let Ok(bytes) = &outcome {
+                    self.lctx.font_loader.insert_shared(key, bytes.clone());
+                    fonts_loaded += 1;
                 }
             }
+        }
+        if let Some(view) = self.views.get_mut(&id).filter(|_| failed) {
+            let view = &mut **view;
+            view.late_fonts.failed(view.fonts_failed.get_mut());
         }
         let mut relaid_out = false;
         if fonts_loaded > 0 {

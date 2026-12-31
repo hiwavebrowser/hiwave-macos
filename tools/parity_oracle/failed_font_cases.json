@@ -1,0 +1,117 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "missing",
+   "steps": [
+    {
+     "what": "load",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "edit",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "reload",
+     "requests": 2,
+     "ahem": false
+    },
+    {
+     "what": "next page",
+     "requests": 3,
+     "ahem": true
+    }
+   ]
+  },
+  {
+   "name": "cut",
+   "steps": [
+    {
+     "what": "load",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "edit",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "reload",
+     "requests": 2,
+     "ahem": false
+    },
+    {
+     "what": "next page",
+     "requests": 3,
+     "ahem": true
+    }
+   ]
+  },
+  {
+   "name": "nofont",
+   "steps": [
+    {
+     "what": "load",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "edit",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "reload",
+     "requests": 2,
+     "ahem": false
+    },
+    {
+     "what": "next page",
+     "requests": 3,
+     "ahem": true
+    }
+   ]
+  },
+  {
+   "name": "two tabs",
+   "page": "missing",
+   "steps": [
+    {
+     "what": "load",
+     "requests": 1,
+     "ahem": false
+    },
+    {
+     "what": "second tab",
+     "requests": 2,
+     "ahem": false
+    },
+    {
+     "what": "sheet",
+     "requests": 2,
+     "ahem": false
+    }
+   ]
+  },
+  {
+   "name": "a frame",
+   "page": "missing/framed",
+   "steps": [
+    {
+     "what": "load",
+     "requests": 2,
+     "ahem": false
+    },
+    {
+     "what": "sheet",
+     "requests": 2,
+     "ahem": false
+    }
+   ]
+  }
+ ]
+}

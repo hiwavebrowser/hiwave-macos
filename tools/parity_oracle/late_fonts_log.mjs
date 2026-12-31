@@ -40,6 +40,10 @@ const CASES = [
     [style(face('L', '/missing.ttf') + SPAN), text('a', "'XXXXXX'"), text('a', "'XXXXX'"), style('i { color: red }')]],
   ['the family after one that failed', page('', '<span id=a>XXXXX</span>'),
     [style(face('L', '/missing.ttf') + face('M', '/a.ttf') + 'span { font: 20px/20px L, M, monospace; }')]],
+  ['the family after a file that is no font', page('', '<span id=a>XXXXX</span>'),
+    [style(face('L', '/nofont.ttf') + face('M', '/a.ttf') + 'span { font: 20px/20px L, M, monospace; }')]],
+  ['the family after a file that is no font, at the load', page(face('L', '/nofont.ttf') + face('M', '/a.ttf') + 'span { font: 20px/20px L, M, monospace; }',
+    '<span id=a>XXXXX</span>'), []],
   ['the family after a subset that failed', page(face('L', '/latin.ttf', 'unicode-range: U+0-7F;') + face('L', '/missing.ttf', 'unicode-range: U+80-FF;') +
     face('M', '/a.ttf', 'unicode-range: U+80-FF;') + 'span { font: 20px/20px L, M, monospace; }', '<span id=a>XXXXX</span>'), [text('a', E)]],
   ['one file for two weights', page('', '<span id=a>XXXXX</span> <span id=b style="font-weight: 700">XXXXX</span>'),
@@ -73,6 +77,7 @@ const server = createServer((req, res) => {
   if (!path.endsWith('.ttf')) { res.writeHead(404); res.end(); return; }
   requests.push(path);
   if (path.startsWith('/missing')) { res.writeHead(404); res.end(); return; }
+  if (path === '/nofont.ttf') { res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end('<!doctype html><p>No such page'); return; }
   setTimeout(() => { res.writeHead(200, { 'content-type': 'font/ttf', 'cache-control': 'no-store' }); res.end(path === '/var.ttf' ? VAR : AHEM); }, path.startsWith('/slow') ? 300 : 0);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));

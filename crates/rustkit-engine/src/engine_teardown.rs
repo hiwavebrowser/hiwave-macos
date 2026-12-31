@@ -72,6 +72,8 @@ impl Engine {
     pub(crate) fn cleanup_for_navigation(&mut self, id: EngineViewId) {
         self.destroy_frame_subtree(id);
         self.page_commits.remove(&id);
+        // A font file that could not be read is tried again (what a fetch failed for is the view's).
+        self.lctx.font_loader.forget_failed(&self.font_site(id));
         if let Some(view) = self.views.get(&id) {
             let mut svgs = self.lctx.svg_cache.borrow_mut();
             view.lay

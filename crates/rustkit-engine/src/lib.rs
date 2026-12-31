@@ -1341,6 +1341,9 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/failed_font_tests.rs"]
+mod failed_font_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/late_font_tests.rs"]
 mod late_font_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2423,6 +2426,8 @@ struct DocState {
     live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
     /// The faces `live_fonts` are for.
     fonts_in_flight: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    /// The faces whose fetch failed for this document, which does not ask for them again.
+    fonts_failed: std::cell::RefCell<std::collections::HashSet<rustkit_layout::FontCacheKey>>,
     late_fonts: late_fonts::LateFonts,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
@@ -3012,6 +3017,7 @@ impl ViewState {
         self.lazy_images_scroll_y = 0.0;
         self.live_fonts.clear();
         self.fonts_in_flight.clear();
+        self.fonts_failed.get_mut().clear();
         self.late_fonts = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
@@ -4667,6 +4673,7 @@ impl Engine {
                 lazy_images_scroll_y: 0.0,
                 live_fonts: Vec::new(),
                 fonts_in_flight: std::collections::HashSet::new(),
+                fonts_failed: Default::default(),
                 late_fonts: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
