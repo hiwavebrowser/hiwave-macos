@@ -205,6 +205,40 @@ fn making_a_frames_realm_calls_no_page_function() {
     );
 }
 
+/// Listeners under what a page puts on `Array.prototype` and `Object.prototype`: heard as in Chrome, and none of the
+/// page's functions run. In the first window, in a frame, and from each on a node of the other.
+#[test]
+fn listeners_are_kept_apart_from_the_pages_prototypes() {
+    let recorded: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tools/parity_oracle/listener_lists.json")).unwrap();
+    let (parent, doc) = parent();
+    parent.scan_frames().unwrap();
+    let node = doc.get_element_by_id("f").unwrap().id.raw();
+    let _ = parent.take_frame_requests();
+    let child = child_of(&parent);
+    assert!(parent.attach_frame(node, &child).unwrap());
+    for window in [&parent, &child] {
+        ev(window, recorded["setup"].as_str().unwrap());
+    }
+    let places = [
+        (&parent, "document"),
+        (&child, "document"),
+        (&child, "parent.document"),
+        (&parent, "document.getElementById('f').contentWindow.document"),
+    ];
+    let mut wrong = Vec::new();
+    for (at, (window, target)) in places.into_iter().enumerate() {
+        ev(window, &format!("var T = {target}; 0"));
+        for case in recorded["cases"].as_array().unwrap() {
+            let (got, chrome) = (ev(window, case["js"].as_str().unwrap()), case["answers"][at].as_str().unwrap());
+            if got != chrome {
+                wrong.push(format!("{}, {}: {got}, Chrome {chrome}", recorded["places"][at], case["name"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// `stopPropagation()`, `stopImmediatePropagation()` and `composedPath()`
 /// work on an event of one window dispatched in the other, and a stop does
 /// not outlive the dispatch.

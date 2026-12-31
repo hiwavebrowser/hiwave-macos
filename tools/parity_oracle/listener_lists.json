@@ -1,0 +1,112 @@
+{
+ "chrome": "148.0.0.0",
+ "setup": "var ran = 0, names = 'push slice splice indexOf concat filter forEach'.split(' ');for (var i = 0; i < names.length; i++) Array.prototype[names[i]] = function () { ran++; return 0; };Array.prototype[Symbol.iterator] = function () { ran++; return { next: function () { return { done: true }; } }; };for (i = 0; i < 4; i++) Object.defineProperty(Array.prototype, i, { get: function () { ran++; }, set: function () { ran++; }, configurable: true });function put(name, value, run) { Object.prototype[name] = value; try { return run(); } finally { delete Object.prototype[name]; } }ran = 0; 0",
+ "cases": [
+  {
+   "name": "heard in order; one goes and one comes while they run",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function a() { s += 'a'; } function b() { s += 'b'; n.removeEventListener('x', c); n.addEventListener('x', d); } function c() { s += 'c'; } function d() { s += 'd'; } n.addEventListener('x', a); n.addEventListener('x', b); n.addEventListener('x', c); n.addEventListener('x', a); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); n.removeEventListener('x', a); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "ab|abd|bd 0",
+    "ab|abd|bd 0",
+    "ab|abd|bd 0",
+    "ab|abd|bd 0"
+   ]
+  },
+  {
+   "name": "both phases of a path, one of them once",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var m = T.createElement('b'); n.appendChild(m); function l(e) { s += e.eventPhase; } n.addEventListener('x', l, true); n.addEventListener('x', l, { once: true }); m.addEventListener('x', l); m.dispatchEvent(new Event('x', { bubbles: true })); s += '|'; m.dispatchEvent(new Event('x', { bubbles: true })); return s + ' ' + ran; })()",
+   "answers": [
+    "123|12 0",
+    "123|12 0",
+    "123|12 0",
+    "123|12 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.once: no options, {}, { once: false }",
+   "js": "put('once', true, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.addEventListener('x', function () { s += 'b'; }, {}); n.addEventListener('x', function () { s += 'c'; }, { once: false });n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
+   "answers": [
+    "abc|ac 0",
+    "abc|ac 0",
+    "abc|ac 0",
+    "abc|ac 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.passive: which of no options, {}, { passive: false } cancels",
+   "js": "put('passive', true, function () { return (function () { var n = T.createElement('i'), s = ''; function on(o) { var k = T.createElement('i'); k.addEventListener('x', function (e) { e.preventDefault(); }, o); var e = new Event('x', { cancelable: true }); k.dispatchEvent(e); s += e.defaultPrevented ? 'y' : 'n'; } on(); on({}); on({ passive: false }); return s + ' ' + ran; })(); })",
+   "answers": [
+    "yny 0",
+    "yny 0",
+    "yny 0",
+    "yny 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.capture: no options, {}, { capture: false } at the parent",
+   "js": "put('capture', true, function () { return (function () { var n = T.createElement('i'), s = ''; var m = T.createElement('b'); n.appendChild(m); m.addEventListener('x', function () { s += '-'; });n.addEventListener('x', function () { s += 'a'; }); n.addEventListener('x', function () { s += 'b'; }, {}); n.addEventListener('x', function () { s += 'c'; }, { capture: false });m.dispatchEvent(new Event('x', { bubbles: true })); return s + ' ' + ran; })(); })",
+   "answers": [
+    "b-ac 0",
+    "b-ac 0",
+    "b-ac 0",
+    "b-ac 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.handler",
+   "js": "put('handler', function () { ran++; }, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
+   "answers": [
+    "aab 0",
+    "aab 0",
+    "aab 0",
+    "aab 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.cb",
+   "js": "put('cb', function () { ran++; }, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
+   "answers": [
+    "aab 0",
+    "aab 0",
+    "aab 0",
+    "aab 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.removed",
+   "js": "put('removed', true, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
+   "answers": [
+    "aab 0",
+    "aab 0",
+    "aab 0",
+    "aab 0"
+   ]
+  },
+  {
+   "name": "Object.prototype.length",
+   "js": "put('length', 3, function () { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); n.addEventListener('x', function () { s += 'b'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); })",
+   "answers": [
+    "aab 0",
+    "aab 0",
+    "aab 0",
+    "aab 0"
+   ]
+  },
+  {
+   "name": "a setter for 0 on Object.prototype",
+   "js": "(function () { Object.defineProperty(Object.prototype, '0', { get: function () { ran++; }, set: function () { ran++; }, configurable: true }); try { return (function () { var n = T.createElement('i'), s = ''; n.addEventListener('x', function () { s += 'a'; }); n.dispatchEvent(new Event('x')); return s + ' ' + ran; })(); } finally { delete Object.prototype[0]; } })()",
+   "answers": [
+    "a 0",
+    "a 0",
+    "a 0",
+    "a 0"
+   ]
+  }
+ ],
+ "places": [
+  "first",
+  "frame",
+  "frame, on a node of the first",
+  "first, on a node of the frame"
+ ]
+}
