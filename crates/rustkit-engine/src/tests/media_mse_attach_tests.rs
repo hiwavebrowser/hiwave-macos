@@ -712,7 +712,12 @@ fn an_attached_element_nothing_holds_lets_its_source_go() {
     page.read("window.kept = null");
     collect_until_let_go(&mut page, &held);
     assert_eq!(held(), (0, 0), "its coded frames are kept");
-    assert!(page.engine.views[&page.view].media.mse_attached().is_empty());
+    // The engine's own record of the element, with its decoder, goes at a turn after its node.
+    for _ in 0..10 {
+        page.rt.block_on(page.engine.pump_live(page.view, 16));
+        rustkit_js::collect();
+    }
+    assert!(page.engine.views[&page.view].media.mse_attached().is_empty(), "the engine keeps it");
 }
 
 /// A navigation lets them go whoever held them, in the document and out of it.
