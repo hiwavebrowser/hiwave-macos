@@ -16,9 +16,12 @@ styles the elements from there down to the one read, and nothing beside them (`h
 - Otherwise the build that the read needs anyway styles them.
 
 The styles stay with the view's other styles of elements without a box (`ViewLayout::boxless_styles`,
-marked `hidden`). A later read on the same way starts from them. A build of the page drops them all; a
-partial one drops those under what it builds (`ViewLayout::forget_hidden_notes`). A build that no read
-asked anything of styles no hidden element.
+marked `hidden`). A later read on the same way starts from them. A build of the page drops them all. A
+partial one drops every style under an element it finds without a box, shadow trees included
+(`ViewLayout::forget_hidden_notes`): what reads left there, and what builds left while it was shown. A
+`display: none` element inside it has such a style, and it must not count as the top of a hidden part once
+the part around it is hidden: no build comes to it. A build that no read asked anything of styles no hidden
+element.
 
 Siblings before an element on the way are looked at, not styled: selectors such as `:nth-child()` and `~`
 need their tags, classes and attributes.
@@ -26,8 +29,13 @@ need their tags, classes and attributes.
 ## Many reads
 
 After `READS_ONE_BY_ONE` reads with no build between them, the next one has every hidden element styled in
-one build. A page that reads the style of thousands of elements one after the other pays for one walk. The
-next build starts again at reads one by one.
+one build. A page that reads the style of thousands of elements one after the other pays for one walk.
+
+Such a page often does the same after its next write. So the next build that a read asks for styles every
+hidden element at once, and goes on doing so while the page reads `READS_ONE_BY_ONE` or more of them after
+each (`HiddenReads`): one build a write, not one for the write and one for the reads. After fewer reads than
+that, reads are answered one by one again. A build that no read asked for still styles none of them, and does
+not count: the build at a task's end comes between a write's reads and the next write.
 
 ## What it replaced
 
