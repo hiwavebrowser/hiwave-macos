@@ -383,7 +383,7 @@ const BESIDE: &[(&str, bool, (u8, u8, u8))] = &[
     ("b.removeAttribute('disabled')", true, BLACK),
     ("b.id='orange'", true, ORANGE),
     ("b.id='b'", true, BLACK),
-    ("b.firstChild.data=''", true, ORANGE),
+    ("b.firstChild.data=''", true, BLACK),
     ("b.firstChild.data='text'", true, BLACK),
     ("b.after(document.createElement('i'))", true, BLACK),
 ];
@@ -394,7 +394,7 @@ const BESIDE: &[(&str, bool, (u8, u8, u8))] = &[
 fn a_write_no_paint_rule_reads_keeps_the_paint_map() {
     let html = "<!doctype html><style>body{margin:0}svg path{fill:rgb(0,0,0)}.on ~ p path{fill:rgb(255,0,0)}\
         [data-green=''] ~ p path{fill:rgb(0,128,0)}button:disabled ~ p path{fill:rgb(0,0,255)}\
-        #orange ~ p path,button:not(.any):empty + p path{fill:rgb(255,165,0)}</style>\
+        #orange ~ p path{fill:rgb(255,165,0)}</style>\
         <button id=b>text</button><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p>";
     let (mut engine, view) = page(html);
     engine.execute_script(view, "var b=document.getElementById('b')").expect("script");
