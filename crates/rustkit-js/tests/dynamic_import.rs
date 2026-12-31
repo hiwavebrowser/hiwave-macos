@@ -54,6 +54,24 @@ fn dynamic_import_resolves_module_namespace_and_handles_failures() {
 }
 
 #[test]
+fn an_import_of_a_cycle_s_member_waits_for_the_whole_cycle() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_script("globalThis.log = ''; globalThis.gate = new Promise(function (go) { globalThis.open = go; }); import('./a.js'); 0").unwrap();
+    for source in ["import './b.js'; await gate; log += 'a ';", "import './a.js'; log += 'b ';"] {
+        let wanted = rt.take_module_requests();
+        assert_eq!(wanted.len(), 1);
+        rt.supply_module(&wanted[0], Ok(FetchedModule { final_url: wanted[0].url.clone(), source: source.into() }));
+    }
+    rt.evaluate_script("import('./b.js').then(function () { log += 'imported'; }); 0").unwrap();
+    rt.run_jobs().unwrap();
+    assert_eq!(text(&mut rt, "log"), "b ");
+    rt.evaluate_script("open(); 0").unwrap();
+    rt.run_jobs().unwrap();
+    assert_eq!(text(&mut rt, "log"), "b a imported");
+}
+
+#[test]
 fn register_module_script_function_bypasses_import_map_and_carries_integrity() {
     let mut rt = JsRuntime::new().unwrap();
     rt.set_module_base("https://site.test/app/index.html");
