@@ -1,6 +1,7 @@
 //! `JSON.stringify` for any value, and what both of its ways write with.
 use super::plain::{plain, Left, Reading};
-use super::{enumerable, push, register, throw, too_deep, Keys, Level, Open, CHUNK, MAX_LENGTH, NEAR, RAW_JSON, STRINGIFY_DEPTH, UNITS_PER_CHARGE};
+use super::{enumerable, push, register, too_deep, Keys, Level, Open, CHUNK, MAX_LENGTH, NEAR, RAW_JSON, STRINGIFY_DEPTH, UNITS_PER_CHARGE};
+use crate::message::{in_our_words, maker_name, refuse, unworded};
 use crate::{element, kept, length_of, Out};
 use sg_vm::{intrinsic, names, with_number_text, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 use std::collections::HashSet;
@@ -364,7 +365,7 @@ impl<S: Store> Writer<'_, '_, S> {
     }
 
     /// The error for a value that is container `first` again, as the property `key` of the innermost: the way round,
-    /// drawn with the names of the constructors. Where one of the names is not known, reading the message stops.
+    /// drawn with the names of the constructors.
     #[cold]
     fn circle(&self, first: usize, key: Key) -> Result<Halt, Halt> {
         let cx = self.cx;
@@ -388,7 +389,7 @@ impl<S: Store> Writer<'_, '_, S> {
         push(&mut out, "\n    --- ");
         self.step(&mut out, last, key)?;
         push(&mut out, " closes the circle");
-        Ok(throw(cx, ErrorKind::Type, known.then_some(&out)))
+        Ok(if known { refuse(cx, ErrorKind::Type, &out) } else { unworded(cx, ErrorKind::Type, "Converting circular structure to JSON") })
     }
 
     /// Writes how `key` is come to from container `from`.
@@ -418,6 +419,15 @@ impl<S: Store> Writer<'_, '_, S> {
         let object = self.container(i);
         if store.class(object) == Class::Proxy {
             push(out, "'Object'");
+            return Ok(true);
+        }
+        if in_our_words(&cx) {
+            push(out, "'");
+            match store.class(object) {
+                Class::Arguments => push(out, "Arguments"),
+                _ => out.extend(maker_name(&cx, cx.root(object)?)?),
+            }
+            push(out, "'");
             return Ok(true);
         }
         let (proto, function, called, name) = match store.class(object) {
