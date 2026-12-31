@@ -1,7 +1,7 @@
 //! `Uint8Array`'s base64 and hex: `fromBase64`, `fromHex`, `toBase64`, `toHex`, `setFromBase64` and `setFromHex`.
 use super::{detached_error, make};
 use crate::iterator::wrong_receiver;
-use crate::message::{refuse, tell, Part};
+use crate::message::{tell, unworded, Part};
 use crate::string::text::{fill as new_text, MAX_LENGTH};
 use crate::Out;
 use sg_vm::{Args, Attrs, Class, ErrorKind, Halt, Local, Scope, Store};
@@ -199,7 +199,7 @@ fn write<S: Store>(cx: &Scope<'_, S>, array: Local, bytes: &[u8]) -> Result<(), 
 fn fail<S: Store>(cx: &Scope<'_, S>, wrong: &Wrong) -> Halt {
     match wrong {
         Wrong::Text(text) => cx.error(ErrorKind::Syntax, text),
-        Wrong::Unknown => refuse(cx, ErrorKind::Syntax, None),
+        Wrong::Unknown => unworded(cx, ErrorKind::Syntax, WRONG_CHARACTER),
     }
 }
 

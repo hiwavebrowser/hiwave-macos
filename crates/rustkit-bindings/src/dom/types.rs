@@ -117,15 +117,22 @@ pub struct AnimatedStyles {
     pub script: HashMap<usize, Vec<(String, String, String)>>,
     /// Bumped by each write.
     pub generation: u64,
-    /// The engine's CSS animations and transitions as of the last layout,
-    /// what `getAnimations()` lists.
-    pub css: Vec<CssAnimationInfo>,
-    /// The properties those animate, per raw NodeId: a `getComputedStyle`
-    /// read keeps the published row for them rather than the inline text.
-    pub css_props: HashMap<usize, Vec<String>>,
+    /// The engine's CSS animations and transitions, asked when script
+    /// reads them. `None` before the first layout.
+    pub css: Option<Rc<dyn CssAnimations>>,
     /// Script's `pause()`/`play()`/`cancel()`/`finish()` on those, for the
     /// engine to apply at its next layout.
     pub controls: Vec<CssAnimationControl>,
+}
+
+/// The engine's CSS animations and transitions as its last build left them.
+pub trait CssAnimations: std::fmt::Debug {
+    /// What `getAnimations()` lists.
+    fn list(&self) -> Vec<CssAnimationInfo>;
+    /// Whether one of them sets `property` of the element: a
+    /// `getComputedStyle` read then keeps the published row rather than the
+    /// inline text.
+    fn animates(&self, node: usize, property: &str) -> bool;
 }
 
 /// One of the engine's CSS animations or transitions, for script.
