@@ -36,6 +36,14 @@
         var out = b ? [rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh)] : [];
         return out;
     };
+    // What an IntersectionObserver reads of a target, in one host call (OBSERVER-ONE-CALL): its rect,
+    // or null where it has no box.
+    __rk.observedBox = function (el) {
+        var raw = info(el, 'observed');
+        if (!raw) return null;
+        var p = raw.split(' ');
+        return { x: p[0] - p[4], y: p[1] - p[5], w: +p[2], h: +p[3] };
+    };
     function round(v) { return Math.round(v); }
     getter(HTMLElement.prototype, 'offsetWidth', function () { return round(finite(info(this, 'offsetWidth'))); });
     getter(HTMLElement.prototype, 'offsetHeight', function () { return round(finite(info(this, 'offsetHeight'))); });

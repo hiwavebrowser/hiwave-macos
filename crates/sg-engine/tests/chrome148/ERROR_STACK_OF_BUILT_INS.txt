@@ -1,0 +1,84 @@
+==== sg-case 9af836c6a7c6611f
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+Expected property name or '}' in JSON at position 1 (line 1 column 2) true true
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+changed true true
+# ok
+==== sg-case 0dc41c3c25dff6eb
+SyntaxError: Unexpected token '}', "[1,}" is not valid JSON
+Unexpected token '}', "[1,}" is not valid JSON true true
+SyntaxError: Unexpected token '}', "[1,}" is not valid JSON
+changed true true
+# ok
+==== sg-case 3221437206a90ef5
+TypeError: Do not know how to serialize a BigInt
+Do not know how to serialize a BigInt true true
+TypeError: Do not know how to serialize a BigInt
+changed true true
+# ok
+==== sg-case d2523733c14d5289
+TypeError: number 1 is not a function
+number 1 is not a function true true
+TypeError: number 1 is not a function
+changed true true
+# ok
+==== sg-case f98fd42b26efa720
+TypeError: Reduce of empty array with no initial value
+Reduce of empty array with no initial value true true
+TypeError: Reduce of empty array with no initial value
+changed true true
+# ok
+==== sg-case afc9aadd677c9cc4
+TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+number 1 is not iterable (cannot read property Symbol(Symbol.iterator)) true true
+TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+changed true true
+# ok
+==== sg-case 4adcfaab6003e403
+TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+%Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function true true
+TypeError: %Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+changed true true
+# ok
+==== sg-case a8adf8a93ca31436
+TypeError: Object.defineProperty called on non-object
+Object.defineProperty called on non-object true true
+TypeError: Object.defineProperty called on non-object
+changed true true
+# ok
+==== sg-case dfd5928a6f8f718e
+SyntaxError: Invalid regular expression: /(/: Unterminated group
+Invalid regular expression: /(/: Unterminated group true true
+SyntaxError: Invalid regular expression: /(/: Unterminated group
+changed true true
+# ok
+==== sg-case 788a60d68fb72ba9
+URIError: URI malformed
+URI malformed true true
+URIError: URI malformed
+changed true true
+# ok
+==== sg-case 3ebb8e0e9d265531
+RangeError: Invalid count value: -1
+Invalid count value: -1 true true
+RangeError: Invalid count value: -1
+changed true true
+# ok
+==== sg-case 57eb3dfcdde5f0ee
+RangeError: toFixed() digits argument must be between 0 and 100
+toFixed() digits argument must be between 0 and 100 true true
+RangeError: toFixed() digits argument must be between 0 and 100
+changed true true
+# ok
+==== sg-case 37c4bc0d3d77f462
+RangeError: Invalid array length
+Invalid array length true true
+RangeError: Invalid array length
+changed true true
+# ok
+==== sg-case 7212c41ef529db8a
+ReferenceError: nowhere is not defined
+nowhere is not defined true true
+ReferenceError: nowhere is not defined
+changed true true
+# ok

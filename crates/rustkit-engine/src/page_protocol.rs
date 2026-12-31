@@ -108,6 +108,11 @@ pub enum PageCmd {
         script: String,
         reply: oneshot::Sender<Result<String, String>>,
     },
+    /// Run `script`, which mutes the page. The sound is stopped when this is sent
+    /// ([`PageCmd::silence`]) and starts again after it, muted.
+    Mute {
+        script: String,
+    },
     /// The Inspector console's input line (T6c, R1 condition 5). Reached
     /// past `deadline` (the page was busy and the panel gave up), it is
     /// cancelled, never run late.
@@ -906,6 +911,12 @@ impl EndpointSide {
                 // after the next live turn (CH3.A9: the chrome's
                 // `sendIpc('create_tab')` for Cmd+T).
                 self.report_ipc(engine);
+            }
+            PageCmd::Mute { script } => {
+                if let Err(error) = engine.execute_script(self.view, &script) {
+                    tracing::debug!(%error, "muting the page failed");
+                }
+                engine.page_sound.got_to_one();
             }
             PageCmd::SetVisible { visible } => {
                 let shown = visible && !self.visible;
@@ -1919,6 +1930,10 @@ impl EndpointSide {
             for _ in 0..self.deferred.len() {
                 let Some(cmd) = self.deferred.pop_front() else { break };
                 let close = matches!(cmd, PageCmd::Close);
+                // A closed page stays silent, and a mute has to run first.
+                if cmd.silence() != Silence::No && !close && !matches!(cmd, PageCmd::Mute { .. }) {
+                    engine.page_sound.got_to_one();
+                }
                 self.apply_async(engine, cmd).await;
                 if close {
                     return;
@@ -2409,6 +2424,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         PageCmd::Input(_)
         | PageCmd::Resize { .. }
         | PageCmd::Eval { .. }
+        | PageCmd::Mute { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
         | PageCmd::SetCloseRights(_)
@@ -2525,10 +2541,27 @@ fn translate_events(
     pending
 }
 
+#[derive(PartialEq)]
+pub(crate) enum Silence {
+    No,
+    /// The page plays on until the next one commits, but not while its thread is held.
+    IfHeld,
+    Now,
+}
+
 impl PageCmd {
     /// Whether the view gets another document, or none, by this one.
     fn leaves_the_page(&self) -> bool {
         matches!(self, PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close)
+    }
+
+    /// What sending this does to the page's sound ([`rustkit_media::page_sound`]).
+    pub(crate) fn silence(&self) -> Silence {
+        match self {
+            PageCmd::Close | PageCmd::EmptyView | PageCmd::Mute { .. } => Silence::Now,
+            _ if self.leaves_the_page() => Silence::IfHeld,
+            _ => Silence::No,
+        }
     }
 }
 
