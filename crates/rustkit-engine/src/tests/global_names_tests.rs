@@ -1,7 +1,8 @@
 //! The names of a page's global object are among those Chrome 148 has there (tools/parity_oracle/global_names.json,
-//! recorded in a page of a local server). A script that looks for a name Chrome lacks must not find it.
+//! recorded in a page of a local server), and `window` listens as Chrome's does: through `EventTarget.prototype`
+//! (window_listeners.json: the page, and what it finds in Chrome).
 
-use super::animation_test_support::load;
+use super::animation_test_support::{load, pump, read, rt};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -17,4 +18,30 @@ fn a_page_has_no_global_name_that_chrome_lacks() {
     println!("Chrome alone: {:?}", chrome.difference(&ours).collect::<Vec<_>>());
     let alone: Vec<_> = ours.difference(&chrome).collect();
     assert!(alone.is_empty(), "{alone:?}");
+}
+
+#[test]
+fn window_listens_as_chromes_does() {
+    let recorded: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/parity_oracle/window_listeners.json")).expect("json");
+    let page = recorded["page"].as_str().expect("a page").to_string();
+    let server = crate::script_net_tests::serve_routes(vec![("/", "text/html", page)]);
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+    let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).expect("address");
+    rt().block_on(engine.load_url(view, url)).expect("load_url");
+    for _ in 0..100 {
+        if read(&mut engine, view, "typeof done") == "string" {
+            break;
+        }
+        pump(&mut engine, view, 32, 16);
+    }
+    let mut wrong = Vec::new();
+    for (n, chrome) in recorded["answers"].as_array().expect("answers").iter().enumerate() {
+        let ours = read(&mut engine, view, &format!("typeof done === 'string' ? done.split('\\n')[{n}] : 'not done: ' + out.join(' / ')"));
+        if Some(ours.as_str()) != chrome.as_str() {
+            wrong.push(format!("{ours}\n    Chrome: {chrome}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
