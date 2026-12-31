@@ -128,40 +128,51 @@ impl<'c> JitFrame<'c> {
     }
 }
 
-/// The frames whose helpers run at the moment, for reports that may be wanted while they do. Keeping one costs a copy;
-/// its callers are read only on request.
+/// The frames whose helpers run at the moment, for reports that may be wanted while they do, each with a note of the
+/// host's. Keeping one costs a copy; its callers are read only on request.
 ///
 /// It holds each frame for the length of a call of [`LiveFrames::with`], during which the helper waits, and hands it out
 /// for the length of a call of [`LiveFrames::read`]. That call runs inside the other: the list is of one thread and not
 /// shared with another, and while it has the frame, `with` has not returned.
-#[derive(Default)]
-pub struct LiveFrames(RefCell<Vec<JitFrame<'static>>>);
+pub struct LiveFrames<T>(RefCell<Vec<(JitFrame<'static>, T)>>);
 
-impl LiveFrames {
-    /// Runs `f` with `frame` in the list, under the number that `f` gets.
+impl<T> Default for LiveFrames<T> {
+    fn default() -> Self {
+        Self(RefCell::new(Vec::new()))
+    }
+}
+
+impl<T: Copy> LiveFrames<T> {
+    /// Runs `f` with `frame` in the list, as the last.
     #[inline]
-    pub fn with<R>(&self, frame: JitFrame<'_>, f: impl FnOnce(u32) -> R) -> R {
+    pub fn with<R>(&self, frame: JitFrame<'_>, note: T, f: impl FnOnce() -> R) -> R {
         /// Takes the frame back, also when `f` panics. No other code sees it, so none can forget to drop it.
-        struct Pop<'a>(&'a LiveFrames);
-        impl Drop for Pop<'_> {
+        struct Pop<'a, T>(&'a LiveFrames<T>);
+        impl<T> Drop for Pop<'_, T> {
             #[inline]
             fn drop(&mut self) {
                 self.0 .0.borrow_mut().pop();
             }
         }
         let JitFrame { loaded_id, pc, base, top, constructing, depth, stack, ctx: _ } = frame;
-        let mut list = self.0.borrow_mut();
-        let number = list.len() as u32;
-        list.push(JitFrame { loaded_id, pc, base, top, constructing, depth, stack, ctx: PhantomData });
-        drop(list);
+        let frame = JitFrame { loaded_id, pc, base, top, constructing, depth, stack, ctx: PhantomData };
+        self.0.borrow_mut().push((frame, note));
         let _pop = Pop(self);
-        f(number)
+        f()
     }
 
-    /// Runs `f` with the frame of this number, if its helper still runs. `f` cannot keep the frame.
-    pub fn read<R>(&self, number: u32, f: impl FnOnce(JitFrame<'_>) -> R) -> Option<R> {
-        let frame = self.0.borrow().get(number as usize).copied()?;
-        Some(f(frame))
+    pub fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Runs `f` with the frame of this number, counted from the first, and its note. `f` cannot keep the frame.
+    pub fn read<R>(&self, number: usize, f: impl FnOnce(JitFrame<'_>, T) -> R) -> Option<R> {
+        let (frame, note) = self.0.borrow().get(number).copied()?;
+        Some(f(frame, note))
     }
 }
 
@@ -217,19 +228,18 @@ mod tests {
         let words = native_stack();
         let frame = JitFrame { loaded_id: 9, pc: 0, base: 0, top: 0, constructing: false, depth: 3, stack: stack(&words), ctx: PhantomData };
         let live = LiveFrames::default();
-        let caller = |number| live.read(number, |f| f.caller().map(|f| f.loaded_id));
-        live.with(frame, |outer| {
-            assert_eq!(caller(outer), Some(Some(3)));
-            let second = live.with(frame.caller().expect("a caller"), |inner| {
-                assert_eq!((caller(outer), caller(inner)), (Some(Some(3)), Some(Some(2))));
-                inner
+        let caller = |number| live.read(number, |f, note| (f.caller().map(|f| f.loaded_id), note));
+        live.with(frame, 'a', || {
+            assert_eq!((caller(0), caller(1)), (Some((Some(3), 'a')), None));
+            live.with(frame.caller().expect("a caller"), 'b', || {
+                assert_eq!((caller(0), caller(1)), (Some((Some(3), 'a')), Some((Some(2), 'b'))));
             });
-            assert_eq!((caller(outer), caller(second)), (Some(Some(3)), None));
-            let panics = std::panic::AssertUnwindSafe(|| live.with(frame, |_| std::panic::resume_unwind(Box::new(()))));
+            assert_eq!(live.len(), 1);
+            let panics = std::panic::AssertUnwindSafe(|| live.with(frame, 'c', || std::panic::resume_unwind(Box::new(()))));
             assert!(std::panic::catch_unwind::<_, ()>(panics).is_err());
-            assert_eq!(caller(second), None);
+            assert_eq!(live.len(), 1);
         });
-        assert_eq!(caller(0), None);
+        assert!(live.is_empty());
     }
 
     #[test]

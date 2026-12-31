@@ -242,7 +242,7 @@ pub struct Vm<S: Store> {
     jit_helper_calls: Cell<u64>,
     jit_windows: Cell<u64>,
     /// The compiled frames whose helpers run now.
-    jit_frames: sg_jit::LiveFrames,
+    jit_frames: sg_jit::LiveFrames<origin::Under>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.

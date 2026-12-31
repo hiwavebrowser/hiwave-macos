@@ -117,22 +117,28 @@ fn emit_probe_call_ic(a: &mut Asm, fb: u16, matched: Label, slow_call: Label) {
     a.b(probe);
 }
 
-/// `ic_ptr` and `call_ic_ptr` lie next to each other in a [`SaveArea`].
+/// Two words at once: base with top, and the function's number with `constructing`, lie next to each other in the same
+/// order in [`JitCtx`] and in a [`SaveArea`], the low half first. So do the two cache pointers in a [`SaveArea`].
+const FRAME_PAIR: i32 = offset_of!(SaveArea, base) as i32;
 const IC_PAIR: i32 = offset_of!(SaveArea, ic_ptr) as i32;
-const _: () = assert!(offset_of!(SaveArea, call_ic_ptr) == offset_of!(SaveArea, ic_ptr) + 8);
+const _: () = {
+    assert!(offset_of!(SaveArea, top) == offset_of!(SaveArea, base) + 4);
+    assert!(offset_of!(SaveArea, loaded_id) == offset_of!(SaveArea, base) + 8);
+    assert!(offset_of!(SaveArea, constructing) == offset_of!(SaveArea, loaded_id) + 4);
+    assert!(offset_of!(SaveArea, call_ic_ptr) == offset_of!(SaveArea, ic_ptr) + 8);
+    assert!(offset_of!(JitCtx, frame_top) == offset_of!(JitCtx, frame_base) + 4);
+    assert!(offset_of!(JitCtx, frame_base) % 8 == 0 && offset_of!(JitCtx, loaded_id) % 8 == 0);
+    assert!(offset_of!(JitCtx, constructing) == offset_of!(JitCtx, loaded_id) + 4);
+};
 
 /// Saves the caller's metadata on the stack, where `JitFrame::caller` reads it. Its depth is in W11; leaves its top
 /// in W1.
 fn emit_save_caller(a: &mut Asm, pc: usize) {
     a.sub_x_imm(SP, SP, size_of::<SaveArea>() as u16);
-    a.ldr_w(W0, X20, offset_of!(JitCtx, frame_base) as u32);
-    a.ldr_w(W1, X20, offset_of!(JitCtx, frame_top) as u32);
-    a.ldr_w(W2, X20, offset_of!(JitCtx, loaded_id) as u32);
-    a.ldr_w(W3, X20, offset_of!(JitCtx, constructing) as u32);
-    a.str_w(W0, SP, offset_of!(SaveArea, base) as u32);
-    a.str_w(W1, SP, offset_of!(SaveArea, top) as u32);
-    a.str_w(W2, SP, offset_of!(SaveArea, loaded_id) as u32);
-    a.str_w(W3, SP, offset_of!(SaveArea, constructing) as u32);
+    a.ldr_x(X0, X20, offset_of!(JitCtx, frame_base) as u32);
+    a.ldr_x(X2, X20, offset_of!(JitCtx, loaded_id) as u32);
+    a.stp_off(X0, X2, FRAME_PAIR);
+    a.lsr_x_imm(X1, X0, 32);
     a.stp_off(X22, X27, IC_PAIR);
     a.str_w(W11, SP, offset_of!(SaveArea, depth) as u32);
     a.mov_imm32(W0, pc as u32);
@@ -253,11 +259,11 @@ fn emit_direct_call_fast(
     a.b_cond(Cond::Hs, top_ok);
     a.mov_w(W1, W9);
     a.bind(top_ok);
-    a.str_w(W12, X20, offset_of!(JitCtx, frame_base) as u32);
-    a.str_w(W1, X20, offset_of!(JitCtx, frame_top) as u32);
+    a.add_x_lsl(X0, X12, X1, 32);
+    a.str_x(X0, X20, offset_of!(JitCtx, frame_base) as u32);
+    // With `constructing` 0.
     a.ldr_w(W0, X10, offset_of!(CallIc, code_id) as u32);
-    a.str_w(W0, X20, offset_of!(JitCtx, loaded_id) as u32);
-    a.str_w(WZR, X20, offset_of!(JitCtx, constructing) as u32);
+    a.str_x(X0, X20, offset_of!(JitCtx, loaded_id) as u32);
     a.add_w_imm(W11, W11, 1);
     a.str_w(W11, X20, offset_of!(JitCtx, depth) as u32);
     a.ldr_x(X0, X10, offset_of!(CallIc, ic_ptr) as u32);
@@ -277,18 +283,13 @@ fn emit_direct_call_fast(
 
     // Reload fuel and restore caller metadata.
     a.ldr_w(X21.w(), X20, offset_of!(JitCtx, fuel) as u32);
-    a.ldr_w(W1, SP, offset_of!(SaveArea, base) as u32);
-    a.ldr_w(W2, SP, offset_of!(SaveArea, top) as u32);
-    a.ldr_w(W3, SP, offset_of!(SaveArea, loaded_id) as u32);
-    a.ldr_w(W4, SP, offset_of!(SaveArea, constructing) as u32);
+    a.ldp_off(X1, X3, FRAME_PAIR);
     a.ldp_off(X22, X27, IC_PAIR);
     a.ldr_w(W5, SP, offset_of!(SaveArea, depth) as u32);
     a.add_x_imm(SP, SP, size_of::<SaveArea>() as u16);
 
-    a.str_w(W1, X20, offset_of!(JitCtx, frame_base) as u32);
-    a.str_w(W2, X20, offset_of!(JitCtx, frame_top) as u32);
-    a.str_w(W3, X20, offset_of!(JitCtx, loaded_id) as u32);
-    a.str_w(W4, X20, offset_of!(JitCtx, constructing) as u32);
+    a.str_x(X1, X20, offset_of!(JitCtx, frame_base) as u32);
+    a.str_x(X3, X20, offset_of!(JitCtx, loaded_id) as u32);
     a.str_x(X22, X20, offset_of!(JitCtx, ic_ptr) as u32);
     a.str_x(X27, X20, offset_of!(JitCtx, call_ic_ptr) as u32);
     a.str_w(W5, X20, offset_of!(JitCtx, depth) as u32);

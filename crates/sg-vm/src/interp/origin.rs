@@ -70,23 +70,44 @@ impl ActiveCall {
     const NOWHERE: u32 = u32::MAX;
 }
 
-/// Something that script code does and that may run other code: it says which script frames are under that, down to the
-/// first of their run. Below them is the next entry. `calls` is how many of [`OriginState::active_calls`] there are, the
-/// last being that of the function the run is in.
+/// Something that a function of the interpreter does and that may run other code. Under it are the script frames of the
+/// function's run, and then what called that. Compiled code has its frames in [`Vm::jit_frames`] instead.
 enum OriginEntry {
-    /// In a function that the interpreter runs.
+    /// `calls`: how many of [`OriginState::active_calls`] there are, the last being this function's.
     Script { loaded_id: u32, pc: u32, calls: u32 },
-    /// In compiled code: the frame of this number in [`Vm::jit_frames`], and those that called it straight.
-    Compiled { number: u32, calls: u32 },
     Origin { origin: ScriptOrigin },
+}
+
+/// What was there when a helper of compiled code began.
+#[derive(Clone, Copy)]
+pub(super) struct Under {
+    /// The number of entries: those after them are of code that the helper runs.
+    entries: u32,
+    /// As in [`OriginEntry::Script`]: the last of the calls is that of the function that machine code was entered for.
+    calls: u32,
 }
 
 /// A function by its number, and an instruction of it.
 type Place = (u32, u32);
 
+/// Where the last exception was thrown.
+enum Thrown {
+    At(Place),
+    Told(ThrowSite),
+}
+
+impl Thrown {
+    fn site<S: Store>(&self, vm: &Vm<S>) -> ThrowSite {
+        match self {
+            Thrown::At((id, pc)) => ThrowSite::of(Site { at: vm.loaded(*id), pc: *pc, base: 0, construct: false }),
+            Thrown::Told(site) => site.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct OriginState {
-    last_throw: RefCell<Option<ThrowSite>>,
+    last_throw: RefCell<Option<Thrown>>,
     last_throw_frames: RefCell<Vec<Place>>,
     entries: RefCell<Vec<OriginEntry>>,
     active_calls: RefCell<Vec<ActiveCall>>,
@@ -133,11 +154,10 @@ impl OriginState {
         self.enter(OriginEntry::Origin { origin })
     }
 
-    /// Notes what compiled code does, in the frame of this number in [`Vm::jit_frames`].
+    /// What machine code that is entered now has under it, as long as it runs.
     #[inline]
-    pub(super) fn enter_compiled(&self, number: u32) -> OriginGuard<'_> {
-        let calls = self.active_calls.borrow().len() as u32;
-        self.enter(OriginEntry::Compiled { number, calls })
+    pub(super) fn under(&self) -> Under {
+        Under { entries: self.entries.borrow().len() as u32, calls: self.active_calls.borrow().len() as u32 }
     }
 
     /// Notes what a function does that the interpreter runs, at the instruction `pc`.
@@ -146,21 +166,35 @@ impl OriginState {
         self.enter(OriginEntry::Script { loaded_id, pc, calls })
     }
 
-    /// Goes through the script frames of all entries, innermost first, until `stop` says so or an embedder's
-    /// [`OriginEntry::Origin`] ends them, which is returned.
+    /// Goes through all script frames, innermost first, until `stop` says so or an embedder's [`OriginEntry::Origin`]
+    /// ends them, which is returned.
     fn walk<S: Store>(&self, vm: &Vm<S>, mut stop: impl FnMut(Site<'_>) -> bool) -> Option<ScriptOrigin> {
         let mut at = |(id, pc): Place| stop(Site { at: vm.loaded(id), pc, base: 0, construct: false });
-        let list = self.active_calls.borrow();
-        for entry in self.entries.borrow().iter().rev() {
-            let (stopped, calls) = match entry {
-                OriginEntry::Script { loaded_id, pc, calls } => (at((*loaded_id, *pc)), *calls),
-                OriginEntry::Compiled { number, calls } => {
-                    let compiled = vm.jit_frames.read(*number, |frame| {
-                        std::iter::successors(Some(frame), |frame| frame.caller()).any(|frame| at((frame.loaded_id, frame.pc)))
-                    });
-                    (compiled.unwrap_or(false), *calls)
+        let (list, entries) = (self.active_calls.borrow(), self.entries.borrow());
+        let (mut entry, mut compiled) = (entries.len(), vm.jit_frames.len());
+        loop {
+            let inner = compiled.checked_sub(1).and_then(|number| {
+                vm.jit_frames.read(number, |frame, under| {
+                    // Entries made since are of code that the helper runs: they come first.
+                    (under.entries as usize == entry).then(|| {
+                        let mut frames = std::iter::successors(Some(frame), |frame| frame.caller());
+                        (frames.any(|frame| at((frame.loaded_id, frame.pc))), under.calls)
+                    })
+                })?
+            });
+            let (stopped, calls) = match inner {
+                Some(inner) => {
+                    compiled -= 1;
+                    inner
                 }
-                OriginEntry::Origin { origin } => return Some(origin.clone()),
+                None => match entry.checked_sub(1).map(|i| &entries[i]) {
+                    Some(OriginEntry::Script { loaded_id, pc, calls }) => {
+                        entry -= 1;
+                        (at((*loaded_id, *pc)), *calls)
+                    }
+                    Some(OriginEntry::Origin { origin }) => return Some(origin.clone()),
+                    None => return None,
+                },
             };
             if stopped {
                 return None;
@@ -176,7 +210,6 @@ impl OriginState {
                 }
             }
         }
-        None
     }
 
     pub(crate) fn clear_throw(&self) {
@@ -204,25 +237,22 @@ impl OriginState {
         self.collect_active_frames(vm, &mut frames);
         // If an embedder frame (`withheld: None`) threw on behalf of a page caller (e.g. DOMException),
         // attribute the throw to the innermost page frame on the call stack (or enclosing re-entrant native call).
-        let site = trace
-            .own()
-            .find(|site| site.at.origin.withheld.is_some())
-            .map(ThrowSite::of)
-            .or_else(|| self.active_page_site(vm))
-            .or_else(|| trace.walk().next().map(ThrowSite::of));
-        *self.last_throw.borrow_mut() = site;
+        let of_page = |place: &Place| vm.loaded(place.0).origin.withheld.is_some();
+        let page = frames.iter().copied().find(of_page).map(Thrown::At);
+        let page = page.or_else(|| self.active_page_site(vm).map(Thrown::Told));
+        *self.last_throw.borrow_mut() = page.or_else(|| frames.first().copied().map(Thrown::At));
     }
 
     pub(crate) fn set_throw(&self, site: Option<ThrowSite>) {
-        *self.last_throw.borrow_mut() = site;
+        *self.last_throw.borrow_mut() = site.map(Thrown::Told);
     }
 
-    pub(crate) fn last_throw(&self) -> Option<ThrowSite> {
-        self.last_throw.borrow().clone()
+    pub(crate) fn last_throw<S: Store>(&self, vm: &Vm<S>) -> Option<ThrowSite> {
+        self.last_throw.borrow().as_ref().map(|thrown| thrown.site(vm))
     }
 
-    pub(crate) fn take_throw(&self) -> Option<ThrowSite> {
-        self.last_throw.borrow_mut().take()
+    pub(crate) fn take_throw<S: Store>(&self, vm: &Vm<S>) -> Option<ThrowSite> {
+        self.last_throw.borrow_mut().take().map(|thrown| thrown.site(vm))
     }
 
     pub(crate) fn take_throw_frames<S: Store>(&self, vm: &Vm<S>) -> Vec<ThrowFrame> {
@@ -297,11 +327,11 @@ impl OriginState {
 
 impl<S: Store> Vm<S> {
     pub fn last_throw_site(&self) -> Option<ThrowSite> {
-        self.origin.last_throw()
+        self.origin.last_throw(self)
     }
 
     pub fn take_throw_site(&self) -> Option<ThrowSite> {
-        self.origin.take_throw()
+        self.origin.take_throw(self)
     }
 
     pub fn take_throw_frames(&self) -> Vec<ThrowFrame> {

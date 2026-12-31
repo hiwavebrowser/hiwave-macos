@@ -439,7 +439,7 @@ impl<S: Store> Vm<S> {
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
         let exit = sg_jit::execute(
             compiled,
-            &Host { vm: self, callers, bridge },
+            &Host { vm: self, callers, bridge, under: self.origin.under() },
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -536,7 +536,7 @@ impl<S: Store> Vm<S> {
         let mut remaining = self.loop_limit;
         let exit = sg_jit::execute(
             compiled,
-            &Host { vm: self, callers: &[], bridge },
+            &Host { vm: self, callers: &[], bridge, under: self.origin.under() },
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
