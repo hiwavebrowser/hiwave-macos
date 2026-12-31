@@ -6,7 +6,7 @@
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Class, Store, Word};
+use crate::store::{Callable, Class, Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -113,7 +113,13 @@ impl<S: Store> Vm<S> {
         v.is_object() && self.store.class(v) == Class::Proxy
     }
 
-    /// [`Vm::prepare_script_call`] of a constructor for a proxy, which is asked for its `prototype`.
+    /// Whether `new.target` may run code when it is asked for its `prototype`. That of a script function is a plain value.
+    #[inline]
+    pub(super) fn asks_for_prototype(&self, callee: S::V, target: S::V) -> bool {
+        target.bits() != callee.bits() && !matches!(self.store.callable(target), Some(Callable::Script { .. }))
+    }
+
+    /// [`Vm::prepare_script_call`] of a constructor for such a `new.target`.
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]

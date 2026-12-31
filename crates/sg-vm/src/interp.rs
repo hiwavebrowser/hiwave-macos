@@ -1439,7 +1439,7 @@ impl<S: Store> Vm<S> {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let depth = under + frames.len();
-                                let made = if construct && self.is_proxy(registers[from + 1].get()) {
+                                let made = if construct && self.asks_for_prototype(registers[from].get(), registers[from + 1].get()) {
                                     self.prepare_construct_noted((at, pc), realm, next, this, from, top, usize::from(argc), depth)
                                 } else {
                                     self.prepare_script_call(at.f.far, realm, next, this, from, top, usize::from(argc), construct, depth)
