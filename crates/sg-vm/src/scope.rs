@@ -943,7 +943,8 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Fast `Call(function, this, array)` when `array` is a hole-free dense `Class::Array` or unmapped
     /// `Class::Arguments` within argument limits.
     /// Returns `None` otherwise (caller falls back to `CreateListFromArrayLike`).
-    pub fn try_call_dense_array(&self, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
+    /// A trace goes on with the callers of `args`, the native call that asks for this.
+    pub fn try_call_dense_array(&self, args: &Args, function: Local, this: Local, array: Local) -> Option<R<Local<'_>>> {
         let arr_val = self.peek(array);
         if !arr_val.is_object() {
             return None;
@@ -972,7 +973,7 @@ impl<'v, S: Store> Scope<'v, S> {
             return None;
         }
         if len == 0 {
-            return Some(self.call(function, this, &[]));
+            return Some(self.call_through(args, function, this, &[]));
         }
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
@@ -1006,7 +1007,7 @@ impl<'v, S: Store> Scope<'v, S> {
         registers[base].set(self.peek(function));
         registers[base + 1].set(self.peek(this));
         self.store().set_top(base + 2 + len);
-        Some(match self.vm.call_window_from(base, len, false, Bridge::Unknown) {
+        Some(match self.vm.call_window_from(base, len, false, Bridge::Through(args)) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
@@ -1022,6 +1023,17 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `Call(function, this, args)`.
     pub fn call(&self, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
         self.invoke(function, this, args, false)
+    }
+
+    /// `Call(function, this, list)` for a native function that a trace leaves out, as `Function.prototype.apply`: the
+    /// trace goes on with the callers of `args`, its own call.
+    pub fn call_through(&self, args: &Args, function: Local, this: Local, list: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, this, list, false, Bridge::Through(args))
+    }
+
+    /// `Construct(function, list, target)`, as [`Scope::call_through`].
+    pub fn construct_through(&self, args: &Args, function: Local, target: Local, list: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, target, list, true, Bridge::Through(args))
     }
 
     /// `Construct(function, args, target)`.

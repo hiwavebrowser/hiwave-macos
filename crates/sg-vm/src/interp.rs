@@ -1524,7 +1524,7 @@ impl<S: Store> Vm<S> {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
-                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, frames.len()));
+                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, under + frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
                             self.origin.push_call(eval_base as u32, number, 0, pc as u32);
                             if BOUNDED { remaining = self.loop_limit; }

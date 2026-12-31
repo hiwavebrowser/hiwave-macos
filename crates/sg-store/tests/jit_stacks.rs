@@ -103,6 +103,52 @@ fn a_stack_goes_through_native_calls() {
     assert_eq!(map[2..], ["at Array.map (<anonymous>)", "at b (<anonymous>:2:27)", "at run (<anonymous>:3:25)", "at <anonymous>:7:13"]);
 }
 
+/// Native functions that a trace leaves out and goes on under. The places are V8's (Chrome 148.0.7778.216).
+#[test]
+fn a_stack_goes_through_apply_and_bound_functions() {
+    const SCRIPT: &str = "function c() { return new Error('m').stack; }
+function K() { this.s = new Error('m').stack; }
+var many = c.bind(1, 2), New = K.bind(1, 2);
+function b1() { return c.apply(1, [2]); }
+function b2() { return c.apply(1); }
+function b3() { return c.apply(1, { length: 1, 0: 2 }); }
+function b4() { return Reflect.apply(c, 1, [2]); }
+function b5() { return Reflect.apply(c, 1, { length: 0 }); }
+function b6() { return many(3); }
+function b7() { return new New(3).s; }
+function b8() { return Reflect.construct(K, []).s; }
+function b9() { return c.apply(1, arguments); }
+function b10() { return Reflect.apply(Error, null, ['m']).stack; }
+for (var i = 0; i < 40; i++) [b1, b2, b3, b4, b5, b6, b7, b8, b9, b10].forEach(function run(b) { if (i % 39 === 0) print(b()); else b(); });
+";
+    let expected = [
+        ("at c (<anonymous>:1:23)", "at b1 (<anonymous>:4:26)"),
+        ("at c (<anonymous>:1:23)", "at b2 (<anonymous>:5:26)"),
+        ("at c (<anonymous>:1:23)", "at b3 (<anonymous>:6:26)"),
+        ("at c (<anonymous>:1:23)", "at b4 (<anonymous>:7:32)"),
+        ("at c (<anonymous>:1:23)", "at b5 (<anonymous>:8:32)"),
+        ("at c (<anonymous>:1:23)", "at b6 (<anonymous>:9:24)"),
+        ("at new K (<anonymous>:2:25)", "at b7 (<anonymous>:10:24)"),
+        ("at new K (<anonymous>:2:25)", "at b8 (<anonymous>:11:32)"),
+        ("at c (<anonymous>:1:23)", "at b9 (<anonymous>:12:26)"),
+        ("", "at b10 (<anonymous>:13:33)"),
+    ];
+    for jit in [false, true] {
+        let vm = vm(jit, 0);
+        run(&vm, SCRIPT).expect("runs");
+        let output = vm.output();
+        assert_eq!(output.len(), 2 * expected.len(), "the first and the last turn");
+        for (i, stack) in output.iter().enumerate() {
+            let lines: Vec<&str> = stack.lines().skip(1).map(str::trim).collect();
+            let (made, called) = expected[i % expected.len()];
+            let own: Vec<&str> = [made, called].into_iter().filter(|l| !l.is_empty()).collect();
+            assert_eq!(lines[..own.len()], own, "compiled {jit}, stack {i}");
+            let under = &lines[own.len()..];
+            assert!(under.len() == 3 && under[0].starts_with("at run (") && under[1] == "at Array.forEach (<anonymous>)", "compiled {jit}, stack {i}: {under:?}");
+        }
+    }
+}
+
 /// The frames of an uncaught exception, for a page's error report.
 #[test]
 fn the_frames_of_a_throw_are_the_same_in_compiled_code() {
