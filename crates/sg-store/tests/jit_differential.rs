@@ -780,3 +780,70 @@ fn jit_matches_interpreter_arguments_fast_path_and_apply() {
         "#,
     );
 }
+
+/// Helper status 2 from `for_in_next`, `iterator_step`, and `cmp_slow` used to
+/// leak into a handler-less JIT epilogue as `EXIT_INTERRUPTED`, so a caller's
+/// `catch` never ran. These functions have no handlers of their own.
+#[test]
+fn jit_matches_interpreter_throws_from_for_in_for_of_and_fused_compare() {
+    assert_jit_matches_interp(
+        "for_in_throw_is_caught",
+        r#"
+        function walk(o) {
+            var n = 0;
+            for (var k in o) n++;
+            return n;
+        }
+        for (var i = 0; i < 16; i++) walk({ a: 1 });
+        var caught = "none";
+        try {
+            walk(new Proxy({ a: 1 }, {
+                ownKeys: function() { return ["a"]; },
+                getOwnPropertyDescriptor: function() { throw new Error("desc-trap"); }
+            }));
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+    assert_jit_matches_interp(
+        "for_of_throw_is_caught",
+        r#"
+        function sum(it) {
+            var s = 0;
+            for (var v of it) s += v;
+            return s;
+        }
+        for (var i = 0; i < 16; i++) sum([1, 2, 3]);
+        var caught = "none";
+        try {
+            sum({
+                [Symbol.iterator]: function() {
+                    return { next: function() { throw new Error("next-trap"); } };
+                }
+            });
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+    assert_jit_matches_interp(
+        "fused_compare_throw_is_caught",
+        r#"
+        function lt(a, b) {
+            if (a < b) return 1;
+            return 0;
+        }
+        for (var i = 0; i < 16; i++) lt(i, 100);
+        var caught = "none";
+        try {
+            lt({ valueOf: function() { throw new Error("vo-trap"); } }, 1);
+        } catch (e) {
+            caught = e.message;
+        }
+        print(caught);
+        "#,
+    );
+}
