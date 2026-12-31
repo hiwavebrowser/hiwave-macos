@@ -11,6 +11,12 @@ type R<T> = Result<T, Halt>;
 const MOST_KEPT: usize = 1 << 16;
 
 impl<S: Store> Vm<S> {
+    /// The text of a primitive that is no string. In line: `a + i` in a loop pays for the call.
+    #[inline(always)]
+    fn written(&self, v: &Cell<S::V>) -> R<Option<Vec<u16>>> {
+        if v.get().kind() == Kind::String { Ok(None) } else { self.to_units(v).map(Some) }
+    }
+
     /// `+` when either side is a string or an object.
     #[inline(never)]
     pub(crate) fn add_values(&self, a: S::V, b: S::V) -> R<S::V> {
@@ -51,8 +57,7 @@ impl<S: Store> Vm<S> {
             return self.to_string(if empty(a.get()) { b } else { a });
         }
         // Both are measured before either is copied. Only what is no string yet is written out first.
-        let written = |v: &Cell<S::V>| if v.get().kind() == Kind::String { Ok(None) } else { self.to_units(v).map(Some) };
-        let sides = [(a, written(a)?), (b, written(b)?)];
+        let sides = [(a, self.written(a)?), (b, self.written(b)?)];
         let [x, y] = sides.each_ref().map(|(v, units)| match units {
             Some(units) => units.len(),
             None => self.store.with_string(v.get(), <[u16]>::len),

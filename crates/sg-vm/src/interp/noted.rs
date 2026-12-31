@@ -39,13 +39,15 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || self.add_values(a, b))
     }
 
+    #[inline(always)]
+    pub(super) fn arithmetic_at(&self, at: At<'_>, op: Operator, a: S::V, b: S::V) -> R<S::V> {
+        if a.is_object() || b.is_object() { self.arithmetic_noted(at, op, a, b) } else { self.arithmetic(op, a, b) }
+    }
+
     #[cold]
     #[inline(never)]
-    pub(super) fn arithmetic_at(&self, at: At<'_>, op: Operator, a: S::V, b: S::V) -> R<S::V> {
-        if a.is_object() || b.is_object() {
-            return self.noted(at, move || self.arithmetic(op, a, b));
-        }
-        self.arithmetic(op, a, b)
+    fn arithmetic_noted(&self, at: At<'_>, op: Operator, a: S::V, b: S::V) -> R<S::V> {
+        self.noted(at, move || self.arithmetic(op, a, b))
     }
 
     #[cold]
@@ -68,12 +70,14 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || convert(self, a))
     }
 
-    #[inline(never)]
+    #[inline(always)]
     pub(super) fn relation_at(&self, at: At<'_>, a: S::V, b: S::V, relation: Relation) -> R<bool> {
-        if a.is_object() || b.is_object() {
-            return self.noted(at, move || self.relation(a, b, relation));
-        }
-        self.relation(a, b, relation)
+        if a.is_object() || b.is_object() { self.relation_noted(at, a, b, relation) } else { self.relation(a, b, relation) }
+    }
+
+    #[inline(never)]
+    fn relation_noted(&self, at: At<'_>, a: S::V, b: S::V, relation: Relation) -> R<bool> {
+        self.noted(at, move || self.relation(a, b, relation))
     }
 
     /// `==`, which converts an object only against a primitive that is there.
