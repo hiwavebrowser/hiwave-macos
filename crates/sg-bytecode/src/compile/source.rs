@@ -93,11 +93,13 @@ impl<'a> SourceMap<'a> {
         Some((line, self.column(line, column + 1)))
     }
 
-    pub(super) fn slice(&self, span: LinearSpan) -> Option<(Rc<str>, u32, u32)> {
-        if span.start() == span.end() {
-            return None;
-        }
-        let (source, index) = self.data.get_or_init(|| {
+    /// The whole text, the one the functions have too.
+    pub(super) fn text(&self) -> Rc<str> {
+        Rc::clone(&self.data().0)
+    }
+
+    fn data(&self) -> &(Rc<str>, Vec<(usize, usize)>) {
+        self.data.get_or_init(|| {
             let mut index = Vec::new();
             if !self.input.is_ascii() {
                 let mut units = 0;
@@ -109,7 +111,14 @@ impl<'a> SourceMap<'a> {
                 }
             }
             (Rc::from(self.input), index)
-        });
+        })
+    }
+
+    pub(super) fn slice(&self, span: LinearSpan) -> Option<(Rc<str>, u32, u32)> {
+        if span.start() == span.end() {
+            return None;
+        }
+        let (source, index) = self.data();
         let byte_at = |pos: usize| {
             if index.is_empty() {
                 return Some(pos);

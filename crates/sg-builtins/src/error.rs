@@ -2,7 +2,7 @@
 use crate::iterator::Iteration;
 use crate::message::{complain, joined_string, nearest, register};
 use crate::{built, constructor, kept, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Property, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Property, Scope, StackFrame, Store};
 
 /// An error's own values: its `stack`, what is known of it, and the text of its message when it was made. An error
 /// the interpreter threw has `undefined` in all three. An object that is no error and was given a `stack` has them in
@@ -95,8 +95,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 }
 
 /// Captures frames on a VM-created `Error` at its throw site.
-fn capture_thrown<S: Store>(cx: &Scope<'_, S>, error: Local<'_>, args: Option<&Args<'_>>) -> Result<(), Halt> {
-    capture(cx, error, args, None)
+fn capture_thrown<S: Store>(cx: &Scope<'_, S>, error: Local<'_>) -> Result<(), Halt> {
+    capture(cx, error, true, None)
 }
 
 /// `Error.isError`: whether the value was made by an error constructor, whatever its prototype is now.
@@ -132,7 +132,7 @@ fn make<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, mes
         cx.define(error, names::CAUSE, cause, Attrs::HIDDEN)?;
     }
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error, Some(args), None)?;
+    capture(cx, error, true, None)?;
     Ok(error)
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden:
     let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
     let text = cx.string("An error was suppressed during disposal")?;
     set_message(cx, made, text)?;
-    capture(cx, made, None, None)?;
+    capture(cx, made, false, None)?;
     hide(cx, made, error, hidden)?;
     Ok(made)
 }
@@ -187,7 +187,7 @@ pub(crate) fn aggregate_of<'s, S: Store>(cx: &'s Scope<'_, S>, message: &str, er
     cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
     cx.define(error, cx.key("errors")?, errors, Attrs::HIDDEN)?;
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error, None, None)?;
+    capture(cx, error, false, None)?;
     Ok(error)
 }
 
@@ -216,8 +216,8 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// Notes what can be said of the calls under way for the `stack` whose values are in `slots`. V8 looks for a plain
 /// number in `Error.stackTraceLimit`, on `Error` or what it inherits from, without running a getter: with none the
-/// stack is `undefined`, and with one that leaves no room for a call it is its first line.
-fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip: Option<Local>) -> Result<(), Halt> {
+/// stack is `undefined`, and with one that leaves no room for a call it is its first line. So it is without `calls`.
+fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, calls: bool, skip: Option<Local>) -> Result<(), Halt> {
     let scope = cx.child();
     let limit = match nearest(&scope, scope.at(kept::ERROR), scope.key("stackTraceLimit")?)? {
         Some((attrs, value, _)) if !attrs.accessor() && matches!(scope.kind(value), Kind::Int32 | Kind::Double) => Some(scope.to_number(value)?),
@@ -228,9 +228,7 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
         None => scope.int(SETTLED),
         Some(limit) if limit >= 1.0 => {
             let mut visited = 0;
-            let (text, noted) = args
-                .map(|args| frames(&scope, args, skip, limit as usize, &mut visited))
-                .unwrap_or_default();
+            let (text, noted) = if calls { frames(&scope, skip, limit as usize, &mut visited) } else { Default::default() };
             scope.charge(visited)?;
             scope.charge(crate::string::text::work(text.len()))?;
             if !text.is_empty() {
@@ -279,27 +277,23 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 ///
 /// Under a page's function, the embedder's own are left out, as V8 has none for what is not script: a listener is
 /// followed by the page's code that dispatched the event. So is a native method that the embedder's code calls.
-fn frames<S: Store>(
-    cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
-) -> (Vec<u16>, usize) {
+fn frames<S: Store>(cx: &Scope<'_, S>, mut skip: Option<Local>, mut left: usize, visited: &mut u32) -> (Vec<u16>, usize) {
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
-    let mut calls = args.frames();
     let mut noted = 0;
     let mut of_page = false;
     // Native methods whose caller is not known yet: one, or more where a native method was the callback of another.
     let mut methods: Vec<&str> = Vec::new();
-    'calls: while left > 0 {
+    cx.stack_frames(|frame| {
         *visited += 1;
-        let Some(call) = calls.next() else {
-            let Some((method, parent)) = calls.method() else {
-                break;
-            };
-            calls = parent.frames();
-            if skip.is_none() {
-                methods.push(method);
+        let call = match frame {
+            StackFrame::Native(method) => {
+                if skip.is_none() {
+                    methods.push(method);
+                }
+                return true;
             }
-            continue;
+            StackFrame::Script(call) => call,
         };
         let f = call.function;
         let script = cx.is_undefined(call.callee);
@@ -307,29 +301,24 @@ fn frames<S: Store>(
         let left_out = of_page && of_embedder;
         of_page |= !of_embedder;
         if let Some(until) = skip {
-            if script {
-                return (text.0, noted);
-            }
-            if cx.same(until, call.callee) {
+            if !script && cx.same(until, call.callee) {
                 skip = None;
             }
-            continue;
+            return !script;
         }
         if left_out {
             methods.clear();
-            if script {
-                break;
-            }
-            continue;
+            return !script;
         }
         for method in methods.drain(..) {
             if write!(text, "\n    at {method} (<anonymous>)").is_err() {
-                break 'calls;
+                left = 0;
+                return false;
             }
             left -= 1;
             noted += 1;
             if left == 0 {
-                break 'calls;
+                return false;
             }
         }
         let file = if call.origin.name.is_empty() { "<anonymous>" } else { &*call.origin.name };
@@ -341,14 +330,13 @@ fn frames<S: Store>(
             None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:1:1{close}"),
         };
         if wrote.is_err() {
-            break;
+            left = 0;
+            return false;
         }
         left -= 1;
         noted += 1;
-        if script {
-            break;
-        }
-    }
+        left > 0 && !script
+    });
     for method in methods.into_iter().take(left) {
         if write!(text, "\n    at {method} (<anonymous>)").is_err() {
             break;
@@ -379,7 +367,7 @@ fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
         cx.define(object, Key::CAPTURED_STACK, slots, Attrs::WRITABLE)?;
         slots
     };
-    capture(cx, slots, Some(&args), cx.is_callable(args.get(1)).then(|| args.get(1)))?;
+    capture(cx, slots, true, cx.is_callable(args.get(1)).then(|| args.get(1)))?;
     Ok(cx.undefined())
 }
 

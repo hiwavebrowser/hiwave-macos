@@ -406,16 +406,24 @@ pub(crate) fn publish_geometry(
     bindings.set_hidden_styles(Some(hidden_styles));
 }
 
-/// The CSS animations as of this frame, for `getAnimations()`, and the
-/// properties they animate, for computed reads.
-pub(crate) fn publish_animations(bindings: &DomBindings, lay: &layout_ctx::ViewLayout) {
-    {
-        let anims = lay.animations.borrow();
-        let mut animated = lay.animated.borrow_mut();
-        animated.css = anims.describe();
-        animated.css_props = anims.animated_props();
-    }
+/// The view's CSS animations, for `getAnimations()` and for computed reads.
+pub(crate) fn publish_animations(bindings: &DomBindings, lay: &Rc<layout_ctx::ViewLayout>) {
+    lay.animated.borrow_mut().css.get_or_insert_with(|| Rc::new(ViewAnimations(Rc::downgrade(lay))));
     bindings.share_animated_styles(lay.animated.clone());
+}
+
+/// A view's animations as script reads them. Weak: the view owns what holds this.
+#[derive(Debug)]
+struct ViewAnimations(std::rc::Weak<layout_ctx::ViewLayout>);
+
+impl rustkit_bindings::CssAnimations for ViewAnimations {
+    fn list(&self) -> Vec<rustkit_bindings::CssAnimationInfo> {
+        self.0.upgrade().map_or_else(Vec::new, |lay| lay.animations.borrow().describe())
+    }
+
+    fn animates(&self, node: usize, property: &str) -> bool {
+        self.0.upgrade().is_some_and(|lay| lay.animations.borrow().animates(node, property))
+    }
 }
 
 /// ROOT-REM: make the view's `rem` (its `<html>` font-size at its last build) the thread's.

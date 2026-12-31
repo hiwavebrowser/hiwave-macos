@@ -277,9 +277,8 @@ fn known_divergence_in_a_task_a_computed_read_is_the_last_turns_value() {
 /// KNOWN DIVERGENCE, row TIMELINE2b (R1 (5)): a transition a timer task starts is listed at once
 /// in Chrome, pending, with a null start time, and stays so through the next frame's callbacks;
 /// it starts at that frame's time (`css_timeline_probe` "trans" and "start": 50 of 50 rows,
-/// `atOnce` [pending, startTime] = [true, null], `next` still pending). Here the task does not
-/// see it at all, nor does the next frame's callback (`getAnimations()` is empty until the turn's
-/// layout makes it); after the turn it is started, not pending, at the turn's time.
+/// `atOnce` [pending, startTime] = [true, null], `next` still pending). Here the task's
+/// read of a style starts it: it is listed at once, but started and not pending, at the task's time.
 ///
 /// On the app's timer horizon, in turns longer than a frame: the task and its frame's callback are
 /// then one turn's, with no layout between them however slow the task is (it takes more than a frame
@@ -299,5 +298,5 @@ fn known_divergence_a_transition_started_in_a_task_is_not_pending() {
     pump(&mut engine, view, 20, 20);
     let got = format!("{},{}", read(&mut engine, view, "got"), read(&mut engine, view, "state()"));
     // In the task, in the next frame's callbacks, and after the turn: [pending, startTime null].
-    assert_eq!(got, "none,none,false false", "Chrome: 'true true,true true', then started at the next frame's time");
+    assert_eq!(got, "false false,false false,false false", "Chrome: 'true true,true true', then started at the next frame's time");
 }

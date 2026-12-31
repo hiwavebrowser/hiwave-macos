@@ -5,7 +5,7 @@ use super::events::{describe_value, error_frames, page_frames, redacted_value};
 use super::host::SgHostState;
 use crate::types::{ConsoleHandler, ConsoleLive, ConsoleStacks, LogLevel, ScriptPosition};
 use sg_store::HeapStore;
-use sg_vm::{Args, Class, Halt, Local, Scope};
+use sg_vm::{Args, Class, Halt, Local, Scope, StackFrame};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -129,7 +129,7 @@ impl SgConsoleState {
         self.note_held(pending.len());
     }
 
-    pub(crate) fn emit_values(&self, cx: &Scope<'_, HeapStore>, args: &Args<'_>, level: LogLevel, values: &[Local<'_>]) {
+    pub(crate) fn emit_values(&self, cx: &Scope<'_, HeapStore>, level: LogLevel, values: &[Local<'_>]) {
         if !self.capturing.get() {
             return;
         }
@@ -143,14 +143,13 @@ impl SgConsoleState {
             .borrow()
             .is_some()
             .then(|| join_locals(values, |v| redacted_value(cx, v)));
-        let at = caller_position(args, false);
+        let at = caller_position(cx, false);
         self.record(level, msg, shape, at, stacks_of(cx, level, values));
     }
 
     pub(crate) fn emit_prefixed(
         &self,
         cx: &Scope<'_, HeapStore>,
-        args: &Args<'_>,
         level: LogLevel,
         head: &str,
         head_redacted: Option<&str>,
@@ -181,7 +180,7 @@ impl SgConsoleState {
             let p = head_redacted.unwrap_or(head);
             format_line(p, Box::new(|v| redacted_value(cx, v)))
         });
-        let at = caller_position(args, false);
+        let at = caller_position(cx, false);
         self.record(level, msg, shape, at, stacks_of(cx, level, rest));
     }
 }
@@ -241,23 +240,18 @@ fn join_locals(values: &[Local<'_>], mut describe: impl FnMut(Local<'_>) -> Stri
 
 /// Innermost script call site for `console.*` (or embedder queries when `skip_unnamed` is true).
 /// Never climbs past anonymous page code (`eval`, `new Function`) when `skip_unnamed` is false.
-pub(crate) fn caller_position(args: &Args<'_>, skip_unnamed: bool) -> Option<ScriptPosition> {
-    for frame in args.frames() {
+pub(crate) fn caller_position(cx: &Scope<'_, HeapStore>, skip_unnamed: bool) -> Option<ScriptPosition> {
+    let mut found = None;
+    cx.stack_frames(|frame| {
+        let StackFrame::Script(frame) = frame else { return true };
         let origin = frame.origin;
-        let is_named_page = origin.withheld.is_some() && !origin.name.is_empty();
-        if is_named_page {
-            let pos = frame.position?;
-            return Some(ScriptPosition {
-                path: origin.name.to_string(),
-                line: pos.line,
-                column: pos.column,
-            });
+        if origin.withheld.is_some() && !origin.name.is_empty() {
+            found = frame.position.map(|pos| ScriptPosition { path: origin.name.to_string(), line: pos.line, column: pos.column });
+            return false;
         }
-        if !skip_unnamed {
-            return None;
-        }
-    }
-    None
+        skip_unnamed
+    });
+    found
 }
 
 fn collect_args<'s>(args: &Args<'s>, from: usize) -> Vec<Local<'s>> {
@@ -274,7 +268,7 @@ fn label_arg(cx: &Scope<'_, HeapStore>, args: &Args<'_>) -> String {
 pub(crate) fn console_log_level<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
     if let Some(state) = cx.host_state::<SgHostState>() {
         let vals = collect_args(&args, 0);
-        state.console_state.emit_values(cx, &args, level, &vals);
+        state.console_state.emit_values(cx, level, &vals);
     }
     Ok(cx.undefined())
 }
@@ -289,13 +283,13 @@ pub(crate) fn c_assert<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Resu
         let head = format!("Assertion failed: {first}");
         let head_redacted = format!("<string len={}>", head.chars().count());
         let rest = collect_args(&args, 2);
-        state.console_state.emit_prefixed(cx, &args, LogLevel::Error, &head, Some(&head_redacted), &rest);
+        state.console_state.emit_prefixed(cx, LogLevel::Error, &head, Some(&head_redacted), &rest);
     } else {
         let rest = collect_args(&args, 1);
         let head_redacted = format!("<string len={}>", "Assertion failed".len());
         state
             .console_state
-            .emit_prefixed(cx, &args, LogLevel::Error, "Assertion failed", Some(&head_redacted), &rest);
+            .emit_prefixed(cx, LogLevel::Error, "Assertion failed", Some(&head_redacted), &rest);
     }
     Ok(cx.undefined())
 }
@@ -303,7 +297,7 @@ pub(crate) fn c_assert<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Resu
 pub(crate) fn c_table<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     if let Some(state) = cx.host_state::<SgHostState>() {
         let vals: Vec<_> = (0..args.len().min(1)).map(|i| args.get(i)).collect();
-        state.console_state.emit_values(cx, &args, LogLevel::Log, &vals);
+        state.console_state.emit_values(cx, LogLevel::Log, &vals);
     }
     Ok(cx.undefined())
 }
@@ -348,7 +342,7 @@ pub(crate) fn c_count<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Resul
     };
     let head = format!("{label}: {n}");
     let head_redacted = format!("<string len={}>", head.chars().count());
-    state.console_state.emit_prefixed(cx, &args, LogLevel::Info, &head, Some(&head_redacted), &[]);
+    state.console_state.emit_prefixed(cx, LogLevel::Info, &head, Some(&head_redacted), &[]);
     Ok(cx.undefined())
 }
 
@@ -367,7 +361,7 @@ pub(crate) fn c_count_reset<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) ->
     if !found {
         let head = format!("Count for '{label}' does not exist");
         let head_redacted = format!("<string len={}>", head.chars().count());
-        state.console_state.emit_prefixed(cx, &args, LogLevel::Warn, &head, Some(&head_redacted), &[]);
+        state.console_state.emit_prefixed(cx, LogLevel::Warn, &head, Some(&head_redacted), &[]);
     }
     Ok(cx.undefined())
 }
@@ -392,7 +386,7 @@ pub(crate) fn c_time<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result
     if dup {
         let head = format!("Timer '{label}' already exists");
         let head_redacted = format!("<string len={}>", head.chars().count());
-        state.console_state.emit_prefixed(cx, &args, LogLevel::Warn, &head, Some(&head_redacted), &[]);
+        state.console_state.emit_prefixed(cx, LogLevel::Warn, &head, Some(&head_redacted), &[]);
     }
     Ok(cx.undefined())
 }
@@ -410,12 +404,12 @@ pub(crate) fn c_time_log<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Re
             let head = format!("{label}: {ms:.3}ms");
             let head_redacted = format!("<string len={}>", head.chars().count());
             let rest = collect_args(&args, 1);
-            state.console_state.emit_prefixed(cx, &args, LogLevel::Info, &head, Some(&head_redacted), &rest);
+            state.console_state.emit_prefixed(cx, LogLevel::Info, &head, Some(&head_redacted), &rest);
         }
         None => {
             let head = format!("Timer '{label}' does not exist");
             let head_redacted = format!("<string len={}>", head.chars().count());
-            state.console_state.emit_prefixed(cx, &args, LogLevel::Warn, &head, Some(&head_redacted), &[]);
+            state.console_state.emit_prefixed(cx, LogLevel::Warn, &head, Some(&head_redacted), &[]);
         }
     }
     Ok(cx.undefined())
@@ -433,12 +427,12 @@ pub(crate) fn c_time_end<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Re
             let ms = start.elapsed().as_secs_f64() * 1000.0;
             let head = format!("{label}: {ms:.3}ms");
             let head_redacted = format!("<string len={}>", head.chars().count());
-            state.console_state.emit_prefixed(cx, &args, LogLevel::Info, &head, Some(&head_redacted), &[]);
+            state.console_state.emit_prefixed(cx, LogLevel::Info, &head, Some(&head_redacted), &[]);
         }
         None => {
             let head = format!("Timer '{label}' does not exist");
             let head_redacted = format!("<string len={}>", head.chars().count());
-            state.console_state.emit_prefixed(cx, &args, LogLevel::Warn, &head, Some(&head_redacted), &[]);
+            state.console_state.emit_prefixed(cx, LogLevel::Warn, &head, Some(&head_redacted), &[]);
         }
     }
     Ok(cx.undefined())

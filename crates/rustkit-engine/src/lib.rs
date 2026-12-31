@@ -141,6 +141,7 @@ mod button_background_tests;
 mod text_transform_layout_tests;
 mod downloads;
 pub use downloads::{AskedBy, PageDownload};
+pub use rustkit_media::host::SilentHost;
 pub use rustkit_net::download;
 mod drag_drop;
 mod dead_key;
@@ -1346,6 +1347,9 @@ mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/partial_transition_tests.rs"]
+mod partial_transition_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/partial_build_tests.rs"]
 mod partial_build_tests;
