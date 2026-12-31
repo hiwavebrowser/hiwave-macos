@@ -771,7 +771,9 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 }
 
 /// Creates a null-prototype `__rk` host object for a realm, attaching `shared` and all host byte/blob/dialog natives.
+/// `DOMException` becomes a global of the realm.
 pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local<'s>) -> Result<Local<'s>, Halt> {
+    sg_builtins::install_dom_exception(cx)?;
     let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
     cx.define(host, cx.key("shared")?, shared, Attrs::DATA)?;
     let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 19] = [

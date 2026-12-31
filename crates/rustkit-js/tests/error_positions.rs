@@ -120,3 +120,11 @@ fn a_stack_the_page_wrote_is_not_read() {
     let report = self::report("page_message", "throw new Error('m\\n    at fake (/other.js:7:7)');\n");
     assert_eq!(frames(&report), [" /page_message.js:1:7"], "{report:?}");
 }
+
+/// A `DOMException` has its name and its message from getters, and a report runs none.
+#[test]
+fn a_report_says_what_a_dom_exception_is() {
+    let report = report("dom_exception", "function f() {\n  throw new DOMException('page text', 'AbortError');\n}\nf();\n");
+    assert_eq!((report.name, report.message.as_deref()), (Some("AbortError"), Some("page text")));
+    assert_eq!(report.frames.first().map(|at| at.line), Some(2));
+}

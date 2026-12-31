@@ -123,6 +123,8 @@ impl Key {
     /// A private name of the library's own: what an object that is no error has for a `stack` since it was given one.
     /// A class's private names have numbers below 2^31, so no program can name it.
     pub const CAPTURED_STACK: Key = Key::Private(u32::MAX);
+    /// Another: the name of a `DOMException`.
+    pub const DOM_NAME: Key = Key::Private(u32::MAX - 1);
 
     /// The names of the well-known symbols as `Symbol` has them, in the order of their numbers.
     pub const WELL_KNOWN: [&'static str; 15] = [

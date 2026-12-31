@@ -9,7 +9,18 @@ use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Lo
 /// an object of their own, under [`Key::CAPTURED_STACK`].
 const STACK: u8 = 0;
 const KNOWN: u8 = 1;
-const MESSAGE: u8 = 2;
+pub(crate) const MESSAGE: u8 = 2;
+
+/// Which of the calls under way a stack shows.
+#[derive(Clone, Copy)]
+enum Calls<'a> {
+    None,
+    All,
+    /// Those under the innermost call of this function.
+    Under(Local<'a>),
+    /// Those from the page's innermost code on.
+    OfPage,
+}
 
 /// The first line is written on first read, followed by any captured suffix in [`STACK`].
 const FIRST_LINE: i32 = 1;
@@ -96,7 +107,16 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 
 /// Captures frames on a VM-created `Error` at its throw site.
 fn capture_thrown<S: Store>(cx: &Scope<'_, S>, error: Local<'_>) -> Result<(), Halt> {
-    capture(cx, error, true, None)
+    capture(cx, error, Calls::All)
+}
+
+/// Gives a new error of the embedder's the calls of the page that it is for, or no `stack` at all.
+pub(crate) fn for_the_page<S: Store>(cx: &Scope<'_, S>, error: Local, calls: bool) -> Result<(), Halt> {
+    if calls {
+        return capture(cx, error, Calls::OfPage);
+    }
+    cx.set_slot(error, KNOWN, cx.int(SETTLED));
+    cx.delete(error, names::STACK).map(|_| ())
 }
 
 /// `Error.isError`: whether the value was made by an error constructor, whatever its prototype is now.
@@ -132,7 +152,7 @@ fn make<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, mes
         cx.define(error, names::CAUSE, cause, Attrs::HIDDEN)?;
     }
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error, true, None)?;
+    capture(cx, error, Calls::All)?;
     Ok(error)
 }
 
@@ -175,7 +195,7 @@ pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden:
     let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
     let text = cx.string("An error was suppressed during disposal")?;
     set_message(cx, made, text)?;
-    capture(cx, made, false, None)?;
+    capture(cx, made, Calls::None)?;
     hide(cx, made, error, hidden)?;
     Ok(made)
 }
@@ -187,7 +207,7 @@ pub(crate) fn aggregate_of<'s, S: Store>(cx: &'s Scope<'_, S>, message: &str, er
     cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
     cx.define(error, cx.key("errors")?, errors, Attrs::HIDDEN)?;
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error, false, None)?;
+    capture(cx, error, Calls::None)?;
     Ok(error)
 }
 
@@ -216,8 +236,8 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// Notes what can be said of the calls under way for the `stack` whose values are in `slots`. V8 looks for a plain
 /// number in `Error.stackTraceLimit`, on `Error` or what it inherits from, without running a getter: with none the
-/// stack is `undefined`, and with one that leaves no room for a call it is its first line. So it is without `calls`.
-fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, calls: bool, skip: Option<Local>) -> Result<(), Halt> {
+/// stack is `undefined`, and with one that leaves no room for a call it is its first line. So it is with [`Calls::None`].
+fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, calls: Calls) -> Result<(), Halt> {
     let scope = cx.child();
     let limit = match nearest(&scope, scope.at(kept::ERROR), scope.key("stackTraceLimit")?)? {
         Some((attrs, value, _)) if !attrs.accessor() && matches!(scope.kind(value), Kind::Int32 | Kind::Double) => Some(scope.to_number(value)?),
@@ -228,7 +248,10 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, calls: bool, skip: Option<
         None => scope.int(SETTLED),
         Some(limit) if limit >= 1.0 => {
             let mut visited = 0;
-            let (text, noted) = if calls { frames(&scope, skip, limit as usize, &mut visited) } else { Default::default() };
+            let (text, noted) = match calls {
+                Calls::None => Default::default(),
+                calls => frames(&scope, calls, limit as usize, &mut visited),
+            };
             scope.charge(visited)?;
             scope.charge(crate::string::text::work(text.len()))?;
             if !text.is_empty() {
@@ -277,11 +300,12 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 ///
 /// Under a page's function, the embedder's own are left out, as V8 has none for what is not script: a listener is
 /// followed by the page's code that dispatched the event. So is a native method that the embedder's code calls.
-fn frames<S: Store>(cx: &Scope<'_, S>, mut skip: Option<Local>, mut left: usize, visited: &mut u32) -> (Vec<u16>, usize) {
+fn frames<S: Store>(cx: &Scope<'_, S>, calls: Calls, mut left: usize, visited: &mut u32) -> (Vec<u16>, usize) {
     use std::fmt::Write;
+    let mut skip = if let Calls::Under(until) = calls { Some(until) } else { None };
     let mut text = StackText(Vec::new());
     let mut noted = 0;
-    let mut of_page = false;
+    let mut of_page = matches!(calls, Calls::OfPage);
     // Native methods whose caller is not known yet: one, or more where a native method was the callback of another.
     let mut methods: Vec<&str> = Vec::new();
     cx.stack_frames(|frame| {
@@ -367,7 +391,7 @@ fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
         cx.define(object, Key::CAPTURED_STACK, slots, Attrs::WRITABLE)?;
         slots
     };
-    capture(cx, slots, true, cx.is_callable(args.get(1)).then(|| args.get(1)))?;
+    capture(cx, slots, if cx.is_callable(args.get(1)) { Calls::Under(args.get(1)) } else { Calls::All })?;
     Ok(cx.undefined())
 }
 

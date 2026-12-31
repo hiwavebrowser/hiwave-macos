@@ -465,6 +465,10 @@ fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str, unit
             if !attrs.accessor() {
                 return cx.is_string(val).then(|| String::from_utf16_lossy(&cx.first_units(val, units)));
             }
+            // A `DOMException` has them from its prototype's getters.
+            if let Some((name, message)) = sg_builtins::dom_exception(cx, obj) {
+                return Some(String::from_utf16_lossy(&cx.first_units(if prop == "name" { name } else { message }, units)));
+            }
         }
         let proto = cx.proto(cur).ok()?;
         if !cx.is_object(proto) {

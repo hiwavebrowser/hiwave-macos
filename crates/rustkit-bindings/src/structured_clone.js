@@ -36,6 +36,7 @@
     function describe(v) {
         try { return typeof v === 'function' ? String(v).slice(0, 40) : String(v); } catch (_) { return '#<Object>'; }
     }
+    var DOMExceptionNow = g.DOMException;
     function tagOf(v) { return toStr(v).slice(8, -1); }
     function isDomNode(v) {
         return typeof g.Node === 'function' && v instanceof g.Node;
@@ -100,6 +101,8 @@
                 rec.t = tag === 'DataView' ? 'DV' : 'TA';
                 rec.c = tag; rec.b = enc(v.buffer); rec.o = v.byteOffset;
                 rec.l = tag === 'DataView' ? v.byteLength : v.length;
+            } else if (v instanceof DOMExceptionNow) {
+                rec.t = 'X'; rec.n = v.name; rec.m = v.message;
             } else if (v instanceof g.Error) {
                 var name = v.name;
                 rec.t = 'E'; rec.n = indexOf(ERROR_NAMES, name) >= 0 ? name : 'Error';
@@ -216,6 +219,7 @@
                     out = new g[rec.n](rec.m); made[id] = out;
                     if (rec.s !== undefined) { try { out.stack = rec.s; } catch (_) {} }
                     return out;
+                case 'X': out = new DOMExceptionNow(rec.m, rec.n); delete out.stack; made[id] = out; return out;
                 case 'W': out = Object(dec(rec.v)); made[id] = out; return out;
             }
             throw refused();

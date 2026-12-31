@@ -591,8 +591,8 @@ impl Store for Model {
 
     fn new_private_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
         const PRIVATE_BIT: u32 = 1 << 31;
-        // Reserve u32::MAX for Key::CAPTURED_STACK.
-        if self.heap.borrow().symbols.len() >= (PRIVATE_BIT - 1) as usize {
+        // Reserve the last two for Key::CAPTURED_STACK and Key::DOM_NAME.
+        if self.heap.borrow().symbols.len() >= (PRIVATE_BIT - 2) as usize {
             return Err(OutOfMemory);
         }
         let symbol = self.alloc(SYMBOL, |heap| Object::Symbol { number: PRIVATE_BIT | heap.symbols.len() as u32, description: description.get() })?;
