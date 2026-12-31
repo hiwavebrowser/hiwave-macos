@@ -150,7 +150,7 @@ struct MseDecoder {
     sync_dts: f64,
     /// How many frames of that GOP were fed.
     fed: usize,
-    /// Presentation time of the last frame shown from this GOP (detects backward seeks).
+    /// The last time asked for in this GOP, shown or not: what is before it is gone.
     last_pts: f64,
     /// Pictures out and not shown yet (presentation time, picture): with frames
     /// reordered, a picture comes out before the frames shown ahead of it.
@@ -171,10 +171,12 @@ impl MseDecoder {
         self.pictures.clear();
     }
 
-    /// Keep the pictures shown soonest, within the limits. The one for `pts`, where it is out, is
-    /// not ahead and does not count.
+    /// Let go the pictures from before `pts`, and of the rest keep those shown soonest, within the
+    /// limits. The one for `pts`, where it is out, is not ahead and does not count.
     fn keep_soonest(&mut self, pts: f64) {
         self.pictures.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let past = self.pictures.partition_point(|(t, _)| *t < pts - 1e-3);
+        self.pictures.drain(..past);
         let shown = usize::from(self.pictures.first().is_some_and(|(t, _)| (t - pts).abs() < 1e-3));
         let mut bytes = 0usize;
         let fits = self.pictures.iter().skip(shown).enumerate().take(MSE_PICTURES_KEPT).take_while(|(n, (_, picture))| {
@@ -371,6 +373,7 @@ fn decode_shown(
         // the sync frame.
         d.restart();
     }
+    d.last_pts = pts;
     // Fast hit: already decoded and buffered from a prior B-frame reorder.
     let min_pts = Some(pts - 1e-3);
     if !d.pictures.iter().any(|(t, _)| near(*t)) {
@@ -406,17 +409,13 @@ fn decode_shown(
             }
         }
     }
+    d.keep_soonest(pts);
     // A frame that gave no picture shows nothing: a later one stays for its own time.
     let Some(at) = d.pictures.iter().position(|(t, _)| near(*t)) else {
         return Ok(None);
     };
     // Moved out, not cloned: 8 to 33 MiB on every frame.
-    let picture = d.pictures.swap_remove(at).1;
-    d.last_pts = pts;
-    // What is behind the shown frame is not shown again going forward.
-    d.pictures.retain(|(t, _)| *t > pts + 1e-3);
-    d.keep_soonest(pts);
-    Ok(Some(picture))
+    Ok(Some(d.pictures.remove(at).1))
 }
 
 #[cfg(not(target_os = "macos"))]
