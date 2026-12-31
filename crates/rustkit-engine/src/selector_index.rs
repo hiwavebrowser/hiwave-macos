@@ -32,6 +32,24 @@ impl PreparedSelector {
         }
     }
 
+    /// Matching reads the subject's DOM node ([`RELATIONAL_NODE`]): a `:has()` on the subject, or a
+    /// compound left of a combinator whose own element is found by climbing from it (its place
+    /// among its siblings, its attributes, its earlier siblings). Without the node those parts
+    /// are permissive, so a query that does not name it matches too much.
+    pub(crate) fn reads_node(&self) -> bool {
+        match self {
+            PreparedSelector::Never => false,
+            PreparedSelector::List(members) => members.iter().any(|m| m.reads_node()),
+            PreparedSelector::Complex { tokens, compounds, subject, .. } => {
+                subject.reads_node()
+                    || tokens
+                        .iter()
+                        .zip(compounds)
+                        .any(|((_, c), compound)| c == "+" || c == "~" || (!c.is_empty() && compound.needs_node()))
+            }
+        }
+    }
+
     /// True when no member can match an element with this tag and these
     /// attributes, decided from each member's subject compound alone where
     /// that compound reads no context. False when unsure.
@@ -268,6 +286,21 @@ impl SubjectCompound {
                 SubjectPart::List { members, .. } => members.iter().all(|m| match m {
                     ListMember::Compound(m) => m.is_context_free(),
                     ListMember::Complex(p) => p.is_context_free(),
+                }),
+            }),
+        }
+    }
+
+    /// See [`PreparedSelector::reads_node`].
+    fn reads_node(&self) -> bool {
+        match self {
+            Self::Universal | Self::Root | Self::IdOnly(_) | Self::ClassesOnly(_) => false,
+            Self::General { parts, .. } => parts.iter().any(|part| match part {
+                SubjectPart::Class(_) | SubjectPart::Id(_) | SubjectPart::Attr(_) => false,
+                SubjectPart::Pseudo(name, _) => name == "has",
+                SubjectPart::List { members, .. } => members.iter().any(|m| match m {
+                    ListMember::Compound(m) => m.reads_node(),
+                    ListMember::Complex(p) => p.reads_node(),
                 }),
             }),
         }
