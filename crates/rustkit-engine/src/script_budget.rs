@@ -519,10 +519,6 @@ impl EngineConfig {
             // the window's thread, and ebay.com's module graph held it for
             // minutes (owner had to kill the app, 2026-10-08).
             interrupt_scripts_at_budget: true,
-            // Out of a 30 s stop's reach: the time limits are the ones that
-            // end a runaway here (JS1), and compiled code goes through the
-            // default's 1G iterations in about a second.
-            script_loop_iteration_limit: 100_000_000_000,
             live_turn_budget_ms: 5_000,
             // A running script is stopped at 30 s, apart from the allowance
             // above (never below it: a raised stress budget raises the stop).
