@@ -613,7 +613,7 @@ impl<S: Store> Vm<S> {
             (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
             (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
         };
-        // Any other caller has its own frames to show and takes the stack itself.
+        // Compiled code, and the call of a native method that calls back, take the stack themselves.
         if matches!((result, bridge), (Err(Halt::Throw), Bridge::Unknown)) && self.pending_needs_stack() {
             self.capture_pending_stack();
         }
