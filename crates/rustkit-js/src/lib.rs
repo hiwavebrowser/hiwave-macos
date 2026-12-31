@@ -980,6 +980,8 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "handle" });
+        #[cfg(feature = "tape")]
+        let function = tape::handle_answers(name, function);
         self.sg.register_handle(name, length, function)
     }
 
@@ -1030,6 +1032,8 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "stack" });
+        #[cfg(feature = "tape")]
+        let function: HostFunctionWithStack = tape::answers(name, function);
         self.sg.register_stack(name, length, function)
     }
 
@@ -1043,6 +1047,8 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
+        #[cfg(feature = "tape")]
+        let function: HostFunctionWithCaller = tape::answers(name, function);
         let _ = with_caller;
         let slot = host_calls::slot(name);
         let wrapped: HostFunctionWithCaller = Box::new(move |args, caller| {
