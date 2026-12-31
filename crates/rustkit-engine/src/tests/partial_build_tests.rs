@@ -256,6 +256,7 @@ fn check(nth: usize, seeds: u64) {
     let mut wrong = Vec::new();
     let pages: Vec<_> = pages().into_iter().step_by(nth).collect();
     let mut partial = 0;
+    crate::svg_prepass::KEPT_CHECKED.with(|c| c.set(Some((0, 0))));
     for (name, html) in &pages {
         for seed in 1..=seeds {
             if let Some(found) = compare(html, seed, 4, &kinds, None, &mut partial) {
@@ -263,6 +264,9 @@ fn check(nth: usize, seeds: u64) {
             }
         }
     }
+    let (maps, wrong_maps) = crate::svg_prepass::KEPT_CHECKED.with(|c| c.take()).unwrap_or_default();
+    eprintln!("SVG {maps} kept paint maps checked, {wrong_maps} differ");
+    assert_eq!(wrong_maps, 0, "a kept svg paint map differs from one worked out now");
     eprintln!("PARTIAL {kinds:?}: {} pages, {seeds} seeds, {partial} layouts of a part, {} runs differ", pages.len(), wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     assert!(partial > 0, "every layout was of the whole page: nothing was compared");

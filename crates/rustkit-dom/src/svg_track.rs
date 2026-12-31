@@ -5,7 +5,8 @@
 //! engine's inline SVG pre-pass and `<style>`/`<link>` tag lookups stay O(1) cache hits.
 
 use super::{Node, NodeType};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Node is `<svg>`/`<symbol>`/`<defs>` (or in the SVG namespace) or a descendant of one.
@@ -28,6 +29,70 @@ impl Node {
 thread_local! {
     static SVG_GENERATION: Cell<u64> = const { Cell::new(0) };
     static STYLE_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// The writes `note_named` counted, and per name the mutation generation of the last one.
+    static NAMED_WRITES: Cell<u64> = const { Cell::new(0) };
+    static WRITTEN_AT: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
+}
+
+/// Bumps at every write but those [`written_since`] can be asked about: a change to an element's
+/// attributes, or of one text to another, with no svg and no `<style>`/`<link>` in the element or around it.
+pub fn unnamed_generation() -> u64 {
+    super::mutation_generation().wrapping_sub(NAMED_WRITES.with(Cell::get))
+}
+
+/// Whether such a write has changed `name` since the mutation generation was `since`: an attribute's name in
+/// lower case, or `.token` for a class that came or went.
+pub fn written_since(name: &str, since: u64) -> bool {
+    WRITTEN_AT.with(|at| at.borrow().get(name).is_some_and(|at| *at > since))
+}
+
+/// How many names are kept. Page scripts make up class tokens without end: past this the names go, and the
+/// write that would be the next one counts as unnamed.
+const NAMES: usize = 4096;
+
+/// Count the write that turned `old` into `new`, for which the mutation generation has moved, if it can be
+/// told by names.
+fn note_named(old: &NodeType, new: &NodeType) {
+    let mut names: Vec<String> = Vec::new();
+    match (old, new) {
+        (
+            NodeType::Element { tag_name, namespace, attributes: was, .. },
+            NodeType::Element { tag_name: tag, namespace: ns, attributes: now, .. },
+        ) if tag_name == tag && namespace == ns => {
+            let mut changed = |name: &str| {
+                if name.eq_ignore_ascii_case("class") {
+                    let tokens = |map: &crate::AttrMap| -> Vec<String> {
+                        map.get(name).map_or("", |v| v.as_str()).split_ascii_whitespace().map(str::to_ascii_lowercase).collect()
+                    };
+                    let (was, now) = (tokens(was), tokens(now));
+                    let gone = was.iter().filter(|t| !now.contains(t));
+                    names.extend(gone.chain(now.iter().filter(|t| !was.contains(t))).map(|t| format!(".{t}")));
+                }
+                names.push(name.to_ascii_lowercase());
+            };
+            for (name, value) in was.iter() {
+                if now.get(name) != Some(value) {
+                    changed(name);
+                }
+            }
+            for name in now.keys().filter(|name| !was.contains_key(name)) {
+                changed(name);
+            }
+        }
+        // An empty text is none to `:empty`.
+        (NodeType::Text(was), NodeType::Text(now)) if was.is_empty() == now.is_empty() => {}
+        _ => return,
+    }
+    let at = super::mutation_generation();
+    WRITTEN_AT.with(|written| {
+        let mut written = written.borrow_mut();
+        if written.len() + names.len() > NAMES {
+            written.clear();
+            return;
+        }
+        written.extend(names.into_iter().map(|name| (name, at)));
+        NAMED_WRITES.with(|n| n.set(n.get().wrapping_add(1)));
+    });
 }
 
 /// Bumps whenever an `<svg>` (or descendant/ancestor of one), a `<style>`/`<link>`, or
@@ -144,6 +209,7 @@ pub(crate) fn on_replace(old: &Node, new: &Rc<Node>) {
     new.svg_bits.set(merged);
     let parent_is_style = old.parent().is_some_and(|p| p.svg_bits.get() & IS_STYLE != 0);
     if (ob | nb) == 0 && !parent_is_style {
+        note_named(&old.node_type, &new.node_type);
         return;
     }
     let gained = (merged & !ob) & (HAS_SVG | HAS_STYLE);
