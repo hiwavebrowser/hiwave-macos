@@ -969,17 +969,13 @@ impl MediaElements {
     }
 
     /// The elements attached to a MediaSource: (node, its id, the playback position, whether
-    /// it is kept though script held neither: in the document, playing, seeking, or with
-    /// no metadata yet).
+    /// it is kept though script held neither: in the document, playing or seeking).
     pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64, bool)> {
         self.elements
             .iter()
             .filter_map(|(n, e)| match e.stage {
                 Stage::Mse { id, .. } => {
-                    let held = e.connected
-                        || !e.state.paused
-                        || e.play.seek.is_some()
-                        || e.state.ready_state == 0;
+                    let held = e.connected || !e.state.paused || e.play.seek.is_some();
                     Some((*n, id, e.state.current_time, held))
                 }
                 _ => None,
