@@ -12,12 +12,12 @@ pub use convert::PixelSlot;
 
 pub(crate) use self::convert::JobBudget;
 use self::convert::{format_halt, from_sg_value, map_compile_err, to_sg_value, Blobs, Stash, SystemClock};
-use self::events::{build_report, describe_value, format_error_with_frames, notify_rejections, SgDiag};
+use self::events::{describe_value, format_error_with_frames, notify_rejections, SgDiag, Uncaught};
 use self::host::{
     attach_global_callback, create_host_object, html_dda_native, install_console, make_callback_sym,
     reentry_probe_native, script_runner_native, Callback, SgHostState,
 };
-use crate::limits::ExecutionDeadline;
+use crate::limits::{page_text, stopped_text, ExecutionDeadline, STOPPED};
 use crate::types::{
     ConsoleHandler, ConsoleLive, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
     HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition,
@@ -347,14 +347,24 @@ impl SgRuntime {
 
     pub(crate) fn run_jobs(&mut self) -> Result<(), JsError> {
         self.vm.release_finalized();
-        let res = self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError);
+        let res = self.drain(true).map_err(JsError::ExecutionError);
         self.notify_rejections();
         self.sync_work_counters();
         res
     }
 
+    /// Runs the jobs, then what waited for a module they finished, until neither has anything left.
+    fn drain(&self, explicit: bool) -> Result<(), String> {
+        loop {
+            self.jobs.drain(&self.vm, &self.deadline, explicit)?;
+            if self.deadline.hit.get() || !module::settle(&self.modules, &self.vm, &self.diag, &self.deadline) {
+                return Ok(());
+            }
+        }
+    }
+
     fn finish_turn<T>(&self, value: Result<T, JsError>) -> Result<T, JsError> {
-        let drained = self.jobs.drain(&self.vm, &self.deadline, false);
+        let drained = self.drain(false);
         self.notify_rejections();
         self.sync_work_counters();
         let value = value?;
@@ -547,7 +557,7 @@ impl SgRuntime {
             if self.deadline.interrupted() {
                 self.deadline.hit.set(true);
                 crate::limits::note_deadline_trip();
-                return Err(JsError::ExecutionError("Script execution interrupted".into()));
+                return Err(JsError::ExecutionError(STOPPED.into()));
             }
         } else if self
             .deadline
@@ -557,7 +567,7 @@ impl SgRuntime {
             .is_some_and(|c| c.stops(crate::control::ALL))
         {
             self.deadline.hit.set(true);
-            return Err(JsError::ExecutionError("Script execution interrupted".into()));
+            return Err(JsError::ExecutionError(STOPPED.into()));
         }
         Ok(())
     }
@@ -566,37 +576,31 @@ impl SgRuntime {
         &self,
         msg: &str,
         origin: &ScriptOrigin,
-        realm_idx: usize,
         announce: bool,
         drain_jobs: bool,
     ) {
         if !(announce || self.diag.error_reports_on.get()) || self.deadline.hit.get() {
             return;
         }
-        let (Ok(sg_realm), Ok(host_handle)) = (self.current_sg_realm(), self.current_host_handle()) else {
-            return;
-        };
+        let Ok(sg_realm) = self.current_sg_realm() else { return };
         let site = ThrowSite { origin: origin.clone(), line: 0, column: 0 };
-        let withheld = origin.withheld.unwrap_or(true);
         self.vm.with_realm(sg_realm, || {
             let cx = self.vm.scope();
             let _ = cx.error(ErrorKind::Syntax, msg);
             if let Ok(err_val) = cx.caught() {
-                if let Ok(host) = cx.pinned(host_handle) {
-                    let report = build_report(&cx, err_val, Some(&site), &[], &self.diag, false, false);
-                    let canceled = if announce {
-                        self.diag.announce_error(&cx, host, err_val, realm_idx, Some(&site), withheld, &self.deadline)
-                    } else {
-                        false
-                    };
-                    if self.diag.error_reports_on.get() {
-                        self.diag.push_report(ErrorReport { canceled, ..report });
-                    }
-                }
+                let how = Uncaught {
+                    site: Some(&site),
+                    frames: &[],
+                    withheld: announce.then(|| origin.withheld.unwrap_or(true)),
+                    module: None,
+                    is_module: false,
+                    deadline: &self.deadline,
+                };
+                self.diag.uncaught(&cx, err_val, &how);
             }
         });
         if drain_jobs {
-            let _ = self.jobs.drain(&self.vm, &self.deadline, false);
+            let _ = self.drain(false);
             self.notify_rejections();
         }
     }
@@ -635,7 +639,7 @@ impl SgRuntime {
                 let main = match self.compile_cached(compile_src, install) {
                     Ok(f) => f,
                     Err(CompileError::Syntax(msg)) => {
-                        self.report_script_syntax_error(&msg, &origin, realm_idx, announce, drain_jobs);
+                        self.report_script_syntax_error(&msg, &origin, announce, drain_jobs);
                         return Err(JsError::ParseError(format!("SyntaxError: {msg}")));
                     }
                     Err(err) => return Err(map_compile_err(err)),
@@ -647,7 +651,6 @@ impl SgRuntime {
             }
         };
         let realm = self.current_sg_realm()?;
-        let host_handle = self.current_host_handle()?;
         self.vm.clear_throw_site();
         let val = self.vm.with_realm(realm, || {
             let cx = self.vm.scope();
@@ -661,47 +664,22 @@ impl SgRuntime {
                         column: 0,
                     });
                     if let Ok(err_val) = cx.caught() {
-                        let text = describe_value(&cx, err_val);
-                        if announce || self.diag.error_reports_on.get() {
-                            let withheld = site.origin.withheld.or(origin.withheld);
-                            let report = build_report(&cx, err_val, Some(&site), &throw_frames, &self.diag, false, false);
-                            let canceled = if announce {
-                                match withheld {
-                                    Some(w) => match cx.pinned(host_handle) {
-                                        Ok(host) => self.diag.announce_error(
-                                            &cx,
-                                            host,
-                                            err_val,
-                                            realm_idx,
-                                            Some(&site),
-                                            w,
-                                            &self.deadline,
-                                        ),
-                                        Err(_) => false,
-                                    },
-                                    None => false,
-                                }
-                            } else {
-                                false
-                            };
-                            if self.diag.error_reports_on.get() {
-                                self.diag.push_report(ErrorReport { canceled, ..report });
-                            }
-                        }
+                        let text = page_text(describe_value(&cx, err_val));
+                        let how = Uncaught {
+                            site: Some(&site),
+                            frames: &throw_frames,
+                            withheld: site.origin.withheld.or(origin.withheld).filter(|_| announce),
+                            module: None,
+                            is_module: false,
+                            deadline: &self.deadline,
+                        };
+                        self.diag.uncaught(&cx, err_val, &how);
                         Err(format_error_with_frames(&text, &throw_frames))
                     } else {
                         Err("Uncaught exception".to_owned())
                     }
                 }
-                Err(Halt::Interrupted) => {
-                    if self.deadline.hit.get() || self.deadline.interrupted() {
-                        self.deadline.hit.set(true);
-                        crate::limits::note_deadline_trip();
-                        Err("Script execution interrupted".to_owned())
-                    } else {
-                        Err("RuntimeLimitError: Loop iteration limit exceeded".to_owned())
-                    }
-                }
+                Err(Halt::Interrupted) => Err(stopped_text(&self.deadline)),
                 Err(h) => Err(format_halt(&self.vm, h)),
             }
         });
@@ -811,9 +789,12 @@ impl SgRuntime {
                 .array_of(&str_args)
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             let r = cx.number(realm_num);
-            let out = cx
-                .call(func, cx.undefined(), &[host, arr, r])
-                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let out = cx.call(func, cx.undefined(), &[host, arr, r]).map_err(|h| {
+                if h == Halt::Interrupted && drain_jobs && !install {
+                    self.diag.stopped();
+                }
+                JsError::ExecutionError(format_halt(vm, h))
+            })?;
             Ok(from_sg_value(&cx, out))
         });
         if install {
@@ -976,8 +957,9 @@ impl SgRuntime {
         name: &str,
         length: usize,
         func: HostFunctionWithCaller,
+        with_caller: bool,
     ) -> Result<(), JsError> {
-        self.define_global_callback(name, length, Callback::Plain { func })
+        self.define_global_callback(name, length, if with_caller { Callback::Caller { func } } else { Callback::Plain { func } })
     }
 
     pub(crate) fn register_stack(
@@ -1029,8 +1011,17 @@ impl SgRuntime {
         let sg_realm = self.current_sg_realm().map_err(|e| e.to_string())?;
         let realm_idx = sg_realm.index() as usize;
         let vm = &self.vm;
-        let modules = self.modules.clone();
-        vm.with_realm(sg_realm, || modules.borrow_mut().begin_module_served(vm, realm_idx, url, served, source))
+        let begun = vm.with_realm(sg_realm, || {
+            let begun = self.modules.borrow_mut().begin_module_served(vm, realm_idx, url, served, source);
+            if let Err(message) = &begun {
+                module::report_unrun(vm, &self.diag, Some(served), true, message, &self.deadline);
+            }
+            begun
+        });
+        if begun.is_err() {
+            let _ = self.finish_turn(Ok(()));
+        }
+        begun
     }
 
     pub(crate) fn supply_module(&mut self, wanted: &WantedModule, outcome: Result<FetchedModule, String>) {
@@ -1049,18 +1040,24 @@ impl SgRuntime {
                 });
             }
         }
-        let _ = self.jobs.drain(&self.vm, &self.deadline, false);
-        self.notify_rejections();
-        self.sync_work_counters();
+        let _ = self.finish_turn(Ok(()));
     }
 
     pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
         let Some(sg_realm) = self.realms.iter().flatten().find(|r| r.index() as usize == handle.1).copied() else {
             return ModuleState::Failed("the realm was dropped".into());
         };
-        let vm = &self.vm;
-        let modules = self.modules.clone();
-        vm.with_realm(sg_realm, || module::poll_module_entry(&modules, vm, handle, &self.jobs, &self.deadline))
+        self.vm.release_finalized();
+        if let Some(state) = self.vm.with_realm(sg_realm, || module::advance(&self.modules, &self.vm, handle, &self.diag, &self.deadline)) {
+            if matches!(state, ModuleState::Failed(_)) {
+                let _ = self.finish_turn(Ok(()));
+            }
+            return state;
+        }
+        let drained = self.drain(false);
+        self.notify_rejections();
+        self.sync_work_counters();
+        module::state_after(&self.modules, handle, drained.err())
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {
