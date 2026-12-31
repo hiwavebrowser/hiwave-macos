@@ -1104,6 +1104,9 @@ mod flex_abspos_static_position_tests;
 #[path = "tests/mm_count_change_tests.rs"]
 mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/observer_no_box_tests.rs"]
+mod observer_no_box_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/observer_tick_skip_tests.rs"]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
