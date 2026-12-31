@@ -275,14 +275,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
     note_parse(cx);
-    let main = cx.vm().compile_text(|stack| compile_script(&source, stack)).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
-    })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
-    cx.run(prog)
+    run_document_text(cx, &source)
 }
 
 fn note_parse(cx: &Scope<'_, HeapStore>) {
@@ -673,8 +666,13 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
             return Ok(cx.undefined());
         }
     }
+    run_document_text(cx, &text)
+}
+
+/// Runs `text` in the current realm as a script of the document itself: page code of its origin, without a name.
+fn run_document_text<'s>(cx: &'s Scope<'_, HeapStore>, text: &str) -> Result<Local<'s>, Halt> {
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = cx.vm().compile_text(|stack| compile_script(&text, stack)).map_err(|e| {
+    let main = cx.vm().compile_text(|stack| compile_script(text, stack)).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),

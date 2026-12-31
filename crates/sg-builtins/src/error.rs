@@ -281,9 +281,9 @@ fn frames<S: Store>(
     let mut calls = args.frames();
     let mut noted = 0;
     let mut of_page = false;
-    // A native method whose caller is not known yet.
-    let mut method_called = None;
-    while left > 0 {
+    // Native methods whose caller is not known yet: one, or more where a native method was the callback of another.
+    let mut methods: Vec<&str> = Vec::new();
+    'calls: while left > 0 {
         *visited += 1;
         let Some(call) = calls.next() else {
             let Some((method, parent)) = calls.method() else {
@@ -291,7 +291,7 @@ fn frames<S: Store>(
             };
             calls = parent.frames();
             if skip.is_none() {
-                method_called = Some(method);
+                methods.push(method);
             }
             continue;
         };
@@ -310,20 +310,20 @@ fn frames<S: Store>(
             continue;
         }
         if left_out {
-            method_called = None;
+            methods.clear();
             if script {
                 break;
             }
             continue;
         }
-        if let Some(method) = method_called.take() {
+        for method in methods.drain(..) {
             if write!(text, "\n    at {method} (<anonymous>)").is_err() {
-                break;
+                break 'calls;
             }
             left -= 1;
             noted += 1;
             if left == 0 {
-                break;
+                break 'calls;
             }
         }
         let file = if call.origin.name.is_empty() { "<anonymous>" } else { &*call.origin.name };
@@ -343,10 +343,11 @@ fn frames<S: Store>(
             break;
         }
     }
-    if let Some(method) = method_called.filter(|_| left > 0) {
-        if write!(text, "\n    at {method} (<anonymous>)").is_ok() {
-            noted += 1;
+    for method in methods.into_iter().take(left) {
+        if write!(text, "\n    at {method} (<anonymous>)").is_err() {
+            break;
         }
+        noted += 1;
     }
     (text.0, noted)
 }
