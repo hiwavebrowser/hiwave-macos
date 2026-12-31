@@ -35,6 +35,55 @@ impl DomHost {
         Some(lines)
     }
 
+    /// OBSERVER-ONE-CALL: what an IntersectionObserver reads of a target, in one host call: `x y width
+    /// height` as `getBoundingClientRect` has them before the window's scroll comes off, then that
+    /// scroll. Empty where the target has no box: it is out of the document, or not rendered.
+    pub(super) fn observed_box(&self, node: &Rc<Node>) -> String {
+        if !self.in_bound_document(node) {
+            return String::new();
+        }
+        let Some(g) = self.geometry.get(&node.id.raw()) else {
+            return if self.boxed_unpublished(node) { "0 0 0 0 0 0".into() } else { String::new() };
+        };
+        let moved = self.moved_by(g);
+        let (x, y, w, h) = self.transformed_rect(g).unwrap_or((
+            g.x + moved.stuck.0 - moved.scrolled.0,
+            g.y + moved.stuck.1 - moved.scrolled.1,
+            g.width,
+            g.height,
+        ));
+        let scroll = self.window_scroll();
+        let page = if g.held { scroll } else { (0.0, 0.0) };
+        let n = |v: f32| if v.is_finite() { v } else { 0.0 };
+        format!("{} {} {} {} {} {}", n(x + page.0), n(y + page.1), n(w), n(h), f64::from(scroll.0), f64::from(scroll.1))
+    }
+
+    /// Whether an element the layout published no box for has one in Chrome: an inline element of no
+    /// text has, an element that is not rendered (`display: none`, its own or above it, or `contents`)
+    /// has not. The display of each element from the nearest ancestor with a box down to it says.
+    fn boxed_unpublished(&self, node: &Rc<Node>) -> bool {
+        let mut path = Vec::new();
+        let mut at = node.clone();
+        while !self.geometry.contains_key(&at.id.raw()) {
+            let up = at.assigned_slot().or_else(|| at.parent());
+            path.push(at);
+            at = match up {
+                Some(up) if up.is_element() && up.shadow_root().is_none() => up,
+                // A shadow root's parent is its host. A host's own child that no slot takes has no box.
+                Some(up) => match up.shadow_host() {
+                    Some(host) => host,
+                    None => return false,
+                },
+                None => return false,
+            };
+        }
+        path.iter().rev().enumerate().all(|(i, el)| {
+            let lines = self.computed_of(el.id.raw());
+            let display = lines.as_deref().and_then(|l| l.lines().find_map(|l| l.strip_prefix("display\t")));
+            display.is_some_and(|d| d.starts_with("inline") || d == "contents" && i + 1 < path.len())
+        })
+    }
+
     /// Whether the page's sheets have an `@container` rule (see `container_rules`).
     fn container_rules_present(&self) -> bool {
         self.container_rules.as_ref().is_none_or(|has| has())
