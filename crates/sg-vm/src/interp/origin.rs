@@ -292,7 +292,9 @@ impl OriginState {
                         return site;
                     }
                 }
-                OriginEntry::Trace { page_site, .. } => return page_site.clone(),
+                OriginEntry::Trace { page_site: Some(site), .. } => return Some(site.clone()),
+                // A built-in ran the embedder's code: the page's is further out.
+                OriginEntry::Trace { page_site: None, .. } => {}
                 OriginEntry::Origin { origin } => {
                     return origin.withheld.map(|_| ThrowSite { origin: origin.clone(), line: 0, column: 0 });
                 }
