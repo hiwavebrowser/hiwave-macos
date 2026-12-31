@@ -4,7 +4,7 @@ use super::plain::{plain, Left, Reading};
 use super::stringify::{quote, write};
 use super::*;
 use sg_vm::model::Model;
-use sg_vm::{Args, Class, Kind, Vm};
+use sg_vm::{names, Args, Class, Kind, Vm};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
