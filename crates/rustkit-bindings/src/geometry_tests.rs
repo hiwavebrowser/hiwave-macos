@@ -83,7 +83,10 @@ fn a_rect_is_viewport_relative_and_follows_the_scroll_offset() {
     let mut m = HashMap::new();
     m.insert(id(&doc, "outer"), geom(8.0, 1000.0, 300.0, 120.0));
     b.set_geometry(m);
-    b.evaluate("window.scrollY = 900; window.pageYOffset = 900;").unwrap();
+    b.set_scroll_state((0.0, 900.0), (0.0, 2200.0));
+    assert_eq!(ev(&b, "document.getElementById('outer').getBoundingClientRect().top"), "100");
+    // Where the window is scrolled to, not what script put in the replaceable `scrollY` (Chrome 148).
+    b.evaluate("window.scrollY = 500; window.pageYOffset = 500;").unwrap();
     assert_eq!(ev(&b, "document.getElementById('outer').getBoundingClientRect().top"), "100");
 }
 

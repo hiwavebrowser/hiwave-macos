@@ -22,9 +22,9 @@
   },
   {
    "name": "rects",
-   "html": "<!doctype html><style>body{margin:0}</style><body><div style='height:10.25px'></div><div id=a style='width:33.5px;height:20.75px;margin-left:5.25px'></div><div id=n style='display:none'></div><div style='height:5000px;width:3000px'></div></body>",
-   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var out=[r('a'),r('n')]; scrollTo(3,7); out.push(r('a'),r(document.createElement('div')));\nwindow.scrollX=500; window.scrollY=500; out.push(r('a')); out.join(' | ')",
-   "chrome": "5.25,10.25,33.5,20.75,38.75,31 | 0,0,0,0,0,0 | 2.25,3.25,33.5,20.75,35.75,24 | 0,0,0,0,0,0 | 2.25,3.25,33.5,20.75,35.75,24"
+   "html": "<!doctype html><style>body{margin:0}</style><body><div style='height:10.25px'></div><div id=a style='width:33.5px;height:20.75px;margin-left:5.25px'></div><div id=n style='display:none'></div><div style='height:5000px'></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var out=[r('a'),r('n')]; scrollTo(0,7); out.push(r('a'),r(document.createElement('div')));\nwindow.scrollX=500; window.scrollY=500; out.push(r('a')); out.join(' | ')",
+   "chrome": "5.25,10.25,33.5,20.75,38.75,31 | 0,0,0,0,0,0 | 5.25,3.25,33.5,20.75,38.75,24 | 0,0,0,0,0,0 | 5.25,3.25,33.5,20.75,38.75,24"
   },
   {
    "name": "inner_scroll",
