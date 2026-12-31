@@ -102,8 +102,9 @@ fn a_read_styles_an_element_as_a_build_of_every_hidden_element_does() {
                     if order == Order::Alone {
                         // A build of the page forgets the element read before.
                         one.extend(notes(&single, single_view));
-                        eval(&mut single, single_view, &format!("document.documentElement.setAttribute('data-read', {i}); 1"));
-                        assert!(notes(&single, single_view).is_empty(), "{name}: a build styled hidden elements");
+                        eval(&mut single, single_view, &format!("document.body.style.paddingLeft = '{}px'; 1", i + 1));
+                        let left = notes(&single, single_view);
+                        assert!(left.is_empty(), "{name} step {step}: {left:?} still styled after a build of the page");
                     }
                     eval(&mut single, single_view, &format!("{READ}; getComputedStyle(e[{i}]).color"));
                 }
