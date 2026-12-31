@@ -3,7 +3,7 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use sg_bytecode::Function;
-use sg_jit::{compile_function, execute, CallIcSlot, JitArena, JitExit, JitHost, PropIcSlot, EXIT_THROW};
+use sg_jit::{compile_function, execute, CallIcSlot, JitArena, JitExit, JitFrame, JitHost, PropIcSlot, EXIT_THROW};
 use sg_value::Value;
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
@@ -30,28 +30,28 @@ impl Host {
 #[rustfmt::skip]
 impl JitHost for Host {
     fn jit_refuel(&self) -> u32 { self.go("refuel") }
-    fn jit_exec_op(&self, _: u32, _: u32, _: u32, _: u32) -> u32 { self.go("exec_op") }
-    fn jit_get_prop_slow(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u16, _: u16) -> u32 { self.go("get_prop_slow") }
-    fn jit_set_prop_slow(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u16, _: u8, _: u16, _: bool) -> u32 { self.go("set_prop_slow") }
-    fn jit_get_elem_slow(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u8, _: u16) -> u32 { self.go("get_elem_slow") }
-    fn jit_set_elem_slow(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u8, _: u16, _: bool) -> u32 { self.go("set_elem_slow") }
-    fn jit_load_global(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u16, _: bool) -> u32 { self.go("load_global") }
-    fn jit_store_global(&self, _: u32, _: u32, _: u32, _: u32, _: u16, _: u8, _: bool) -> u32 { self.go("store_global") }
+    fn jit_exec_op(&self, _: JitFrame<'_>) -> u32 { self.go("exec_op") }
+    fn jit_get_prop_slow(&self, _: JitFrame<'_>, _: u8, _: u8, _: u16, _: u16) -> u32 { self.go("get_prop_slow") }
+    fn jit_set_prop_slow(&self, _: JitFrame<'_>, _: u8, _: u16, _: u8, _: u16, _: bool) -> u32 { self.go("set_prop_slow") }
+    fn jit_get_elem_slow(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8, _: u16) -> u32 { self.go("get_elem_slow") }
+    fn jit_set_elem_slow(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8, _: u16, _: bool) -> u32 { self.go("set_elem_slow") }
+    fn jit_load_global(&self, _: JitFrame<'_>, _: u8, _: u16, _: bool) -> u32 { self.go("load_global") }
+    fn jit_store_global(&self, _: JitFrame<'_>, _: u16, _: u8, _: bool) -> u32 { self.go("store_global") }
     fn jit_load_env(&self, _: u32, _: u8, _: u8, _: u8, _: u16) { self.go("load_env"); }
     fn jit_store_env(&self, _: u32, _: u8, _: u8, _: u16, _: u8) { self.go("store_env"); }
-    fn jit_call_op(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u8, _: u16, _: u8) -> u32 { self.go("call_op") }
-    fn jit_call_getter(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u64) -> u32 { self.go("call_getter") }
-    fn jit_call_setter(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u64) -> u32 { self.go("call_setter") }
-    fn jit_define_prop_slow(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u16, _: u8, _: u16) -> u32 { self.go("define_prop_slow") }
+    fn jit_call_op(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8, _: u16, _: u8) -> u32 { self.go("call_op") }
+    fn jit_call_getter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { self.go("call_getter") }
+    fn jit_call_setter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { self.go("call_setter") }
+    fn jit_define_prop_slow(&self, _: JitFrame<'_>, _: u8, _: u16, _: u8, _: u16) -> u32 { self.go("define_prop_slow") }
     fn jit_new_object(&self, _: u32, _: u32, _: u8) -> u32 { self.go("new_object") }
     fn jit_new_array(&self, _: u32, _: u32, _: u8) -> u32 { self.go("new_array") }
     fn jit_catch_throw(&self, _: u32, _: u32, _: u32, _: u32) -> u64 { u64::from(self.go("catch_throw")) }
     fn jit_load_const_atom(&self, _: u32, _: u16) -> u64 { self.go("load_const_atom"); BIGINT }
     fn jit_write_barrier(&self, _: u64, _: u32, _: u64) { self.go("write_barrier"); }
     fn jit_truthy(&self, _: u64) -> bool { self.go("truthy") != 0 }
-    fn jit_cmp_slow(&self, _: u32, _: u32, _: u32, _: u32) -> u32 { self.go("cmp_slow") }
-    fn jit_for_in_next(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8) -> u32 { self.go("for_in_next") }
-    fn jit_iterator_step(&self, _: u32, _: u32, _: u32, _: u32, _: u8, _: u8, _: u8) -> u32 { self.go("iterator_step") }
+    fn jit_cmp_slow(&self, _: JitFrame<'_>) -> u32 { self.go("cmp_slow") }
+    fn jit_for_in_next(&self, _: JitFrame<'_>, _: u8, _: u8) -> u32 { self.go("for_in_next") }
+    fn jit_iterator_step(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8) -> u32 { self.go("iterator_step") }
     fn jit_nursery_range(&self) -> (u64, u64) { (0, 0) }
 }
 
@@ -77,7 +77,7 @@ fn run(func: &Function, host: &Host, fuel: &mut u32, remaining: &mut u64) -> Jit
     let (mut refuels, mut calls) = (0, 0);
     execute(
         &compiled, host, &registers, &ic, &call_ic, 0, 0, 0, func.frame_size() as u32, false, fuel, &mut refuels,
-        &mut calls, u64::MAX, remaining, nursery, 0, 1,
+        &mut calls, u64::MAX, remaining, nursery, 0, 0, 1,
     )
 }
 

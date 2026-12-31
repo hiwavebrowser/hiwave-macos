@@ -1,6 +1,6 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
-use super::{realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, RESERVE};
+use super::{jit_host::Host, realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, MAX_FRAMES, RESERVE};
 use crate::store::{Attrs, PropIcSlot, Store, Word, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
@@ -423,7 +423,8 @@ impl<S: Store> Vm<S> {
         calls: &mut u64,
         bounded: bool,
         remaining: &mut u64,
-        depth: u32,
+        callers: &[Frame<'_>],
+        bridge: Bridge<'_>,
     ) -> Option<sg_jit::JitExit> {
         let hot = at.hotness.get().saturating_add(1);
         at.hotness.set(hot);
@@ -438,7 +439,7 @@ impl<S: Store> Vm<S> {
         let mut jit_rem = if bounded { *remaining } else { u64::MAX };
         let exit = sg_jit::execute(
             compiled,
-            self,
+            &Host { vm: self, callers, bridge, under: self.origin.under() },
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -453,7 +454,8 @@ impl<S: Store> Vm<S> {
             self.loop_limit,
             &mut jit_rem,
             self.store.nursery_range(),
-            depth,
+            (bridge.frames() + callers.len()) as u32,
+            self.stack_limit(),
             self.store.script_function_tag(self.store.active_realm()),
         );
         if bounded {
@@ -490,7 +492,8 @@ impl<S: Store> Vm<S> {
                             let registers = self.store.registers();
                             let this_ok = !compiled.needs_this_obj || registers[base + 1].get().is_object();
                             let end = base + usize::from(compiled.frame_size);
-                            if this_ok && end.max(base + NEAR) + RESERVE <= registers.len() {
+                            let room = end.max(base + NEAR) + RESERVE <= registers.len() && bridge.frames() <= MAX_FRAMES;
+                            if this_ok && room {
                                 return self.run_compiled_window(at, compiled, val_regs, this, base, argc, end, bridge);
                             }
                         }
@@ -526,14 +529,14 @@ impl<S: Store> Vm<S> {
         let top = prev_top.max(end);
         self.store.set_top(top);
         self.sync_all_ics();
-        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, bridge.is_some());
+        let _call_guard = self.origin.enter_calls(base as u32, at.id, argc as u32, matches!(bridge, Bridge::Method(..)));
         let mut fuel = FUEL;
         let mut refuels = 0u64;
         let mut calls = 0u64;
         let mut remaining = self.loop_limit;
         let exit = sg_jit::execute(
             compiled,
-            self,
+            &Host { vm: self, callers: &[], bridge, under: self.origin.under() },
             val_regs,
             at.ensure_ic(),
             at.ensure_call_ic(),
@@ -548,7 +551,8 @@ impl<S: Store> Vm<S> {
             self.loop_limit,
             &mut remaining,
             self.store.nursery_range(),
-            0,
+            bridge.frames() as u32,
+            self.stack_limit(),
             self.store.script_function_tag(self.store.active_realm()),
         );
         self.units.set(self.units.get() + refuels * u64::from(FUEL) + u64::from(FUEL - fuel));
@@ -559,11 +563,7 @@ impl<S: Store> Vm<S> {
                 self.store.set_top(prev_top);
                 Ok(S::V::from_value_bits(bits).expect("Value bits"))
             }
-            sg_jit::JitExit::Throw { pc } => {
-                self.origin.record_throw_in(self, at, pc, &[]);
-                if self.pending_needs_stack() {
-                    self.capture_pending_stack(None);
-                }
+            sg_jit::JitExit::Throw { .. } => {
                 self.store.set_top(prev_top);
                 Err(Halt::Throw)
             }
@@ -605,9 +605,10 @@ impl<S: Store> Vm<S> {
         bounded: bool,
         remaining: &mut u64,
         frames: &mut Vec<Frame<'a>>,
+        bridge: Bridge<'_>,
     ) -> Option<JitStep<S::V>> {
         let exit = self.try_enter_jit(
-            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames.len() as u32,
+            at, val_regs, *pc, *base, *top, *constructing, fuel, refuels, calls, bounded, remaining, frames, bridge,
         )?;
         Some(match exit {
             sg_jit::JitExit::Return(bits) => {

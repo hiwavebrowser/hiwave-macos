@@ -172,3 +172,44 @@ fn rejection_events_lifecycle_cross_realm_and_rounds() {
     rt.run_jobs().unwrap();
     assert_eq!(eval_str(&mut rt, "String(__chain)"), "25");
 }
+
+/// The `error` event of `reportError` has the page's place, whichever of the page's and the embedder's functions are
+/// compiled by then: each source reports once in every turn, from its line 3.
+#[test]
+fn a_reported_error_has_the_page_s_place_in_compiled_code() {
+    const TURNS: usize = 20;
+    const COMPILED: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    // The turns looked at: all of them, or those in which the page's function is compiled.
+    let all = 0..TURNS;
+    let compiled = if COMPILED { 10..TURNS } else { 0..0 };
+    let cases = [
+        ("a call at the top level", all.clone(), "\nfor (var i = 0; i < 20; i++)\n  { turn(i); __report(new Error('m'), true); }"),
+        ("a call in a function", all.clone(), "function f() {\n\n  __report(new Error('m'), true); }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("a call by a caller", all.clone(), "function g() {\n\n  __report(new Error('m'), true); }\nfunction f() { g(); }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("a getter", all.clone(), "var o = Object.defineProperty({}, 'x', { get: __it });\nfunction f() {\n  return o.x; }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("a callback", all, "function f() {\n\n  [1].forEach(__it); }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("a spread call", compiled.clone(), "function f() {\n\n  __report(...[new Error('m'), true]); }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("a conversion", compiled.clone(), "var o = { valueOf: __it };\nfunction f() {\n  return +o; }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("instanceof", compiled.clone(), "var o = { [Symbol.hasInstance]: __it };\nfunction f() {\n  return 1 instanceof o; }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+        ("an iterator", compiled, "var o = { [Symbol.iterator]: __iterator };\nfunction f() {\n  for (var x of o); }\nfor (var i = 0; i < 20; i++) { turn(i); f(); }"),
+    ];
+    for (name, turns, source) in cases {
+        let mut rt = JsRuntime::new().unwrap();
+        install_hooks(&mut rt);
+        rt.evaluate_with_host(
+            "globalThis.__places = []; globalThis.turn = function(i) { __places[i] = 'none'; };
+             globalThis.__it = function() { __rk.reportError(new Error('m'), true); return 1; };
+             globalThis.__iterator = function() { __it(); return { next() { return { done: true }; } }; };
+             __rk.fireError = function(value, msg, file, line) { __places[__places.length - 1] = file + ':' + line; return true; };",
+        )
+        .unwrap();
+        rt.set_error_events(true);
+        rt.set_error_reports(true, true);
+        rt.register_script("s1", "https://example.test/s1.js", false);
+        rt.evaluate_script_named(source, "s1").unwrap();
+        let places = eval_str(&mut rt, "__places.join(' ')");
+        let places: Vec<&str> = places.split(' ').collect();
+        assert_eq!(places.len(), TURNS, "{name}");
+        assert!(places[turns].iter().all(|place| *place == "https://example.test/s1.js:3"), "{name}: {places:?}");
+    }
+}
