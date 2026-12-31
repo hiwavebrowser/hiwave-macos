@@ -31,13 +31,15 @@ need their tags, classes and attributes.
 After `READS_ONE_BY_ONE` reads with no build between them, the next one has every hidden element styled in
 one build. A page that reads the style of thousands of elements one after the other pays for one walk.
 
-Such a page often does the same after its next write. So the next build that a read asks for styles every
-hidden element at once, and goes on doing so while the page reads `READS_ONE_BY_ONE` or more of them after
-each (`HiddenReads`): one build a write, not one for the write and one for the reads. After fewer reads than
-that, reads are answered one by one again. A build that no read asked for still styles none of them, and does
-not count: the build at a task's end comes between a write's reads and the next write. (The build for a write
-runs before the read that has it made asks for a hidden element. While the page reads many, that read is
-looked at first: `ViewLayout::expect_hidden_reads`.)
+Such a page often does the same after its next write. So while it reads `READS_ONE_BY_ONE` or more of them
+between two builds that a read asked for, each such build styles every hidden element (`HiddenReads`): one
+build a write, not one for the write and one for the reads. Which read asks for the build does not matter:
+it may be one of `<html>`, or geometry, with the hidden elements read after it. Once such a build was
+followed by fewer reads, reads are answered one by one again. If the page then reads many again after all,
+the next time takes two such builds in a row, then four, at most eight: a page that writes and reads both
+ways in turn pays for a walk of the hidden elements, not for more builds. A build that no read asked for
+styles none of them, and does not count: the build at a task's end comes between a write's reads and the next
+write.
 
 ## What it replaced
 

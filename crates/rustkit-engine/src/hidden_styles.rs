@@ -8,7 +8,7 @@ use super::*;
 /// How many reads of hidden elements are answered one by one after a build of the page. The next one
 /// has every hidden element styled in one build: a page that reads thousands of them (`getComputedStyle`
 /// over `querySelectorAll('*')`) pays for one walk, not for thousands of restyles. A build that a read
-/// asks for does so at once while the page goes on reading as many (`HiddenReads::many`).
+/// asks for does so at once while the page goes on reading as many (`HiddenReads`).
 pub(crate) const READS_ONE_BY_ONE: u32 = 16;
 
 #[cfg(test)]
@@ -54,66 +54,60 @@ impl HiddenScope {
     }
 }
 
-/// How a page reads its hidden elements.
-#[derive(Debug, Default)]
+/// How a page reads its hidden elements. A build that a read asks for, whichever read, styles every hidden
+/// element while the page reads many of them between such builds.
+#[derive(Debug)]
 pub(crate) struct HiddenReads {
     /// Reads answered one by one (`style_hidden_reads`) since the last build of the page.
     pub(crate) one_by_one: Cell<u32>,
-    /// The hidden elements read since then, also those that had a style.
+    /// The hidden elements read since the last build that a read asked for, also those that had a style.
     pub(crate) elements: Cell<u32>,
-    /// `READS_ONE_BY_ONE` or more were read between the last two builds with a read between them.
+    /// The page reads many.
     many: Cell<bool>,
+    /// The builds in a row that a read asked for and that were followed by fewer, and how many of them end
+    /// `many`: one, and twice as many each time that proves wrong, for a page that does both in turn.
+    few: Cell<u32>,
+    patience: Cell<u32>,
+    /// The build under way styles every hidden element.
+    pub(crate) every: Cell<bool>,
+}
+
+impl Default for HiddenReads {
+    fn default() -> Self {
+        let few = Cell::new(0);
+        HiddenReads { one_by_one: Cell::default(), elements: Cell::default(), many: Cell::default(), few, patience: Cell::new(1), every: Cell::default() }
+    }
 }
 
 impl HiddenReads {
-    /// Whether the page, going by what it did before, reads many after the next build.
-    fn expected_many(&self) -> bool {
-        let read = self.elements.get();
-        self.one_by_one.get() >= READS_ONE_BY_ONE || self.many.get() && (read == 0 || read >= READS_ONE_BY_ONE)
+    /// A build of the page forgets what reads left. `true`: they came to the limit.
+    fn forgotten(&self) -> bool {
+        let limit = self.one_by_one.replace(0) >= READS_ONE_BY_ONE;
+        if limit {
+            if !self.many.replace(true) && self.few.get() > 0 {
+                self.patience.set((self.patience.get() * 2).min(8));
+            }
+            self.few.set(0);
+        }
+        limit
     }
 
-    /// A build of the page starts, `asked` for by a read or not: whether it styles every hidden element.
-    /// A build with no read after it says nothing about the page (the one at a task's end).
-    fn at_build(&self, asked: bool) -> bool {
-        let limit = self.one_by_one.replace(0) >= READS_ONE_BY_ONE;
-        let read = self.elements.get();
-        if limit || read > 0 {
-            self.many.set(limit || self.many.get() && read >= READS_ONE_BY_ONE);
+    /// A read has the page built: whether that build styles every hidden element.
+    pub(crate) fn read_builds(&self) -> bool {
+        // The read after the last one by one, with nothing written: its reads go on.
+        if self.forgotten() {
+            return true;
         }
-        // The read after the last one by one asks for a build with nothing written: its reads go on.
-        if !(limit && asked) {
-            self.elements.set(0);
+        let read = self.elements.replace(0);
+        if self.many.get() {
+            self.few.set(if read < READS_ONE_BY_ONE { self.few.get() + 1 } else { 0 });
+            self.many.set(self.few.get() < self.patience.get());
         }
-        asked && self.many.get()
+        self.many.get()
     }
 }
 
 impl layout_ctx::ViewLayout {
-    /// A read has the page built for the writes before it, which happens before anything asks for hidden
-    /// elements. Ask for the one read, when it was in a hidden part and the page reads many of them: the
-    /// build then styles them all.
-    pub(crate) fn expect_hidden_reads(&self, document: &Document, probe: &rustkit_bindings::ForcedReadProbe) {
-        let mut wanted = self.hidden_styles.wanted.borrow_mut();
-        if probe.read != "computed_style" || !wanted.is_empty() || !self.hidden_reads.expected_many() {
-            return;
-        }
-        let Some(node) = probe.read_node else {
-            return;
-        };
-        let head = document.head().map(|head| head.id.raw());
-        let notes = self.boxless_styles.borrow();
-        let mut up = document.get_node(rustkit_dom::NodeId::new(node)).and_then(|n| n.parent());
-        while let Some(n) = up {
-            let root = n.id.raw();
-            let top = |b: &layout_ctx::BoxlessStyle| !b.hidden && b.box_.style.display == rustkit_css::Display::None;
-            if Some(root) == head || notes.get(&root).is_some_and(top) {
-                wanted.push(rustkit_bindings::HiddenRead { root, node });
-                return;
-            }
-            up = n.parent();
-        }
-    }
-
     /// Forget the style of every element under `node`, which has no box: what reads left of them, and what
     /// builds left while they were shown. A read of one has it styled again. For whatever builds a part
     /// of the page and keeps the rest. `held` stays as it is until the next build looks: this runs for each
@@ -194,11 +188,12 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn begin_hidden_styles(&self, document: &Document) {
         self.with_building_lay(|lay| {
             let reads = lay.hidden_styles.wanted.take();
-            let in_place = lay.styles_in_place.get();
-            let everything = !in_place && lay.hidden_reads.at_build(!reads.is_empty());
-            let scope = match reads.is_empty() {
-                true => HiddenScope::Nothing,
-                false if everything => HiddenScope::Everything,
+            if !lay.styles_in_place.get() {
+                lay.hidden_reads.forgotten();
+            }
+            let scope = match lay.hidden_reads.every.get() {
+                true => HiddenScope::Everything,
+                false if reads.is_empty() => HiddenScope::Nothing,
                 false => HiddenScope::of_reads(document, &reads),
             };
             *lay.hidden_scope.borrow_mut() = Rc::new(scope);
