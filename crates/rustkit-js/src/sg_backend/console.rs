@@ -242,11 +242,11 @@ fn join_locals(values: &[Local<'_>], mut describe: impl FnMut(Local<'_>) -> Stri
 /// Innermost script call site for `console.*` (or embedder queries when `skip_unnamed` is true).
 /// Never climbs past anonymous page code (`eval`, `new Function`) when `skip_unnamed` is false.
 pub(crate) fn caller_position(args: &Args<'_>, skip_unnamed: bool) -> Option<ScriptPosition> {
-    let mut depth = 0;
-    while let Some(origin) = args.frame_script_origin(depth) {
+    for frame in args.frames() {
+        let origin = frame.origin;
         let is_named_page = origin.withheld.is_some() && !origin.name.is_empty();
         if is_named_page {
-            let pos = args.frame_position(depth)?;
+            let pos = frame.position?;
             return Some(ScriptPosition {
                 path: origin.name.to_string(),
                 line: pos.line,
@@ -256,7 +256,6 @@ pub(crate) fn caller_position(args: &Args<'_>, skip_unnamed: bool) -> Option<Scr
         if !skip_unnamed {
             return None;
         }
-        depth += 1;
     }
     None
 }

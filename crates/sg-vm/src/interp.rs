@@ -28,11 +28,13 @@ mod module;
 mod origin;
 mod realm;
 mod template;
+mod trace;
 mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 pub use origin::{ScriptOrigin, ThrowFrame, ThrowSite};
 pub(crate) use origin::ActiveCall;
+pub(crate) use trace::{Bridge, CompiledCall, Site, Trace, Walk};
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -186,50 +188,6 @@ pub(super) struct Frame<'a> {
     pub(super) argc: u32,
 }
 
-// The synchronous call borrows its parent Args for 'a. The register
-// window and parent trace outlive that borrow, which ends on return.
-// Each nested native call shortens the borrow to its own call window.
-pub(crate) type Bridge<'a> = Option<(&'static str, &'a Args<'a>)>;
-
-/// Borrow the active run only for the duration of a direct native call.
-pub(crate) struct Trace<'a> {
-    pub(crate) bridge: Bridge<'a>,
-    current: Frame<'a>,
-    callers: &'a [Frame<'a>],
-}
-
-impl Trace<'_> {
-    pub(crate) fn frame(&self, depth: usize) -> Option<(u32, &Function, u32, bool)> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        Some((frame.base, &frame.at.f, frame.pc.checked_sub(1)?, frame.construct))
-    }
-
-    pub(crate) fn origin_frame(&self, depth: usize) -> Option<(&Loaded, u32)> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        Some((frame.at, frame.pc.saturating_sub(1)))
-    }
-
-    pub(crate) fn frame_origin(&self, depth: usize) -> Option<&str> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        Some(frame.at.origin.name.as_ref())
-    }
-
-    pub(crate) fn frame_script_origin(&self, depth: usize) -> Option<&ScriptOrigin> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        Some(&frame.at.origin)
-    }
-
-    pub(crate) fn frame_position(&self, depth: usize) -> Option<sg_bytecode::Position> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        frame.at.f.position(frame.pc.saturating_sub(1) as usize)
-    }
-
-    pub(crate) fn frame_args(&self, depth: usize) -> Option<(u32, &Function, u32)> {
-        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
-        Some((frame.base, &frame.at.f, frame.argc))
-    }
-}
-
 /// Resets `Vm::stack` back to zero when the outermost host entry exits.
 pub(crate) struct StackGuard<'a> {
     stack: &'a Cell<usize>,
@@ -283,6 +241,8 @@ pub struct Vm<S: Store> {
     pub(crate) private_names: Cell<u32>,
     jit_helper_calls: Cell<u64>,
     jit_windows: Cell<u64>,
+    /// The compiled frames whose helpers run now.
+    jit_frames: sg_jit::LiveFrames<origin::Under>,
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
@@ -347,6 +307,7 @@ impl<S: Store> Vm<S> {
             private_names: Cell::new(0),
             jit_helper_calls: Cell::new(0),
             jit_windows: Cell::new(0),
+            jit_frames: sg_jit::LiveFrames::default(),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
@@ -569,10 +530,11 @@ impl<S: Store> Vm<S> {
 
     /// Calls what is in the window at `base`: the callee, `this`, then `argc` arguments, all below the stack's top.
     pub(crate) fn call_window(&self, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        self.call_window_from(base, argc, construct, None)
+        self.call_window_from(base, argc, construct, Bridge::Unknown)
     }
 
     pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
+        let _stack_guard = self.enter_stack();
         self.dispatch_window(base, argc, construct, bridge, None)
     }
 
@@ -616,11 +578,21 @@ impl<S: Store> Vm<S> {
                             }
                         }
                     }
-                    return self.call_native(n, base, argc, construct);
+                    let trace = Trace { bridge, current: None, callers: &[] };
+                    let trace = (!matches!(bridge, Bridge::Unknown)).then_some(&trace);
+                    return self.invoke_native(n, base, argc, construct, trace);
                 }
-                None => return Err(self.unworded(ErrorKind::Type, "not a function")),
+                None => {
+                    let what = if construct { "not a constructor" } else { "not a function" };
+                    return Err(self.unworded(ErrorKind::Type, what));
+                }
             }
         }
+    }
+
+    /// The lowest address the native stack may reach before [`Vm::too_deep`] says so. Every platform's stack grows down.
+    fn stack_limit(&self) -> usize {
+        self.stack.get().saturating_sub(self.native_stack)
     }
 
     /// Whether native code is as deep as it may call back in.
@@ -630,27 +602,23 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        self.execute_from(entry, this, base, argc, construct, None)
+        self.execute_from(entry, this, base, argc, construct, Bridge::Unknown)
     }
 
     fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, bridge.is_some());
+        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, matches!(bridge, Bridge::Method(..)));
         let result = match (self.counting.get(), self.loop_limit != u64::MAX) {
             (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
             (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
             (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
             (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
         };
-        if matches!(result, Err(Halt::Throw)) && self.pending_needs_stack() {
+        // Any other caller has its own frames to show and takes the stack itself.
+        if matches!((result, bridge), (Err(Halt::Throw), Bridge::Unknown)) && self.pending_needs_stack() {
             self.capture_pending_stack(None);
         }
         result
-    }
-
-    #[inline(never)]
-    pub(crate) fn call_native(&self, n: u32, window: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        self.invoke_native(n, window, argc, construct, None)
     }
 
     fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, trace: Option<&Trace<'_>>) -> Result<S::V, Halt> {
@@ -1151,8 +1119,9 @@ impl<S: Store> Vm<S> {
         let mut frames: Vec<Frame> = Vec::new();
         let mut at = entry;
         let resumed = self.resuming.take();
+        let under = bridge.frames();
         let (mut pc, mut base) = (resumed.map_or(0, |on| on.pc as usize), start);
-        let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
+        let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, under.saturating_sub(1))? });
         store.set_top(top);
         let mut constructing = construct;
         let mut cur_argc = argc as u32;
@@ -1281,7 +1250,7 @@ impl<S: Store> Vm<S> {
                 }
 
                 if let (false, true, None, Some(val_regs)) = (COUNT, std::mem::take(&mut try_jit_entry), stop_grace, jit_regs) {
-                    if let Some(step) = self.step_jit(&mut at, val_regs, &mut pc, &mut base, &mut top, &mut constructing, &mut cur_argc, &mut fuel, &mut refuels, &mut calls, BOUNDED, &mut remaining, &mut frames) {
+                    if let Some(step) = self.step_jit(&mut at, val_regs, &mut pc, &mut base, &mut top, &mut constructing, &mut cur_argc, &mut fuel, &mut refuels, &mut calls, BOUNDED, &mut remaining, &mut frames, bridge) {
                         match step {
                             ic::JitStep::Returned(v) => { leave!(); return Ok(v); }
                             ic::JitStep::Halt(h) => break 'op h,
@@ -1468,7 +1437,7 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, frames.len()));
+                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, under + frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
                                 self.origin.push_call(call_base as u32, number, u32::from(argc), pc as u32);
                                 if BOUNDED { remaining = self.loop_limit; }
@@ -1479,7 +1448,7 @@ impl<S: Store> Vm<S> {
                             }
                             Some(Callable::Native(n)) => {
                                 let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc };
-                                let trace = Trace { bridge, current, callers: &frames };
+                                let trace = Trace { bridge, current: Some(current), callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
@@ -1558,7 +1527,7 @@ impl<S: Store> Vm<S> {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
-                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, frames.len()));
+                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, under + frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
                             self.origin.push_call(eval_base as u32, number, 0, pc as u32);
                             if BOUNDED { remaining = self.loop_limit; }
@@ -1584,8 +1553,8 @@ impl<S: Store> Vm<S> {
                 return Err(halt);
             }
             if !interrupted {
-                self.origin.record_throw_in(self, at, pc.saturating_sub(1) as u32, &frames);
-                self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
+                let current = Frame { remaining: u64::MAX, at, pc: pc as u32, base: base as u32, top: top as u32, d: 0, construct: constructing, realm: 0, argc: cur_argc };
+                self.note_throw(&Trace { bridge, current: Some(current), callers: &frames });
             }
             loop {
                 if let Some(h) = if interrupted { at.f.finally_handler(pc - 1) } else { at.f.handler(pc - 1) } {

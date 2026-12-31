@@ -183,15 +183,27 @@ pub(super) struct TabHistories {
 }
 
 impl TabHistories {
-    /// The view goes from tab `from` to tab `to`. A load on its way for
-    /// `from` is not one of its pages.
+    /// The view goes from tab `from` to tab `to`.
     pub(super) fn switch(&mut self, from: u64, to: u64) {
-        let next = self.others.remove(&to).unwrap_or_default();
-        let mut left = std::mem::replace(&mut self.shown, next);
+        self.leave(from);
+        self.enter(to);
+    }
+
+    /// The view shows tab `from` no more, and no other yet. A load on its way
+    /// for `from` is not one of its pages.
+    pub(super) fn leave(&mut self, from: u64) {
+        let mut left = std::mem::take(&mut self.shown);
         left.coming = None;
         self.others.insert(from, left);
         for closed in CLOSED.take() {
             self.others.remove(&closed);
+        }
+    }
+
+    /// The view, which shows no tab, goes to tab `to`.
+    pub(super) fn enter(&mut self, to: u64) {
+        if let Some(history) = self.others.remove(&to) {
+            self.shown = history;
         }
     }
 }

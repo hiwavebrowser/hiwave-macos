@@ -270,48 +270,67 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
 /// Stops at the script, the end of the active call chain, the requested limit, or the 32 KiB text cap. Also says how
 /// many frames there are.
+///
+/// Under a page's function, the embedder's own are left out, as V8 has none for what is not script: a listener is
+/// followed by the page's code that dispatched the event. So is a native method that the embedder's code calls.
 fn frames<S: Store>(
     cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
 ) -> (Vec<u16>, usize) {
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
+    let mut calls = args.frames();
     let mut noted = 0;
-    let mut depth = 0;
-    let mut caller = args;
-    while left > 0 {
+    let mut of_page = false;
+    // Native methods whose caller is not known yet: one, or more where a native method was the callback of another.
+    let mut methods: Vec<&str> = Vec::new();
+    'calls: while left > 0 {
         *visited += 1;
-        let Some((callee, f, pc, construct)) = caller.frame(depth) else {
-            let Some((method, parent)) = caller.callback_parent() else {
+        let Some(call) = calls.next() else {
+            let Some((method, parent)) = calls.method() else {
                 break;
             };
-            caller = parent;
-            depth = 0;
+            calls = parent.frames();
             if skip.is_none() {
-                if write!(text, "\n    at {method} (<anonymous>)").is_err() {
-                    break;
-                }
-                left -= 1;
-                noted += 1;
+                methods.push(method);
             }
             continue;
         };
-        let frame_depth = depth;
-        depth += 1;
-        let script = cx.is_undefined(callee);
+        let f = call.function;
+        let script = cx.is_undefined(call.callee);
+        let of_embedder = call.origin.withheld.is_none();
+        let left_out = of_page && of_embedder;
+        of_page |= !of_embedder;
         if let Some(until) = skip {
             if script {
                 return (text.0, noted);
             }
-            if cx.same(until, callee) {
+            if cx.same(until, call.callee) {
                 skip = None;
             }
             continue;
         }
-        let file = caller.frame_origin(frame_depth).filter(|s| !s.is_empty()).unwrap_or("<anonymous>");
+        if left_out {
+            methods.clear();
+            if script {
+                break;
+            }
+            continue;
+        }
+        for method in methods.drain(..) {
+            if write!(text, "\n    at {method} (<anonymous>)").is_err() {
+                break 'calls;
+            }
+            left -= 1;
+            noted += 1;
+            if left == 0 {
+                break 'calls;
+            }
+        }
+        let file = if call.origin.name.is_empty() { "<anonymous>" } else { &*call.origin.name };
         let async_prefix = if !script && f.flags.async_fn { "async " } else { "" };
-        let prefix = if construct { "new " } else { "" };
+        let prefix = if call.construct { "new " } else { "" };
         let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
-        let wrote = match f.position(pc as usize) {
+        let wrote = match call.position {
             Some(at) => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:{}:{}{close}", at.line, at.column),
             None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:1:1{close}"),
         };
@@ -323,6 +342,12 @@ fn frames<S: Store>(
         if script {
             break;
         }
+    }
+    for method in methods.into_iter().take(left) {
+        if write!(text, "\n    at {method} (<anonymous>)").is_err() {
+            break;
+        }
+        noted += 1;
     }
     (text.0, noted)
 }

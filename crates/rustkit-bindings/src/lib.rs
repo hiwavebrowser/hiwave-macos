@@ -237,6 +237,8 @@ mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_close_tests;
 #[cfg(test)]
+mod listener_stack_tests;
+#[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
 mod window_frame_element_tests;

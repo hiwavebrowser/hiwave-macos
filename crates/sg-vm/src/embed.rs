@@ -147,9 +147,11 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind.
+    /// Runs `f` with `realm` active, restoring the previous realm on return or unwind. All that `f` does shares one
+    /// budget of native stack, that of the script that is running if there is one.
     pub fn with_realm<R>(&self, realm: RealmId, f: impl FnOnce() -> R) -> R {
         let _guard = RealmGuard::enter(&self.store, realm.0);
+        let _stack_guard = self.enter_stack();
         f()
     }
 
@@ -265,7 +267,8 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// Compiles and instantiates a dynamic function (`Function`, `GeneratorFunction`, `AsyncFunction`, or
-    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1).
+    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1). It is code of the
+    /// page or of the host as the code that asks for it is.
     pub fn dynamic_function(
         &self,
         kind: sg_bytecode::DynamicFunctionKind,
@@ -278,7 +281,8 @@ impl<'v, S: Store> Scope<'v, S> {
             sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
             sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a function this large"),
         })?;
-        let id = self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
+        let origin = crate::ScriptOrigin { withheld: self.current_origin().and_then(|o| o.withheld), ..Default::default() };
+        let id = self.vm().load_with_origin(&func, origin).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
         self.run(id)
     }
 

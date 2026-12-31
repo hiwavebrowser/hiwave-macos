@@ -90,7 +90,7 @@ impl<S: Store> Vm<S> {
         if reject == 0 {
             (self.promises.get().resolve)(&cx, promise, value)?;
         } else {
-            let effective = self.origin.take_throw().map(|s| s.origin).unwrap_or_else(|| origin.clone());
+            let effective = self.origin.take_throw(self).map(|s| s.origin).unwrap_or_else(|| origin.clone());
             let _origin_guard = self.origin.enter_origin(effective);
             (self.promises.get().reject)(&cx, promise, value)?;
         }
