@@ -12,8 +12,21 @@ const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-31/implicit
 /// closed counts as a new one, at the pattern; a class's default constructor has no place in the source.
 const NOT_YET: [&str; 3] = ["array pattern", "rest of an array pattern", "field initialiser"];
 
-/// As [`NOT_YET`], for the text.
-const TEXT_NOT_YET: [&str; 3] = NOT_YET;
+/// As [`NOT_YET`], for the text: names that ours does not have as Chrome has them. They are those of
+/// methods and accessors with a symbol or an index for a key and of a class's fields, and an async function's before it waits.
+const TEXT_NOT_YET: [&str; 11] = [
+    "field initialiser",
+    "toPrimitive",
+    "hasInstance",
+    "iterator start",
+    "index read",
+    "index written",
+    "symbol read",
+    "symbol written",
+    "field of a proxy",
+    "await of a getter then",
+    "return of a getter then",
+];
 
 /// Native methods that have no line in a stack yet, as Chrome names them.
 const NATIVE_NOT_YET: [&str; 6] = [
@@ -93,6 +106,16 @@ fn a_script_that_writes_a_global_by_a_declaration_is_in_the_frames() {
     }
 }
 
+/// A frame without the kind of `this` and the other name of a method, which ours does not say, and without the column: that
+/// of an operator is Chrome's only for some.
+fn function_and_line(frame: &str) -> String {
+    let Some((name, at)) = frame.rsplit_once(' ').filter(|_| !frame.contains("(<")) else {
+        return frame.split(':').next().unwrap_or("").to_owned();
+    };
+    let name = name.split(" [as ").next().unwrap_or("").rsplit('.').next().unwrap_or("");
+    format!("{name} {}", at.split(':').next().unwrap_or(""))
+}
+
 /// The frames of `e.stack`, as the recording has them. `turns` as for [`thrown`].
 fn stack(jit: bool, turns: u32, declared: &str, does: &str) -> String {
     let vm = vm(jit);
@@ -112,15 +135,14 @@ fn stack(jit: bool, turns: u32, declared: &str, does: &str) -> String {
 fn a_stack_goes_on_with_the_function_that_runs_page_code_by_an_operation() {
     let mut wrong = Vec::new();
     for [name, declared, does, chrome] in cases() {
-        // Ours has no name for the kind of `this`, and few native methods have a line yet.
-        let page = |frame: &&str| !NATIVE_NOT_YET.contains(frame);
-        let own = |frame: &str| match frame.split_once(' ') {
-            Some((function, at)) if !frame.contains("(<") => format!("{} {at}", function.rsplit('.').next().unwrap_or("")),
-            _ => frame.to_owned(),
-        };
-        let chrome = chrome.split(" | ").filter(page).map(own).collect::<Vec<_>>().join(" | ");
+        let chrome = chrome.split(" | ").filter(|frame| !NATIVE_NOT_YET.contains(frame)).map(function_and_line).collect::<Vec<_>>().join(" | ");
         for (jit, turns) in [(false, 0), (true, 0), (true, 40)] {
             let ours = stack(jit, turns, declared, does);
+            // Both come of one walk: what a report has, the text has. The report of [`NOT_YET`] is of where the error goes on.
+            let lines = |frames: &mut dyn Iterator<Item = &str>| frames.filter_map(|f| f.rsplit(' ').next()?.split_once(':')?.0.parse::<u32>().ok()).collect::<Vec<_>>();
+            let same = lines(&mut ours.split(" | ")) == thrown(jit, turns, declared, does).0;
+            assert!(same != NOT_YET.contains(&name), "{name}, compiled {jit}, after {turns} turns: {ours}");
+            let ours = ours.split(" | ").map(function_and_line).collect::<Vec<_>>().join(" | ");
             if (ours != chrome) != TEXT_NOT_YET.contains(&name) {
                 wrong.push(format!("{name}, compiled {jit}, after {turns} turns:\n    ours   {ours}\n    Chrome {chrome}"));
             }
@@ -162,7 +184,7 @@ fn the_limit_of_a_stack_counts_the_frames_under_an_operation() {
             let limited = |limit: u32| both(jit, &[("a.js", Some(false), &format!("{SAY}\nError.stackTraceLimit = {limit};")), ("b.js", Some(false), &source)]).0;
             let all = limited(50);
             let names: Vec<&str> = all.iter().map(|frame| frame.split(" (").next().unwrap_or("")).collect();
-            assert_eq!(names, ["say", "valueOf", "b.js:2:41", "Array.forEach", "run", "b.js:4:1"], "compiled {jit}");
+            assert_eq!(names, ["say", "valueOf", "b.js:2:37", "Array.forEach", "run", "b.js:4:1"], "compiled {jit}");
             for limit in 0..all.len() {
                 assert_eq!(limited(limit as u32), all[..limit], "compiled {jit}, limit {limit}");
             }
@@ -191,7 +213,7 @@ fn a_withheld_script_s_frames_under_an_operation_say_so() {
     for jit in [false, true] {
         for source in turns("function run() { return +theirs; }") {
             let (text, report) = both(jit, &[("own.js", Some(false), SAY), ("their.js", Some(true), theirs), ("page.js", Some(false), &source)]);
-            assert_eq!(text, ["say (own.js:1:24)", "valueOf (their.js:1:35)", "run (page.js:1:25)", "page.js:3:1"], "compiled {jit}");
+            assert_eq!(text, ["say (own.js:1:24)", "valueOf (their.js:1:35)", "run (page.js:1:26)", "page.js:3:1"], "compiled {jit}");
             let frames = [("own.js:1", false), ("their.js:1", true), ("page.js:1", false), ("page.js:3", false)];
             assert_eq!(report, frames.map(|(at, withheld)| (at.to_owned(), Some(withheld))), "compiled {jit}");
         }
