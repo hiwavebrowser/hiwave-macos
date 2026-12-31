@@ -1341,6 +1341,9 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/failed_font_tests.rs"]
+mod failed_font_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/late_font_tests.rs"]
 mod late_font_tests;
 #[cfg(all(test, feature = "headless"))]

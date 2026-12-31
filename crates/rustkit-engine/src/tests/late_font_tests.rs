@@ -20,6 +20,7 @@ impl Page {
         let server = serve_byte_routes(vec![
             ("/", "text/html", html.as_bytes().to_vec()),
             font("/a.ttf"),
+            ("/nofont.ttf", "text/html", b"<!doctype html><p>No such page".to_vec()),
             font("/latin.ttf"),
             font("/accents.ttf"),
             font("/greek.ttf"),
@@ -119,10 +120,17 @@ fn fonts_needed_after_the_load_are_fetched_as_chrome_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A second view of the page's site.
+fn second_view(page: &mut Page) -> EngineViewId {
+    let second = page.engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 200 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", page.server.port)).unwrap();
+    page.rt.block_on(page.engine.load_url(second, url)).expect("load");
+    second
+}
+
 /// Two views of one site share its fonts, and each looks for itself what its text needs: a font
-/// that failed for the first is passed over in the second, which asks for the next family.
-#[test]
-fn a_view_learns_of_a_font_that_another_view_asked_for() {
+/// that failed for the first the second asks for once too, and then goes to the next family.
+fn a_font_that_failed_in_another_view() -> [(String, Vec<String>); 2] {
     let rules = |next: &str| {
         format!(
             "var e = document.createElement('style'); e.textContent = '@font-face {{ font-family: L; src: url(/missing.ttf); }} \
@@ -130,24 +138,67 @@ fn a_view_learns_of_a_font_that_another_view_asked_for() {
              document.head.appendChild(e);"
         )
     };
-    let show = "document.getElementById('a').textContent = 'XXXXX';";
     let mut page = Page::open("<!doctype html><span id=a></span>");
-    let first = page.view;
-    let second = page.engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 200 }).expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", page.server.port)).unwrap();
-    page.rt.block_on(page.engine.load_url(second, url)).expect("load");
+    let views = [page.view, second_view(&mut page)];
     // Both know the rules before either has text for them. Only the second names M.
-    for (view, next) in [(first, ""), (second, "M,")] {
+    for (view, next) in views.into_iter().zip(["", "M,"]) {
         page.view = view;
         page.run(&rules(next));
     }
-    page.view = first;
+    views.map(|view| {
+        page.view = view;
+        page.run("document.getElementById('a').textContent = 'XXXXX';");
+        page.state()
+    })
+}
+
+#[test]
+fn a_view_learns_of_a_font_that_another_view_asked_for() {
+    let [first, second] = a_font_that_failed_in_another_view();
+    assert_eq!(first.1, ["/missing.ttf"]);
+    // Each document asks, as Chrome 148 does (`failed_font_cases.json`, "two tabs").
+    assert_eq!(second.1, ["/a.ttf", "/missing.ttf", "/missing.ttf"]);
+}
+
+#[test]
+fn a_view_draws_the_family_after_a_font_that_failed_in_another() {
+    assert_eq!(a_font_that_failed_in_another_view().map(|(ahem, _)| ahem), ["", "a"]);
+}
+
+/// The font lands for one view after the other laid its text out. What each draws in it, the
+/// requests, and the relayouts the second then has.
+fn a_font_loaded_in_another_view() -> ([String; 2], Vec<String>, u32) {
+    let rules = "var e = document.createElement('style'); e.textContent = '@font-face { font-family: L; src: url(/a.ttf); } \
+        span { font: 20px/20px L, monospace; }'; document.head.appendChild(e);";
+    let show = "document.getElementById('a').textContent = 'XXXXX'; document.body.offsetWidth;";
+    let mut page = Page::open("<!doctype html><span id=a></span>");
+    let (first, second) = (page.view, second_view(&mut page));
+    for view in [second, first] {
+        page.view = view;
+        page.run(rules);
+    }
+    page.engine.execute_script(second, show).expect("script");
+    let relayouts = |page: &Page| page.engine.views[&second].relayout_stats.relayouts;
+    let before = relayouts(&page);
     page.run(show);
-    assert_eq!(page.state(), (String::new(), vec!["/missing.ttf".to_string()]), "the first");
+    let shown = page.state().0;
+    assert_eq!(relayouts(&page), before, "the second had no turn");
     page.view = second;
-    page.run(show);
-    let asked = vec!["/a.ttf".to_string(), "/missing.ttf".to_string()];
-    assert_eq!(page.state(), ("a".to_string(), asked), "the second");
+    page.turns();
+    let after = relayouts(&page);
+    let (ahem, asked) = page.state();
+    ([shown, ahem], asked, after - before)
+}
+
+#[test]
+fn a_font_that_another_view_loaded_gives_one_relayout() {
+    let (_, asked, relayouts) = a_font_loaded_in_another_view();
+    assert_eq!((asked.as_slice(), relayouts), (["/a.ttf".to_string()].as_slice(), 1));
+}
+
+#[test]
+fn a_font_that_another_view_loaded_is_drawn() {
+    assert_eq!(a_font_loaded_in_another_view().0, ["a", "a"]);
 }
 
 #[test]
