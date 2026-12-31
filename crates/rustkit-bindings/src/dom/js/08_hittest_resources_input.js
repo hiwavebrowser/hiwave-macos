@@ -186,6 +186,8 @@
         }
         return l;
     }
+    // The media element `id` (web_mse.js ties an attached MediaSource to it).
+    __rk.mediaElement = function (id) { return wrap(id); };
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
