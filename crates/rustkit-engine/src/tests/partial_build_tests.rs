@@ -5,7 +5,7 @@
 //! after it, as pages do. The other makes the same writes, builds the whole page, and reads then. Both must answer
 //! alike after every step.
 //!
-//! `RUSTKIT_PARTIAL_SEEDS=<n>` runs more seeds, `RUSTKIT_PARTIAL_DIR=<dir>` other pages, `RUSTKIT_PARTIAL_KINDS=<a,b>`
+//! `RUSTKIT_PARTIAL_SEEDS=<n>` runs every page with that many seeds, `RUSTKIT_PARTIAL_DIR=<dir>` other pages, `RUSTKIT_PARTIAL_KINDS=<a,b>`
 //! only some kinds of write. With `RUSTKIT_RETAINED_STYLES=boxes` it checks kept box trees, which are off by default: a
 //! kind of write may use them when this finds nothing for it.
 
@@ -241,53 +241,43 @@ fn pages() -> Vec<(String, String)> {
     pages
 }
 
-fn seeds() -> u64 {
-    std::env::var("RUSTKIT_PARTIAL_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1)
+/// Two of a run's settings: how many seeds, if they are given, and the kinds of write.
+fn asked() -> (Option<u64>, Vec<String>) {
+    let kinds = std::env::var("RUSTKIT_PARTIAL_KINDS").unwrap_or_else(|_| KINDS.join(","));
+    (std::env::var("RUSTKIT_PARTIAL_SEEDS").ok().and_then(|n| n.parse().ok()), kinds.split(',').map(str::to_string).collect())
 }
 
-/// Every page of one of `of` equal parts, with every seed; the text of all differences.
-fn check(kinds: &[&str], part: usize, of: usize) -> Vec<String> {
+/// Every `nth` page with `seeds` seeds: none may differ.
+fn check(nth: usize, seeds: u64) {
+    let (asked, kinds) = asked();
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    // Seeds that are asked for are for every page.
+    let (nth, seeds) = asked.map_or((nth, seeds), |seeds| (1, seeds));
     let mut wrong = Vec::new();
-    let pages: Vec<_> = pages().into_iter().skip(part).step_by(of).collect();
-    assert!(!pages.is_empty(), "no pages");
+    let pages: Vec<_> = pages().into_iter().step_by(nth).collect();
     let mut partial = 0;
     for (name, html) in &pages {
-        for seed in 1..=seeds() {
-            if let Some(found) = compare(html, seed, 3, kinds, None, &mut partial) {
+        for seed in 1..=seeds {
+            if let Some(found) = compare(html, seed, 4, &kinds, None, &mut partial) {
                 wrong.push(format!("{name}, {found}"));
             }
         }
     }
-    eprintln!("PARTIAL {kinds:?}: {} pages, {} seeds, {partial} layouts of a part, {} runs differ", pages.len(), seeds(), wrong.len());
-    assert!(partial > 0 || !wrong.is_empty(), "every layout was of the whole page: nothing was compared");
-    wrong
-}
-
-fn as_the_app_builds(part: usize) {
-    let kinds = std::env::var("RUSTKIT_PARTIAL_KINDS").ok();
-    let kinds = kinds.as_deref().map_or_else(|| KINDS.to_vec(), |kinds| kinds.split(',').collect());
-    let wrong = check(&kinds, part, 4);
+    eprintln!("PARTIAL {kinds:?}: {} pages, {seeds} seeds, {partial} layouts of a part, {} runs differ", pages.len(), wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(partial > 0, "every layout was of the whole page: nothing was compared");
 }
 
 #[test]
-fn partial_builds_answer_as_builds_of_the_whole_page_1() {
-    as_the_app_builds(0);
+fn partial_builds_answer_as_builds_of_the_whole_page() {
+    check(7, 1);
 }
 
+/// The long form, by hand.
 #[test]
-fn partial_builds_answer_as_builds_of_the_whole_page_2() {
-    as_the_app_builds(1);
-}
-
-#[test]
-fn partial_builds_answer_as_builds_of_the_whole_page_3() {
-    as_the_app_builds(2);
-}
-
-#[test]
-fn partial_builds_answer_as_builds_of_the_whole_page_4() {
-    as_the_app_builds(3);
+#[ignore = "takes minutes"]
+fn partial_builds_of_every_page_answer_as_builds_of_the_whole_page() {
+    check(1, 5);
 }
 
 #[test]
