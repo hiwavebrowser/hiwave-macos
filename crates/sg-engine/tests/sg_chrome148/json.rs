@@ -187,6 +187,23 @@ fn a_circle_is_drawn_as_chrome_draws_it_or_not_at_all() {
     stops_or_answers("JSON_CYCLES", with(HELP, JSON_CYCLES));
 }
 
+/// In a browser such an error always has a message, drawn as Chrome draws it. The names are Chrome's but where only V8 knows
+/// what made an object whose prototype says otherwise.
+#[test]
+fn a_circle_has_a_message_in_a_browser() {
+    let unnamed = |text: &str| text.lines().map(|line| line.split(" constructor '").next().unwrap_or("").to_owned()).collect::<Vec<_>>();
+    let bad: Vec<String> = on_script_thread(move || {
+        let judge = |(source, (_, want)): (String, (u64, String))| {
+            let other_names = source.contains("function J()");
+            let right = |got: &str| if other_names { unnamed(got) == unnamed(&want) } else { got == want };
+            let runs = [0, 1].map(|stress| SgEngine::with_stress(stress).in_our_words().try_run(&source).map(|o| o.render()));
+            (!runs.iter().all(|got| got.as_deref().is_ok_and(right))).then(|| format!("{source}\n--- chrome\n{want}--- sg\n{runs:?}\n"))
+        };
+        with(HELP, JSON_CYCLES).into_iter().zip(recorded("JSON_CYCLES")).filter_map(judge).collect()
+    });
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.concat());
+}
+
 /// `JSON.rawJSON` and `JSON.isRawJSON`.
 const JSON_RAW: &[&str] = &[
     r#"print(typeof JSON.rawJSON, typeof JSON.isRawJSON); var r = JSON.rawJSON('1'); print(typeof r, Object.getPrototypeOf(r), Object.isFrozen(r), Object.getOwnPropertyNames(r).join(), Object.getOwnPropertySymbols(r).length, r.rawJSON); var d = Object.getOwnPropertyDescriptor(r, 'rawJSON'); print(d.value, d.writable, d.enumerable, d.configurable); print(Object.prototype.toString.call(r), JSON.isRawJSON(r));"#,
