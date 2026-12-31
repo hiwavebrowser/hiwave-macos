@@ -1,7 +1,7 @@
 //! Comparisons, jumps, loop back-edges, and fused compare-and-branch codegen.
 
 use super::{
-    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback,
+    emit_as_f64, emit_branch_truthy, emit_check_both_int32, emit_exec_op_fallback, emit_exit_kind,
     emit_sync_fuel_and_call, FUEL_RELOAD, T_NULL, T_UNDEFINED,
 };
 use crate::arm64::*;
@@ -141,13 +141,13 @@ fn try_emit_jump(a: &mut Asm, pc: usize, op: Op, pc_labels: &[Label], epilogue: 
         Op::JumpTrue { a: ra, to } => {
             let fallthrough = a.label();
             a.ldr_x(X0, X19, u32::from(ra) * 8);
-            emit_branch_truthy(a, X0, pc_labels[to as usize], fallthrough);
+            emit_branch_truthy(a, X0, pc_labels[to as usize], fallthrough, epilogue);
             a.bind(fallthrough);
         }
         Op::JumpFalse { a: ra, to } => {
             let fallthrough = a.label();
             a.ldr_x(X0, X19, u32::from(ra) * 8);
-            emit_branch_truthy(a, X0, fallthrough, pc_labels[to as usize]);
+            emit_branch_truthy(a, X0, fallthrough, pc_labels[to as usize], epilogue);
             a.bind(fallthrough);
         }
         Op::JumpNullish { a: ra, to } => {
@@ -264,7 +264,7 @@ fn try_emit_jump_compare(
     a.cmp_w_imm(W0, 1);
     a.b_cond(Cond::Eq, target);
     a.b_cond(Cond::Ls, done);
-    // W0 is 2 (throw) or 3 (interrupt). Those values collide with
+    // W0 is 2 (throw or panic) or 3 (interrupt). Those values collide with
     // EXIT_INTERRUPTED / EXIT_BAILOUT if a handler-less epilogue returns W0.
     emit_exit_kind(a, epilogue);
 
@@ -272,8 +272,8 @@ fn try_emit_jump_compare(
     true
 }
 
-/// `for_in_next` / `iterator_step` return 0 (continue), 1 (loop done), 2 (throw),
-/// or 3 (interrupt). Reload `exit_kind` on the error path so the epilogue reports
+/// `for_in_next` / `iterator_step` return 0 (continue), 1 (loop done), 2 (throw or
+/// panic), or 3 (interrupt). Reload `exit_kind` on the error path so the epilogue reports
 /// `EXIT_THROW` rather than treating helper status 2 as an interrupt.
 fn emit_private_helper_status(a: &mut Asm, done: Label, epilogue: Label) {
     let ok = a.label();
@@ -282,9 +282,4 @@ fn emit_private_helper_status(a: &mut Asm, done: Label, epilogue: Label) {
     emit_exit_kind(a, epilogue);
     a.bind(ok);
     a.cbnz_w(W0, done);
-}
-
-fn emit_exit_kind(a: &mut Asm, epilogue: Label) {
-    a.ldr_w(W0, X20, offset_of!(JitCtx, exit_kind) as u32);
-    a.b(epilogue);
 }

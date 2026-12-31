@@ -102,6 +102,8 @@ pub const EXIT_RETURN: u32 = 0;
 pub const EXIT_THROW: u32 = 1;
 pub const EXIT_INTERRUPTED: u32 = 2;
 pub const EXIT_BAILOUT: u32 = 3;
+/// A host method panicked. Never a [`JitExit`]: [`execute`] raises the panic again.
+pub(crate) const EXIT_PANIC: u32 = 4;
 
 /// Returns whether the ARM64 JIT is enabled for this process.
 ///
@@ -276,6 +278,8 @@ pub struct JitCtx {
     /// Packed `SCRIPT` function tag for the active realm (`(active_realm << 2) | SCRIPT`),
     /// checked by direct `CallIc` fast paths so shared `Loaded` functions stay realm-isolated.
     pub expected_fn_tag: u32,
+    /// The payload of the panic of `EXIT_PANIC`. Machine code does not touch it.
+    pub panic: Option<Box<dyn std::any::Any + Send>>,
 }
 
 /// Vtable of `extern "C"` helper trampolines called by generated ARM64 code on slow paths.
@@ -289,8 +293,9 @@ pub struct JitHelpers {
     pub set_elem_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32, u32) -> u32,
     pub load_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
     pub store_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
-    pub load_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
-    pub store_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
+    /// 0, or `EXIT_PANIC`; so do `store_env` and `write_barrier`.
+    pub load_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
+    pub store_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
     pub call_op: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
     pub call_getter: extern "C" fn(*mut JitCtx, u32, u32, u32, u64) -> u32,
     pub call_setter: extern "C" fn(*mut JitCtx, u32, u32, u32, u64) -> u32,
@@ -298,8 +303,10 @@ pub struct JitHelpers {
     pub new_object: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
     pub new_array: extern "C" fn(*mut JitCtx, u32, u32) -> u32,
     pub catch_throw: extern "C" fn(*mut JitCtx) -> u64,
+    /// The atom's bits, or 0 to leave the frame.
     pub load_const_atom: extern "C" fn(*mut JitCtx, u32) -> u64,
-    pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
+    pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64) -> u32,
+    /// 0 or 1, or 2 to leave the frame.
     pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
     pub cmp_slow: extern "C" fn(*mut JitCtx, u32) -> u32,
     pub for_in_next: extern "C" fn(*mut JitCtx, u32, u32, u32) -> u32,
@@ -400,6 +407,8 @@ pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<Compile
 /// Executes `compiled` starting at `entry_pc` (`0` for function entry, or a loop target for OSR).
 ///
 /// Safe wrapper: all raw pointers stay within the stack lifetime of this call.
+///
+/// A panic of `host` goes on from here, after the machine code has left in the ordinary way.
 #[allow(clippy::too_many_arguments)]
 pub fn execute<H: JitHost>(
     compiled: &CompiledFn,
@@ -455,6 +464,7 @@ pub fn execute<H: JitHost>(
         frame_top: top,
         constructing: u32::from(constructing),
         expected_fn_tag,
+        panic: None,
     };
 
     // Entry signature: extern "C" fn(ctx: *mut JitCtx, entry_off_bytes: u64) -> u32
@@ -470,6 +480,12 @@ pub fn execute<H: JitHost>(
     *refuels += ctx.refuels;
     *calls += ctx.calls;
     *remaining = ctx.remaining;
+
+    // The machine code is off the stack and the caller has its counts: from here the panic unwinds Rust frames only.
+    // It does not run the panic hook a second time.
+    if let Some(payload) = ctx.panic {
+        std::panic::resume_unwind(payload);
+    }
 
     match status {
         EXIT_RETURN => JitExit::Return(ctx.return_value),

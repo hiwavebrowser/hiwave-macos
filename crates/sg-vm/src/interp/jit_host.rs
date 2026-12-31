@@ -269,7 +269,8 @@ impl<S: Store> JitHost for Vm<S> {
             Ok(v) => v,
             Err(h) => return halt_to_exit(h),
         };
-        r[usize::from(d)].set(v);
+        // Plan before writing `r[d]`: it is often the same register as `r[o]` (`m[i][j]`) or `r[k]`. Planning
+        // allocates nothing on the heap, so `v` may wait outside the registers.
         self.sync_all_ics();
         let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());
         let plan = if key.as_int32().is_some_and(|i| i >= 0) {
@@ -287,6 +288,7 @@ impl<S: Store> JitHost for Vm<S> {
                 self.note_ic_populated(at);
             }
         }
+        r[usize::from(d)].set(v);
         0
     }
 
