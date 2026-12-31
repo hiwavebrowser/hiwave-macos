@@ -250,6 +250,11 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, calls: Calls) -> Result<()
             let mut visited = 0;
             let (text, noted) = match calls {
                 Calls::None => Default::default(),
+                // What the embedder's code makes for the page has the page's calls only. With none of those, it has its own.
+                Calls::All => match frames(&scope, Calls::OfPage, limit as usize, &mut visited) {
+                    (_, 0) => frames(&scope, Calls::All, limit as usize, &mut visited),
+                    noted => noted,
+                },
                 calls => frames(&scope, calls, limit as usize, &mut visited),
             };
             scope.charge(visited)?;
