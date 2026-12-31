@@ -42,10 +42,9 @@ enum State {
     Missing,
 }
 
-/// How much a view keeps from one look to the next: styles, and settled characters over all of
-/// them. A page chooses both numbers, so past either the next look starts afresh.
-const STYLES_KEPT: usize = 256;
-const SETTLED_KEPT: usize = 1 << 16;
+/// How much `styles` may hold, in bytes by [`Tried::size`]. A page chooses how many styles it has,
+/// how many faces each matches and how many characters it shows, so past this it starts afresh.
+pub(crate) const KEPT: usize = 4 << 20;
 
 /// The faces text of one style is drawn from, by family and index, in the order they are tried.
 struct Tried {
@@ -56,27 +55,46 @@ struct Tried {
     settled: HashSet<char>,
 }
 
+impl Tried {
+    /// About how many bytes this holds, kept under the name `list`.
+    fn size(&self, list: &str) -> usize {
+        let faces: usize = self.faces.iter().map(|face| std::mem::size_of_val(face) + face.0.len()).sum();
+        std::mem::size_of::<Self>() + list.len() + faces + 8 * (self.open.len() + self.settled.len())
+    }
+}
+
 impl LateFonts {
+    /// The styles kept, their faces, and the bytes of all of it.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> (usize, usize, usize) {
+        let all = self.styles.iter().flat_map(|(list, of)| of.iter().map(move |(_, tried)| (list, tried)));
+        all.fold((0, 0, 0), |(n, faces, bytes), (list, tried)| (n + 1, faces + tried.faces.len(), bytes + tried.size(list)))
+    }
+
     /// Whether some face is still to be asked for.
     fn any_missing(&self) -> bool {
         self.families.values().any(|f| f.rules.iter().any(|(_, _, state)| *state == State::Missing))
     }
 
-    /// The fetch of the face of `key` failed: its text goes to the next face, which a new look asks for.
-    pub(crate) fn failed(&mut self, key: &FontCacheKey) {
+    /// The fetches of the faces of `keys` failed: their text goes to the next face, which a new
+    /// look asks for.
+    pub(crate) fn failed(&mut self, keys: &HashSet<FontCacheKey>) {
         for (_, of, state) in self.families.values_mut().flat_map(|f| &mut f.rules) {
-            if of == key {
+            if *state != State::Failed && keys.contains(of) {
                 *state = State::Failed;
                 self.looked_at = None;
-                self.styles.clear();
             }
         }
+        self.styles.clear();
     }
 
     fn tried(&self, list: &str, asked: (u16, bool, f32)) -> Tried {
-        let mut faces = Vec::new();
+        let (mut faces, mut seen) = (Vec::new(), HashSet::new());
         for name in list.split(',') {
             if let Some((name, family)) = self.families.get_key_value(&load_schedule::normalize_family(name)) {
+                if !seen.insert(name) {
+                    continue;
+                }
                 faces.extend(matched_faces(&family.faces, asked).into_iter().map(|i| (name.clone(), i)));
             }
         }
@@ -89,7 +107,7 @@ impl LateFonts {
             .collect();
         open.sort_unstable();
         open.dedup_by(|next, kept| {
-            let joins = next.0 <= kept.1;
+            let joins = next.0 <= kept.1.saturating_add(1);
             if joins {
                 kept.1 = kept.1.max(next.1);
             }
@@ -110,6 +128,7 @@ impl LateFonts {
         let first_byte = utf8_lead(self.lowest_missing());
         let mut wanted = HashSet::new();
         let mut styles = std::mem::take(&mut self.styles);
+        let mut held: usize = styles.iter().flat_map(|(list, of)| of.iter().map(move |(_, tried)| tried.size(list))).sum();
         each_text(root, |text, style| {
             // Most text, on a page whose unused subsets stay missing: no byte, so no character,
             // from the lowest missing one up.
@@ -117,6 +136,10 @@ impl LateFonts {
                 return;
             }
             let (weight, italic) = (style.font_weight.0, style.font_style != rustkit_css::FontStyle::Normal);
+            if held > KEPT {
+                styles.clear();
+                held = 0;
+            }
             // The options (`font-stretch`) are part of `font_family`.
             if !styles.contains_key(&style.font_family) {
                 styles.insert(style.font_family.clone(), Vec::new());
@@ -126,6 +149,7 @@ impl LateFonts {
             };
             let at = of_list.iter().position(|(of, _)| *of == (weight, italic)).unwrap_or_else(|| {
                 let tried = self.tried(style.font_families(), (weight, italic, style.font_options().stretch));
+                held += tried.size(&style.font_family);
                 of_list.push(((weight, italic), tried));
                 of_list.len() - 1
             });
@@ -138,6 +162,7 @@ impl LateFonts {
                 if !tried.open.get(at).is_some_and(|&(low, _)| low <= ch as u32) || !tried.settled.insert(ch) {
                     continue;
                 }
+                held += 8;
                 // The first face that covers the character, a failed one passed over.
                 let face = tried.faces.iter().find(|(name, i)| {
                     let family = &self.families[name];
@@ -149,37 +174,34 @@ impl LateFonts {
             }
         });
         // What is wanted changes state, and so what is settled.
-        let (kept, settled) = styles.values().flatten().fold((0, 0), |(n, chars), (_, tried)| (n + 1, chars + tried.settled.len()));
-        if wanted.is_empty() && kept <= STYLES_KEPT && settled <= SETTLED_KEPT {
+        if wanted.is_empty() && held <= KEPT {
             self.styles = styles;
         }
         wanted.into_iter().collect()
     }
 
-    /// Mark the `wanted` faces as `loader` has them, with every rule of the same file. The rules to
-    /// fetch, whether another view's fetch brought one, and whether one failed there.
-    fn take(&mut self, wanted: Vec<(String, usize)>, loader: &FontLoader) -> (Vec<FontFaceRule>, bool, bool) {
-        let (mut fetch, mut loaded, mut failed) = (Vec::new(), false, false);
+    /// Mark the `wanted` faces as there, with every rule of the same file. The rules to fetch, and
+    /// whether another view's fetch brought one.
+    fn take(&mut self, wanted: Vec<(String, usize)>, loader: &FontLoader) -> (Vec<FontFaceRule>, bool) {
+        let (mut fetch, mut loaded) = (Vec::new(), false);
         let mut files = HashSet::new();
         for (name, i) in wanted {
             let Some((rule, key, state)) = self.families.get_mut(&name).and_then(|f| f.rules.get_mut(i)) else {
                 continue;
             };
-            if loader.is_failed(key) {
-                (*state, failed) = (State::Failed, true);
-            } else if loader.is_loaded_key(key) {
+            if loader.is_loaded_key(key) {
                 (*state, loaded) = (State::There, true);
             } else {
                 files.insert(rule.src.clone());
             }
         }
-        for (rule, key, state) in self.families.values_mut().flat_map(|f| &mut f.rules) {
-            if *state == State::Missing && files.contains(&rule.src) && !loader.is_failed(key) {
+        for (rule, _, state) in self.families.values_mut().flat_map(|f| &mut f.rules) {
+            if *state == State::Missing && files.contains(&rule.src) {
                 *state = State::There;
                 fetch.push(rule.clone());
             }
         }
-        (fetch, loaded, failed)
+        (fetch, loaded)
     }
 }
 
@@ -255,16 +277,9 @@ impl Engine {
         let (mut fetch, mut loaded) = (Vec::new(), false);
         if !late.families.is_empty() && late.looked_at != relayouts {
             late.looked_at = relayouts;
-            // Again only after a face that failed for another view of the site.
-            let mut again = true;
-            while std::mem::take(&mut again) {
-                late.looks += 1;
-                let wanted = view.layout.as_ref().map(|root| late.wanted(root)).unwrap_or_default();
-                let (rules, brought, failed) = late.take(wanted, &self.lctx.font_loader);
-                fetch.extend(rules);
-                loaded |= brought;
-                again = failed;
-            }
+            late.looks += 1;
+            let wanted = view.layout.as_ref().map(|root| late.wanted(root)).unwrap_or_default();
+            (fetch, loaded) = late.take(wanted, &self.lctx.font_loader);
             if !late.any_missing() {
                 late.families.clear();
                 late.styles.clear();
@@ -293,7 +308,7 @@ impl Engine {
             let key = FontCacheKey::new(site.clone(), &Self::layout_font_face(&rule));
             let state = if loader.is_loaded_key(&key) || view.fonts_in_flight.contains(&key) {
                 State::There
-            } else if loader.is_failed(&key) || !matches!(resolve_font_source(view.url.as_ref(), &rule.src), FontSource::Remote(_)) {
+            } else if view.fonts_failed.borrow().contains(&key) || !matches!(resolve_font_source(view.url.as_ref(), &rule.src), FontSource::Remote(_)) {
                 State::Failed
             } else {
                 State::Missing

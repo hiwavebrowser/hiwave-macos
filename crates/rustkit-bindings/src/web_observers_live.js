@@ -148,6 +148,26 @@
         var top = px(0, base.h), right = px(1, base.w), bottom = px(2, base.h), left = px(3, base.w);
         return { x: base.x - left, y: base.y - top, w: base.w + left + right, h: base.h + top + bottom };
     }
+    // Whether a target whose rectangle is all zeros has a box all the same. Where the layout
+    // published none, the target is not rendered (`display: none`, its own or above it, or
+    // `contents`), or it is an inline element of no text, which has a box in Chrome. What tells them
+    // apart is the display of each element from the nearest ancestor with a box down to the target.
+    function hasBox(target) {
+        var path = [];
+        for (var el = target; !el.getClientRects().length;) {
+            path.push(el);
+            var up = el.assignedSlot || el.parentNode;
+            if (up && up.nodeType === 11) up = up.host;
+            else if (up && up.shadowRoot) return false;   // in no slot
+            if (!up || up.nodeType !== 1) return false;   // not in the document, or the root is hidden
+            el = up;
+        }
+        for (var i = path.length - 1; i >= 0; i--) {
+            var display = g.getComputedStyle(path[i]).display;
+            if (!/^inline/.test(display) && (display !== 'contents' || i === 0)) return false;
+        }
+        return true;
+    }
     function observeIntersections(io) {
         var rb = rootBounds(io), th = io.thresholds, t0 = now();
         io._targets.slice().forEach(function (target) {
@@ -156,7 +176,8 @@
             var l = Math.max(tr.x, rb.x), t = Math.max(tr.y, rb.y);
             var r = Math.min(tr.x + tr.w, rb.x + rb.w), bt = Math.min(tr.y + tr.h, rb.y + rb.h);
             // Intersecting, or edge-adjacent, per the spec.
-            var inter = l <= r && t <= bt && target.isConnected;
+            var boxed = target.isConnected && !!(tr.x || tr.y || tr.w || tr.h || hasBox(target));
+            var inter = l <= r && t <= bt && boxed;
             var ir = inter ? { x: l, y: t, w: r - l, h: bt - t } : { x: 0, y: 0, w: 0, h: 0 };
             var ta = area(tr);
             var ratio = ta > 0 ? Math.min(1, area(ir) / ta) : (inter ? 1 : 0);
@@ -168,7 +189,7 @@
             st.index = index; st.inter = inter;
             io._queue.push({
                 time: t0,
-                rootBounds: rect(rb.x, rb.y, rb.w, rb.h),
+                rootBounds: boxed ? rect(rb.x, rb.y, rb.w, rb.h) : rect(0, 0, 0, 0),
                 boundingClientRect: rect(tr.x, tr.y, tr.w, tr.h),
                 intersectionRect: rect(ir.x, ir.y, ir.w, ir.h),
                 isIntersecting: inter,

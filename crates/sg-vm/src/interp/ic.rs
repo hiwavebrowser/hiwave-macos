@@ -54,6 +54,13 @@ impl<S: Store> Vm<S> {
         self.jit.replace(sg_jit::JitArena::with_limit(bytes));
     }
 
+    /// The bytes of machine code made since the limit was set, and how many functions stay in the interpreter because
+    /// there was no memory for theirs.
+    pub fn jit_memory(&self) -> (usize, usize) {
+        let jit = self.jit.borrow();
+        (jit.emitted_bytes(), jit.refused())
+    }
+
     /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible. The answer is final:
     /// a function for which there was no memory stays in the interpreter, also when another VM gives memory back.
     pub(super) fn ensure_compiled<'a>(&self, at: &'a Loaded) -> Option<&'a sg_jit::CompiledFn> {
@@ -96,7 +103,7 @@ impl<S: Store> Vm<S> {
 
     /// The running function, for the getter, setter or proxy trap an access of its may call: such a call has no
     /// [`Trace`](super::Trace) to say who made it. Only the slow paths take one, and it holds no text.
-    fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
+    pub(super) fn accessor_frame(&self, at: &Loaded, op: &sg_bytecode::Op) -> super::origin::OriginGuard<'_> {
         let into = std::ptr::from_ref(op).addr().wrapping_sub(at.f.code.as_ptr().addr());
         self.origin.enter_interpreted(at.id, (into / size_of::<sg_bytecode::Op>()) as u32)
     }

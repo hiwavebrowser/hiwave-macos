@@ -227,3 +227,39 @@ field initialiser
 class K { x = say(); }
 return new K();
 say 1:24 | <instance_members_initializer> 2:15 | new K 2:1 | run 4:10 | 6:1
+field of a proxy
+class B { constructor() { return new Proxy({}, { defineProperty() { say(); } }); } } class K extends B { x = 1; constructor() { super(); } }
+return new K();
+say 1:24 | Object.defineProperty 2:69 | <instance_members_initializer> 2:110 | new K 2:129 | run 4:10 | 6:1
+prototype of a proxy of a class
+class P { constructor() {} } class K extends P { constructor() { super(); } } var X = new Proxy(K, { get(t, k) { if (k === "prototype") say(); return t[k]; } });
+return new X();
+say 1:24 | Object.get 2:137 | new K 2:66 | run 4:10 | 6:1
+a parameter named eval
+function f(eval) { return eval(1); }
+return f(say);
+say 1:24 | f 2:27 | run 4:10 | 6:1
+a parameter named eval, spread
+function f(eval) { return eval(...[1]); }
+return f(say);
+say 1:24 | f 2:27 | run 4:10 | 6:1
+await of a getter then
+var o = { get then() { say(); } };
+(async function a() { await o; })();
+say 1:24 | get then 2:24 | a 4:25 | run 4:36 | 6:1
+return of a getter then
+var o = { get then() { say(); } };
+(async function a() { return o; })();
+say 1:24 | get then 2:24 | a 4:25 | run 4:37 | 6:1
+generator that goes on
+function* o() { yield 1; say(); }
+for (var x of o()) ;
+say 1:24 | o 2:26 | o.next (<anonymous>) | run 4:12 | 6:1
+five deep
+function e(w) { if (!w) say(); } function d() { e(); } function c(w) { if (!w) d(); } function b() { c(); } function a(w) { if (!w) b(); } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }
+a();
+say 1:24 | e 2:25 | d 2:49 | c 2:80 | b 2:102 | a 2:133 | run 4:3 | 6:1
+five deep by operations
+function e(w) { if (!w) say(); } function d() { e(...[0]); } function c(w) { if (!w) +{ valueOf: d }; } function b() { c(...[0]); } function a(w) { if (!w) +{ valueOf: b }; } for (var w = 0; w < 40; w++) { a(1); c(1); e(1); }
+a();
+say 1:24 | e 2:25 | Object.d [as valueOf] 2:49 | c 2:86 | Object.b [as valueOf] 2:120 | a 2:157 | run 4:3 | 6:1

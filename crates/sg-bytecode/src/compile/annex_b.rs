@@ -164,7 +164,7 @@ impl Body<'_, '_> {
 
     /// Annex B.3.2 runtime evaluation of a block/switch `FunctionDeclaration`: copies the block binding's current
     /// value into the enclosing `VariableEnvironment` unless strict or lexically/parameter-blocked.
-    pub(super) fn annex_b_copy(&mut self, name: Sym) -> R {
+    pub(super) fn annex_b_copy(&mut self, name: Sym, end: boa_ast::Position) -> R {
         if self.flags.strict || self.module {
             return Ok(());
         }
@@ -208,6 +208,8 @@ impl Body<'_, '_> {
             }
         } else {
             let key = self.name(name)?;
+            // The global may have a setter by now.
+            self.mark_at(end);
             self.asm.emit(Op::StoreGlobalVar { name: key, a: t });
         }
         self.free(t);

@@ -6,7 +6,7 @@
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Store, Word};
+use crate::store::{Class, Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -106,6 +106,34 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(super) fn iterator_step_at(&self, at: At<'_>, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<Option<S::V>> {
         self.noted(at, move || self.iterator_step(iterator, next))
+    }
+
+    #[inline]
+    pub(super) fn is_proxy(&self, v: S::V) -> bool {
+        v.is_object() && self.store.class(v) == Class::Proxy
+    }
+
+    /// [`Vm::prepare_script_call`] of a constructor for a proxy, which is asked for its `prototype`.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_construct_noted(
+        &self, at: At<'_>, realm: u16, next: &Loaded, this: Option<S::V>, from: usize, top: usize, argc: usize, depth: usize,
+    ) -> R<(usize, usize, u16)> {
+        self.noted(at, move || self.prepare_script_call(at.0.f.far, realm, next, this, from, top, argc, true, depth))
+    }
+
+    /// `await` and what an async function ends with. An object is asked for its `then`.
+    #[inline(never)]
+    pub(super) fn async_op(&self, (at, next): At<'_>, op: &Op, base: usize) -> R<()> {
+        let (Op::Await { a, .. } | Op::AsyncSettle { a, .. }) = *op else { return Ok(()) };
+        let object = self.store.registers()[base + usize::from(a)].get().is_object();
+        let _frame = object.then(|| self.origin.enter_interpreted(at.id, next.saturating_sub(1) as u32));
+        match *op {
+            Op::Await { d, a, g, to } => self.async_await(&at.f, base, d, a, g, to),
+            Op::AsyncSettle { d, g, a, reject } => self.async_settle(&at.origin, base, d, g, a, reject),
+            _ => Ok(()),
+        }
     }
 
     /// `object.#name` and `object.#name = value`. Only an accessor is code.

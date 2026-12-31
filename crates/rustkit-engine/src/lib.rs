@@ -1111,6 +1111,9 @@ mod flex_abspos_static_position_tests;
 #[path = "tests/mm_count_change_tests.rs"]
 mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/observer_no_box_tests.rs"]
+mod observer_no_box_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/observer_tick_skip_tests.rs"]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1347,6 +1350,9 @@ mod retained_style_tests;
 #[path = "tests/page_zoom_tests.rs"]
 mod page_zoom_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/failed_font_tests.rs"]
+mod failed_font_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/late_font_tests.rs"]
 mod late_font_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1400,6 +1406,7 @@ pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
 use selector_index::*;
 mod rule_index;
+mod scrollbar_rules;
 mod style_cascade;
 mod style_apply;
 mod style_font;
@@ -1443,6 +1450,7 @@ mod late_fonts;
 mod engine_render;
 use engine_render::*;
 use rule_index::*;
+use scrollbar_rules::*;
 use var_resolve::*;
 /// A test's way to make a stylesheet link listener's turn panic: the
 /// engine has no panic a page can cause on purpose, and #1661's hazard 1
@@ -2429,6 +2437,8 @@ struct DocState {
     live_fonts: Vec<script_net::LiveFuture<FetchedFont>>,
     /// The faces `live_fonts` are for.
     fonts_in_flight: std::collections::HashSet<rustkit_layout::FontCacheKey>,
+    /// The faces whose fetch failed for this document, which does not ask for them again.
+    fonts_failed: std::cell::RefCell<std::collections::HashSet<rustkit_layout::FontCacheKey>>,
     late_fonts: late_fonts::LateFonts,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
@@ -3018,6 +3028,7 @@ impl ViewState {
         self.lazy_images_scroll_y = 0.0;
         self.live_fonts.clear();
         self.fonts_in_flight.clear();
+        self.fonts_failed.get_mut().clear();
         self.late_fonts = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
@@ -4676,6 +4687,7 @@ impl Engine {
                 lazy_images_scroll_y: 0.0,
                 live_fonts: Vec::new(),
                 fonts_in_flight: std::collections::HashSet::new(),
+                fonts_failed: Default::default(),
                 late_fonts: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
@@ -5792,8 +5804,14 @@ mod logical_property_tests;
 #[path = "tests/css_cases.rs"]
 mod css_cases;
 #[cfg(test)]
+#[path = "tests/scrollbar_rules_tests.rs"]
+mod scrollbar_rules_tests;
+#[cfg(test)]
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
+#[cfg(test)]
+#[path = "tests/chrome_small_cases_tests.rs"]
+mod chrome_small_cases_tests;
 #[cfg(test)]
 #[path = "tests/css_lists_tests.rs"]
 mod css_lists_tests;

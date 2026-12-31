@@ -707,6 +707,7 @@ impl SelectorMatcher {
             }
         };
         let op = match flag {
+            "" if rustkit_dom::value_ignores_case(Self::attr_selector_name(attr_selector)) => Self::ATTR_OPERATORS_I[at],
             "" => Self::ATTR_OPERATORS[at],
             "i" | "I" => Self::ATTR_OPERATORS_I[at],
             _ => Self::ATTR_INVALID_FLAG,
