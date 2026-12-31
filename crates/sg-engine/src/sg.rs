@@ -53,6 +53,12 @@ impl SgEngine {
         self
     }
 
+    /// Words the messages itself that it does not know from V8, as in a browser. Otherwise a program that reads one stops.
+    pub fn in_our_words(self) -> Self {
+        self.vm.set_allow_unworded_messages(true);
+        self
+    }
+
     fn on(store: Model) -> Self {
         let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
