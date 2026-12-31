@@ -1,0 +1,36 @@
+{
+ "chrome": "148.0.7778.216",
+ "note": "",
+ "cases": [
+  {
+   "name": "roots",
+   "html": "<!doctype html><style>body{margin:0}</style><body><div id=a><p id=b>t<i id=c></i></p></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var out=[]; var b=document.getElementById('b'), c=document.getElementById('c');\nout.push(nm(c.getRootNode()),nm(b.firstChild.getRootNode()),nm(document.getRootNode())); b.remove();\nout.push(nm(c.getRootNode()),nm(b.getRootNode()),nm(document.createElement('u').getRootNode()));\nvar f=document.createDocumentFragment(); f.append(b); out.push(c.getRootNode()===f); out.join()",
+   "chrome": "document,document,document,b,b,U,true"
+  },
+  {
+   "name": "shadow_roots",
+   "html": "<!doctype html><style>body{margin:0}</style><body><div id=h></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var h=document.getElementById('h'), s=h.attachShadow({mode:'closed'}); s.innerHTML='<p><b id=x></b></p>'; var x=s.getElementById('x');\nvar i=document.createElement('div'); x.append(i); var s2=i.attachShadow({mode:'open'}); s2.innerHTML='<u id=y></u>'; var y=s2.getElementById('y'); var out=[];\nout.push(y.getRootNode()===s2,x.getRootNode()===s,nm(y.getRootNode({composed:true})),x.isConnected,y.isConnected); h.remove();\nout.push(nm(y.getRootNode({composed:true})),y.isConnected); out.join()",
+   "chrome": "true,true,document,true,true,h,false"
+  },
+  {
+   "name": "patched",
+   "html": "<!doctype html><style>body{margin:0}</style><body><div id=a><p id=b></p></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; Object.defineProperty(Node.prototype,'parentNode',{get:function(){return null},configurable:true}); [nm(document.getElementById('b').getRootNode())].join()",
+   "chrome": "document"
+  },
+  {
+   "name": "rects",
+   "html": "<!doctype html><style>body{margin:0}</style><body><div style='height:10.25px'></div><div id=a style='width:33.5px;height:20.75px;margin-left:5.25px'></div><div id=n style='display:none'></div><div style='height:5000px;width:3000px'></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var out=[r('a'),r('n')]; scrollTo(3,7); out.push(r('a'),r(document.createElement('div')));\nwindow.scrollX=500; window.scrollY=500; out.push(r('a')); out.join(' | ')",
+   "chrome": "5.25,10.25,33.5,20.75,38.75,31 | 0,0,0,0,0,0 | 2.25,3.25,33.5,20.75,35.75,24 | 0,0,0,0,0,0 | 2.25,3.25,33.5,20.75,35.75,24"
+  },
+  {
+   "name": "inner_scroll",
+   "html": "<!doctype html><style>body{margin:0}</style><body><div id=s style='width:100px;height:50px;overflow:scroll'><div id=a style='width:300px;height:300px'></div></div><div id=t style='width:20px;height:10px;transform:rotate(90deg)'></div></body>",
+   "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; document.getElementById('s').scrollTo(11,13); [r('a'),r('t')].join(' | ')",
+   "chrome": "-11,-13,300,300,289,287 | 5,45,10,20,15,65"
+  }
+ ]
+}

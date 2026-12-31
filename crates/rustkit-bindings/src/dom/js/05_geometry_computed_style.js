@@ -27,9 +27,11 @@
             : { x: x, y: y, width: w, height: h, top: y, left: x, right: x + w, bottom: y + h };
     }
     Element.prototype.getBoundingClientRect = function () {
-        var b = geom(this);
-        if (!b) return rect(0, 0, 0, 0);
-        return rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh);
+        // "x y w h" in the window, finite; '' where it has no box.
+        var raw = info(this, 'rect');
+        if (!raw) return rect(0, 0, 0, 0);
+        var p = raw.split(' ');
+        return typeof g.DOMRect === 'function' ? new g.DOMRect(+p[0], +p[1], +p[2], +p[3]) : rect(p[0], p[1], p[2], p[3]);
     };
     Element.prototype.getClientRects = function () {
         var b = geom(this);
