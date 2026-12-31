@@ -140,6 +140,7 @@ mod button_background_tests;
 mod text_transform_layout_tests;
 mod downloads;
 pub use downloads::{AskedBy, PageDownload};
+pub use rustkit_media::host::SilentHost;
 pub use rustkit_net::download;
 mod drag_drop;
 mod dead_key;

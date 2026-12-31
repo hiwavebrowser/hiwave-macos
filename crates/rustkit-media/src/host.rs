@@ -125,6 +125,24 @@ pub trait MediaBackend: Send + Sync {
     fn now(&self) -> Option<f64> {
         None
     }
+    /// Whether a MediaSource's sound, which the engine plays itself, is heard.
+    fn audible(&self) -> bool {
+        true
+    }
+}
+
+/// A host for a run nobody listens to: pages find one, as in the app, a MediaSource plays with its
+/// sound muted, and a `src` file never loads.
+pub struct SilentHost;
+
+impl MediaBackend for SilentHost {
+    fn send(&self, _: Command) {}
+    fn drain(&self, _: PlayerId) -> Vec<Snapshot> {
+        Vec::new()
+    }
+    fn audible(&self) -> bool {
+        false
+    }
 }
 
 /// A decoded frame: `width` x `height` tight 4-byte-per-pixel rows, not premultiplied

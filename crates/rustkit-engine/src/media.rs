@@ -1200,9 +1200,8 @@ impl MediaElements {
         with_audio: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
     ) -> NewSounds {
         let mut made = NewSounds::new();
-        if self.clock.is_none() {
-            return made;
-        }
+        let Some(host) = &self.clock else { return made };
+        let silent = !host.audible();
         for (node, e) in self.elements.iter_mut() {
             let moving = !e.state.paused
                 && !e.state.seeking
@@ -1213,7 +1212,7 @@ impl MediaElements {
             let seeks = e.play.seeks_sent;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0) as f32;
             let output = (
-                e.play.muted.unwrap_or(false),
+                silent || e.play.muted.unwrap_or(false),
                 e.play.volume.unwrap_or(1.0).clamp(0.0, 1.0) as f32,
             );
             let Stage::Mse {

@@ -5,7 +5,7 @@
 //! receipt `docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json`; the same cases run here.
 
 use crate::media_mse_attach_tests::Page;
-use rustkit_media::host::{Command, MediaBackend, PlayerId, Snapshot};
+use rustkit_media::host::SilentHost;
 use std::sync::Arc;
 
 const RECEIPT: &str = include_str!("../../../../docs/diagnostics/2026-12-23/media_mse_autoplay_cft148.json");
@@ -83,15 +83,6 @@ fn a_video_with_sound_starts_by_itself_after_a_gesture() {
     }
 }
 
-struct NoPlayers;
-
-impl MediaBackend for NoPlayers {
-    fn send(&self, _: Command) {}
-    fn drain(&self, _: PlayerId) -> Vec<Snapshot> {
-        Vec::new()
-    }
-}
-
 /// `play()` before there is data, as a player on a page does it: it waits for the data and starts.
 /// With a media host, as in the app; without one `play()` on an element with no MediaSource yet is
 /// refused.
@@ -99,7 +90,7 @@ fn early_play(case: &str) {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
     let want = &receipt["cases"][case];
     assert_eq!(want["moved"], true, "{case}: {want}");
-    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
     page.engine.execute_script(page.view, CASES).expect("cases");
     let ours = page.case(&format!("return await AUTOPLAY_CASES.{case}();"));
     assert_eq!(&ours, want, "{case}");
