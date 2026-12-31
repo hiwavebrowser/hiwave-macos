@@ -5,12 +5,25 @@
     // this is what page script registers and fires itself.
     // One for the frame tree: a window's functions may be called on another's window or nodes.
     var LISTENERS = SHARED.listeners || (SHARED.listeners = new WeakMap());
-    // What is in it is made in the first window: an array or object of a frame would hold that frame in a list of
-    // another window's listeners.
-    var newList = SHARED.newList || (SHARED.newList = function () { return []; });
-    var newListener = SHARED.newListener || (SHARED.newListener = function (cb, capture, once, passive) {
-        return { cb: cb, capture: capture, once: once, passive: passive, removed: false };
-    });
+    // Its lists and entries inherit from nothing: an array of a frame would hold that frame in a list of another
+    // window's listeners, and one of another window would run what that page put on `Array.prototype`.
+    function addEntry(list, entry) { list[list.length] = entry; list.length++; }
+    function entryList(from) {
+        var list = objCreate(null);
+        list.length = 0;
+        for (var i = 0; from && i < from.length; i++) addEntry(list, from[i]);
+        return list;
+    }
+    function listenerEntry(cb, capture, once, passive) {
+        var l = objCreate(null);
+        l.cb = cb; l.capture = capture; l.once = once; l.passive = passive; l.removed = false;
+        return l;
+    }
+    function removeEntry(list, at) {
+        for (var i = at; i + 1 < list.length; i++) list[i] = list[i + 1];
+        list.length--;
+        delete list[list.length];
+    }
     function thisTarget(o) { return o == null ? g : o; }
     function flag(opts, key) {
         return typeof opts === 'boolean' ? key === 'capture' && opts : !!(opts && opts[key]);
@@ -45,7 +58,7 @@
         var t = thisTarget(this), all = LISTENERS.get(t);
         if (!all) { all = objCreate(null); LISTENERS.set(t, all); }
         type = String(type);
-        var list = all[type] || (all[type] = newList()), capture = flag(opts, 'capture');
+        var list = all[type] || (all[type] = entryList(null)), capture = flag(opts, 'capture');
         // The `signal` option: an aborted signal adds nothing, and a later
         // abort removes the listener.
         var signal = opts && typeof opts === 'object' ? opts.signal : undefined;
@@ -58,7 +71,7 @@
         // on the window, the document, its root and its body, as in Chrome.
         var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive
             : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
-        list.push(newListener(cb, capture, flag(opts, 'once'), passive));
+        addEntry(list, listenerEntry(cb, capture, flag(opts, 'once'), passive));
         if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
         if (signal != null && typeof signal.addEventListener === 'function') {
             signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
@@ -79,7 +92,7 @@
             if (list[i].cb === cb && list[i].capture === capture) {
                 list[i].removed = true;
                 if (wheelType(String(type))) { wheelListeners--; if (!list[i].passive) wheelBlocking--; if (String(type) === 'mousewheel') mousewheelListeners--; noteWheel(); }
-                list.splice(i, 1);
+                removeEntry(list, i);
                 return;
             }
         }
@@ -354,7 +367,7 @@
             return;
         }
         if (list) {
-            list = list.slice();
+            list = entryList(list);
             for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
                 var l = list[i];
                 if (l.removed || (capture !== null && l.capture !== capture)) continue;
