@@ -181,7 +181,7 @@
     function mediaLocalOf(el) {
         var l = mediaLocal.get(el);
         if (!l) {
-            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0, asked: null };
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0 };
             mediaLocal.set(el, l);
         }
         return l;
@@ -202,20 +202,18 @@
             // is the one it has. A play() waits for nothing where that one plays.
             if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {
                 l.owed = 0;
-                if (target.src === st.src) l.asked = null;
                 if (!st.paused && st.rs >= 3) l.pending.splice(0).forEach(function (x) { x[0](); });
             }
         }
         if (!type) return;
         // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
-        // engine fires `ratechange` when that changed it).
+        // engine fires `ratechange` when that changed it); of a load script asked for, it was at once.
         var reset = mediaLocal.get(target);
-        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
+        if (type === 'emptied' && reset && !reset.owed) reset.rate = reset.defaultRate;
         // The load that calls waited for has come: a play() made after it is not ended by its `emptied`.
         var after = [];
         if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
             reset.owed = 0;
-            reset.asked = null;
             after = reset.pending;   // `loadOwed` ended the earlier ones
             reset.pending = [];
         }

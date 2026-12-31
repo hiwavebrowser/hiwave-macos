@@ -881,6 +881,9 @@ impl MediaElements {
                     .collect()
             })
             .unwrap_or_default();
+        // MSE §2.4.4: the whole of it, or with no end as far as there is data.
+        let end = duration.filter(|d| d.is_finite()).or(buffered.last().map(|r| r.1));
+        let seekable: Vec<(f64, f64)> = end.map(|end| (0.0, end)).into_iter().collect();
         let size = status["video"]
             .as_array()
             .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
@@ -907,6 +910,7 @@ impl MediaElements {
         let before = (e.state.clone(), *metadata, *data);
         let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
         let mut resized = false;
+        let mut start_at = None;
         if init && !*metadata {
             *metadata = true;
             e.state.ready_state = 1;
@@ -922,6 +926,15 @@ impl MediaElements {
                 kinds.push(("resize", e.state.clone()));
             }
             e.state.buffered = buffered.clone();
+            e.state.seekable = seekable.clone();
+            // The position script set before the metadata. An endless source with no data has none to
+            // seek to and starts at 0 (Chrome 148, media_new_source_cft148 start_set_with_an_endless_source).
+            let start = e.play.default_start.take().filter(|t| *t > 0.0);
+            let reach = e.state.duration.is_some_and(f64::is_finite) || !buffered.is_empty();
+            if start.is_some() && !reach {
+                e.state.current_time = 0.0;
+            }
+            start_at = start.filter(|_| reach);
             kinds.push(("loadedmetadata", e.state.clone()));
         } else if *metadata && !same_duration(e.state.duration, duration) {
             e.state.duration = duration;
@@ -929,8 +942,10 @@ impl MediaElements {
         }
         let mut seek_done = false;
         let mut ready = false;
-        if *metadata {
+        // A seek to the start position comes first: the next turn finds what is there.
+        if *metadata && start_at.is_none() {
             e.state.buffered = buffered.clone();
+            e.state.seekable = seekable.clone();
             let t = e.state.current_time;
             // At the end of an ended MediaSource the last frame is all there is to have:
             // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
@@ -973,6 +988,9 @@ impl MediaElements {
                 kind,
                 state: state.json(),
             });
+        }
+        if let Some(t) = start_at {
+            self.seek(node, t);
         }
         if seek_done {
             if let Some(e) = self.elements.get_mut(&node) {
@@ -1640,7 +1658,9 @@ impl MediaElements {
                 }
                 continue;
             }
-            let changed = entry.selected != selected || entry.serial == 0;
+            // A resource that goes on without its `src` or <source>: taking them away starts no load.
+            let kept = selected.is_none() && entry.selected.is_some();
+            let changed = (entry.selected != selected && !kept) || entry.serial == 0;
             if !(changed || reload.contains(&raw)) {
                 continue;
             }
@@ -1675,6 +1695,8 @@ impl MediaElements {
             }
             let entry = self.elements.get_mut(&raw).expect("there");
             let had_data = entry.state.ready_state > 0;
+            // A start position set before this load and not taken yet is the next resource's.
+            let start = entry.play.default_start.filter(|_| !had_data);
             let old_source = match &entry.stage {
                 Stage::Mse { id, .. } => Some(*id),
                 _ => None,
@@ -1689,11 +1711,11 @@ impl MediaElements {
                 entry.state.seq,
                 entry.state.current_time,
             );
-            entry.state = MediaState::initial();
-            entry.state.seq = seq;
-            if first && entry.play.default_start.is_some() {
-                // Back in the document: it reads its old position until the new load
-                // seeks there.
+            // currentSrc is the old resource until the new one is chosen.
+            let current_src = std::mem::take(&mut entry.state.current_src);
+            entry.state = MediaState { seq, current_src, ..MediaState::initial() };
+            if start.is_some() {
+                // It reads that position until the new load seeks there.
                 entry.state.current_time = position;
             }
             if first {
@@ -1710,16 +1732,21 @@ impl MediaElements {
                     muted: keep.muted,
                     autoplay: keep.autoplay,
                     looping: keep.looping,
+                    default_start: start,
                     ..Playback::default()
                 };
                 // Chrome 148 (rate_limits, pending_play_*): `abort` when the old
                 // resource had data, `emptied`, `timeupdate`, `ratechange` when the rate
                 // was reset, at NETWORK_NO_SOURCE and paused; a pending play() is
-                // rejected at `emptied` (dom.rs). Then the new load's events.
-                entry.state.network_state = 3;
+                // rejected at `emptied` (dom.rs). Then the new load's events. With no
+                // source there is none, and `emptied` reads NETWORK_EMPTY.
+                entry.state.network_state = if selected.is_some() { 3 } else { 0 };
                 // An attached MediaSource is a load under way, which aborts even with
                 // no data yet (Chrome 148, media_mse_cft148 close: `abort` at rs 0).
-                if had_data || old_source.is_some() {
+                // A second load in the turn finds the first at NETWORK_NO_SOURCE and drops
+                // its `abort` (media_mse_autoplay_cft148 left_after_a_source_taken_back).
+                let twice = reload.iter().filter(|n| **n == raw).count() > 1;
+                if (had_data || old_source.is_some()) && !twice {
                     self.queue(raw, "abort");
                 }
                 if let Some(source) = old_source {
@@ -1736,18 +1763,19 @@ impl MediaElements {
                 // Not for play() to start: this load does it below.
                 self.elements.get_mut(&raw).expect("there").state.network_state = 3;
                 self.apply_calls_after_load(raw, true);
-                if first && selected.is_none() {
-                    self.elements.get_mut(&raw).expect("there").state.network_state = 0;
-                }
             }
             let entry = self.elements.get_mut(&raw).expect("there");
             let Some((url, mut preload)) = selected else {
+                entry.state.network_state = 0;
+                entry.play.dirty = true;
                 continue;
             };
             if entry.play.wants_data {
                 preload = Preload::Auto;
             }
-            entry.state.current_src = url.clone();
+            if !url.is_empty() {
+                entry.state.current_src = url.clone();
+            }
             if preload == Preload::None {
                 // Chrome 148: `loadstart` already at NETWORK_IDLE, then `suspend`.
                 entry.state.network_state = 1;
@@ -1871,6 +1899,10 @@ impl MediaElements {
     ) -> Option<(String, Preload)> {
         let preload = Preload::of(node.get_attribute("preload"));
         if let Some(src) = node.get_attribute("src") {
+            if src.trim().is_empty() {
+                // It names nothing: the load fails (it is not the document's own URL).
+                return Some((String::new(), preload));
+            }
             return resolve(src).map(|u| (u.to_string(), preload));
         }
         node.children().into_iter().find_map(|child| {
