@@ -113,3 +113,71 @@ impl<'c> JitFrame<'c> {
         })
     }
 }
+
+/// Without machine code, so Miri can run it.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CALLS: usize = 3;
+    const WORDS: usize = CALLS * CALL_BYTES / 8;
+
+    /// The stack of `CALLS` direct calls: the area of call `n`, from 1, says so.
+    fn native_stack() -> Box<[u64; WORDS]> {
+        let mut words = Box::new([u64::MAX; WORDS]);
+        for n in 1..=CALLS {
+            let area = SaveArea {
+                base: n as u32 * 10,
+                top: n as u32 * 10 + 5,
+                loaded_id: n as u32,
+                constructing: (n == 2).into(),
+                ic_ptr: std::ptr::null(),
+                call_ic_ptr: std::ptr::null(),
+                depth: n as u32 - 1,
+                pc: n as u32 * 100,
+                _unused: 0,
+            };
+            let at = &mut words[WORDS - n * CALL_BYTES / 8..][..size_of::<SaveArea>() / 8];
+            // SAFETY: `at` is as long and as aligned as a `SaveArea`, which has no padding.
+            unsafe { at.as_mut_ptr().cast::<SaveArea>().write(area) };
+        }
+        words
+    }
+
+    /// All `CALLS` areas of `words`, which has to stay in use.
+    fn stack(words: &[u64; WORDS]) -> Stack {
+        let floor = words.as_ptr().expose_provenance();
+        Stack { entry_sp: floor + size_of_val(words), floor, calls: CALLS }
+    }
+
+    #[test]
+    fn the_callers_are_found_from_the_innermost_to_the_first() {
+        let words = native_stack();
+        let stack = stack(&words);
+        let last = JitFrame { loaded_id: 9, pc: 0, base: 0, top: 0, constructing: false, depth: 3, stack, ctx: PhantomData };
+        let callers: Vec<_> = std::iter::successors(last.caller(), JitFrame::caller)
+            .map(|f| (f.loaded_id, f.pc, f.base, f.top, f.constructing, f.depth))
+            .collect();
+        assert_eq!(callers, [(3, 300, 30, 35, false, 2), (2, 200, 20, 25, true, 1), (1, 100, 10, 15, false, 0)]);
+    }
+
+    #[test]
+    fn an_address_that_is_no_save_area_is_not_read() {
+        let words = native_stack();
+        let good = stack(&words);
+        let lowest = good.entry_sp - CALLS * CALL_BYTES;
+        assert!(Stack { floor: lowest, ..good }.innermost().is_some());
+        for (what, bad) in [
+            ("no call", Stack { calls: 0, ..good }),
+            ("a call too many", Stack { calls: CALLS + 1, ..good }),
+            ("more calls than frames", Stack { calls: MAX_FRAMES as usize + 1, ..good }),
+            ("any number of calls", Stack { calls: usize::MAX, ..good }),
+            ("a floor above the area", Stack { floor: lowest + 1, ..good }),
+            ("a floor above everything", Stack { floor: usize::MAX, ..good }),
+            ("an unaligned entry", Stack { entry_sp: good.entry_sp + 4, ..good }),
+            ("an entry near zero", Stack { entry_sp: CALL_BYTES, floor: 0, ..good }),
+        ] {
+            assert!(bad.innermost().is_none(), "{what}");
+        }
+    }
+}
