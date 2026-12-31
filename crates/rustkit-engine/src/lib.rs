@@ -719,6 +719,9 @@ mod wrapped_inline_align_tests;
 #[path = "tests/ro_hidden_target_tests.rs"]
 mod ro_hidden_target_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_style_read_tests.rs"]
+mod hidden_style_read_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/root_class_paint_tests.rs"]
 mod root_class_paint_tests;
 // Menlo: the expected boxes are Chrome's on macOS.
