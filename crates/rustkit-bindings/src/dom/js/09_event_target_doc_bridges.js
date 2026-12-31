@@ -40,6 +40,13 @@
     function passiveByDefault(t, type) {
         return PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
     }
+    // A handler's is told when it is set: the parser's `<body onwheel>` comes before there is a body, and can cancel.
+    var PASSIVE_ATTRIBUTE = new WeakMap();
+    function passiveHandler(t, type) {
+        if (PASSIVE_BY_DEFAULT[type] !== true) return false;
+        var a = ASSIGNED.get(t), types = PASSIVE_ATTRIBUTE.get(t);
+        return t === g || t === doc || (a && type in a) ? passiveByDefault(t, type) : !!types && types[type] === true;
+    }
     function wheelType(type) { return type === 'wheel' || type === 'mousewheel'; }
     // The frame tree's, as the type map is: the window that dispatches an
     // event may not be the one that made it.
@@ -222,6 +229,11 @@
             name = name.toLowerCase();
             var type = name.slice(2), a = ASSIGNED.get(t);
             if (a) delete a[type];
+            if (PASSIVE_BY_DEFAULT[type] === true) {
+                var types = PASSIVE_ATTRIBUTE.get(t);
+                if (!types) { types = Object.create(null); PASSIVE_ATTRIBUTE.set(t, types); }
+                types[type] = passiveByDefault(t, type);
+            }
             // The body's attribute for a Window type is the Window's
             // handler: it replaces what was assigned to `window.on<type>`.
             // Only the body element's attribute (L1): the Window's getter
@@ -401,7 +413,7 @@
         // ErrorEvent at the Window it is called with the event's message,
         // filename, lineno, colno and error, and `true` back cancels.
         var special = t === g && type === 'error' && PROTOS.ErrorEvent !== undefined && isProto(PROTOS.ErrorEvent, event);
-        var passive = passiveByDefault(t, type), passiveOuter = passiveNow, back;
+        var passive = passiveHandler(t, type), passiveOuter = passiveNow, back;
         passiveNow = passive ? event : null;
         hearing = inShadow ? undefined : event;
         try { back = special ? callOnError(t, h, event) : callListener(t, h, event); }
