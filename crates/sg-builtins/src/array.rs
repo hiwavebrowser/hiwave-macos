@@ -407,6 +407,7 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
         Each::Map => "Array.map",
         Each::Filter => "Array.filter",
     };
+    let _named = cx.named(method);
     let out = match what {
         Each::Map => species_create(cx, o, length)?,
         Each::Filter => species_create(cx, o, 0)?,
@@ -417,7 +418,7 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
         let scope = cx.child();
         scope.charge(1)?;
         let Some(value) = find_at(&scope, o, k)? else { continue };
-        let answer = scope.callback(method, f, this, &[value, scope.number(k as f64), o])?;
+        let answer = scope.callback(f, this, &[value, scope.number(k as f64), o])?;
         match what {
             Each::Visit => {}
             Each::Every => {

@@ -105,6 +105,11 @@ pub struct ScriptFrame<'s> {
     pub position: Option<sg_bytecode::Position>,
 }
 
+/// See [`Scope::named`].
+pub struct Named<'v> {
+    _entry: crate::interp::OriginGuard<'v>,
+}
+
 /// One of the calls under way, for [`Scope::stack_frames`].
 pub enum StackFrame<'s> {
     Script(ScriptFrame<'s>),
@@ -771,13 +776,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.origin.walk(self.vm, |step| {
             !each(match step {
                 crate::interp::Step::Method(name) => StackFrame::Native(name),
-                crate::interp::Step::Script(site) => StackFrame::Script(ScriptFrame {
-                    callee: Local::new(Repr::Slot(site.base)),
-                    function: &site.at.f,
-                    origin: &site.at.origin,
-                    construct: site.construct,
-                    position: site.at.f.position(site.pc as usize),
-                }),
+                crate::interp::Step::Script(site) => {
+                    let at = self.vm.loaded(site.id);
+                    StackFrame::Script(ScriptFrame {
+                        callee: Local::new(Repr::Slot(site.base)),
+                        function: &at.f,
+                        origin: &at.origin,
+                        construct: site.construct,
+                        position: at.f.position(site.pc as usize),
+                    })
+                }
             })
         });
     }
@@ -1029,9 +1037,13 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, function, args, true)
     }
 
-    /// `Call(function, this, args)` by the native method that a stack calls `method`.
-    pub fn callback(&self, method: &'static str, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
-        let _named = self.vm.origin.enter_method(method);
+    /// As long as it lives, a stack has a line for the native method that runs: `method`.
+    pub fn named(&self, method: &'static str) -> Named<'v> {
+        Named { _entry: self.vm.origin.enter_method(method) }
+    }
+
+    /// `Call(function, this, args)` by a native method that is [named](Scope::named).
+    pub fn callback(&self, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
         self.invoke_from(function, this, args, false, Bridge::Method)
     }
 

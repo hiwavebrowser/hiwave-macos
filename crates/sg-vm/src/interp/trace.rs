@@ -1,7 +1,5 @@
 //! What a run is called by, and a script frame as a walk over the calls under way shows it (see `origin.rs`).
 
-use super::Loaded;
-
 /// What called the outermost frame of a run.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bridge {
@@ -23,18 +21,18 @@ impl Bridge {
     }
 }
 
-/// A script frame, at the instruction it is executing.
+/// A script frame: a function by its number, at the instruction it is executing.
 #[derive(Clone, Copy)]
-pub(crate) struct Site<'a> {
-    pub(crate) at: &'a Loaded,
+pub(crate) struct Site {
+    pub(crate) id: u32,
     pub(crate) pc: u32,
     pub(crate) base: u32,
     pub(crate) construct: bool,
 }
 
 /// One of the calls under way.
-pub(crate) enum Step<'a> {
-    Script(Site<'a>),
+pub(crate) enum Step {
+    Script(Site),
     /// A native method that called what came before.
     Method(&'static str),
 }

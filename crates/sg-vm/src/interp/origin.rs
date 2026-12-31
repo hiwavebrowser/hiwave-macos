@@ -4,7 +4,7 @@
 
 use super::{Site, Step, Vm};
 use crate::store::{Store, Word};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Provenance attached to a loaded script/module and inherited by nested functions compiled within it.
@@ -43,17 +43,17 @@ pub struct ThrowFrame {
 const MAX_FRAMES: usize = 64;
 
 impl ThrowSite {
-    fn of(site: Site<'_>) -> Self {
-        let pos = site.at.f.position(site.pc as usize);
-        ThrowSite { origin: site.at.origin.clone(), line: pos.map_or(0, |p| p.line), column: pos.map_or(0, |p| p.column) }
+    fn at<S: Store>(vm: &Vm<S>, (id, pc): Place) -> Self {
+        let at = vm.loaded(id);
+        let pos = at.f.position(pc as usize);
+        ThrowSite { origin: at.origin.clone(), line: pos.map_or(0, |p| p.line), column: pos.map_or(0, |p| p.column) }
     }
 }
 
 impl ThrowFrame {
-    fn at<S: Store>(vm: &Vm<S>, (id, pc): Place) -> Self {
-        let site = Site { at: vm.loaded(id), pc, base: 0, construct: false };
-        let ThrowSite { origin, line, column } = ThrowSite::of(site);
-        ThrowFrame { origin, function: site.at.f.name.clone(), line, column }
+    fn at<S: Store>(vm: &Vm<S>, place: Place) -> Self {
+        let ThrowSite { origin, line, column } = ThrowSite::at(vm, place);
+        ThrowFrame { origin, function: vm.loaded(place.0).f.name.clone(), line, column }
     }
 }
 
@@ -81,8 +81,8 @@ impl ActiveCall {
         self.argc & !Self::CONSTRUCT
     }
 
-    fn site<'v, S: Store>(&self, vm: &'v Vm<S>, pc: u32) -> Site<'v> {
-        Site { at: vm.loaded(self.code), pc, base: self.base, construct: self.argc & Self::CONSTRUCT != 0 }
+    fn site(&self, pc: u32) -> Site {
+        Site { id: self.code, pc, base: self.base, construct: self.argc & Self::CONSTRUCT != 0 }
     }
 }
 
@@ -106,7 +106,7 @@ pub(super) struct Under {
 }
 
 /// A function by its number, and an instruction of it.
-type Place = (u32, u32);
+pub(crate) type Place = (u32, u32);
 
 /// Where the last exception was thrown.
 enum Thrown {
@@ -117,7 +117,7 @@ enum Thrown {
 impl Thrown {
     fn site<S: Store>(&self, vm: &Vm<S>) -> ThrowSite {
         match self {
-            Thrown::At((id, pc)) => ThrowSite::of(Site { at: vm.loaded(*id), pc: *pc, base: 0, construct: false }),
+            Thrown::At((id, pc)) => ThrowSite::at(vm, (*id, *pc)),
             Thrown::Told(site) => site.clone(),
         }
     }
@@ -129,6 +129,9 @@ pub(crate) struct OriginState {
     last_throw_frames: RefCell<Vec<Place>>,
     entries: RefCell<Vec<OriginEntry>>,
     active_calls: RefCell<Vec<ActiveCall>>,
+    /// Where the interpreter's function is that readies a construct call. Only a `new.target` that is asked for its
+    /// `prototype` makes an entry of it. `None` for other callers.
+    pub(crate) constructs: Cell<Option<Place>>,
 }
 
 /// RAII guard restoring [`OriginState::active_calls`] on return or unwind.
@@ -184,7 +187,7 @@ impl OriginState {
 
     /// Goes through all script frames and the native methods that have a name between them, innermost first, until
     /// `stop` says so or an embedder's [`OriginEntry::Origin`] ends them, which is returned.
-    pub(crate) fn walk<'v, S: Store>(&self, vm: &'v Vm<S>, mut stop: impl FnMut(Step<'v>) -> bool) -> Option<ScriptOrigin> {
+    pub(crate) fn walk<S: Store>(&self, vm: &Vm<S>, mut stop: impl FnMut(Step) -> bool) -> Option<ScriptOrigin> {
         let (list, entries) = (self.active_calls.borrow(), self.entries.borrow());
         let (mut entry, mut compiled) = (entries.len(), vm.jit_frames.len());
         loop {
@@ -193,7 +196,7 @@ impl OriginState {
                     // Entries made since are of code that the helper runs: they come first.
                     (under.entries as usize == entry).then(|| {
                         let mut frames = std::iter::successors(Some(frame), |frame| frame.caller());
-                        let site = |f: &sg_jit::JitFrame<'_>| Site { at: vm.loaded(f.loaded_id), pc: f.pc, base: f.base, construct: f.constructing };
+                        let site = |f: &sg_jit::JitFrame<'_>| Site { id: f.loaded_id, pc: f.pc, base: f.base, construct: f.constructing };
                         (frames.any(|frame| stop(Step::Script(site(&frame)))), under.calls)
                     })
                 })?
@@ -208,7 +211,7 @@ impl OriginState {
                         entry -= 1;
                         let call = (*calls as usize).checked_sub(1).and_then(|last| list.get(last));
                         let (base, construct) = call.map_or((0, false), |call| (call.base, call.argc & ActiveCall::CONSTRUCT != 0));
-                        (stop(Step::Script(Site { at: vm.loaded(*loaded_id), pc: *pc, base, construct })), *calls)
+                        (stop(Step::Script(Site { id: *loaded_id, pc: *pc, base, construct })), *calls)
                     }
                     Some(OriginEntry::Method(name)) => {
                         entry -= 1;
@@ -227,7 +230,7 @@ impl OriginState {
                 if call.from == ActiveCall::NOWHERE {
                     break;
                 }
-                if stop(Step::Script(caller.site(vm, call.from.saturating_sub(1)))) {
+                if stop(Step::Script(caller.site(call.from.saturating_sub(1)))) {
                     return None;
                 }
             }
@@ -243,7 +246,7 @@ impl OriginState {
         if out.len() < MAX_FRAMES {
             self.walk(vm, |step| {
                 if let Step::Script(site) = step {
-                    out.push((site.at.id, site.pc));
+                    out.push((site.id, site.pc));
                 }
                 out.len() >= MAX_FRAMES
             });
@@ -293,7 +296,7 @@ impl OriginState {
         let mut innermost = None;
         let embedder = self.walk(vm, |step| {
             if let Step::Script(site) = step {
-                innermost = Some(site.at.origin.clone());
+                innermost = Some(vm.loaded(site.id).origin.clone());
             }
             innermost.is_some()
         });
@@ -305,7 +308,7 @@ impl OriginState {
         let mut found = None;
         let embedder = self.walk(vm, |step| {
             found = match step {
-                Step::Script(site) if site.at.origin.withheld.is_some() => Some(ThrowSite::of(site)),
+                Step::Script(site) if vm.loaded(site.id).origin.withheld.is_some() => Some(ThrowSite::at(vm, (site.id, site.pc))),
                 _ => None,
             };
             found.is_some()

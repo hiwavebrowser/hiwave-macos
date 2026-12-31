@@ -6,7 +6,7 @@
 
 use super::{Halt, Loaded, Relation, Vm};
 use crate::numeric::Operator;
-use crate::store::{Callable, Class, Store, Word};
+use crate::store::{Class, Store, Word};
 use sg_bytecode::{Op, NEAR};
 use std::cell::Cell;
 
@@ -108,25 +108,15 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || self.iterator_step(iterator, next))
     }
 
-    #[inline]
-    pub(super) fn is_proxy(&self, v: S::V) -> bool {
-        v.is_object() && self.store.class(v) == Class::Proxy
-    }
-
-    /// Whether `new.target` may run code when it is asked for its `prototype`. That of a script function is a plain value.
-    #[inline]
-    pub(super) fn asks_for_prototype(&self, callee: S::V, target: S::V) -> bool {
-        target.bits() != callee.bits() && !matches!(self.store.callable(target), Some(Callable::Script { .. }))
-    }
-
-    /// [`Vm::prepare_script_call`] of a constructor for such a `new.target`.
-    #[cold]
+    /// A member or a field is defined. A constructor may have put a proxy in the place of the new object.
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_construct_noted(
-        &self, at: At<'_>, realm: u16, next: &Loaded, this: Option<S::V>, from: usize, top: usize, argc: usize, depth: usize,
-    ) -> R<(usize, usize, u16)> {
-        self.noted(at, move || self.prepare_script_call(at.0.f.far, realm, next, this, from, top, argc, true, depth))
+    pub(super) fn member_op(&self, at: At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        let Op::DefineMember { o, .. } = *op else { return Ok(()) };
+        let object = r[usize::from(o)].get();
+        if object.is_object() && self.store.class(object) == Class::Proxy {
+            return self.object_op_noted(at, op, r);
+        }
+        self.object_op(op, r, at.0)
     }
 
     /// `await` and what an async function ends with. An object is asked for its `then`.

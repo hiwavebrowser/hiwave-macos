@@ -56,6 +56,7 @@ impl<S: Store> Vm<S> {
                 return Ok(own.value);
             }
         }
+        let _frame = self.origin.constructs.take().map(|(id, pc)| self.origin.enter_interpreted(id, pc));
         let registers = self.store.registers();
         let cx = Scope::open(self);
         let saved = cx.root(registers[intrinsic::SCRATCH].get())?;
