@@ -1112,6 +1112,9 @@ mod flex_abspos_static_position_tests;
 #[path = "tests/mm_count_change_tests.rs"]
 mod mm_count_change_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/observer_no_box_tests.rs"]
+mod observer_no_box_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/observer_tick_skip_tests.rs"]
 mod observer_tick_skip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1268,6 +1271,12 @@ mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_autoplay_tests.rs"]
 mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_audio_reserve_tests.rs"]
+mod media_mse_audio_reserve_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/page_sound_tests.rs"]
+mod page_sound_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_decode_error_tests.rs"]
 mod media_mse_decode_error_tests;
@@ -4055,6 +4064,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The page's MediaSource sound, for the window's thread.
+    pub(crate) page_sound: Arc<rustkit_media::page_sound::PageSound>,
     /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
     script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
@@ -4565,6 +4576,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            page_sound: Arc::default(),
             script_filter: None,
             dialogs: Rc::default(),
             nav_seq,
@@ -5798,6 +5810,9 @@ mod scrollbar_rules_tests;
 #[cfg(test)]
 #[path = "tests/css_alias_tests.rs"]
 mod css_alias_tests;
+#[cfg(test)]
+#[path = "tests/chrome_small_cases_tests.rs"]
+mod chrome_small_cases_tests;
 #[cfg(test)]
 #[path = "tests/css_lists_tests.rs"]
 mod css_lists_tests;

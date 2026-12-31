@@ -863,7 +863,7 @@ impl layout_ctx::LayoutCtx {
                         let ratio = w / h;
                         let valid = ratio.is_finite() && ratio > 0.0;
                         style.aspect_ratio = valid.then_some(ratio);
-                        style.aspect_ratio_pair = valid.then_some((w, h));
+                        style.aspect_ratio_pair = Some((w, h));
                         style.aspect_ratio_auto = has_auto;
                     }
                 }

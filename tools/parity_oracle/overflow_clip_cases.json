@@ -1,0 +1,149 @@
+{
+ "cases": [
+  {
+   "name": "margins of the first and last child, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow:clip'><div id=k style='margin:20px 0;height:10px'></div></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 20 400 10; k 0 20 400 10; n 0 50 400 5"
+  },
+  {
+   "name": "margins of the first and last child, overflow-x:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow-x:clip'><div id=k style='margin:20px 0;height:10px'></div></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 20 400 10; k 0 20 400 10; n 0 50 400 5"
+  },
+  {
+   "name": "margins of the first and last child, overflow-y:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow-y:clip'><div id=k style='margin:20px 0;height:10px'></div></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 20 400 10; k 0 20 400 10; n 0 50 400 5"
+  },
+  {
+   "name": "margins of the first and last child, overflow:hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow:hidden'><div id=k style='margin:20px 0;height:10px'></div></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 0 400 50; k 0 20 400 10; n 0 50 400 5"
+  },
+  {
+   "name": "margins of the first and last child, overflow:clip hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow:clip hidden'><div id=k style='margin:20px 0;height:10px'></div></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 0 400 50; k 0 20 400 10; n 0 50 400 5"
+  },
+  {
+   "name": "margins through an empty box, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=a style='height:10px'></div><div id=e style='overflow:clip;margin:20px 0 30px'></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "a 0 0 400 10; e 0 30 400 0; n 0 40 400 5"
+  },
+  {
+   "name": "margins through an empty box, overflow:hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=a style='height:10px'></div><div id=e style='overflow:hidden;margin:20px 0 30px'></div><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "a 0 0 400 10; e 0 30 400 0; n 0 60 400 5"
+  },
+  {
+   "name": "a float inside, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow:clip'><div id=f style='float:left;width:50px;height:30px'></div></div><div id=n style='height:5px;clear:both'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 0 400 0; f 0 0 50 30; n 0 30 400 5"
+  },
+  {
+   "name": "a float before, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><div id=p style='overflow:clip;height:10px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 0 400 10"
+  },
+  {
+   "name": "a float inside, overflow:hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=p style='overflow:hidden'><div id=f style='float:left;width:50px;height:30px'></div></div><div id=n style='height:5px;clear:both'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 0 0 400 30; f 0 0 50 30; n 0 30 400 5"
+  },
+  {
+   "name": "a float before, overflow:hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><div id=p style='overflow:hidden;height:10px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 350 10"
+  },
+  {
+   "name": "a float before a block img",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><img id=p style='display:block;margin:0;border:0;padding:0;width:60px;height:10px'>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 60 10"
+  },
+  {
+   "name": "a float before a block canvas",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><canvas id=p style='display:block;margin:0;border:0;padding:0;width:60px;height:10px'></canvas>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 60 10"
+  },
+  {
+   "name": "a float before a block video",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><video id=p style='display:block;margin:0;border:0;padding:0;width:60px;height:10px'></video>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 60 10"
+  },
+  {
+   "name": "a float before a block input",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><input id=p style='display:block;margin:0;border:0;padding:0;width:60px;height:10px'>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 60 10"
+  },
+  {
+   "name": "a float before a block textarea",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div style='float:left;width:50px;height:30px'></div><textarea id=p style='display:block;margin:0;border:0;padding:0;width:60px;height:10px'></textarea>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "p 50 0 60 10"
+  },
+  {
+   "name": "margins of a block canvas of no height",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=a style='height:10px'></div><canvas id=e style='display:block;border:0;width:60px;height:0;margin:20px 0 30px'></canvas><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "a 0 0 400 10; e 0 30 60 0; n 0 60 400 5"
+  },
+  {
+   "name": "margins of a block video of no height",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=a style='height:10px'></div><video id=e style='display:block;border:0;width:60px;height:0;margin:20px 0 30px'></video><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "a 0 0 400 10; e 0 30 60 0; n 0 60 400 5"
+  },
+  {
+   "name": "margins of a block iframe of no height",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=a style='height:10px'></div><iframe id=e style='display:block;border:0;width:60px;height:0;margin:20px 0 30px'></iframe><div id=n style='height:5px'></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "a 0 0 400 10; e 0 30 60 0; n 0 60 400 5"
+  },
+  {
+   "name": "the baseline of an inline-block, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=l><span style='display:inline-block;width:10px;height:30px'></span><div id=i style='display:inline-block;width:50px;height:40px;overflow:clip'><span style='display:inline-block;width:10px;height:10px'></span></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "l 0 0 400 60; i 10 20 50 40"
+  },
+  {
+   "name": "the baseline of an inline-block, overflow-x:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=l><span style='display:inline-block;width:10px;height:30px'></span><div id=i style='display:inline-block;width:50px;height:40px;overflow-x:clip'><span style='display:inline-block;width:10px;height:10px'></span></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "l 0 0 400 60; i 10 20 50 40"
+  },
+  {
+   "name": "the baseline of an inline-block, overflow:hidden",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=l><span style='display:inline-block;width:10px;height:30px'></span><div id=i style='display:inline-block;width:50px;height:40px;overflow:hidden'><span style='display:inline-block;width:10px;height:10px'></span></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "l 0 0 400 40; i 10 0 50 40"
+  },
+  {
+   "name": "the baseline of an inline-block, overflow:visible",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=l><span style='display:inline-block;width:10px;height:30px'></span><div id=i style='display:inline-block;width:50px;height:40px;overflow:visible'><span style='display:inline-block;width:10px;height:10px'></span></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "l 0 0 400 60; i 10 20 50 40"
+  },
+  {
+   "name": "the baseline of an inline-block, two lines, overflow:clip",
+   "html": "<!doctype html><body style='margin:0;width:400px;font:0/0 Ahem'><div id=l><span style='display:inline-block;width:10px;height:30px'></span><div id=i style='display:inline-block;width:50px;height:40px;overflow:clip'><div><span style='display:inline-block;width:10px;height:10px'></span></div><div><span style='display:inline-block;width:10px;height:5px'></span></div></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) { var r = e.getBoundingClientRect(); return e.id + ' ' + r.left + ' ' + r.top + ' ' + r.width + ' ' + r.height; }).join('; ')",
+   "chrome": "l 0 0 400 55; i 10 15 50 40"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

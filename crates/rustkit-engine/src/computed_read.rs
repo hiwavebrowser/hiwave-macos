@@ -1164,10 +1164,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if !matches!(s.max_height, Length::Auto) {
         row("max-height", &len(&s.max_height));
     }
-    if let Some(r) = s.aspect_ratio {
-        // The quotient is for layout. CSSOM preserves the authored pair,
-        // including unreduced ratios and the optional auto keyword.
-        let (w, h) = s.aspect_ratio_pair.unwrap_or((r, 1.0));
+    // The quotient is for layout. CSSOM preserves the authored pair, including unreduced
+    // and degenerate ratios and the optional auto keyword.
+    if let Some((w, h)) = s.aspect_ratio_pair.or(s.aspect_ratio.map(|r| (r, 1.0))) {
         let prefix = if s.aspect_ratio_auto { "auto " } else { "" };
         row("aspect-ratio", &format!("{prefix}{} / {}", numf(w), numf(h)));
     }
