@@ -286,7 +286,7 @@ fn a_throw_names_its_error_script_line_and_column() {
     let lines = described(&engine, view, server.port);
     assert_eq!(
         only(&lines, &["script_error"]),
-        vec!["script_error TypeError: <error len=46> @/app.js:3:8 script=/app.js rejection=false"]
+        vec!["script_error TypeError: <error len=44> @/app.js:3:8 script=/app.js rejection=false"]
     );
     let all = serde_json::to_string(&records(&engine, view)).unwrap();
     assert!(!all.contains("SECRET") && !all.contains("frag"), "{all}");
@@ -316,7 +316,7 @@ window.addEventListener('load', function onLoad() {
     let (engine, view, server) = load_page(EngineConfig::default(), vec![Route::html("/", page)]);
     assert_eq!(
         only(&described(&engine, view, server.port), &["script_error"]),
-        vec!["script_error TypeError: <error len=46> @inline#1:4:12 script=event:load rejection=false"]
+        vec!["script_error TypeError: <error len=48> @inline#1:4:12 script=event:load rejection=false"]
     );
     // The stack names the page's frames only, not the engine's own glue.
     let stack = records(&engine, view)
@@ -342,8 +342,8 @@ try { customElements.define('x-a', class extends HTMLElement {}, { extends: 'p' 
     assert_eq!(
         only(&described(&engine, view, server.port), &["unsupported_api"]),
         vec![
-            "unsupported_api ReadableStream.getReader(byob) @inline#1:3:39",
-            "unsupported_api CustomElementRegistry.define(extends) @inline#1:5:28",
+            "unsupported_api ReadableStream.getReader(byob) @inline#1:3:30",
+            "unsupported_api CustomElementRegistry.define(extends) @inline#1:5:22",
         ]
     );
     let counts: Vec<(String, u64)> = engine
@@ -930,8 +930,8 @@ console.count('secret-label');
     assert_eq!(
         lines,
         vec![
-            vec!["console Log <string len=19> <number> @inline#1:2:9", "console Info <string len=15> @inline#1:3:10"],
-            vec!["console Log secret-console-text 12 @inline#1:2:9", "console Info secret-label: 1 @inline#1:3:10"],
+            vec!["console Log <string len=19> <number> @inline#1:2:9", "console Info <string len=15> @inline#1:3:9"],
+            vec!["console Log secret-console-text 12 @inline#1:2:9", "console Info secret-label: 1 @inline#1:3:9"],
         ]
     );
     let mirrored = mirrored.lock().unwrap().join("\n");
@@ -1205,8 +1205,7 @@ b.click();
     assert_eq!(scripts, vec!["inline#1".to_string()]);
 }
 
-/// The script log's exception text now names the script where Boa used to
-/// print `unknown`; the board's counts are unchanged (unhandled rejections
+/// The script log's exception text names the script; the board's counts are unchanged (unhandled rejections
 /// and unsupported APIs are Inspector events only, never log records).
 #[test]
 fn the_script_log_counts_are_the_same_with_the_inspector_on_or_off() {
@@ -1241,7 +1240,7 @@ try { new ReadableStream().getReader({ mode: 'byob' }); } catch (e) {}
             (
                 "inline#1".to_string(),
                 ScriptOutcome::Threw(
-                    "TypeError: cannot convert 'null' or 'undefined' to object (inline#1:2:6)\n    at <main> (inline#1:2:6)".into()
+                    "TypeError: Cannot read properties of null (reading 'x')\n    at <main> (inline#1:2:6)".into()
                 )
             ),
             ("inline#2".to_string(), ScriptOutcome::Ran),
@@ -1276,9 +1275,9 @@ null.modinl;
         only(&lines, &["console", "script_error"]),
         vec![
             "console Log mod-inline-log @inline#1:3:11",
-            "script_error TypeError: <error len=46> @inline#1:4:6 script=inline#1 rejection=false",
+            "script_error TypeError: <error len=49> @inline#1:4:6 script=inline#1 rejection=false",
             "console Log ext-mod-log @/mod.js:2:9",
-            "script_error TypeError: <error len=46> @/mod.js:4:8 script=/mod.js rejection=false",
+            "script_error TypeError: <error len=49> @/mod.js:4:8 script=/mod.js rejection=false",
         ]
     );
     let summary = InspectorSummary::from_records(&records(&engine, view), &[]);
@@ -1313,7 +1312,7 @@ eval(\"console.log('in-eval')\");
             "console Log onclick-log",
             "console Log after-click @inline#1:3:9",
             "console Log in-eval",
-            "script_error TypeError: <error len=46> script=inline#1 rejection=false",
+            "script_error TypeError: <error len=52> script=inline#1 rejection=false",
             "console Log second-script @inline#2:1:9",
         ]
     );
@@ -1344,7 +1343,7 @@ setTimeout(function () { eval('function anonymous(){ throw new Error(\"x\"); }')
     assert_eq!(located, vec![None, None, None, None]);
 }
 
-/// A throw inside `eval` code has no place (Boa names no script for it),
+/// A throw inside `eval` code has no place (the code is in no named script),
 /// and is not given the `eval` call's; its stack keeps the page's frames.
 #[test]
 fn an_error_thrown_in_eval_code_has_no_borrowed_place() {
@@ -1356,7 +1355,7 @@ var x = 1;
     let errors = only(&described(&engine, view, server.port), &["script_error"]);
     assert_eq!(
         errors,
-        vec!["script_error TypeError: <error len=46> script=inline#1 rejection=false"]
+        vec!["script_error TypeError: <error len=49> script=inline#1 rejection=false"]
     );
     let stack = records(&engine, view)
         .into_iter()
@@ -1365,8 +1364,8 @@ var x = 1;
             _ => None,
         })
         .unwrap();
-    // The `eval(` call, as Boa places calls (at the `(`).
-    assert_eq!(stack, "    at inline#1:3:7");
+    // The `eval` call.
+    assert_eq!(stack, "    at inline#1:3:3");
 }
 
 /// Logging an object runs none of the page's code: the next script sees
@@ -1582,7 +1581,8 @@ throw new Error('TLA_MICRO');
 
 /// A thrown or rejected value is recorded as its type, a standard error
 /// name (any other name is `Error`), and its message's length, whoever
-/// raised it.
+/// raised it. An `Error` is placed where it was made, any other value at its
+/// `throw`, as Chrome 148 does (`docs/diagnostics/2026-12-30/js_error_positions`).
 #[test]
 fn an_error_is_its_type_standard_name_and_length() {
     let page = "<html><body><script>
@@ -1598,15 +1598,14 @@ var e = new TypeError('page text'); e.name = 'SECRET_NAME'; throw e;
         only(&described(&engine, view, server.port), &["script_error"]),
         vec![
             "script_error Error: <error len=9> @inline#1:2:9 script=inline#1 rejection=false",
-            "script_error NotFoundError: <error len=1> @inline#2:1:7 script=inline#2 rejection=false",
-            "script_error : <symbol> @inline#3:1:13 script=inline#3 rejection=false",
-            "script_error : <number> @inline#4:1:7 script=inline#4 rejection=false",
-            // Boa has no position for this one (`inline#5:?:?`): a frame it
-            // cannot read is dropped.
-            "script_error ReferenceError: <error len=38> script=inline#5 rejection=false",
+            "script_error NotFoundError: <error len=1> @inline#2:1:1 script=inline#2 rejection=false",
+            "script_error : <symbol> @inline#3:1:1 script=inline#3 rejection=false",
+            "script_error : <number> @inline#4:1:1 script=inline#4 rejection=false",
+            "script_error ReferenceError: <error len=38> @inline#5:1:1 script=inline#5 rejection=false",
             // Fourth R1 hold @ 47fc7abb: no message is kept by its text,
-            // the engine's own words included.
-            "script_error TypeError: <error len=23> @inline#6:1:9 script=inline#6 rejection=false",
+            // the engine's own words included. (Chrome's are 26 long, "(void 0) is not a
+            // function"; this engine does not name what was called.)
+            "script_error TypeError: <error len=14> @inline#6:1:9 script=inline#6 rejection=false",
         ]
     );
 }
@@ -1920,7 +1919,7 @@ const DEEP_JS: &str = "function outer() {\n  middle();\n}\nfunction middle() {\n
 
 /// Dev-tools T1: a throw three frames deep in a script that page script
 /// inserted shows every frame at its URL, line and column (calls placed at
-/// their `(`, as Boa places them), each named function's name when error
+/// the name called, as Chrome places them), each named function's name when error
 /// text is kept, and where the script was inserted.
 #[test]
 fn a_deep_throw_shows_every_frame_and_where_its_script_was_inserted() {
@@ -1931,9 +1930,9 @@ fn a_deep_throw_shows_every_frame_and_where_its_script_was_inserted() {
     let (stack, inserted_by) = first_error_stack(&engine, view, server.port);
     assert_eq!(
         stack.as_deref(),
-        Some("    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:8)\n    at outer (/deep.js:2:9)\n    at /deep.js:10:6")
+        Some("    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:3)\n    at outer (/deep.js:2:3)\n    at /deep.js:10:1")
     );
-    assert_eq!(inserted_by.as_deref(), Some("inline#1:3:46"));
+    assert_eq!(inserted_by.as_deref(), Some("inline#1:3:35"));
 }
 
 /// Without error text a function's name (the page's text) is not kept:
@@ -1947,9 +1946,9 @@ fn a_deep_throw_keeps_positions_only_without_error_text() {
     let (stack, inserted_by) = first_error_stack(&engine, view, server.port);
     assert_eq!(
         stack.as_deref(),
-        Some("    at /deep.js:8:8\n    at /deep.js:5:8\n    at /deep.js:2:9\n    at /deep.js:10:6")
+        Some("    at /deep.js:8:8\n    at /deep.js:5:3\n    at /deep.js:2:3\n    at /deep.js:10:1")
     );
-    assert_eq!(inserted_by.as_deref(), Some("inline#1:3:46"));
+    assert_eq!(inserted_by.as_deref(), Some("inline#1:3:35"));
 }
 
 /// Dev-tools T1: `console.error` carries its caller's stack; other levels
@@ -1976,14 +1975,14 @@ a();
     assert_eq!(
         stacks(config),
         vec![
-            (ConsoleLevel::Error, Some("    at b (inline#1:3:29)\n    at a (inline#1:2:17)\n    at inline#1:4:2".to_string())),
+            (ConsoleLevel::Error, Some("    at b (inline#1:3:24)\n    at a (inline#1:2:16)\n    at inline#1:4:1".to_string())),
             (ConsoleLevel::Log, None),
         ]
     );
     assert_eq!(
         stacks(EngineConfig::default()),
         vec![
-            (ConsoleLevel::Error, Some("    at inline#1:3:29\n    at inline#1:2:17\n    at inline#1:4:2".to_string())),
+            (ConsoleLevel::Error, Some("    at inline#1:3:24\n    at inline#1:2:16\n    at inline#1:4:1".to_string())),
             (ConsoleLevel::Log, None),
         ]
     );
@@ -2015,13 +2014,13 @@ console.error('no error argument');
         logged,
         vec![
             (
-                Some("    at inline#1:5:41".to_string()),
+                Some("    at inline#1:5:36".to_string()),
                 Some(
-                    "    at three (inline#1:2:38)\n    at two (inline#1:3:30)\n    at one (inline#1:4:28)\n    at inline#1:5:10"
+                    "    at three (inline#1:2:34)\n    at two (inline#1:3:25)\n    at one (inline#1:4:25)\n    at inline#1:5:7"
                         .to_string()
                 ),
             ),
-            (Some("    at inline#1:6:14".to_string()), None),
+            (Some("    at inline#1:6:9".to_string()), None),
         ]
     );
 }
@@ -2100,8 +2099,8 @@ outer();
     assert_eq!(
         logged,
         vec![(
-            Some("    at inline#1:4:41".to_string()),
-            Some("    at inline#1:2:38\n    at inline#1:3:30\n    at inline#1:4:10".to_string()),
+            Some("    at inline#1:4:36".to_string()),
+            Some("    at inline#1:2:34\n    at inline#1:3:25\n    at inline#1:4:7".to_string()),
         )]
     );
     let errors: Vec<_> = records
@@ -2113,6 +2112,6 @@ outer();
         .collect();
     assert_eq!(
         errors,
-        vec![(None, Some("    at inline#2:3:26\n    at inline#2:2:25\n    at inline#2:4:6".to_string()))]
+        vec![(None, Some("    at inline#2:3:26\n    at inline#2:2:20\n    at inline#2:4:1".to_string()))]
     );
 }

@@ -95,3 +95,52 @@ fn register_module_script_function_bypasses_import_map_and_carries_integrity() {
     rt.run_jobs().unwrap();
     assert_eq!(text(&mut rt, "loaded"), "9");
 }
+
+/// A runtime that asked for `./m.js` with `import()`, with what it told the page of rejections in `told`, and is then
+/// given the module's text. No turn comes after that but the one the text itself brings.
+fn imported(source: &str) -> JsRuntime {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_with_host("globalThis.told = ''; __rk.fireRejection = function (type) { told += type + ' '; return true; };").unwrap();
+    rt.set_rejection_events(true);
+    rt.set_error_reports(true, true);
+    rt.evaluate_script("import('./m.js'); 0").unwrap();
+    let wanted = rt.take_module_requests();
+    assert_eq!(wanted.len(), 1);
+    rt.supply_module(&wanted[0], Ok(FetchedModule { final_url: wanted[0].url.clone(), source: source.into() }));
+    rt
+}
+
+/// The microtasks a module leaves at its first `await` are of the turn that began it: a promise it handles in one of
+/// them was never unhandled.
+#[test]
+fn a_rejection_handled_after_the_modules_first_await_is_not_reported() {
+    let mut rt = imported("const p = Promise.reject(new Error('x')); await 0; p.catch(() => {});");
+    let reports = rt.take_error_reports();
+    assert!(reports.is_empty(), "{reports:?}");
+    assert_eq!(text(&mut rt, "told"), "");
+}
+
+#[test]
+fn an_imported_module_goes_on_after_its_await_in_the_turn_that_began_it() {
+    let mut rt = imported("await 0; globalThis.ready = 1; globalThis.other = import('./next.js'); export const v = 1;");
+    // Read from the runtime first: an evaluation is a turn too.
+    let asked: Vec<String> = rt.take_module_requests().into_iter().map(|wanted| wanted.url).collect();
+    assert_eq!(asked, ["https://site.test/next.js"]);
+    assert_eq!(text(&mut rt, "typeof ready"), "number");
+}
+
+#[test]
+fn the_record_of_failed_imports_is_bounded() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_module_base("https://site.test/index.html");
+    rt.evaluate_script("for (var i = 0; i < 300; i++) import('bare' + i).catch(function () {}); 0").unwrap();
+    let failures = rt.take_dynamic_import_failures();
+    assert_eq!((failures.len(), failures[0].specifier.as_str(), failures[255].specifier.as_str()), (256, "bare44", "bare299"));
+    assert!(rt.take_dynamic_import_failures().is_empty());
+
+    let mut rt = imported("throw 'é'.repeat(1000);");
+    let failures = rt.take_dynamic_import_failures();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, "é".repeat(300));
+}

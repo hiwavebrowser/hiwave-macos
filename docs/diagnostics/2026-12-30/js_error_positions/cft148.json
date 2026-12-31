@@ -1,0 +1,1724 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "read_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'x')",
+     "file": "/read_null.js",
+     "line": 3,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'x')\n    at boom (/read_null.js:3:8)\n    at /read_null.js:5:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 3,
+     "column": 8,
+     "url": "/read_null.js",
+     "at": [
+      "boom /read_null.js:3:8",
+      " /read_null.js:5:1"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'x')\n    at boom (/read_null.js:3:8)\n    at /read_null.js:5:1"
+    }
+   ],
+   "console": []
+  },
+  "read_variable": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'theme')",
+     "file": "/read_variable.js",
+     "line": 2,
+     "column": 12,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'theme')\n    at /read_variable.js:2:12"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 12,
+     "url": "/read_variable.js",
+     "at": [
+      " /read_variable.js:2:12"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'theme')\n    at /read_variable.js:2:12"
+    }
+   ],
+   "console": []
+  },
+  "read_chain": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'd')",
+     "file": "/read_chain.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'd')\n    at /read_chain.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/read_chain.js",
+     "at": [
+      " /read_chain.js:2:9"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'd')\n    at /read_chain.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "read_computed": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading '0')",
+     "file": "/read_computed.js",
+     "line": 2,
+     "column": 6,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading '0')\n    at /read_computed.js:2:6"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 6,
+     "url": "/read_computed.js",
+     "at": [
+      " /read_computed.js:2:6"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading '0')\n    at /read_computed.js:2:6"
+    }
+   ],
+   "console": []
+  },
+  "read_computed_name": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'zzy')",
+     "file": "/read_computed_name.js",
+     "line": 2,
+     "column": 6,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'zzy')\n    at /read_computed_name.js:2:6"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 6,
+     "url": "/read_computed_name.js",
+     "at": [
+      " /read_computed_name.js:2:6"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'zzy')\n    at /read_computed_name.js:2:6"
+    }
+   ],
+   "console": []
+  },
+  "read_in_expression": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'c')",
+     "file": "/read_in_expression.js",
+     "line": 2,
+     "column": 17,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'c')\n    at /read_in_expression.js:2:17"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 17,
+     "url": "/read_in_expression.js",
+     "at": [
+      " /read_in_expression.js:2:17"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'c')\n    at /read_in_expression.js:2:17"
+    }
+   ],
+   "console": []
+  },
+  "read_two_lines": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'c')",
+     "file": "/read_two_lines.js",
+     "line": 4,
+     "column": 4,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'c')\n    at /read_two_lines.js:4:4"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 4,
+     "column": 4,
+     "url": "/read_two_lines.js",
+     "at": [
+      " /read_two_lines.js:4:4"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'c')\n    at /read_two_lines.js:4:4"
+    }
+   ],
+   "console": []
+  },
+  "read_undefined": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'boom')",
+     "file": "/read_undefined.js",
+     "line": 1,
+     "column": 11,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'boom')\n    at /read_undefined.js:1:11"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 11,
+     "url": "/read_undefined.js",
+     "at": [
+      " /read_undefined.js:1:11"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'boom')\n    at /read_undefined.js:1:11"
+    }
+   ],
+   "console": []
+  },
+  "write_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot set properties of null (setting 'x')",
+     "file": "/write_null.js",
+     "line": 2,
+     "column": 7,
+     "error": "object",
+     "stack": "TypeError: Cannot set properties of null (setting 'x')\n    at /write_null.js:2:7"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 7,
+     "url": "/write_null.js",
+     "at": [
+      " /write_null.js:2:7"
+     ],
+     "description": "TypeError: Cannot set properties of null (setting 'x')\n    at /write_null.js:2:7"
+    }
+   ],
+   "console": []
+  },
+  "write_computed": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot set properties of null (setting '0')",
+     "file": "/write_computed.js",
+     "line": 2,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Cannot set properties of null (setting '0')\n    at /write_computed.js:2:8"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 8,
+     "url": "/write_computed.js",
+     "at": [
+      " /write_computed.js:2:8"
+     ],
+     "description": "TypeError: Cannot set properties of null (setting '0')\n    at /write_computed.js:2:8"
+    }
+   ],
+   "console": []
+  },
+  "write_compound": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'x')",
+     "file": "/write_compound.js",
+     "line": 2,
+     "column": 3,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'x')\n    at /write_compound.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 3,
+     "url": "/write_compound.js",
+     "at": [
+      " /write_compound.js:2:3"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'x')\n    at /write_compound.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "update_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'x')",
+     "file": "/update_null.js",
+     "line": 2,
+     "column": 3,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'x')\n    at /update_null.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 3,
+     "url": "/update_null.js",
+     "at": [
+      " /update_null.js:2:3"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'x')\n    at /update_null.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "delete_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot convert undefined or null to object",
+     "file": "/delete_null.js",
+     "line": 2,
+     "column": 3,
+     "error": "object",
+     "stack": "TypeError: Cannot convert undefined or null to object\n    at /delete_null.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 3,
+     "url": "/delete_null.js",
+     "at": [
+      " /delete_null.js:2:3"
+     ],
+     "description": "TypeError: Cannot convert undefined or null to object\n    at /delete_null.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "destructure_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot destructure property 'x' of 'n' as it is null.",
+     "file": "/destructure_null.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: Cannot destructure property 'x' of 'n' as it is null.\n    at /destructure_null.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/destructure_null.js",
+     "at": [
+      " /destructure_null.js:2:9"
+     ],
+     "description": "TypeError: Cannot destructure property 'x' of 'n' as it is null.\n    at /destructure_null.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "destructure_parameter": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot destructure property 'x' of 'object null' as it is null.",
+     "file": "/destructure_parameter.js",
+     "line": 1,
+     "column": 14,
+     "error": "object",
+     "stack": "TypeError: Cannot destructure property 'x' of 'object null' as it is null.\n    at f (/destructure_parameter.js:1:14)\n    at /destructure_parameter.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 14,
+     "url": "/destructure_parameter.js",
+     "at": [
+      "f /destructure_parameter.js:1:14",
+      " /destructure_parameter.js:2:3"
+     ],
+     "description": "TypeError: Cannot destructure property 'x' of 'object null' as it is null.\n    at f (/destructure_parameter.js:1:14)\n    at /destructure_parameter.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "getter_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: g",
+     "file": "/getter_throws.js",
+     "line": 1,
+     "column": 27,
+     "error": "object",
+     "stack": "Error: g\n    at get x (/getter_throws.js:1:27)\n    at /getter_throws.js:2:5"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 27,
+     "url": "/getter_throws.js",
+     "at": [
+      "get x /getter_throws.js:1:27",
+      " /getter_throws.js:2:5"
+     ],
+     "description": "Error: g\n    at get x (/getter_throws.js:1:27)\n    at /getter_throws.js:2:5"
+    }
+   ],
+   "console": []
+  },
+  "setter_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: s",
+     "file": "/setter_throws.js",
+     "line": 1,
+     "column": 28,
+     "error": "object",
+     "stack": "Error: s\n    at set x (/setter_throws.js:1:28)\n    at /setter_throws.js:2:7"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 28,
+     "url": "/setter_throws.js",
+     "at": [
+      "set x /setter_throws.js:1:28",
+      " /setter_throws.js:2:7"
+     ],
+     "description": "Error: s\n    at set x (/setter_throws.js:1:28)\n    at /setter_throws.js:2:7"
+    }
+   ],
+   "console": []
+  },
+  "call_missing": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: box.missing is not a function",
+     "file": "/call_missing.js",
+     "line": 3,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: box.missing is not a function\n    at go (/call_missing.js:3:9)\n    at /call_missing.js:5:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 3,
+     "column": 9,
+     "url": "/call_missing.js",
+     "at": [
+      "go /call_missing.js:3:9",
+      " /call_missing.js:5:1"
+     ],
+     "description": "TypeError: box.missing is not a function\n    at go (/call_missing.js:3:9)\n    at /call_missing.js:5:1"
+    }
+   ],
+   "console": []
+  },
+  "call_missing_deep": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: o.box.missing is not a function",
+     "file": "/call_missing_deep.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: o.box.missing is not a function\n    at /call_missing_deep.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/call_missing_deep.js",
+     "at": [
+      " /call_missing_deep.js:2:9"
+     ],
+     "description": "TypeError: o.box.missing is not a function\n    at /call_missing_deep.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "call_on_undefined": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'missing')",
+     "file": "/call_on_undefined.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of undefined (reading 'missing')\n    at /call_on_undefined.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/call_on_undefined.js",
+     "at": [
+      " /call_on_undefined.js:2:9"
+     ],
+     "description": "TypeError: Cannot read properties of undefined (reading 'missing')\n    at /call_on_undefined.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "call_undeclared": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught ReferenceError: undefinedFunctionSECRET is not defined",
+     "file": "/call_undeclared.js",
+     "line": 1,
+     "column": 1,
+     "error": "object",
+     "stack": "ReferenceError: undefinedFunctionSECRET is not defined\n    at /call_undeclared.js:1:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/call_undeclared.js",
+     "at": [
+      " /call_undeclared.js:1:1"
+     ],
+     "description": "ReferenceError: undefinedFunctionSECRET is not defined\n    at /call_undeclared.js:1:1"
+    }
+   ],
+   "console": []
+  },
+  "call_void": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: (void 0) is not a function",
+     "file": "/call_void.js",
+     "line": 1,
+     "column": 9,
+     "error": "object",
+     "stack": "TypeError: (void 0) is not a function\n    at /call_void.js:1:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 9,
+     "url": "/call_void.js",
+     "at": [
+      " /call_void.js:1:9"
+     ],
+     "description": "TypeError: (void 0) is not a function\n    at /call_void.js:1:9"
+    }
+   ],
+   "console": []
+  },
+  "call_number": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: n is not a function",
+     "file": "/call_number.js",
+     "line": 2,
+     "column": 3,
+     "error": "object",
+     "stack": "TypeError: n is not a function\n    at /call_number.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 3,
+     "url": "/call_number.js",
+     "at": [
+      " /call_number.js:2:3"
+     ],
+     "description": "TypeError: n is not a function\n    at /call_number.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "call_computed": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: o[k] is not a function",
+     "file": "/call_computed.js",
+     "line": 2,
+     "column": 7,
+     "error": "object",
+     "stack": "TypeError: o[k] is not a function\n    at /call_computed.js:2:7"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 7,
+     "url": "/call_computed.js",
+     "at": [
+      " /call_computed.js:2:7"
+     ],
+     "description": "TypeError: o[k] is not a function\n    at /call_computed.js:2:7"
+    }
+   ],
+   "console": []
+  },
+  "new_missing": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: o.Thing is not a constructor",
+     "file": "/new_missing.js",
+     "line": 2,
+     "column": 3,
+     "error": "object",
+     "stack": "TypeError: o.Thing is not a constructor\n    at /new_missing.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 3,
+     "url": "/new_missing.js",
+     "at": [
+      " /new_missing.js:2:3"
+     ],
+     "description": "TypeError: o.Thing is not a constructor\n    at /new_missing.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "read_undeclared": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught ReferenceError: undefinedName is not defined",
+     "file": "/read_undeclared.js",
+     "line": 1,
+     "column": 3,
+     "error": "object",
+     "stack": "ReferenceError: undefinedName is not defined\n    at /read_undeclared.js:1:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 3,
+     "url": "/read_undeclared.js",
+     "at": [
+      " /read_undeclared.js:1:3"
+     ],
+     "description": "ReferenceError: undefinedName is not defined\n    at /read_undeclared.js:1:3"
+    }
+   ],
+   "console": []
+  },
+  "object_keys_null": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot convert undefined or null to object",
+     "file": "/object_keys_null.js",
+     "line": 1,
+     "column": 34,
+     "error": "object",
+     "stack": "TypeError: Cannot convert undefined or null to object\n    at Object.keys (<anonymous>)\n    at three (/object_keys_null.js:1:34)\n    at two (/object_keys_null.js:2:25)\n    at one (/object_keys_null.js:3:25)\n    at /object_keys_null.js:4:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 34,
+     "url": "/object_keys_null.js",
+     "at": [
+      "three /object_keys_null.js:1:34",
+      "two /object_keys_null.js:2:25",
+      "one /object_keys_null.js:3:25",
+      " /object_keys_null.js:4:1"
+     ],
+     "description": "TypeError: Cannot convert undefined or null to object\n    at Object.keys (<anonymous>)\n    at three (/object_keys_null.js:1:34)\n    at two (/object_keys_null.js:2:25)\n    at one (/object_keys_null.js:3:25)\n    at /object_keys_null.js:4:1"
+    }
+   ],
+   "console": []
+  },
+  "in_operator": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot use 'in' operator to search for 'a' in 5",
+     "file": "/in_operator.js",
+     "line": 1,
+     "column": 7,
+     "error": "object",
+     "stack": "TypeError: Cannot use 'in' operator to search for 'a' in 5\n    at /in_operator.js:1:7"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 7,
+     "url": "/in_operator.js",
+     "at": [
+      " /in_operator.js:1:7"
+     ],
+     "description": "TypeError: Cannot use 'in' operator to search for 'a' in 5\n    at /in_operator.js:1:7"
+    }
+   ],
+   "console": []
+  },
+  "instanceof_operator": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Right-hand side of 'instanceof' is not an object",
+     "file": "/instanceof_operator.js",
+     "line": 1,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Right-hand side of 'instanceof' is not an object\n    at /instanceof_operator.js:1:8"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 8,
+     "url": "/instanceof_operator.js",
+     "at": [
+      " /instanceof_operator.js:1:8"
+     ],
+     "description": "TypeError: Right-hand side of 'instanceof' is not an object\n    at /instanceof_operator.js:1:8"
+    }
+   ],
+   "console": []
+  },
+  "const_write": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Assignment to constant variable.",
+     "file": "/const_write.js",
+     "line": 2,
+     "column": 5,
+     "error": "object",
+     "stack": "TypeError: Assignment to constant variable.\n    at /const_write.js:2:5"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 5,
+     "url": "/const_write.js",
+     "at": [
+      " /const_write.js:2:5"
+     ],
+     "description": "TypeError: Assignment to constant variable.\n    at /const_write.js:2:5"
+    }
+   ],
+   "console": []
+  },
+  "for_of_number": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: 5 is not iterable",
+     "file": "/for_of_number.js",
+     "line": 1,
+     "column": 17,
+     "error": "object",
+     "stack": "TypeError: 5 is not iterable\n    at /for_of_number.js:1:17"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 17,
+     "url": "/for_of_number.js",
+     "at": [
+      " /for_of_number.js:1:17"
+     ],
+     "description": "TypeError: 5 is not iterable\n    at /for_of_number.js:1:17"
+    }
+   ],
+   "console": []
+  },
+  "spread_number": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function",
+     "file": "/spread_number.js",
+     "line": 1,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function\n    at /spread_number.js:1:8"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 8,
+     "url": "/spread_number.js",
+     "at": [
+      " /spread_number.js:1:8"
+     ],
+     "description": "TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function\n    at /spread_number.js:1:8"
+    }
+   ],
+   "console": []
+  },
+  "deep": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'deep')",
+     "file": "/deep.js",
+     "line": 8,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'deep')\n    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:3)\n    at outer (/deep.js:2:3)\n    at /deep.js:10:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 8,
+     "column": 8,
+     "url": "/deep.js",
+     "at": [
+      "inner /deep.js:8:8",
+      "middle /deep.js:5:3",
+      "outer /deep.js:2:3",
+      " /deep.js:10:1"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'deep')\n    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:3)\n    at outer (/deep.js:2:3)\n    at /deep.js:10:1"
+    }
+   ],
+   "console": []
+  },
+  "made_then_thrown": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught SECRET_NAME: page text",
+     "file": "/made_then_thrown.js",
+     "line": 1,
+     "column": 9,
+     "error": "object",
+     "stack": "SECRET_NAME: page text\n    at /made_then_thrown.js:1:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 9,
+     "url": "/made_then_thrown.js",
+     "at": [
+      " /made_then_thrown.js:1:9"
+     ],
+     "description": "SECRET_NAME: page text\n    at /made_then_thrown.js:1:9"
+    }
+   ],
+   "console": []
+  },
+  "made_in_a_function": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: made",
+     "file": "/made_in_a_function.js",
+     "line": 2,
+     "column": 10,
+     "error": "object",
+     "stack": "Error: made\n    at make (/made_in_a_function.js:2:10)\n    at /made_in_a_function.js:4:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 10,
+     "url": "/made_in_a_function.js",
+     "at": [
+      "make /made_in_a_function.js:2:10",
+      " /made_in_a_function.js:4:9"
+     ],
+     "description": "Error: made\n    at make (/made_in_a_function.js:2:10)\n    at /made_in_a_function.js:4:9"
+    }
+   ],
+   "console": []
+  },
+  "throw_symbol": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Symbol(SECRET_SYM)",
+     "file": "/throw_symbol.js",
+     "line": 1,
+     "column": 1,
+     "error": "symbol",
+     "stack": null
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/throw_symbol.js",
+     "at": [
+      " /throw_symbol.js:1:1"
+     ],
+     "description": "Symbol(SECRET_SYM)"
+    }
+   ],
+   "console": []
+  },
+  "throw_number": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught 42",
+     "file": "/throw_number.js",
+     "line": 1,
+     "column": 1,
+     "error": "number",
+     "stack": null
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/throw_number.js",
+     "at": [
+      " /throw_number.js:1:1"
+     ],
+     "description": "42"
+    }
+   ],
+   "console": []
+  },
+  "throw_dom_exception": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught NotFoundError: m",
+     "file": "/throw_dom_exception.js",
+     "line": 1,
+     "column": 1,
+     "error": "object",
+     "stack": null
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/throw_dom_exception.js",
+     "at": [
+      " /throw_dom_exception.js:1:1"
+     ],
+     "description": "NotFoundError: m"
+    }
+   ],
+   "console": []
+  },
+  "eval_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'inEval')",
+     "file": "",
+     "line": 1,
+     "column": 6,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'inEval')\n    at eval (eval at <anonymous> (/eval_throws.js:2:3), <anonymous>:1:6)\n    at /eval_throws.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 6,
+     "at": [
+      "eval :1:6",
+      " /eval_throws.js:2:3"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'inEval')\n    at eval (eval at <anonymous> (/eval_throws.js:2:3), <anonymous>:1:6)\n    at /eval_throws.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "eval_function_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: x",
+     "file": "",
+     "line": 1,
+     "column": 22,
+     "error": "object",
+     "stack": "Error: x\n    at gg (eval at <anonymous> (/eval_function_throws.js:1:1), <anonymous>:1:22)\n    at /eval_function_throws.js:2:3"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 22,
+     "at": [
+      "gg :1:22",
+      " /eval_function_throws.js:2:3"
+     ],
+     "description": "Error: x\n    at gg (eval at <anonymous> (/eval_function_throws.js:1:1), <anonymous>:1:22)\n    at /eval_function_throws.js:2:3"
+    }
+   ],
+   "console": []
+  },
+  "computed_name": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'deep')",
+     "file": "/computed_name.js",
+     "line": 1,
+     "column": 28,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'deep')\n    at a b (/computed_name.js:1:28)\n    at /computed_name.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 28,
+     "url": "/computed_name.js",
+     "at": [
+      "a b /computed_name.js:1:28",
+      " /computed_name.js:2:9"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'deep')\n    at a b (/computed_name.js:1:28)\n    at /computed_name.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "caught_native": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('1') is not a valid name.",
+     "file": "/caught_native.js",
+     "line": 1,
+     "column": 12,
+     "error": "object",
+     "stack": "InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('1') is not a valid name.\n    at /caught_native.js:1:12"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 12,
+     "url": "/caught_native.js",
+     "at": [
+      " /caught_native.js:1:12"
+     ],
+     "description": "InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('1') is not a valid name.\n    at /caught_native.js:1:12"
+    }
+   ],
+   "console": []
+  },
+  "module_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'modext')",
+     "file": "/module_throws.js",
+     "line": 3,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'modext')\n    at /module_throws.js:3:8"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 3,
+     "column": 8,
+     "url": "/module_throws.js",
+     "at": [
+      " /module_throws.js:3:8"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'modext')\n    at /module_throws.js:3:8"
+    }
+   ],
+   "console": []
+  },
+  "module_throws_error": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: top",
+     "file": "/module_throws_error.js",
+     "line": 1,
+     "column": 9,
+     "error": "object",
+     "stack": "Error: top\n    at /module_throws_error.js:1:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 9,
+     "url": "/module_throws_error.js",
+     "at": [
+      " /module_throws_error.js:1:9"
+     ],
+     "description": "Error: top\n    at /module_throws_error.js:1:9"
+    }
+   ],
+   "console": []
+  },
+  "module_throws_object": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught #<Object>",
+     "file": "/module_throws_object",
+     "line": 0,
+     "column": 0,
+     "error": "object",
+     "stack": null
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/module_throws_object",
+     "at": [],
+     "description": "Object"
+    }
+   ],
+   "console": []
+  },
+  "module_await_rejected": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: rejected",
+     "file": "/module_await_rejected.js",
+     "line": 1,
+     "column": 24,
+     "error": "object",
+     "stack": "Error: rejected\n    at /module_await_rejected.js:1:24"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 24,
+     "url": "/module_await_rejected.js",
+     "at": [
+      " /module_await_rejected.js:1:24"
+     ],
+     "description": "Error: rejected\n    at /module_await_rejected.js:1:24"
+    }
+   ],
+   "console": []
+  },
+  "module_await_rejected_object": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught #<Object>",
+     "file": "/module_await_rejected_object",
+     "line": 0,
+     "column": 0,
+     "error": "object",
+     "stack": null
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/module_await_rejected_object",
+     "at": [],
+     "description": "Object"
+    }
+   ],
+   "console": []
+  },
+  "module_throws_after_microtask": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: late",
+     "file": "/module_throws_after_microtask.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "Error: late\n    at /module_throws_after_microtask.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/module_throws_after_microtask.js",
+     "at": [
+      " /module_throws_after_microtask.js:2:9"
+     ],
+     "description": "Error: late\n    at /module_throws_after_microtask.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "module_throws_after_timer": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: later",
+     "file": "/module_throws_after_timer.js",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "Error: later\n    at /module_throws_after_timer.js:2:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "url": "/module_throws_after_timer.js",
+     "at": [
+      " /module_throws_after_timer.js:2:9"
+     ],
+     "description": "Error: later\n    at /module_throws_after_timer.js:2:9"
+    }
+   ],
+   "console": []
+  },
+  "module_dependency_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Cannot read properties of null (reading 'deep')",
+     "file": "/deep.js",
+     "line": 8,
+     "column": 8,
+     "error": "object",
+     "stack": "TypeError: Cannot read properties of null (reading 'deep')\n    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:3)\n    at outer (/deep.js:2:3)\n    at /deep.js:10:1"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 8,
+     "column": 8,
+     "url": "/deep.js",
+     "at": [
+      "inner /deep.js:8:8",
+      "middle /deep.js:5:3",
+      "outer /deep.js:2:3",
+      " /deep.js:10:1"
+     ],
+     "description": "TypeError: Cannot read properties of null (reading 'deep')\n    at inner (/deep.js:8:8)\n    at middle (/deep.js:5:3)\n    at outer (/deep.js:2:3)\n    at /deep.js:10:1"
+    }
+   ],
+   "console": []
+  },
+  "module_does_not_parse": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught SyntaxError: Unexpected token '='",
+     "file": "/module_does_not_parse.js",
+     "line": 2,
+     "column": 7,
+     "error": "object",
+     "stack": "SyntaxError: Unexpected token '='"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 7,
+     "url": "/module_does_not_parse.js",
+     "at": [],
+     "description": "SyntaxError: Unexpected token '='"
+    }
+   ],
+   "console": []
+  },
+  "module_missing_export": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught SyntaxError: The requested module './module_ok.js' does not provide an export named 'nope'",
+     "file": "/module_missing_export.js",
+     "line": 1,
+     "column": 10,
+     "error": "object",
+     "stack": "SyntaxError: The requested module './module_ok.js' does not provide an export named 'nope'"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 10,
+     "url": "/module_missing_export.js",
+     "at": [],
+     "description": "SyntaxError: The requested module './module_ok.js' does not provide an export named 'nope'"
+    }
+   ],
+   "console": []
+  },
+  "module_missing_file": {
+   "events": [
+    {
+     "element": "script error"
+    }
+   ],
+   "log": [],
+   "uncaught": [],
+   "console": []
+  },
+  "module_bare_specifier": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught TypeError: Failed to resolve module specifier \"bare\". Relative references must start with either \"/\", \"./\", or \"../\".",
+     "file": "/module_bare_specifier",
+     "line": 0,
+     "column": 0,
+     "error": "object",
+     "stack": "TypeError: Failed to resolve module specifier \"bare\". Relative references must start with either \"/\", \"./\", or \"../\"."
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 1,
+     "url": "/module_bare_specifier",
+     "at": [],
+     "description": "TypeError: Failed to resolve module specifier \"bare\". Relative references must start with either \"/\", \"./\", or \"../\"."
+    }
+   ],
+   "console": []
+  },
+  "dynamic_import": {
+   "events": [],
+   "log": [
+    "import bare: TypeError: Failed to resolve module specifier 'bare'",
+    "import ./not_there.js: TypeError: Failed to fetch dynamically imported module: /not_there.js",
+    "import ./module_throws_error.js: Error: top",
+    "import ./module_does_not_parse.js: SyntaxError: Unexpected token '='",
+    "import ./module_missing_export.js: SyntaxError: The requested module './module_ok.js' does not provide an export named 'nope'"
+   ],
+   "uncaught": [],
+   "console": []
+  },
+  "dynamic_import_waits": {
+   "events": [],
+   "log": [
+    "resolved with 7, done true"
+   ],
+   "uncaught": [],
+   "console": []
+  },
+  "module_ok": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": []
+  },
+  "module_slow": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": []
+  },
+  "does_not_parse": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught SyntaxError: Unexpected token '='",
+     "file": "/does_not_parse.js",
+     "line": 2,
+     "column": 7,
+     "error": "object",
+     "stack": "SyntaxError: Unexpected token '='"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 7,
+     "url": "/does_not_parse.js",
+     "at": [],
+     "description": "SyntaxError: Unexpected token '='"
+    }
+   ],
+   "console": []
+  },
+  "inserted_does_not_parse": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught SyntaxError: Failed to execute 'appendChild' on 'Node': Unexpected token '='",
+     "file": "/inserted_does_not_parse",
+     "line": 2,
+     "column": 7,
+     "error": "object",
+     "stack": "SyntaxError: Unexpected token '='\n    at /inserted_does_not_parse.js:3:17"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 7,
+     "url": "/inserted_does_not_parse",
+     "at": [
+      " /inserted_does_not_parse.js:3:17"
+     ],
+     "description": "SyntaxError: Failed to execute 'appendChild' on 'Node': Unexpected token '='\n    at /inserted_does_not_parse.js:3:17"
+    }
+   ],
+   "console": []
+  },
+  "inserted_throws": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: in",
+     "file": "",
+     "line": 2,
+     "column": 9,
+     "error": "object",
+     "stack": "Error: in\n    at <anonymous>:2:9\n    at /inserted_throws.js:3:17"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 2,
+     "column": 9,
+     "at": [
+      " :2:9",
+      " /inserted_throws.js:3:17"
+     ],
+     "description": "Error: in\n    at <anonymous>:2:9\n    at /inserted_throws.js:3:17"
+    }
+   ],
+   "console": []
+  },
+  "console_levels": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": [
+    {
+     "level": "log",
+     "args": [
+      "one",
+      "2"
+     ],
+     "at": [
+      " /console_levels.js:1:9"
+     ]
+    },
+    {
+     "level": "info",
+     "args": [
+      "two"
+     ],
+     "at": [
+      " /console_levels.js:2:9"
+     ]
+    },
+    {
+     "level": "warning",
+     "args": [
+      "three"
+     ],
+     "at": [
+      " /console_levels.js:3:11"
+     ]
+    },
+    {
+     "level": "error",
+     "args": [
+      "four"
+     ],
+     "at": [
+      " /console_levels.js:4:9"
+     ]
+    },
+    {
+     "level": "debug",
+     "args": [
+      "five"
+     ],
+     "at": [
+      " /console_levels.js:5:9"
+     ]
+    },
+    {
+     "level": "count",
+     "args": [
+      "label: 1"
+     ],
+     "at": [
+      " /console_levels.js:6:9"
+     ]
+    }
+   ]
+  },
+  "console_error_nested": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": [
+    {
+     "level": "error",
+     "args": [
+      "x"
+     ],
+     "at": [
+      "b /console_error_nested.js:2:24",
+      "a /console_error_nested.js:1:16",
+      " /console_error_nested.js:3:1"
+     ]
+    },
+    {
+     "level": "log",
+     "args": [
+      "y"
+     ],
+     "at": [
+      "b /console_error_nested.js:2:44",
+      "a /console_error_nested.js:1:16",
+      " /console_error_nested.js:3:1"
+     ]
+    }
+   ]
+  },
+  "console_error_caught": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": [
+    {
+     "level": "error",
+     "args": [
+      "boundary",
+      "TypeError: Cannot convert undefined or null to object\n    at Object.keys (<anonymous>)\n    at three (/console_error_caught.js:1:34)\n    at two (/console_error_caught.js:2:25)\n    at one (/console_error_caught.js:3:25)\n    at /console_error_caught.js:4:7"
+     ],
+     "at": [
+      " /console_error_caught.js:4:36"
+     ]
+    },
+    {
+     "level": "error",
+     "args": [
+      "no error argument"
+     ],
+     "at": [
+      " /console_error_caught.js:5:9"
+     ]
+    }
+   ]
+  },
+  "console_in_eval": {
+   "events": [],
+   "log": [],
+   "uncaught": [],
+   "console": [
+    {
+     "level": "log",
+     "args": [
+      "in-eval"
+     ],
+     "at": [
+      "eval :1:9",
+      " /console_in_eval.js:1:1"
+     ]
+    }
+   ]
+  },
+  "thrown_in_a_timer": {
+   "events": [
+    {
+     "type": "error",
+     "message": "Uncaught Error: kept",
+     "file": "/thrown_in_a_timer.js",
+     "line": 1,
+     "column": 9,
+     "error": "object",
+     "stack": "Error: kept\n    at /thrown_in_a_timer.js:1:9"
+    }
+   ],
+   "log": [],
+   "uncaught": [
+    {
+     "text": "Uncaught",
+     "line": 1,
+     "column": 9,
+     "url": "/thrown_in_a_timer.js",
+     "at": [
+      " /thrown_in_a_timer.js:1:9"
+     ],
+     "description": "Error: kept\n    at /thrown_in_a_timer.js:1:9"
+    }
+   ],
+   "console": []
+  }
+ }
+}

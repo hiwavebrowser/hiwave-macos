@@ -26,8 +26,9 @@ pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
 pub use error_names::{standard_name, STANDARD_ERROR_NAMES};
 pub use import_map::ImportMap;
 pub use limits::{
-    diag_job, diag_nav, diag_turn, interrupt_attribution, native_stack_budget_for, outside_script_us,
+    diag_job, diag_nav, diag_turn, engine_limit, interrupt_attribution, native_stack_budget_for, outside_script_us,
     reentry_stack_used, set_diag_job, set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
+    EngineLimit,
 };
 pub use module_rules::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
 pub use types::{
@@ -1064,7 +1065,6 @@ impl JsRuntime {
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
         #[cfg(feature = "tape")]
         let function: HostFunctionWithCaller = tape::answers(name, function);
-        let _ = with_caller;
         let slot = host_calls::slot(name);
         let wrapped: HostFunctionWithCaller = Box::new(move |args, caller| {
             let mut call = host_calls::enter(slot);
@@ -1079,7 +1079,7 @@ impl JsRuntime {
             }
             function(args, caller)
         });
-        self.sg.register_plain(name, length, wrapped)
+        self.sg.register_plain(name, length, wrapped, with_caller)
     }
 
     /// Register `name` in the current realm: a function that runs its first
