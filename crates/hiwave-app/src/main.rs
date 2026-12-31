@@ -5100,8 +5100,9 @@ fn main() {
                         if let Ok(s) = state_for_events.lock() {
                             tab_views.borrow_mut().clear_active(|id| s.shell.get_tab(id).is_some());
                         }
-                        tab_close_lifecycle::clear_content_view(&*content_for_events, &*chrome_for_events);
-                        window.set_title("HiWave");
+                        if tab_close_lifecycle::clear_content_view(&state_for_events, Some(&*content_for_events), &*chrome_for_events) {
+                            window.set_title("HiWave");
+                        }
                     }
                     UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]

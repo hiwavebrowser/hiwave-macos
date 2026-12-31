@@ -44,6 +44,9 @@ impl ContentWebViewOps for RecordingContent {
     fn set_bounds(&self, _rect: crate::Rect) -> Result<(), String> {
         Ok(())
     }
+    fn unload_to_blank(&self) {
+        self.loads.borrow_mut().push("unload".to_string());
+    }
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
         assert_eq!(by, rustkit_engine::AskedBy::User);
         self.by_user.borrow_mut().push((url.to_string(), self.loads.borrow().len()));
