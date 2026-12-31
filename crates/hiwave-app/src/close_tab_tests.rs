@@ -42,6 +42,8 @@ mod shield_panel_tests;
 mod toolbar_panel_tests;
 // COOKIE-LOCK: the bar about the saved cookies.
 mod cookie_notice_tests;
+// Settings and the command palette: every message of theirs does something.
+mod page_messages_tests;
 // A tab whose address is a file saves it once.
 mod file_tab_tests;
 

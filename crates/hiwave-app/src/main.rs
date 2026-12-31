@@ -1480,7 +1480,7 @@ fn active_tab_event(state: &Arc<Mutex<AppState>>, select: bool) -> Option<UserEv
 
 fn handle_chrome_ipc(
     body: &str,
-    chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    chrome_proxy: &impl tab_close_lifecycle::EventSender,
     chrome_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -1888,7 +1888,7 @@ fn handle_chrome_ipc(
 /// feed it the same messages.
 fn handle_shelf_ipc(
     body: &str,
-    shelf_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    shelf_proxy: &impl tab_close_lifecycle::EventSender,
     shelf_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -2014,7 +2014,11 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
 /// The settings window's `window.ipc` messages. A function, not the
 /// handler closure, so the RustKit settings view (CH3.A4) can feed it the
 /// same messages.
-fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopProxy<UserEvent>) {
+fn handle_settings_ipc(
+    body: &str,
+    settings_proxy: &impl tab_close_lifecycle::EventSender,
+    _settings_state: &Arc<Mutex<AppState>>,
+) {
     if let Ok(ipc_msg) = serde_json::from_str::<IpcMessage>(body) {
         match ipc_msg {
             IpcMessage::CloseSettings => {
@@ -4819,7 +4823,7 @@ fn main() {
                         Ok(Some((_, settings))) => pump_rustkit_panel(
                             settings,
                             "settings",
-                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy),
+                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy, &chrome_ipc_state),
                             &mut devtools,
                             &*inspector_for_events,
                             &chrome_for_events,
