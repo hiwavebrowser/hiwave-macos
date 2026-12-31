@@ -251,8 +251,8 @@ impl Clock for SyncClock {
     }
 
     fn stop(&self) {
-        // SAFETY: plain setter.
-        unsafe { self.sync.setRate(0.0) };
+        // SAFETY: plain setter. (The pool: a thread of Rust's may have none.)
+        objc2::rc::autoreleasepool(|_| unsafe { self.sync.setRate(0.0) });
         self.stopped.store(true, Ordering::Release);
     }
 }
@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(out.time(), stopped, "the clock stands");
         assert!(!out.set_rate_at(1.0, stopped) && out.rate() == 0.0, "started before the page got to it");
         assert!(out.take_stopped());
-        page.resume();
+        page.got_to_one();
         assert!(out.set_rate_at(1.0, stopped));
         assert!(until(|| out.time() > stopped + 0.1), "plays on");
         for round in 0..200 {
@@ -713,7 +713,7 @@ mod tests {
             out.set_rate_at(1.0, 0.0);
             closing.join().unwrap();
             assert_eq!(out.rate(), 0.0, "round {round}: it plays on after the stop");
-            page.resume();
+            page.got_to_one();
         }
     }
 }
