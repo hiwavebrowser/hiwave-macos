@@ -18,6 +18,9 @@ const E = "String.fromCharCode(233, 233, 233, 233, 233)";
 const text = (id, to) => `document.getElementById('${id}').textContent = ${to};`;
 const style = (css) => `var e = document.createElement('style'); e.textContent = ${JSON.stringify(css)}; document.head.appendChild(e);`;
 
+// Only an e with an acute accent needs this face.
+const ACCENT = face('L', '/a.ttf', 'unicode-range: U+E9;');
+
 const CASES = [
   ['text a script adds asks for its subset',
     page(face('L', '/latin.ttf', 'unicode-range: U+0-7F;') + face('L', '/accents.ttf', 'unicode-range: U+80-FF;') + face('L', '/greek.ttf', 'unicode-range: U+370-3FF;') + SPAN, '<span id=a>XXXXX</span>'),
@@ -39,6 +42,15 @@ const CASES = [
     '<span id=a>XXXXX</span> <span id=b style="font-weight: 700">XXXXX</span>'), []],
   ['only the weight the text has', page('', '<span id=a>XXXXX</span>'),
     [style(face('L', '/regular.ttf', 'font-weight: 400;') + face('L', '/bold.ttf', 'font-weight: 700;') + SPAN)]],
+  ['generated content', page('', '<p>x</p>'), [style(ACCENT + "p::before { content: '\\E9'; font-family: L; }")]],
+  ['a list marker', page('', '<ul><li>x</ul>'), [style(ACCENT + "li { font-family: L; list-style-type: '\\E9'; }")]],
+  ['a placeholder', page('', '<input placeholder="&eacute;">'), [style(ACCENT + 'input { font-family: L; }')]],
+  ['a placeholder behind a value', page('', '<input value="x" placeholder="&eacute;">'), [style(ACCENT + 'input { font-family: L; }')]],
+  ['a text area', page('', '<textarea>&eacute;</textarea>'), [style(ACCENT + 'textarea { font-family: L; }')]],
+  ['a button', page('', '<input type=button value="&eacute;">'), [style(ACCENT + 'input { font-family: L; }')]],
+  ['the option a select shows', page('', '<select><option>&eacute;<option>x</select>'), [style(ACCENT + 'select { font-family: L; }')]],
+  ['another option of a select', page('', '<select><option>x<option>&eacute;</select>'), [style(ACCENT + 'select { font-family: L; }')]],
+  ['text in an inline svg', page('', '<svg width=50 height=50><text y=20>&eacute;</text></svg>'), [style(ACCENT + 'text { font-family: L; }')]],
   ['a family after one that has the text', page('', '<span id=a>XXXXX</span>'), [style(face('L', '/a.ttf') + 'span { font: 20px/20px monospace, L; }')]],
 ];
 

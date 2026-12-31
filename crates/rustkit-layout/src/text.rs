@@ -4759,6 +4759,11 @@ impl FontLoader {
     /// the bytes can never be filed under a different identity than the rule
     /// that asked for them. The caller trims to the budget ([`Self::trim`]): it knows the open pages.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
+        self.insert_shared(key, std::sync::Arc::new(data));
+    }
+
+    /// [`Self::insert_loaded`] for a file several rules name.
+    pub fn insert_shared(&self, key: FontCacheKey, data: std::sync::Arc<Vec<u8>>) {
         let seq = self
             .access_seq
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -4770,7 +4775,7 @@ impl FontLoader {
             stretches: face.stretches,
             variations: face.variations,
             italic: face.italic,
-            data: std::sync::Arc::new(data),
+            data,
             unicode_range: face.unicode_range,
             last_used: std::sync::atomic::AtomicU64::new(seq),
         };

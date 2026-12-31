@@ -214,6 +214,159 @@
    ]
   },
   {
+   "name": "generated content",
+   "html": "<!doctype html><style></style><p>x</p>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }p::before { content: '\\\\E9'; font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a list marker",
+   "html": "<!doctype html><style></style><ul><li>x</ul>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }li { font-family: L; list-style-type: '\\\\E9'; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a placeholder",
+   "html": "<!doctype html><style></style><input placeholder=\"&eacute;\">",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }input { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a placeholder behind a value",
+   "html": "<!doctype html><style></style><input value=\"x\" placeholder=\"&eacute;\">",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }input { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": ""
+    }
+   ]
+  },
+  {
+   "name": "a text area",
+   "html": "<!doctype html><style></style><textarea>&eacute;</textarea>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }textarea { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "a button",
+   "html": "<!doctype html><style></style><input type=button value=\"&eacute;\">",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }input { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "the option a select shows",
+   "html": "<!doctype html><style></style><select><option>&eacute;<option>x</select>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }select { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "another option of a select",
+   "html": "<!doctype html><style></style><select><option>x<option>&eacute;</select>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }select { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
+   "name": "text in an inline svg",
+   "html": "<!doctype html><style></style><svg width=50 height=50><text y=20>&eacute;</text></svg>",
+   "steps": [
+    "var e = document.createElement('style'); e.textContent = \"@font-face { font-family: L; src: url(/a.ttf); unicode-range: U+E9; }text { font-family: L; }\"; document.head.appendChild(e);"
+   ],
+   "chrome": [
+    {
+     "ahem": "",
+     "requests": ""
+    },
+    {
+     "ahem": "",
+     "requests": "/a.ttf"
+    }
+   ]
+  },
+  {
    "name": "a family after one that has the text",
    "html": "<!doctype html><style></style><span id=a>XXXXX</span>",
    "steps": [

@@ -506,6 +506,8 @@ impl Engine {
         }
         let mut fonts_loaded = 0usize;
         for (keys, family, outcome) in landed {
+            // One copy, whichever rules name the file.
+            let outcome = outcome.map(std::sync::Arc::new);
             if let Err(reason) = &outcome {
                 warn!(%family, %reason, "Async web font not loaded");
             }
@@ -515,7 +517,7 @@ impl Engine {
                 }
                 match &outcome {
                     Ok(bytes) => {
-                        self.lctx.font_loader.insert_loaded(key, bytes.clone());
+                        self.lctx.font_loader.insert_shared(key, bytes.clone());
                         fonts_loaded += 1;
                     }
                     Err(_) => self.lctx.font_loader.mark_failed(key),

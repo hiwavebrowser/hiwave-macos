@@ -9,7 +9,7 @@
 use super::*;
 use rustkit_css::FontFaceRule;
 use rustkit_layout::webfonts::{matched_faces, WebFontFace};
-use rustkit_layout::{BoxType, FontCacheKey, FormControlType, LayoutBox};
+use rustkit_layout::{BoxType, FontCacheKey, FormControlType, LayoutBox, MarkerKind};
 
 /// What the last look over a view's boxes left.
 #[derive(Default)]
@@ -78,29 +78,32 @@ impl LateFonts {
         Tried { faces, open }
     }
 
+    /// The lowest character some `Missing` face covers.
+    fn lowest_missing(&self) -> u32 {
+        let faces = self.families.values().flat_map(|f| f.faces.iter().zip(&f.rules));
+        let missing = faces.filter(|(_, (_, state))| *state == State::Missing).map(|(face, _)| face);
+        missing.map(|face| face.unicode_range.iter().map(|r| r.0).min().unwrap_or(0)).min().unwrap_or(u32::MAX)
+    }
+
     /// The `Missing` faces the text under `root` would be drawn from.
-    fn wanted(&self, root: &LayoutBox) -> HashSet<(String, usize)> {
-        let mut wanted = HashSet::new();
+    fn wanted(&self, root: &LayoutBox) -> Vec<(String, usize)> {
+        let ascii_needs_none = self.lowest_missing() > 0x7F;
+        let mut wanted: HashSet<(&str, usize)> = HashSet::new();
         let mut styles: HashMap<(&str, u16, bool), Tried> = HashMap::new();
-        let mut boxes = vec![root];
-        while let Some(b) = boxes.pop() {
-            boxes.extend(&b.children);
-            let texts: [&str; 2] = match &b.box_type {
-                BoxType::Text(text) => [text, ""],
-                BoxType::FormControl(FormControlType::TextInput { value, placeholder, .. })
-                | BoxType::FormControl(FormControlType::TextArea { value, placeholder, .. }) => [value, placeholder],
-                BoxType::FormControl(FormControlType::Button { label, .. }) => [label, ""],
-                _ => continue,
-            };
-            let (weight, italic) = (b.style.font_weight.0, b.style.font_style != rustkit_css::FontStyle::Normal);
-            // The options (`font-stretch`) are part of `font_family`.
-            let tried = styles.entry((&b.style.font_family, weight, italic)).or_insert_with(|| {
-                self.tried(b.style.font_families(), (weight, italic, b.style.font_options().stretch))
-            });
-            if tried.open.is_empty() {
-                continue;
+        each_text(root, |text, style| {
+            // Most text, on a page whose unused subsets stay missing.
+            if ascii_needs_none && text.is_ascii() {
+                return;
             }
-            for ch in texts.iter().flat_map(|text| text.chars()) {
+            let (weight, italic) = (style.font_weight.0, style.font_style != rustkit_css::FontStyle::Normal);
+            // The options (`font-stretch`) are part of `font_family`.
+            let tried = styles.entry((&style.font_family, weight, italic)).or_insert_with(|| {
+                self.tried(style.font_families(), (weight, italic, style.font_options().stretch))
+            });
+            let Some(&(lowest, _)) = tried.open.first() else {
+                return;
+            };
+            for ch in text.chars().filter(|ch| *ch as u32 >= lowest) {
                 let at = tried.open.partition_point(|&(_, high)| high < ch as u32);
                 if !tried.open.get(at).is_some_and(|&(low, _)| low <= ch as u32) {
                     continue;
@@ -110,14 +113,37 @@ impl LateFonts {
                     let family = &self.families[*name];
                     family.rules[*i].1 != State::Failed && family.faces[*i].covers(ch)
                 });
-                if let Some((name, i)) = face {
-                    if self.families[*name].rules[*i].1 == State::Missing && !wanted.contains(&(name.to_string(), *i)) {
-                        wanted.insert((name.to_string(), *i));
-                    }
+                if let Some(&(name, i)) = face.filter(|(name, i)| self.families[*name].rules[*i].1 == State::Missing) {
+                    wanted.insert((name, i));
                 }
             }
+        });
+        wanted.into_iter().map(|(name, i)| (name.to_string(), i)).collect()
+    }
+}
+
+/// Each text the boxes under `root` draw, with its style. Text inside an inline SVG has no box.
+fn each_text<'a>(root: &'a LayoutBox, mut look: impl FnMut(&'a str, &'a ComputedStyle)) {
+    let mut boxes = vec![root];
+    while let Some(b) = boxes.pop() {
+        boxes.extend(&b.children);
+        match &b.box_type {
+            BoxType::Text(text) => look(text, &b.style),
+            BoxType::FormControl(control) => match control {
+                FormControlType::TextInput { value, placeholder, .. } | FormControlType::TextArea { value, placeholder, .. } => {
+                    look(if value.is_empty() { placeholder } else { value }, &b.style);
+                }
+                FormControlType::Button { label, .. } => look(label, &b.style),
+                FormControlType::Select { options, .. } => options.iter().for_each(|option| look(option, &b.style)),
+                FormControlType::Checkbox { .. } | FormControlType::Radio { .. } => {}
+            },
+            _ => {}
         }
-        wanted
+        if let Some(marker) = &b.list_marker {
+            if let MarkerKind::Text(text) = &marker.kind {
+                look(text, marker.style.as_deref().unwrap_or(&b.style));
+            }
+        }
     }
 }
 
