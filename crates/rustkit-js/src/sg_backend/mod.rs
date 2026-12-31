@@ -395,7 +395,7 @@ impl SgRuntime {
             }
         }
         self.total_parses.set(self.total_parses.get().wrapping_add(1));
-        let func = compile_script(source, crate::limits::native_stack_budget())?;
+        let func = self.vm.compile_text(|stack| compile_script(source, stack))?;
         if shared {
             self.embedder_parses += 1;
             self.shared_scripts.insert(source.into(), Rc::clone(&func));
@@ -865,7 +865,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn keep_function(&mut self, source: &str) -> Result<KeptFunction, JsError> {
-        let main = compile_script(source, crate::limits::native_stack_budget()).map_err(map_compile_err)?;
+        let main = self.vm.compile_text(|stack| compile_script(source, stack)).map_err(map_compile_err)?;
         let prog = self
             .vm
             .load(&main)

@@ -147,10 +147,23 @@ impl Drop for DiagJob {
     }
 }
 
+/// The budget of a thread that sets none.
+const DEFAULT_NATIVE_STACK_BUDGET: usize = 1 << 20;
+
+/// The native stack budget for a thread with `stack` bytes of it: half. Text that a script compiles gets what is left of
+/// the budget, and the passes over its tree may use as much again (`Vm::compile_text`), so a budget is never more than half.
+pub const fn native_stack_budget_for(stack: usize) -> usize {
+    stack / 2
+}
+
+// The threads this crate knows: Rust's own default of 2 MiB, and a page script's.
+const _: () = assert!(2 * DEFAULT_NATIVE_STACK_BUDGET <= 2 << 20);
+const _: () = assert!(2 * native_stack_budget_for(crate::SCRIPT_THREAD_STACK_SIZE) <= crate::SCRIPT_THREAD_STACK_SIZE);
+
 /// Tell runtimes made on this thread how much native stack a script turn may use before a
 /// built-in that recurses in Rust (JSON.stringify of nested arrays, `flat`, a Proxy chain, the
 /// parser) throws a `RangeError` instead of overflowing the thread. Call it first thing on a
-/// thread whose stack size you chose; about half of it leaves room for the host's own frames. A
+/// thread whose stack size you chose, with [`native_stack_budget_for`] that size. A
 /// thread that never calls it gets the engine's 1 MiB default, which fits any 2 MiB thread.
 pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
@@ -158,7 +171,7 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
 
 /// Active thread's native stack budget (defaults to 1 MiB to fit standard 2 MiB threads).
 pub(crate) fn native_stack_budget() -> usize {
-    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(1 << 20))
+    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(DEFAULT_NATIVE_STACK_BUDGET))
 }
 
 /// Native-stack bytes the re-entry probe has climbed on this process.
