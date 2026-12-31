@@ -4663,6 +4663,24 @@ impl FontCacheKey {
             unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
     }
+
+    /// The face as text is matched to it, without its bytes.
+    pub fn face(&self) -> rustkit_text::webfonts::WebFontFace {
+        rustkit_text::webfonts::WebFontFace {
+            family: self.family.clone(),
+            weight: self.weight,
+            weights: self.weights,
+            stretches: self.stretches,
+            variations: self
+                .variations
+                .as_deref()
+                .and_then(rustkit_css::font_options::parse_font_variation_settings)
+                .unwrap_or_default(),
+            italic: self.style != "Normal",
+            data: Default::default(),
+            unicode_range: rustkit_text::webfonts::parse_unicode_range(&self.unicode_range),
+        }
+    }
 }
 
 /// The bytes of loaded webfonts past which [`FontLoader::trim`] gives up those no open page declares.
@@ -4741,22 +4759,24 @@ impl FontLoader {
     /// the bytes can never be filed under a different identity than the rule
     /// that asked for them. The caller trims to the budget ([`Self::trim`]): it knows the open pages.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
+        self.insert_shared(key, std::sync::Arc::new(data));
+    }
+
+    /// [`Self::insert_loaded`] for a file several rules name.
+    pub fn insert_shared(&self, key: FontCacheKey, data: std::sync::Arc<Vec<u8>>) {
         let seq = self
             .access_seq
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let face = key.face();
         let entry = LoadedFont {
-            family: key.family.clone(),
-            weight: key.weight,
-            weights: key.weights,
-            stretches: key.stretches,
-            variations: key
-                .variations
-                .as_deref()
-                .and_then(rustkit_css::font_options::parse_font_variation_settings)
-                .unwrap_or_default(),
-            italic: key.style != "Normal",
-            data: std::sync::Arc::new(data),
-            unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
+            family: face.family,
+            weight: face.weight,
+            weights: face.weights,
+            stretches: face.stretches,
+            variations: face.variations,
+            italic: face.italic,
+            data,
+            unicode_range: face.unicode_range,
             last_used: std::sync::atomic::AtomicU64::new(seq),
         };
         self.failed.write().unwrap().remove(&key);

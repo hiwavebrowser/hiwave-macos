@@ -33,24 +33,56 @@ fn a_stop_in_compiled_code_does_nothing_twice() {
         ("an iterator, caught", "try { for (var x of { [Symbol.iterator]() { return { next() { return { done: e.message !== 1 }; } }; } }) ; } catch (x) { n += 100; }"),
         ("caught", "try { return e.message; } catch (e) { n += 100; } finally { n += 1000; }"),
     ] {
-        let source = format!(
-            "var n = 0, bad; try {{ (3)(); }} catch (e) {{ bad = e; }}
-             function inner(e) {{ n++; {reads} }}
-             function outer(e) {{ n += 10; return inner(e); }}
-             for (var i = 0; i < 40; i++) outer({{ message: 0 }});
-             n = 0; outer(bad);"
-        );
-        let after = |jit: bool| {
-            let vm = vm(jit);
-            let end = run(&vm, &source);
-            assert!(matches!(end, Err(Halt::Unsupported(_))), "{name}, jit {jit}: {end:?}");
-            run(&vm, "print(n);").expect("goes on");
-            (end, vm.output())
-        };
-        let plain = after(false);
-        assert_eq!(plain.1, ["11"], "{name}");
-        assert_eq!(after(true), plain, "{name}");
+        stops_where_it_is(name, reads, "return inner(e);");
     }
+}
+
+/// The function that stops is called straight from compiled code, and its caller has the handler.
+#[test]
+fn a_stop_passes_the_handlers_of_a_compiled_caller() {
+    for (name, calls) in [
+        ("catch", "try { return inner(e); } catch (x) { n += 100; }"),
+        ("finally", "try { return inner(e); } finally { n += 1000; }"),
+        ("both", "try { return inner(e); } catch (x) { n += 100; } finally { n += 1000; }"),
+        ("a loop in it", "for (var k = 0; k < 2; k++) { try { inner(e); } catch (x) { n += 100; } finally { n += 1000; } }"),
+    ] {
+        stops_where_it_is(name, "return e.message;", calls);
+        let vm = vm(true);
+        run(&vm, &program("return e.message;", calls)).expect("runs");
+        let before = vm.jit_helper_calls();
+        run(&vm, "for (var i = 0; i < 100; i++) outer({ message: 0 });").expect("runs");
+        // The VM makes the calls of a function with a `finally`: `outer`'s 100 at most, and none of `inner`'s, but the first.
+        let through_vm = vm.jit_helper_calls() - before;
+        assert!(through_vm < 110, "{name}: the calls of `inner` are straight ones, {through_vm}");
+        stops_where_it_is(name, "if (n && { valueOf() { return e.message; } } < 1) return 1;", calls);
+    }
+}
+
+/// Defines `inner` and `outer`, calls them until they are compiled, and leaves an error in `bad`.
+fn program(reads: &str, calls: &str) -> String {
+    format!(
+        "var n = 0, bad; try {{ (3)(); }} catch (e) {{ bad = e; }}
+         function inner(e) {{ n++; {reads} }}
+         function outer(e) {{ n += 10; {calls} }}
+         for (var i = 0; i < 40; i++) outer({{ message: 0 }});
+         n = 0;"
+    )
+}
+
+/// `outer` does `calls` after its count, and `inner`, which it calls, does `reads` after its own: a run that stops there
+/// has counted each once, and runs no handler.
+fn stops_where_it_is(name: &str, reads: &str, calls: &str) {
+    let source = program(reads, calls) + " outer(bad);";
+    let after = |jit: bool| {
+        let vm = vm(jit);
+        let end = run(&vm, &source);
+        assert!(matches!(end, Err(Halt::Unsupported(_))), "{name}, jit {jit}: {end:?}");
+        run(&vm, "print(n);").expect("goes on");
+        (end, vm.output())
+    };
+    let plain = after(false);
+    assert_eq!(plain.1, ["11"], "{name}");
+    assert_eq!(after(true), plain, "{name}");
 }
 
 /// With the heap full, a run ends at the object there is no room for, in a function that compiled code calls straight:

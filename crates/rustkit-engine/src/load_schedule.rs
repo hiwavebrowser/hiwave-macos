@@ -35,7 +35,7 @@ pub(crate) fn stylesheet_media_matches(link: &Node, viewport: Option<(f32, f32)>
 }
 
 /// Normalize a CSS font-family name (trim surrounding quotes and ASCII-lowercase).
-fn normalize_family(raw: &str) -> String {
+pub(crate) fn normalize_family(raw: &str) -> String {
     raw.trim()
         .trim_matches(|c| c == '"' || c == '\'')
         .trim()
@@ -504,28 +504,41 @@ impl Engine {
         if landed.is_empty() {
             return false;
         }
-        let mut fonts_loaded = 0usize;
-        for (key, family, outcome) in landed {
-            match outcome {
-                Ok(bytes) => {
-                    self.lctx.font_loader.insert_loaded(key, bytes);
-                    fonts_loaded += 1;
+        let (mut fonts_loaded, mut failed) = (0usize, false);
+        for (keys, family, outcome) in landed {
+            // One copy, whichever rules name the file.
+            let outcome = outcome.map(std::sync::Arc::new);
+            if let Err(reason) = &outcome {
+                warn!(%family, %reason, "Async web font not loaded");
+            }
+            for key in keys {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.fonts_in_flight.remove(&key);
+                    if outcome.is_err() {
+                        view.late_fonts.failed(&key);
+                        failed = true;
+                    }
                 }
-                Err(reason) => {
-                    warn!(%family, %reason, "Async web font not loaded");
-                    self.lctx.font_loader.mark_failed(key);
+                match &outcome {
+                    Ok(bytes) => {
+                        self.lctx.font_loader.insert_shared(key, bytes.clone());
+                        fonts_loaded += 1;
+                    }
+                    Err(_) => self.lctx.font_loader.mark_failed(key),
                 }
             }
         }
+        let mut relaid_out = false;
         if fonts_loaded > 0 {
             self.trim_web_fonts();
             info!(count = fonts_loaded, "Applied remote web fonts asynchronously");
             match self.relayout_for(id, RelayoutCause::FontLoaded) {
-                Ok(()) => return true,
+                Ok(()) => relaid_out = true,
                 Err(e) => debug!(?id, error = %e, "relayout after async web fonts failed"),
             }
         }
-        false
+        // In this turn: a failure alone wakes no other.
+        relaid_out | (failed && self.ask_for_late_fonts(id))
     }
 
     /// Drain completed live image fetches and trigger a frame-coalesced relayout when due.

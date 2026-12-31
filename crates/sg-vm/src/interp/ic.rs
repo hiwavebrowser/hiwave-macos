@@ -54,7 +54,8 @@ impl<S: Store> Vm<S> {
         self.jit.replace(sg_jit::JitArena::with_limit(bytes));
     }
 
-    /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible.
+    /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible. The answer is final:
+    /// a function for which there was no memory stays in the interpreter, also when another VM gives memory back.
     pub(super) fn ensure_compiled<'a>(&self, at: &'a Loaded) -> Option<&'a sg_jit::CompiledFn> {
         if !self.jit_enabled.get() {
             return None;

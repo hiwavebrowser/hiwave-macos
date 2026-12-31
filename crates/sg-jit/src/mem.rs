@@ -31,9 +31,13 @@ impl std::error::Error for MemError {}
 /// The most executable memory all arenas of the process may map together. Past it functions stay in the interpreter.
 pub const MAX_MAPPED_BYTES: usize = 256 << 20;
 
+/// The most that one arena maps unless it is given another limit. Tabs share the process: a quarter, so that no page
+/// takes all of it.
+pub const MAX_ARENA_BYTES: usize = MAX_MAPPED_BYTES / 4;
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod platform {
-    use super::{MemError, MAX_MAPPED_BYTES};
+    use super::{MemError, MAX_ARENA_BYTES, MAX_MAPPED_BYTES};
     use std::ptr;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -155,7 +159,7 @@ mod platform {
 
     impl Default for JitArena {
         fn default() -> Self {
-            Self::with_limit(MAX_MAPPED_BYTES)
+            Self::with_limit(MAX_ARENA_BYTES)
         }
     }
 
@@ -253,3 +257,20 @@ mod platform {
 
 pub(crate) use platform::Code;
 pub use platform::JitArena;
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_arena_takes_its_share_and_leaves_the_rest() {
+        const { assert!(MAX_ARENA_BYTES < MAX_MAPPED_BYTES) };
+        // A mebibyte of `nop`: each has a chunk of its own.
+        let words = vec![0xd503_201f_u32; (1 << 20) / 4];
+        let mut arena = JitArena::new();
+        let taken = std::iter::from_fn(|| arena.emit(&words).ok()).count();
+        assert_eq!(taken, MAX_ARENA_BYTES >> 20);
+        assert_eq!(arena.emit(&words[..1]).err(), Some(MemError::OutOfMemory));
+        assert!(JitArena::new().emit(&words).is_ok(), "another arena has room");
+    }
+}
