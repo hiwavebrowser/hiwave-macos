@@ -35,7 +35,17 @@ impl DomBindings {
             child.set_user_agent(user_agent)?;
         }
         child.host_bookkeeping_with(WINDOW_ABOVE_JS, &[&in_top])?;
+        child.set_origins_above(self)?;
         Ok(child)
+    }
+
+    /// What `location.ancestorOrigins` says in a document of a frame in `parent`'s.
+    pub(crate) fn set_origins_above(&self, parent: &DomBindings) -> Result<(), BindingError> {
+        let mut origins = vec![parent.origin()];
+        origins.extend_from_slice(&parent.framing.origins_above.borrow());
+        let said = serde_json::json!(origins).to_string();
+        *self.framing.origins_above.borrow_mut() = origins;
+        self.host_bookkeeping_with("__rk.originsAbove = JSON.parse(__a[0]);", &[&said]).map(|_| ())
     }
 
     /// Iframe `node` shows the document of `child`, which lives in another runtime: here it has no window.
@@ -53,9 +63,21 @@ impl DomBindings {
         self.broadcast.set_origin("null");
         *self.inherited_origin.borrow_mut() = Some("null".to_string());
         self.canvases.borrow_mut().origin = Some(Url::parse("data:,").expect("a URL").origin());
-        let said = "__rk.opaque = true;
-            Object.defineProperty(globalThis, 'origin', { get: function () { return 'null'; }, configurable: true, enumerable: true });";
-        self.host_bookkeeping_with(said, &[]).map(|_| ())
+        self.host_bookkeeping_with("__rk.opaque = true;", &[])?;
+        self.say_origin("null")
+    }
+
+    /// `window.origin` where it is not the one of the document's URL.
+    pub(crate) fn say_origin(&self, origin: &str) -> Result<(), BindingError> {
+        let said = "(function (o) {
+            Object.defineProperty(globalThis, 'origin', { get: function () { return o; }, configurable: true, enumerable: true });
+        })(__a[0]);";
+        self.host_bookkeeping_with(said, &[&origin]).map(|_| ())
+    }
+
+    /// The base URL of a document that has none of its own (`about:`): the one of the document that made it, as it was.
+    pub fn set_inherited_base(&self, base: &Url) -> Result<(), BindingError> {
+        self.host_bookkeeping_with("__rk.inheritedBase = __a[0];", &[base]).map(|_| ())
     }
 
     /// Whether the document was given one ([`Self::set_opaque_origin`]).

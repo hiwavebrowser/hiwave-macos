@@ -52,6 +52,8 @@ pub(crate) struct Framing {
     pub(crate) places: Rc<RefCell<FramePlaces>>,
     /// The document has an origin like no other.
     pub(crate) opaque: Cell<bool>,
+    /// The origins of the documents above it, nearest first, where a runtime between them keeps script from asking.
+    pub(crate) origins_above: RefCell<Vec<String>>,
     /// The attributes of each iframe of the document as it was
     /// bound (the parser's), until that frame is first asked for: a markup
     /// frame is asked for at the engine's scan, after the page's first

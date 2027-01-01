@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 const CASES: &str = include_str!("../../../../tools/parity_oracle/frame_load_cases.json");
 
 /// What frames do not do as Chrome yet, for other reasons than these checks.
-const ELSEWHERE: [(&str, &str); 8] = [
+const ELSEWHERE: [(&str, &str); 9] = [
     ("response: an error page", "the frame is blank"),
     ("response: no content with DENY", "the frame hears `load`"),
     ("response: the window of a frame that was refused", "a frame without a document has no window"),
     ("response: a file with DENY", "no `load`, as in Chrome, but the frame has no blank document before its first one"),
+    ("response: asked again, and not modified (304)", "nothing from a loopback address is kept: rustkit-net's `cache_vary_tests` has it"),
     ("referrer: after a redirect with a policy of its own", "the redirect's `Referrer-Policy` is the HTTP client's to follow"),
     ("page: src, then a meta that refuses, in one script", STRICTER),
     ("page: a frame put in, then a meta that refuses, in one script", STRICTER),
@@ -124,6 +125,6 @@ fn a_frame_shows_what_its_response_and_its_page_allow() {
         }
         ran += 1;
     }
-    assert!(ran >= 102, "the file has its cases ({ran})");
+    assert!(ran >= 101, "the file has its cases ({ran})");
     assert!(wrong.is_empty(), "{} of {ran} differ:\n{}", wrong.len(), wrong.join("\n"));
 }

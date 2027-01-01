@@ -1461,8 +1461,15 @@ impl Document {
     /// element (so nothing in them loads, runs or matches a selector).
     pub fn parse_html_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
         debug!(len = html.len(), "Parsing HTML (rustkit-html)");
+        Ok(Self::parsed(rustkit_html::parse(html, DocumentSink::new(), scripting), scripting))
+    }
 
-        let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
+    /// The document of an iframe's `srcdoc`: in no-quirks mode, with a doctype only if the markup has one.
+    pub fn parse_srcdoc(html: &str, scripting: bool) -> Self {
+        Self::parsed(rustkit_html::parse_srcdoc(html, DocumentSink::new(), scripting), scripting)
+    }
+
+    fn parsed(mut sink: DocumentSink, scripting: bool) -> Self {
         sink.doc.scripting.set(scripting);
         sink.doc.parsed_until.set(sink.doc.next_id.get());
         sink.finish();
@@ -1473,7 +1480,7 @@ impl Document {
         if sink.saw_declarative_shadow {
             shadow::attach_declarative(&sink.doc);
         }
-        Ok(sink.doc)
+        sink.doc
     }
 
 

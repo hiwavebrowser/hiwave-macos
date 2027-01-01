@@ -595,10 +595,16 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
         // A write that replaces every child says in `old` when it takes a `<style>` or `<link rel=stylesheet>`
-        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page. It also
+        // says when it took no element away: no `:has()` argument can have read what is gone.
         ("setText" | "setHTML" | "setInnerText", _) => {
-            let held_sheet = node.children().iter().any(holds_sheet_owner);
-            Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
+            let children = node.borrow_children();
+            let held = if children.iter().any(holds_sheet_owner) {
+                Some(crate::REPLACED_SHEET)
+            } else {
+                (!children.iter().any(|c| c.is_element())).then_some(crate::REPLACED_TEXT)
+            };
+            Some(record(MutationKind::ChildList, None, held.map(str::to_string)))
         }
         _ => None,
     }

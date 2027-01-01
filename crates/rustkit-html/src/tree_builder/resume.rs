@@ -68,6 +68,7 @@ impl<S: TreeSink> Parser<S> {
                 ignore_lf: from.ignore_lf,
                 table_text: from.table_text.clone(),
                 quirks_mode: from.quirks_mode,
+                srcdoc: from.srcdoc,
                 fragment: None,
                 head: from.head.as_ref().map(&node),
                 form: from.form,

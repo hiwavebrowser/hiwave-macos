@@ -181,7 +181,7 @@ impl Engine {
     ) -> Option<(DomBindings, Rc<Document>, (f64, f64))> {
         let parent = self.views.get(&id)?.doc.live_bindings()?;
         // With no scripts, `<noscript>` is markup.
-        let document = Rc::new(Document::parse_html_scripted(markup, standing.sandbox.scripts).ok()?);
+        let document = Rc::new(frame_load::frame_document(url, markup, standing.sandbox.scripts)?);
         let size = self.frame_viewport(id, node, parent);
         let name = self.node(id, node).and_then(|frame| frame.get_attribute("name").map(str::to_string)).unwrap_or_default();
         match self.remote_bindings(parent, url, document.clone(), size, standing, &name, self.view_above(id).is_none()) {
@@ -224,6 +224,8 @@ impl Engine {
         child.set_dimensions(size.0, size.1)?;
         if !standing.origin.is_tuple() {
             child.set_opaque_origin()?;
+        } else if url.scheme() == "about" {
+            child.inherit_origin_from(parent);
         }
         if !standing.sandbox.scripts {
             child.refuse_handlers()?;

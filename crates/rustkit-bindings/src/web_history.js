@@ -73,10 +73,12 @@
     // `location.ancestorOrigins`: the origins of the documents a frame's is in, nearest first; empty at the top.
     Object.defineProperty(loc, 'ancestorOrigins', {
         get: function () {
-            var list = Object.create({ item: function item(i) { return this[i] === undefined ? null : this[i]; },
+            var list = Object.create({ [Symbol.toStringTag]: 'DOMStringList', item: function item(i) { return this[i] === undefined ? null : this[i]; },
                                        contains: function contains(o) { return Array.prototype.indexOf.call(this, String(o)) >= 0; } });
-            var n = 0;
-            for (var w = g; w.parent && w.parent !== w; ) { w = w.parent; list[n++] = String(w.location.origin); }
+            var n = 0, given = __rk.originsAbove;
+            // No window of another runtime says its origin: there they are given.
+            if (given) for (; n < given.length; n++) list[n] = given[n];
+            else for (var w = g; w.parent && w.parent !== w; ) { w = w.parent; list[n++] = String(w.origin); }
             Object.defineProperty(list, 'length', { value: n });
             return Object.freeze(list);
         },

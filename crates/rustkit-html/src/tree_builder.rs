@@ -311,6 +311,8 @@ pub struct TreeBuilder<S: TreeSink> {
     /// The characters of "in table text".
     table_text: String,
     quirks_mode: QuirksMode,
+    /// The document is an iframe's `srcdoc`.
+    pub(crate) srcdoc: bool,
     fragment: Option<FragmentContext>,
     head: Option<S::NodeId>,
     form: Option<Handle>,
@@ -342,6 +344,7 @@ impl<S: TreeSink> TreeBuilder<S> {
             ignore_lf: false,
             table_text: String::new(),
             quirks_mode: QuirksMode::NoQuirks,
+            srcdoc: false,
             fragment: None,
             head: None,
             form: None,
@@ -1078,7 +1081,8 @@ impl<S: TreeSink> TreeBuilder<S> {
             }
             Token::Comment(data) => self.comment_in_document(data),
             Token::Doctype { name, public_id, system_id, force_quirks } => {
-                self.quirks_mode = doctype_mode(name.as_deref(), public_id.as_deref(), system_id.as_deref(), force_quirks);
+                let mode = doctype_mode(name.as_deref(), public_id.as_deref(), system_id.as_deref(), force_quirks);
+                self.quirks_mode = if self.srcdoc { QuirksMode::NoQuirks } else { mode };
                 self.sink.set_quirks_mode(self.quirks_mode);
                 self.sink.append_doctype(
                     name.unwrap_or_default(),
@@ -1092,7 +1096,7 @@ impl<S: TreeSink> TreeBuilder<S> {
     }
 
     fn no_doctype(&mut self, token: Token) {
-        self.quirks_mode = QuirksMode::Quirks;
+        self.quirks_mode = if self.srcdoc { QuirksMode::NoQuirks } else { QuirksMode::Quirks };
         self.sink.set_quirks_mode(self.quirks_mode);
         self.again_in(Mode::BeforeHtml, token);
     }

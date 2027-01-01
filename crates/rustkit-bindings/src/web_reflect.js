@@ -29,7 +29,7 @@
 
     // ---- base URL: the document's, or its first <base href>.
     function baseURI() {
-        var url = String(g.location && g.location.href || '');
+        var url = String(__rk.inheritedBase || g.location && g.location.href || '');
         var base = document.getElementsByTagName('base');
         for (var i = 0; i < base.length; i++) {
             var raw = base[i].getAttribute('href');

@@ -41,6 +41,13 @@ pub(crate) enum FrameSource {
     Fetched(Box<FrameDocument>),
 }
 
+pub(crate) fn frame_document(url: &Url, markup: &str, scripting: bool) -> Option<Document> {
+    if url.as_str() == "about:srcdoc" {
+        return Some(Document::parse_srcdoc(markup, scripting));
+    }
+    Document::parse_html_scripted(markup, scripting).ok()
+}
+
 async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, ask: FrameAsk) -> Answer {
     let work = async { Ok(FrameResponse::read(loader.fetch(request).await?, ask).await) };
     tokio::time::timeout(LIVE_REQUEST_TIMEOUT, work).await.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
@@ -128,7 +135,7 @@ impl Engine {
     fn frame_realm(&self, id: EngineViewId, node: usize, url: &Url, markup: &str) -> Option<(DomBindings, Rc<Document>, (f64, f64))> {
         // With the engine's scripting setting, as the top-level load
         // parses (HTML §13.2.3.5: `<noscript>` content is text).
-        let document = Rc::new(Document::parse_html_scripted(markup, self.config.javascript_enabled).ok()?);
+        let document = Rc::new(frame_document(url, markup, self.config.javascript_enabled)?);
         let parent = self.frame_parent(id)?;
         let child = parent.new_child().ok()?;
         let size = self.frame_viewport(id, node, parent);
@@ -187,10 +194,8 @@ impl Engine {
         // An adopted spare's document was never parsed from a response: it is the blank document plus what
         // script wrote into it since the insertion, and `document.write` already ran those scripts.
         let adopted = request.prebuilt && fetched.is_none() && self.frame_parent(id).is_some_and(DomBindings::has_spare);
-        // `srcdoc` needs no doctype to be in standards mode.
-        let given = srcdoc.as_ref().map(|markup| format!("<!DOCTYPE html>{markup}"));
         let fetched_markup = fetched.as_ref().map(|document| document.markup.as_str());
-        let markup = fetched_markup.or(given.as_deref()).unwrap_or("<html><head></head><body></body></html>");
+        let markup = fetched_markup.or(srcdoc.as_deref()).unwrap_or("<html><head></head><body></body></html>");
         let made = match (adopted, standing.remote) {
             (true, _) => self.adopted_spare(id, node),
             (false, true) => self.remote_realm(id, node, &target, markup, &standing),
@@ -318,6 +323,9 @@ impl Engine {
                 self.frame_ancestry_urls(id).into_iter().flatten().find(|u| u.scheme() != "about"),
             ),
         };
+        if let Some(base) = &base {
+            let _ = child.set_inherited_base(base);
+        }
         let frame_src = match &fetched {
             Some(document) if !local => document.frame_src.clone(),
             // Its creator's policies.

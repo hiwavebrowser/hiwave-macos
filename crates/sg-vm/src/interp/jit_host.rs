@@ -387,6 +387,20 @@ impl<S: Store> JitHost for Host<'_, S> {
         self.store.env_set(r[usize::from(env)].get(), depth, slot, r[usize::from(a)].get());
     }
 
+    fn jit_get_typed_elem(&self, base: u32, d: u8, o: u8, k: u8) -> bool {
+        let r = window(self.store.registers(), base as usize);
+        match self.own_element(r[usize::from(o)].get(), r[usize::from(k)].get()) {
+            Some(v) => r[usize::from(d)].set(v),
+            None => return false,
+        }
+        true
+    }
+
+    fn jit_set_typed_elem(&self, base: u32, o: u8, k: u8, a: u8) -> bool {
+        let r = window(self.store.registers(), base as usize);
+        self.save_primitive(r[usize::from(o)].get(), r[usize::from(k)].get(), r[usize::from(a)].get())
+    }
+
     fn jit_call_op(&self, frame: JitFrame<'_>, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32 {
         self.jit_helper_calls.set(self.jit_helper_calls.get() + 1);
         self.at(frame, || {

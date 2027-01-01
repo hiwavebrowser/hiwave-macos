@@ -273,7 +273,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
+pub use dom::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -1728,6 +1728,8 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// The kind of the last such mark, as in `cause`, for the logs.
+    unlogged_kind: Cell<&'static str>,
     /// How many unlogged marks there have been (never reset): the forced suffix of the
     /// `MutationLog` compares it with the count at the last forced build (#2945).
     unlogged_epoch: Cell<u64>,
@@ -1769,21 +1771,27 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.bump(bucket, kind);
         }
     }
 
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
-    pub(crate) fn note_unlogged(&self) {
+    pub(crate) fn note_unlogged(&self, kind: &'static str) {
         self.unlogged.set(true);
+        self.unlogged_kind.set(kind);
         self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
     }
 
     /// How many unlogged marks there have been (see `unlogged_epoch`).
     pub(crate) fn unlogged_epoch(&self) -> u64 {
         self.unlogged_epoch.get()
+    }
+
+    /// The kind of the last unlogged mark, if there was one since there had been `epoch` of them.
+    pub(crate) fn unlogged_since(&self, epoch: u64) -> Option<&'static str> {
+        (self.unlogged_epoch() != epoch).then(|| self.unlogged_kind.get())
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1812,6 +1820,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_layer(&self, bucket: DomDirty, kind: &'static str) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set(kind);
             self.bump(bucket, kind);
         }
     }
@@ -1825,6 +1834,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set("animation");
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
@@ -1842,7 +1852,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1881,7 +1891,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged("unseen");
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -2098,7 +2108,8 @@ pub struct MutationRecord {
     pub attr: Option<String>,
     /// The value before the write, kept for `class`, `id` and `style` only
     /// (`None` also when the attribute was absent, and for an animation's
-    /// restyle record, which has no `attr`).
+    /// restyle record, which has no `attr`). For a [`MutationKind::ChildList`] record that replaced
+    /// every child: [`REPLACED_SHEET`], [`REPLACED_TEXT`], or `None` for other elements.
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -2108,6 +2119,12 @@ pub struct MutationRecord {
     /// it was. `None` for an insert and for every other kind.
     pub gap: Option<Gap>,
 }
+
+/// [`MutationRecord::old`] of a write that replaced every child: some of them held a `<style>` or a
+/// `<link rel=stylesheet>`.
+pub const REPLACED_SHEET: &str = "sheet";
+/// [`MutationRecord::old`] of a write that replaced every child: none of them was an element.
+pub const REPLACED_TEXT: &str = "text";
 
 /// The place a node left: the element before it among its siblings, `None` if it was the first element.
 /// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
@@ -2583,6 +2600,9 @@ impl DomBindings {
         if let Some(ua) = self.user_agent.borrow().as_deref() {
             child.set_user_agent(ua)?;
         }
+        if !self.framing.origins_above.borrow().is_empty() {
+            child.set_origins_above(self)?;
+        }
         Ok(child)
     }
 
@@ -2825,6 +2845,7 @@ impl DomBindings {
         let origin = parent.origin();
         self.runtime.borrow_mut().set_realm_origin(self.runtime.realm, &origin);
         self.broadcast.set_origin(&origin);
+        let _ = self.say_origin(&origin);
         *self.inherited_origin.borrow_mut() = Some(origin);
         self.canvases.borrow_mut().origin = parent.canvases.borrow().origin.clone();
         if parent.opaque() {
@@ -3406,7 +3427,7 @@ impl DomBindings {
         // they do not make a geometry read lay the page out.
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
-            self.dirty.note_unlogged();
+            self.dirty.note_unlogged("engine");
             // Whatever the embedder changed, a style-only build from before it is not current
             // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
             self.dirty.style_fresh.set(false);
@@ -3417,9 +3438,10 @@ impl DomBindings {
     /// Whether the invalidation pending (until `take_dirty`) holds a mark with no `MutationLog`
     /// record behind it: a sheet adopted or disabled, a write the log does not record, Web
     /// Animations' layer, or a `mark_dirty` from the embedder. Read before `take_dirty`. A dirty
-    /// set computed from the log alone is then not the whole of what changed (LPF1).
-    pub fn dirty_unlogged(&self) -> bool {
-        self.dirty.unlogged()
+    /// set computed from the log alone is then not the whole of what changed (LPF1). Answers the
+    /// last such mark's kind, for the logs.
+    pub fn dirty_unlogged(&self) -> Option<&'static str> {
+        self.dirty.unlogged().then(|| self.dirty.unlogged_kind.get())
     }
 
     /// Whether the invalidation pending (until `take_dirty`) holds anything

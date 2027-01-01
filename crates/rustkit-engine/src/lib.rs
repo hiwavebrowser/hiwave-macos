@@ -162,6 +162,11 @@ mod validity_bubble_tests;
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod has_reach;
+mod forced_read_log;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/has_reach_tests.rs"]
+mod has_reach_tests;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
@@ -1486,7 +1491,10 @@ mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
 mod engine_teardown;
+mod mse_audio;
 mod mse_decode;
+#[cfg(any(target_os = "macos", test))]
+mod mse_sound_queue;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;
@@ -1519,6 +1527,9 @@ mod ancestor_attribute_tests;
 #[cfg(test)]
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
+#[cfg(test)]
+#[path = "tests/query_escape_tests.rs"]
+mod query_escape_tests;
 #[cfg(test)]
 #[path = "tests/query_syntax_tests.rs"]
 mod query_syntax_tests;
@@ -5589,6 +5600,9 @@ mod element_identity_tests;
 #[path = "tests/scroll_wiring_tests.rs"]
 mod scroll_wiring_tests;
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_centre_tests.rs"]
+mod button_centre_tests;
 #[cfg(test)]
 #[path = "tests/button_children_tests.rs"]
 mod button_children_tests;

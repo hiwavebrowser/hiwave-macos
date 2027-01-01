@@ -85,6 +85,13 @@ pub fn parse<S: TreeSink>(html: &str, sink: S, scripting: bool) -> S {
     tree_builder::TreeBuilder::new(sink, scripting).parse(html)
 }
 
+/// [`parse`] for the document of an iframe's `srcdoc`, which is in no-quirks mode whatever its doctype, or without one.
+pub fn parse_srcdoc<S: TreeSink>(html: &str, sink: S, scripting: bool) -> S {
+    let mut builder = tree_builder::TreeBuilder::new(sink, scripting);
+    builder.srcdoc = true;
+    builder.parse(html)
+}
+
 /// Parse a fragment (§13.4), what `innerHTML` does: `html` as the contents
 /// of the `context` element, whose document has this `scripting` flag.
 pub fn parse_fragment<S: TreeSink>(html: &str, sink: S, context: FragmentContext, scripting: bool) -> S {

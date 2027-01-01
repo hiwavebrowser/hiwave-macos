@@ -25,6 +25,7 @@ mod addr;
 mod exchange;
 pub mod network;
 mod pool;
+mod session;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
@@ -45,6 +46,8 @@ mod no_body_tests;
 mod pool_tests;
 #[cfg(test)]
 mod redirect_method_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
@@ -1227,6 +1230,10 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        if reader.fill_buf().await?.is_empty() {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        exchange::heard();
         let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = Vec::new();

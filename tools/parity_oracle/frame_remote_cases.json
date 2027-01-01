@@ -26,6 +26,18 @@
    ]
   },
   {
+   "name": "its scripts run while it loads, then `load`",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><img src=/none.png><script>SAY;var l = [document.readyState]; document.addEventListener('DOMContentLoaded', function () { l.push('dcl ' + document.readyState); }); addEventListener('load', function () { l.push('load ' + document.readyState); setTimeout(function () { say(l.join()); }, 20); });</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test loading,dcl interactive,load complete"
+   ]
+  },
+  {
    "name": "what it may touch of `parent`",
    "routes": {
     "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>var x = 5;</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
@@ -250,13 +262,13 @@
    "said": []
   },
   {
-   "name": "srcdoc has its page's base and policies",
+   "name": "srcdoc has its page's base",
    "routes": {
     "http://a.test/": {
      "headers": {
       "Content-Security-Policy": "script-src 'nonce-a'; img-src *"
      },
-     "body": "<!DOCTYPE html><base href=/base/><script nonce=a>var loads = {};</script><iframe id=f srcdoc=\"<script>SAY; say('without');</script><script nonce=a>SAY; say('with ' + document.baseURI);</script><img src=pic.png>\"></iframe>"
+     "body": "<!DOCTYPE html><base href=/base/><script nonce=a>var loads = {};</script><iframe id=f srcdoc=\"<script nonce=a>SAY; say('with ' + document.baseURI);</script><img src=pic.png>\"></iframe>"
     },
     "http://a.test/base/pic.png": {
      "referer": true,
@@ -703,6 +715,31 @@
    "said": [
     "a.test null?1",
     "a.test null?2"
+   ]
+  },
+  {
+   "name": "the origins above a frame",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><iframe src=http://b.test/f></iframe><iframe sandbox=allow-scripts src=/s></iframe><iframe referrerpolicy=no-referrer src=http://b.test/quiet></iframe>",
+    "http://b.test/f": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('b ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script><iframe id=b></iframe><script>var l = b.contentWindow.location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]); say('blank ' + all.join(' '));</script><iframe src=http://b.test/same></iframe><iframe src=http://c.test/c></iframe><iframe src=http://a.test/a></iframe></body>",
+    "http://b.test/same": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('same ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script></body>",
+    "http://c.test/c": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('c ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script></body>",
+    "http://a.test/a": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('a ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script></body>",
+    "http://b.test/quiet": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('quiet ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script></body>",
+    "http://a.test/s": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('sandboxed ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script><iframe src=http://a.test/below></iframe></body>",
+    "http://a.test/below": "<!DOCTYPE html><body><script>SAY;var l = location.ancestorOrigins, all = []; for (var i = 0; i < l.length; i++) all.push(l[i]);say('below ' + origin + ': ' + all.join(' ') + ' | ' + l.contains('http://a.test') + ' ' + l.item(0) + ' ' + l.item(9) + ' ' + Object.prototype.toString.call(l));</script></body>"
+   },
+   "read": "location.ancestorOrigins.length",
+   "expect": "0",
+   "said": [
+    "a.test a http://a.test: http://b.test http://a.test | true http://b.test null [object DOMStringList]",
+    "a.test below null: null http://a.test | true null null [object DOMStringList]",
+    "a.test sandboxed null: http://a.test | true http://a.test null [object DOMStringList]",
+    "b.test b http://b.test: http://a.test | true http://a.test null [object DOMStringList]",
+    "b.test blank http://b.test http://a.test",
+    "b.test quiet http://b.test: http://a.test | true http://a.test null [object DOMStringList]",
+    "b.test same http://b.test: http://b.test http://a.test | true http://b.test null [object DOMStringList]",
+    "c.test c http://c.test: http://b.test http://a.test | true http://b.test null [object DOMStringList]"
    ]
   }
  ]

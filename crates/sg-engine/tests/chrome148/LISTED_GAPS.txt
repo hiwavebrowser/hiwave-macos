@@ -1,0 +1,13 @@
+==== sg-case 22f4b318058d2e35
+ownKeys
+proto
+desc b
+proto
+desc a
+["own","a"]
+# ok
+==== sg-case b59ee2aea4650a12
+desc b
+desc c
+["a","c"]
+# ok

@@ -667,6 +667,12 @@ fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
     }
 }
 
+/// `localStorage` of every origin whose host ends with `host` is empty again.
+#[cfg(test)]
+pub(crate) fn forget_local_of(host: &str) {
+    with(|s| s.local.retain(|partition, _| !partition.origin.ends_with(host)));
+}
+
 /// Wait for queued `localStorage` writes to reach the file (app exit). True when they did, or
 /// when nothing is kept on disk.
 pub(crate) fn flush() -> bool {

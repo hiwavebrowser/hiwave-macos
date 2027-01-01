@@ -108,4 +108,6 @@ const COLLECTION_LIMIT: &[&str] = &[
 #[test]
 fn a_full_collection_answers_as_in_chrome() {
     as_chrome_in("COLLECTION_LIMIT", showing(COLLECTION_LIMIT), |stress| SgEngine::with_table_most(stress, 64));
+    let browsers = |stress| SgEngine::over(HeapStore::with_seed(REGISTERS, stress, 1).with_table_most(64));
+    as_chrome_in("COLLECTION_LIMIT", showing(COLLECTION_LIMIT), browsers);
 }

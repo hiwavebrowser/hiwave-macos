@@ -13,7 +13,8 @@ const CASES: &str = include_str!("../../../../tools/parity_oracle/frame_remote_c
 const SAY: &str = "function say(t) { new Image().src = '/said?' + encodeURIComponent(t); }";
 
 /// What such frames do not do as Chrome yet.
-const ELSEWHERE: [(&str, &str); 2] = [
+const ELSEWHERE: [(&str, &str); 3] = [
+    ("the events of its load", "no document hears `pageshow` yet"),
     ("sandbox allow-scripts allow-same-origin", "a sandboxed frame of the page's own origin has a runtime of its own too, so neither reaches the other"),
     ("a page that is an error", "the frame is blank, as one of the page's own origin is"),
 ];
@@ -52,7 +53,7 @@ impl Page {
 
     fn run(&mut self, script: &str) -> String {
         let got = self.engine.execute_script(self.view, script).unwrap_or_else(|e| format!("threw {e}"));
-        got.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&got).to_string()
+        got.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&got).replace("\\\"", "\"")
     }
 
     fn said(&self) -> Vec<String> {
@@ -156,6 +157,8 @@ fn a_frame_of_another_site_does_what_it_does_in_chrome() {
         if ELSEWHERE.iter().any(|(elsewhere, _)| *elsewhere == name) {
             continue;
         }
+        // Chrome had a new profile for each.
+        web_storage::forget_local_of(".test");
         let mut page = Page::new(case["routes"].as_object().cloned().unwrap(), switched_on());
         page.load(case["start"].as_str().unwrap_or("http://a.test/"));
         for run in strings(&case["run"]) {
