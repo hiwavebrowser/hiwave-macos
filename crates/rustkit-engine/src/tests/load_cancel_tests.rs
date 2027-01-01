@@ -234,6 +234,11 @@ fn sources(engine: &Engine, view: EngineViewId) -> Vec<(String, ScriptOutcome)> 
         .collect()
 }
 
+/// How much of the page's text is kept for `document.write`: nothing once the load is over.
+fn page_text_kept(engine: &Engine, view: EngineViewId) -> usize {
+    engine.views[&view].doc.bindings.as_ref().expect("bindings").page_text_kept()
+}
+
 /// The page after a cancelled load: a plain one with a script that runs.
 const NEXT: &str = "<html><head><title>next</title></head><body><p>next</p>\
 <img src=/next.jpg><script>document.title = 'next ran';</script></body></html>";
@@ -354,6 +359,7 @@ fn cancel_a_spinning_load_with_twenty_slow_subresources(point: Point) {
         Point::SubresourcesHeld => {
             assert!(log.is_empty(), "the spin never started: {log:?}");
             assert_eq!(server.held_answered.load(Ordering::SeqCst), 0);
+            assert_eq!(page_text_kept(&engine, view), 0);
         }
         Point::Spinning => {
             assert!(
@@ -687,6 +693,7 @@ fn a_cancel_during_a_render_blocking_sheet_lays_out_the_committed_document() {
     assert_eq!(engine.get_url(view), Some(server.url("/second")));
     assert_eq!(engine.get_title(view).as_deref(), Some("second"));
     assert!(!engine.views[&view].initial_layout_deferred);
+    assert_eq!(page_text_kept(&engine, view), 0);
     assert!(
         engine.views[&view].external_stylesheets.is_empty(),
         "the held sheet was not applied"

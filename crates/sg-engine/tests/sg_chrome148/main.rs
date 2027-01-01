@@ -40,6 +40,7 @@ mod iteration;
 mod iterator;
 mod json;
 mod limits;
+mod listing;
 mod map;
 mod math;
 mod modules;
@@ -274,6 +275,41 @@ fn against_recorded_at<S: Store + 'static>(
 
 fn store_name<S>() -> &'static str {
     std::any::type_name::<S>().rsplit("::").next().unwrap_or_default()
+}
+
+/// A program this engine does not answer as Chrome does, for a reason a list does not go into.
+struct Gap {
+    program: &'static str,
+    /// What it answers instead, as `render` gives it, or the reason it stops for.
+    engine: Result<&'static str, &'static str>,
+    why: &'static str,
+}
+
+/// Each of `gaps` after `help`: the engine must answer what the gap says, and Chrome's recorded answer must be another
+/// one. A gap that was closed fails here, and its program then belongs in a list that is [`as_chrome`].
+fn known_gaps(list: &str, help: &str, gaps: &'static [Gap]) {
+    let programs: Vec<String> = gaps.iter().map(|gap| format!("{help}{}", gap.program)).collect();
+    if std::env::var("SG_CORPUS_DIR").is_ok() {
+        return as_chrome(list, programs);
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    on_script_thread(move || {
+        for ((gap, source), (hash, chrome)) in gaps.iter().zip(programs).zip(cases) {
+            assert_eq!(fnv64(&source), hash, "changed since it was recorded: {source}");
+            assert_ne!(gap.engine, Ok(chrome.as_str()), "no gap: {}", gap.why);
+            for stress in [0, 1] {
+                let simple = SgEngine::with_stress(stress).try_run(&source);
+                let browsers = in_browsers_store(stress).try_run(&source);
+                let compiled = in_browsers_store(stress).compiling_at_first_call().try_run(&source);
+                for (store, got) in [("Model", simple), ("HeapStore", browsers), ("HeapStore, compiled at the first call", compiled)] {
+                    let got = got.map(|o| o.render());
+                    let got = got.as_deref().map_err(String::as_str);
+                    assert_eq!(got, gap.engine, "{store}, stress {stress}, {}\n{source}\n--- chrome\n{chrome}", gap.why);
+                }
+            }
+        }
+    });
 }
 
 /// As [`as_chrome`], for a list the engine does not answer in full yet: a program may stop as unsupported, with

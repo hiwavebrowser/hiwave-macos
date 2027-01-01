@@ -20,6 +20,8 @@ impl JitHost for Host {
     fn jit_store_global(&self, _: JitFrame<'_>, _: u16, _: u8, _: bool) -> u32 { EXIT_STOPPED }
     fn jit_load_env(&self, _: u32, _: u8, _: u8, _: u8, _: u16) {}
     fn jit_store_env(&self, _: u32, _: u8, _: u8, _: u16, _: u8) {}
+    fn jit_get_typed_elem(&self, _: u32, _: u8, _: u8, _: u8) -> bool { false }
+    fn jit_set_typed_elem(&self, _: u32, _: u8, _: u8, _: u8) -> bool { false }
     fn jit_call_op(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8, _: u16, _: u8) -> u32 { EXIT_STOPPED }
     fn jit_call_getter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { EXIT_STOPPED }
     fn jit_call_setter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { EXIT_STOPPED }

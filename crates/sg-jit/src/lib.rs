@@ -39,6 +39,8 @@ pub const IC_PROTO_SETTER: u8 = 9;
 pub const IC_PROTO_MISSING: u8 = 10;
 pub const IC_KEYED_OWN_INLINE: u8 = 11;
 pub const IC_KEYED_OWN_OVERFLOW: u8 = 12;
+/// The elements of a typed array of numbers, whatever its buffer has become.
+pub const IC_ELEM_TYPED: u8 = 13;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -340,6 +342,8 @@ pub struct JitHelpers {
     pub set_prop_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32, u32) -> u32,
     pub get_elem_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
     pub set_elem_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32, u32) -> u32,
+    pub get_typed_elem: extern "C" fn(*mut JitCtx, u32, u32, u32) -> u32,
+    pub set_typed_elem: extern "C" fn(*mut JitCtx, u32, u32, u32) -> u32,
     pub load_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
     pub store_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
     /// 0, or `EXIT_PANIC`; so do `store_env` and `write_barrier`.
@@ -411,6 +415,11 @@ pub trait JitHost {
     fn jit_load_env(&self, base: u32, d: u8, env: u8, depth: u8, slot: u16);
     /// Executes `StoreEnv`.
     fn jit_store_env(&self, base: u32, env: u8, depth: u8, slot: u16, a: u8);
+    /// `r[d] = r[o][r[k]]` for `IC_ELEM_TYPED`, where the key is an int32 that is not negative. `false`, and nothing is
+    /// done, where the slow path has to see to it. Runs no code of the program and does not collect.
+    fn jit_get_typed_elem(&self, base: u32, d: u8, o: u8, k: u8) -> bool;
+    /// `r[o][r[k]] = r[a]`, as [`JitHost::jit_get_typed_elem`]. `false` also for a value whose conversion runs code.
+    fn jit_set_typed_elem(&self, base: u32, o: u8, k: u8, a: u8) -> bool;
     /// Slow path for `Call` (`kind=0`), `Construct` (`kind=1`), `ConstructAs` (`kind=2`).
     /// Also populates `CallIc[fb]` when the callee is a fast-callable compiled script function.
     #[allow(clippy::too_many_arguments)]

@@ -1,0 +1,69 @@
+==== sg-case b710d13988065553
+["{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":\"undefined\",\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"
+["{\"value\":\"undefined\",\"writable\":true,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":\"undefined\",\"writable\":true,\"enumerable\":false,\"configurable\":false}"] "{\"value\":\"undefined\",\"writable\":true,\"enumerable\":false,\"configurable\":false}"
+["{\"get\":\"f g\",\"set\":\"undefined\",\"enumerable\":false,\"configurable\":false}"] [true,"{\"get\":\"f g\",\"set\":\"undefined\",\"enumerable\":true,\"configurable\":true}"] "{\"get\":\"f g\",\"set\":\"undefined\",\"enumerable\":false,\"configurable\":false}"
+["{\"get\":\"undefined\",\"set\":\"f s\",\"enumerable\":false,\"configurable\":false}"] [true,"{\"get\":\"undefined\",\"set\":\"f s\",\"enumerable\":true,\"configurable\":true}"] "{\"get\":\"undefined\",\"set\":\"f s\",\"enumerable\":false,\"configurable\":false}"
+["{\"get\":\"f g\",\"set\":\"f s\",\"enumerable\":true,\"configurable\":false}"] [true,"{\"get\":\"f g\",\"set\":\"f s\",\"enumerable\":true,\"configurable\":true}"] "{\"get\":\"f g\",\"set\":\"f s\",\"enumerable\":true,\"configurable\":false}"
+["{\"get\":\"undefined\",\"set\":\"undefined\",\"enumerable\":false,\"configurable\":false}"] [true,"{\"get\":\"undefined\",\"set\":\"undefined\",\"enumerable\":true,\"configurable\":true}"] "{\"get\":\"undefined\",\"set\":\"undefined\",\"enumerable\":false,\"configurable\":false}"
+TypeError: Getter must be a function: null TypeError: Getter must be a function: null TypeError: Getter must be a function: null
+TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5
+TypeError: Setter must be a function: x TypeError: Setter must be a function: x TypeError: Setter must be a function: x
+TypeError: Setter must be a function: #<Object> TypeError: Setter must be a function: #<Object> TypeError: Setter must be a function: #<Object>
+TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5 TypeError: Getter must be a function: 5
+["{\"value\":2,\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":2,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":2,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":7,\"writable\":false,\"enumerable\":true,\"configurable\":false}"] [true,"{\"value\":7,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":7,\"writable\":false,\"enumerable\":true,\"configurable\":false}"
+TypeError: Property description must be an object: null TypeError: Property description must be an object: null TypeError: Property description must be an object: null
+TypeError: Property description must be an object: undefined TypeError: Property description must be an object: undefined TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: 5 TypeError: Property description must be an object: 5 TypeError: Property description must be an object: 5
+TypeError: Property description must be an object: value TypeError: Property description must be an object: value TypeError: Property description must be an object: value
+TypeError: Property description must be an object: Symbol(d) TypeError: Property description must be an object: Symbol(d) TypeError: Property description must be an object: Symbol(d)
+["{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+["{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"] [true,"{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}"] "{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+# ok
+==== sg-case 881f8026ac46eabb
+"{\"value\":\"up\",\"writable\":false,\"enumerable\":true,\"configurable\":false}"
+"{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":true}"
+"{\"value\":\"got\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":\"hidden\",\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":2,\"writable\":false,\"enumerable\":true,\"configurable\":false}"
+"{\"value\":1,\"writable\":true,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":2,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":3,\"writable\":false,\"enumerable\":true,\"configurable\":false}"
+"{\"value\":4,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":5,\"writable\":false,\"enumerable\":false,\"configurable\":false}"
+"{\"value\":1,\"writable\":false,\"enumerable\":true,\"configurable\":false}"
+has enumerable,get enumerable,has configurable,has value,get value,has writable,has get,has set
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+enumerable,configurable,value,writable,get,set
+# ok
+==== sg-case 86c57f2168b69f98
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+["{\"value\":1,\"writable\":false,\"enumerable\":true,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":true,\"configurable\":true}"]
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+asked
+asked
+["{\"value\":1,\"writable\":true,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":true,\"enumerable\":false,\"configurable\":true}"]
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> {}
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+TypeError: Setter must be a function: 5 TypeError: Setter must be a function: 5
+["{\"value\":1,\"writable\":false,\"enumerable\":false,\"configurable\":false}","{\"value\":\"undefined\",\"writable\":false,\"enumerable\":false,\"configurable\":true}"]
+# ok
+==== sg-case dd2e936f2a081e9d
+{"a":{"value":1,"writable":false,"enumerable":false,"configurable":false},"b":{"get":"undefined","set":"undefined","enumerable":true,"configurable":false}}
+TypeError: Property description must be an object: 5 TypeError: Getter must be a function: 1
+100 199 true {"value":{"i":7,"v":{"big":1}},"writable":false,"enumerable":false,"configurable":true}
+["value","configurable"] {"value":1,"configurable":true}
+"{\"value\":1,\"writable\":false,\"enumerable\":true,\"configurable\":true}"
+# ok

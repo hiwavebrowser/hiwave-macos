@@ -193,6 +193,16 @@
             }
             return null;
         },
+        // What the parser did with written text (js/10_document_write.js), in its order.
+        parsed: function (changes, wrap) {
+            function node(id) { return id === null ? null : wrap(id); }
+            for (var i = 0; i < changes.length; i++) {
+                var c = changes[i], to = wrap(c[1]);
+                if (c[0] === 'node') queue('childList', to, { added: [wrap(c[2])], prev: node(c[3]), next: node(c[4]) });
+                else if (c[0] === 'text') queue('characterData', to, { oldValue: c[2] });
+                else queue('attributes', to, { name: c[2], oldValue: null });
+            }
+        },
         batch: function (delta) {
             depth += delta;
             merging = depth > 0 ? merging || new Map() : null;

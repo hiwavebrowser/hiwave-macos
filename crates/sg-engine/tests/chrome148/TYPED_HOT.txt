@@ -1,0 +1,191 @@
+==== sg-case 9d1b8d1bb70725fc
+Uint8Array 0,0,1,255,1,2,255,0,254,255,127,128,255,0,1,128,127,255,0,255,0,255,0,0,255,255,0,0,0,0,0,0,0,224,239,240,1,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Int8Array 0,0,1,-1,1,2,-1,0,-2,-1,127,-128,-1,0,1,-128,127,-1,0,-1,0,-1,0,0,-1,-1,0,0,0,0,0,0,0,-32,-17,-16,1,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Uint16Array 0,0,1,65535,1,2,65535,0,254,255,127,128,255,256,257,65408,65407,32767,32768,65535,0,65535,0,0,65535,65535,0,58368,7168,0,0,0,0,65504,65519,65520,1,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Int16Array 0,0,1,-1,1,2,-1,0,254,255,127,128,255,256,257,-128,-129,32767,-32768,-1,0,-1,0,0,-1,-1,0,-7168,7168,0,0,0,0,-32,-17,-16,1,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Uint32Array 0,0,1,4294967295,1,2,4294967295,0,254,255,127,128,255,256,257,4294967168,4294967167,32767,32768,65535,65536,2147483647,2147483648,2147483648,2147483647,4294967295,0,1410065408,2884901888,0,0,0,0,65504,65519,65520,16777217,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Int32Array 0,0,1,-1,1,2,-1,0,254,255,127,128,255,256,257,-128,-129,32767,32768,65535,65536,2147483647,-2147483648,-2147483648,2147483647,-1,0,1410065408,-1410065408,0,0,0,0,65504,65519,65520,16777217,0,0,0,0,0,1,0,0,0,7,16,0,0,0
+Uint8ClampedArray 0,0,1,0,2,2,0,0,254,255,127,128,255,255,255,0,0,255,255,255,255,255,255,0,0,255,255,255,0,255,0,0,0,255,255,255,255,0,255,0,255,0,1,0,0,0,7,16,0,0,0
+Float32Array 0,-0,1,-1,1.5,2.5,-1.5,0.5,254.5,255.5,127,128,255,256,257,-128,-129,32767,32768,65535,65536,2147483648,2147483648,-2147483648,-2147483648,4294967296,4294967296,10000000000,-10000000000,Infinity,-Infinity,0,1.0000000116860974e-7,65504,65519.98828125,65520,16777216,0.10000000149011612,9007199254740992,NaN,Infinity,-Infinity,1,0,0,NaN,7,16,NaN,0,-0
+Float64Array 0,-0,1,-1,1.5,2.5,-1.5,0.5,254.5,255.5,127,128,255,256,257,-128,-129,32767,32768,65535,65536,2147483647,2147483648,-2147483648,-2147483649,4294967295,4294967296,10000000000,-10000000000,1e+300,-1e+300,5e-324,1e-7,65504,65519.99,65520,16777217,0.1,9007199254740992,NaN,Infinity,-Infinity,1,0,0,NaN,7,16,NaN,0,-0
+Float16Array 0,-0,1,-1,1.5,2.5,-1.5,0.5,254.5,255.5,127,128,255,256,257,-128,-129,32768,32768,Infinity,Infinity,Infinity,Infinity,-Infinity,-Infinity,Infinity,Infinity,Infinity,-Infinity,Infinity,-Infinity,0,1.1920928955078125e-7,65504,65504,Infinity,Infinity,0.0999755859375,Infinity,NaN,Infinity,-Infinity,1,0,0,NaN,7,16,NaN,0,-0
+BigInt64Array bigint0,bigint1,bigint-1,bigint-9223372036854775808,bigint5,bigint7,bigint1 0 undefined
+TypeError | 
+TypeError | 
+TypeError | 
+BigUint64Array bigint0,bigint1,bigint18446744073709551615,bigint9223372036854775808,bigint5,bigint7,bigint1 0 undefined
+TypeError | 
+TypeError | 
+TypeError | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+# ok
+==== sg-case 97e52321c8536fef
+16,2,5,0,5,0 | plain
+1,0,5,undefined,undefined,undefined | shrink
+32,2,7,0,7,0 | grow
+32,2,7,8,7,8 | text
+32,2,7,8,7,8 | beyond
+RangeError: stop | throws
+0,0,undefined,undefined,undefined,undefined | gone
+0,0,undefined,undefined,undefined,undefined | after
+undefined | 
+16,2,5,0,5,0 | plain
+1,0,5,undefined,undefined,undefined | shrink
+32,2,7,0,7,0 | grow
+32,2,7,8,7,8 | text
+32,2,7,8,7,8 | beyond
+RangeError: stop | throws
+0,0,undefined,undefined,undefined,undefined | gone
+0,0,undefined,undefined,undefined,undefined | after
+undefined | 
+8,2,5,0,5,0 | plain
+1,0,5,undefined,undefined,undefined | shrink
+16,2,7,0,7,0 | grow
+16,2,7,8,7,8 | text
+16,2,7,8,7,8 | beyond
+RangeError: stop | throws
+0,0,undefined,undefined,undefined,undefined | gone
+0,0,undefined,undefined,undefined,undefined | after
+undefined | 
+2,2,5,0,5,0 | plain
+1,0,5,undefined,undefined,undefined | shrink
+4,2,7,0,7,0 | grow
+4,2,7,8,7,8 | text
+4,2,7,8,7,8 | beyond
+RangeError: stop | throws
+0,0,undefined,undefined,undefined,undefined | gone
+0,0,undefined,undefined,undefined,undefined | after
+undefined | 
+# ok
+==== sg-case 72e76fd0b13259bd
+Uint8Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Int8Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Uint16Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Int16Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Uint32Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Int32Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Uint8ClampedArray 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Float32Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Float64Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+Float16Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+BigInt64Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+BigUint64Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
+# ok
+==== sg-case cf4a5590d376d64d
+9 | 
+9 | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+9 | 
+undefined | 
+9 | 
+9 | 
+9 | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+9 | 
+9 | 
+9 | 
+9 | 
+9 | 
+0,1,2,01,x,null,undefined,true,Symbol(Symbol.iterator) 9,9,9,undefined
+77 9 1
+undefined 1
+undefined | 
+undefined | 
+undefined | 
+200 | 
+201 | 
+undefined | 
+7| | 
+TypeError: Cannot freeze array buffer views with elements | 
+false true true true false
+TypeError: Cannot set property length of [object Object] which has only a getter | 
+4|4|0,5,6, | 
+TypeError | 
+1 | 
+TypeError | 
+TypeError | 
+# ok
+==== sg-case 78876a704ca1c60a
+1,1,1,1,1,1,1,1,1,1,1.5,7,undefined,s,s,1,0,p0,5,undefined,undefined
+2,2,2,2,2,2,2,2,2,2,2.5,8,one,t,t,undefined,0,p1,6,undefined,undefined
+3,3,3,3,3,3,3,3,3,3,undefined,9,two,r,r,3,0,p2,undefined,undefined,undefined
+undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,p3,undefined,undefined,undefined
+1,1,1,1,1,1,1,1,1,1,1.5,7,undefined,s,s,1,0,p0,5,undefined,undefined
+2,2,2,2,2,2,2,2,2,2,2.5,8,one,t,t,undefined,0,p1,6,undefined,undefined
+TypeError | 
+TypeError | 
+63.5,2,undefined 3,54,undefined undefined
+8 0.10000000149011612
+513
+2249250 14972.5 2248500
+# ok
+==== sg-case 58c13415caa48e77
+NaN number 1.401298464324817e-45 NaN NaN 2146959360
+a NaN again
+NaN number 7.006492321624085e-45 NaN NaN 4294443008
+a NaN again
+NaN number 1.401298464324817e-45 NaN NaN 2146435072
+a NaN again
+NaN number 6.849406763773273e-41 NaN NaN 4294500013
+a NaN again
+NaN number 9.80908925027372e-45 NaN NaN 4294836224
+a NaN again
+-0 number 0 -0 -0 2147483648
+2147483648 0
+Infinity number 0 NaN NaN 2146435072
+2146435072 0
+2.121995791e-314 number 0 1.401298464324817e-45 0 1
+1 0
+# ok

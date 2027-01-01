@@ -20,9 +20,10 @@ use tokio_rustls::client::TlsStream;
 
 use crate::addr::{is_local_name, AddressPolicy, Resolve};
 use crate::exchange::{self, Connection};
+use crate::session::{self, changes_nothing, Check, Driven, Failed, Line, Moment, Session, Watch};
 use crate::{
     network, add_header, answered, body_cap, decode_content_encoding_capped, h2_client_builder,
-    h2_request_headers, h2_response_error, Client, HttpError, NegotiatedProtocol, RawResponse,
+    h2_request_headers, Client, HttpError, NegotiatedProtocol, RawResponse,
 };
 use http::{HeaderMap, Method, Version};
 use tracing::debug;
@@ -38,7 +39,7 @@ const H1_MAX_IDLE_PER_HOST: usize = 6;
 const H1_MAX_IDLE_TOTAL: usize = 64;
 /// How long an idle HTTP/1.1 socket may sit in the pool before being discarded.
 const H1_IDLE_TTL: Duration = Duration::from_secs(60);
-/// How long an idle HTTP/2 session may sit unused before being evicted.
+/// How long an HTTP/2 connection may bring nothing before a new request goes to another.
 const H2_IDLE_TTL: Duration = Duration::from_secs(120);
 
 /// Distinguishes address-policy domains in pool keys so connections vetted under one policy
@@ -138,12 +139,7 @@ impl AsyncWrite for H1Stream {
 
 struct IdleH1 {
     reader: BufReader<H1Stream>,
-    stored_at: Instant,
-}
-
-struct H2Entry {
-    sender: h2::client::SendRequest<Bytes>,
-    last_used: Instant,
+    stored_at: Moment,
 }
 
 struct DnsEntry {
@@ -263,7 +259,7 @@ struct H1PoolState {
 
 #[derive(Default)]
 struct H2PoolState {
-    sessions: HashMap<PoolKey, H2Entry>,
+    sessions: HashMap<PoolKey, Session>,
     /// Origins that recently negotiated HTTP/1.1 over TLS: skip H2 singleflight so parallel
     /// HTTP/1.1 HTTPS requests can open up to 6 concurrent sockets without waiting on each other.
     h1_known: HashMap<PoolKey, Instant>,
@@ -278,6 +274,7 @@ struct H2PoolState {
 /// profile while tests default to an isolated pool per client.
 #[derive(Default)]
 pub struct ConnectionPool {
+    check: Check,
     dns: DnsCache,
     h1: Mutex<H1PoolState>,
     h2: Mutex<H2PoolState>,
@@ -313,12 +310,21 @@ impl Drop for H2ConnectGuard {
 
 /// A connection just opened, and what it speaks.
 enum Dialed {
-    H2(h2::client::SendRequest<Bytes>),
+    H2(Session),
     Http1(BufReader<H1Stream>),
 }
 
+/// What came of a request over an idle HTTP/1.1 connection.
+enum Idle {
+    /// There is none.
+    None,
+    Answered(Result<RawResponse, HttpError>),
+    /// It was closed, and the request may be sent on another.
+    Again,
+}
+
 pub(crate) enum H2Lookup {
-    Ready(h2::client::SendRequest<Bytes>),
+    Ready(Session),
     /// Made under the pool's lock: a handshake that ends before it is waited for still wakes it.
     Wait(OwnedNotified),
     Connect(H2ConnectGuard),
@@ -332,6 +338,11 @@ impl ConnectionPool {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_check(check: Check) -> Self {
+        Self { check, ..Self::default() }
+    }
+
     pub(crate) fn dns(&self) -> &DnsCache {
         &self.dns
     }
@@ -340,16 +351,16 @@ impl ConnectionPool {
     pub(crate) fn take_h1(&self, key: &PoolKey) -> Option<BufReader<H1Stream>> {
         let mut guard = self.h1.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *guard;
-        let now = Instant::now();
         let queue = state.by_key.get_mut(key)?;
         // LIFO favors the most recently used socket (least likely to have been closed by server).
         while let Some(idle) = queue.pop_back() {
             state.total = state.total.saturating_sub(1);
-            if now.saturating_duration_since(idle.stored_at) < H1_IDLE_TTL {
+            let IdleH1 { mut reader, stored_at } = idle;
+            if stored_at.ago() < H1_IDLE_TTL && is_open(&mut reader) {
                 if queue.is_empty() {
                     state.by_key.remove(key);
                 }
-                return Some(idle.reader);
+                return Some(reader);
             }
         }
         state.by_key.remove(key);
@@ -364,13 +375,12 @@ impl ConnectionPool {
         }
         let mut guard = self.h1.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *guard;
-        let now = Instant::now();
         // Prune expired entries opportunistically when near the global cap.
         if state.total >= H1_MAX_IDLE_TOTAL {
             let mut removed = 0usize;
             state.by_key.retain(|_, q| {
                 let before = q.len();
-                q.retain(|idle| now.saturating_duration_since(idle.stored_at) < H1_IDLE_TTL);
+                q.retain(|idle| idle.stored_at.ago() < H1_IDLE_TTL);
                 removed += before - q.len();
                 !q.is_empty()
             });
@@ -382,7 +392,7 @@ impl ConnectionPool {
                 .by_key
                 .iter()
                 .filter_map(|(k, q)| q.front().map(|idle| (k.clone(), idle.stored_at)))
-                .min_by_key(|(_, t)| *t)
+                .min_by_key(|(_, t)| t.order())
                 .map(|(k, _)| k);
             if let Some(old_k) = oldest_key {
                 if let Some(q) = state.by_key.get_mut(&old_k) {
@@ -400,7 +410,7 @@ impl ConnectionPool {
             q.pop_front();
             state.total = state.total.saturating_sub(1);
         }
-        q.push_back(IdleH1 { reader, stored_at: now });
+        q.push_back(IdleH1 { reader, stored_at: Moment::now() });
         state.total += 1;
     }
 
@@ -409,10 +419,10 @@ impl ConnectionPool {
     pub(crate) fn lookup_or_connect_h2(self: &Arc<Self>, key: &PoolKey) -> H2Lookup {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if let Some(entry) = state.sessions.get_mut(key) {
-            if now.saturating_duration_since(entry.last_used) < H2_IDLE_TTL {
-                entry.last_used = now;
-                return H2Lookup::Ready(entry.sender.clone());
+        if let Some(session) = state.sessions.get(key) {
+            // What counts is what came in: a request is no sign that the connection lives.
+            if session.line.pulse.age() < H2_IDLE_TTL {
+                return H2Lookup::Ready(session.clone());
             }
             state.sessions.remove(key);
         }
@@ -439,30 +449,32 @@ impl ConnectionPool {
     }
 
     /// Register a newly negotiated HTTP/2 multiplexed session for `key`.
-    pub(crate) fn put_h2(&self, key: PoolKey, sender: h2::client::SendRequest<Bytes>) {
+    pub(crate) fn put_h2(&self, key: PoolKey, session: Session) {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
         state.h1_known.remove(&key);
-        state.sessions.insert(
-            key,
-            H2Entry {
-                sender,
-                last_used: Instant::now(),
-            },
-        );
+        state.sessions.insert(key, session);
     }
 
-    /// Remove a dead or GOAWAY'd HTTP/2 session for `key`.
-    pub(crate) fn remove_h2(&self, key: &PoolKey) {
+    #[cfg(test)]
+    pub(crate) fn h2_sessions(&self) -> Vec<Session> {
+        self.h2.lock().unwrap().sessions.values().cloned().collect()
+    }
+
+    /// This connection takes no new requests; another that is there for `key` by now stays.
+    pub(crate) fn remove_h2(&self, key: &PoolKey, line: &Arc<Line>) {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
-        state.sessions.remove(key);
+        if state.sessions.get(key).is_some_and(|session| Arc::ptr_eq(&session.line, line)) {
+            state.sessions.remove(key);
+        }
     }
 }
 
-pub(crate) fn is_idempotent(method: &Method) -> bool {
-    matches!(
-        *method,
-        Method::GET | Method::HEAD | Method::OPTIONS | Method::PUT | Method::DELETE
-    )
+/// Whether an idle connection is one still: a server that closed it, or says something nobody asked for,
+/// is seen before a request is written.
+fn is_open(reader: &mut BufReader<H1Stream>) -> bool {
+    let mut byte = [0u8; 1];
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    std::pin::Pin::new(reader.get_mut()).poll_read(&mut cx, &mut tokio::io::ReadBuf::new(&mut byte)).is_pending()
 }
 
 pub(crate) fn response_allows_keep_alive(version: Version, headers: &HeaderMap) -> bool {
@@ -498,68 +510,98 @@ impl Client {
         body: &Option<Bytes>,
     ) -> Result<RawResponse, HttpError> {
         let key = PoolKey::new("https", host, port, self.policy_tag);
-        let retryable = is_idempotent(method);
-        let mut h2_retries = 0u8;
+        // A request is sent again once at most, and then on a connection that was not idle.
+        let mut repeated = false;
         loop {
-            if let Some(mut reader) = self.pool.take_h1(&key) {
-                match self
-                    .send_request_buffered(&mut reader, host, method, url, headers, body)
-                    .await
-                {
-                    Ok((raw, reusable)) => {
-                        if reusable {
-                            self.pool.put_h1(key, reader);
-                        }
-                        return Ok(raw);
-                    }
-                    Err(_) if retryable && exchange::current_status().is_none() => {
-                        // Stale idle HTTP/1.1 socket closed by peer before response headers; redial.
-                    }
-                    Err(e) => return Err(e),
+            if !repeated {
+                match self.over_idle_http1(&key, host, method, url, headers, body).await {
+                    Idle::None => {}
+                    Idle::Answered(answer) => return answer,
+                    Idle::Again => repeated = true,
                 }
             }
 
-            let guard = match self.pool.lookup_or_connect_h2(&key) {
-                H2Lookup::Ready(sender) => {
-                    match self.send_request_h2_on(sender, method, url, headers, body).await {
-                        Ok(raw) => return Ok(raw),
-                        Err(e)
-                            if retryable
-                                && h2_retries == 0
-                                && exchange::current_status().is_none() =>
-                        {
-                            self.pool.remove_h2(&key);
-                            h2_retries += 1;
-                            debug!(error = %e, "Retrying on fresh H2 connection after pooled session error");
-                            continue;
-                        }
-                        Err(e) => {
-                            self.pool.remove_h2(&key);
-                            return Err(e);
-                        }
-                    }
-                }
+            let (session, reused) = match self.pool.lookup_or_connect_h2(&key) {
+                H2Lookup::Ready(session) => (session, true),
                 H2Lookup::Wait(ended) => {
                     ended.await;
                     continue;
                 }
-                H2Lookup::Connect(guard) => Some(guard),
-                H2Lookup::KnownHttp1 => None,
+                H2Lookup::Connect(guard) => match self.dial(&key, host, Some(guard)).await? {
+                    Dialed::H2(session) => (session, false),
+                    Dialed::Http1(reader) => return self.over_new_http1(key, reader, host, method, url, headers, body).await,
+                },
+                H2Lookup::KnownHttp1 => match self.dial(&key, host, None).await? {
+                    Dialed::H2(session) => (session, false),
+                    Dialed::Http1(reader) => return self.over_new_http1(key, reader, host, method, url, headers, body).await,
+                },
             };
-
-            match self.dial(&key, host, guard).await? {
-                Dialed::H2(sender) => return self.send_request_h2_on(sender, method, url, headers, body).await,
-                Dialed::Http1(mut reader) => {
-                    let (raw, reusable) = self
-                        .send_request_buffered(&mut reader, host, method, url, headers, body)
-                        .await?;
-                    if reusable {
-                        self.pool.put_h1(key, reader);
+            let line = Arc::clone(&session.line);
+            let answer = match line.about_to_send(method).await {
+                Ok(()) => {
+                    let _watch = Watch::new(&self.pool, &key, Arc::clone(&line), self.config.timeout);
+                    self.send_request_h2_on(session.sender, Some(&line), method, url, headers, body).await
+                }
+                Err(ended) => Err(ended),
+            };
+            match answer {
+                Ok(raw) => return Ok(raw),
+                Err(failed) => {
+                    self.pool.remove_h2(&key, &line);
+                    if repeated || !failed.may_repeat(method, reused) {
+                        return Err(failed.error);
                     }
-                    return Ok(raw);
+                    debug!(error = %failed.error, how = ?failed.how, "sent again on a new connection");
+                    repeated = true;
                 }
             }
         }
+    }
+
+    /// The request over an idle HTTP/1.1 connection, if there is one.
+    async fn over_idle_http1(
+        &self,
+        key: &PoolKey,
+        host: &str,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> Idle {
+        let Some(mut reader) = self.pool.take_h1(key) else {
+            return Idle::None;
+        };
+        exchange::begin();
+        match self.send_request_buffered(&mut reader, host, method, url, headers, body).await {
+            Ok((raw, reusable)) => {
+                if reusable {
+                    self.pool.put_h1(key.clone(), reader);
+                }
+                Idle::Answered(Ok(raw))
+            }
+            // The server closed it while it was idle.
+            Err(_) if exchange::nothing_sent() => Idle::Again,
+            Err(HttpError::IoError(_)) if changes_nothing(method) && exchange::nothing_heard() => Idle::Again,
+            Err(e) => Idle::Answered(Err(e)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn over_new_http1(
+        &self,
+        key: PoolKey,
+        mut reader: BufReader<H1Stream>,
+        host: &str,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> Result<RawResponse, HttpError> {
+        let (raw, reusable) = self.send_request_buffered(&mut reader, host, method, url, headers, body).await?;
+        if reusable {
+            self.pool.put_h1(key, reader);
+        }
+        Ok(raw)
     }
 
     /// Opens a connection for `key` on the network runtime, which it then belongs to. An HTTP/2 one is in
@@ -575,18 +617,17 @@ impl Client {
             let (tls_stream, negotiated) = client.connect_tls(&host, &addr, stream).await?;
             let dialed = match negotiated {
                 NegotiatedProtocol::H2 => {
+                    let pulse = tls_stream.get_ref().0.pulse();
                     let (sender, connection) = h2_client_builder()
                         .handshake(tls_stream)
                         .await
                         .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
-                    let pool = Arc::clone(&client.pool);
-                    let ended = key.clone();
-                    tokio::spawn(async move {
-                        let _ = connection.await;
-                        pool.remove_h2(&ended);
-                    });
-                    client.pool.put_h2(key, sender.clone());
-                    Dialed::H2(sender)
+                    let session = Session::new(sender, pulse, client.pool.check);
+                    let line = Arc::clone(&session.line);
+                    let driven = Driven { pool: Arc::clone(&client.pool), key: key.clone(), line };
+                    tokio::spawn(async move { session::drive(connection, &driven.line).await });
+                    client.pool.put_h2(key, session.clone());
+                    Dialed::H2(session)
                 }
                 NegotiatedProtocol::Http1 => {
                     client.pool.note_https_h1(key);
@@ -619,22 +660,25 @@ impl Client {
         tokio::spawn(async move {
             let _ = connection.await;
         });
-        self.send_request_h2_on(send_request, method, url, headers, body).await
+        Ok(self.send_request_h2_on(send_request, None, method, url, headers, body).await?)
     }
 
-    /// Send one request over a pooled (or freshly negotiated) HTTP/2 connection.
+    /// Send one request over a pooled (or freshly negotiated) HTTP/2 connection. `line`: that connection,
+    /// if others may be on it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn send_request_h2_on(
         &self,
         send_request: h2::client::SendRequest<Bytes>,
+        line: Option<&Arc<Line>>,
         method: &Method,
         url: &Url,
         headers: &HeaderMap,
         body: &Option<Bytes>,
-    ) -> Result<RawResponse, HttpError> {
+    ) -> Result<RawResponse, Failed> {
         let mut send_request = send_request
             .ready()
             .await
-            .map_err(|e| HttpError::ConnectionFailed(format!("h2 ready: {e}")))?;
+            .map_err(|e| Failed::opening("h2 ready", &e))?;
 
         // `:authority` is host and port, without a user name (RFC 9113 8.3.1); h2 takes it from the URI as it stands.
         let mut target = url.clone();
@@ -657,7 +701,7 @@ impl Client {
         let has_body = body.is_some();
         let (response_fut, mut send_stream) = send_request
             .send_request(request, !has_body)
-            .map_err(|e| HttpError::ConnectionFailed(format!("h2 send: {e}")))?;
+            .map_err(|e| Failed::opening("h2 send", &e))?;
         exchange::moved();
         if let Some(b) = body {
             send_stream
@@ -666,7 +710,7 @@ impl Client {
             exchange::moved();
         }
 
-        let response = response_fut.await.map_err(h2_response_error)?;
+        let response = response_fut.await.map_err(Failed::waiting)?;
         exchange::moved();
         let status = response.status();
         answered(status);
@@ -679,7 +723,10 @@ impl Client {
         if let Some(slot) = self
             .sink
             .as_ref()
-            .filter(|slot| slot.takes(url, status, &response_headers))
+            .filter(|slot| {
+                let _waiting = line.map(|line| line.waiting());
+                slot.takes(url, status, &response_headers)
+            })
         {
             let mut encoded_len = 0;
             while let Some(chunk) = recv.data().await {
@@ -703,7 +750,7 @@ impl Client {
             exchange::moved();
             collected.extend_from_slice(&chunk);
             if collected.len() > body_cap(self.max_body) {
-                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)));
+                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)).into());
             }
             // Flow control: hand the window back or the peer stalls at 64KB.
             let _ = recv.flow_control().release_capacity(chunk.len());
@@ -733,33 +780,13 @@ impl Client {
         body: &Option<Bytes>,
     ) -> Result<RawResponse, HttpError> {
         let key = PoolKey::new("http", host, port, self.policy_tag);
-        if let Some(mut reader) = self.pool.take_h1(&key) {
-            match self
-                .send_request_buffered(&mut reader, host, method, url, headers, body)
-                .await
-            {
-                Ok((raw, reusable)) => {
-                    if reusable {
-                        self.pool.put_h1(key, reader);
-                    }
-                    return Ok(raw);
-                }
-                Err(_) if is_idempotent(method) && exchange::current_status().is_none() => {
-                    // Stale idle socket closed by peer before response headers; fall through to redial.
-                }
-                Err(e) => return Err(e),
-            }
+        if let Idle::Answered(answer) = self.over_idle_http1(&key, host, method, url, headers, body).await {
+            return answer;
         }
-        let Dialed::Http1(mut reader) = self.dial(&key, host, None).await? else {
+        let Dialed::Http1(reader) = self.dial(&key, host, None).await? else {
             return Err(HttpError::ConnectionFailed("HTTP/2 without TLS".into()));
         };
-        let (raw, reusable) = self
-            .send_request_buffered(&mut reader, host, method, url, headers, body)
-            .await?;
-        if reusable {
-            self.pool.put_h1(key, reader);
-        }
-        Ok(raw)
+        self.over_new_http1(key, reader, host, method, url, headers, body).await
     }
 
     /// Warm the DNS cache and connection pool for `url`'s origin (`<link rel="preconnect">`).

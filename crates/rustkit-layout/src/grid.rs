@@ -3614,9 +3614,11 @@ fn layout_grid_pass(
                 // child's bottom margin is pending in the context. Resolve it
                 // here so the recorded height keeps the pre-fix semantics
                 // (trailing margin included).
+                let content_height = (current_y + seam_margins.resolve() - grid_item_y).max(0.0);
                 if let Some(slot) = real_heights.get_mut(item_idx) {
-                    *slot = Some((current_y + seam_margins.resolve() - grid_item_y).max(0.0));
+                    *slot = Some(content_height);
                 }
+                child.note_content_height(content_height);
             }
         }
     }
