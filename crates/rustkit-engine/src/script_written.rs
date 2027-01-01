@@ -96,6 +96,7 @@ impl Engine {
     ) -> Option<usize> {
         run.leave(slot.as_ref());
         let Some(bindings) = slot.as_ref() else { return run.rest.pop_front() };
+        self.say_if_over(id, bindings);
         while let Some(after) = run.behind.filter(|_| bindings.parser_is_behind()) {
             if nav_cancel::cancelled(watch) {
                 break;
@@ -110,6 +111,7 @@ impl Engine {
             }
             let passed = bindings.pass_blocking_script();
             let more = read(bindings);
+            self.say_if_over(id, bindings);
             // Stopped in the middle: the rest of the page is there, and goes on without what was not read. Each turn here
             // reads something or is the last: the parser that waits for nothing and reads nothing has come to its end.
             if more.is_none() || more == Some(false) && !passed && bindings.blocking_script().is_none() {
@@ -128,6 +130,13 @@ impl Engine {
                 feed.cancel([next], &view.inspector);
             }
         }
+    }
+
+    /// A document that wrote as much as it may: the page's console says so, as for a script that is too large.
+    fn say_if_over(&self, id: EngineViewId, bindings: &DomBindings) {
+        let (Some(note), Some(view)) = (bindings.take_written_over(), self.views.get(&id)) else { return };
+        warn!("{note}");
+        inspector_glue::console_error(bindings, &view.inspector, &note);
     }
 
     /// Start what was written and is run here, and look for more to fetch in the text that waits.

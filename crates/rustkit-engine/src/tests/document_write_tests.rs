@@ -264,7 +264,7 @@ fn a_document_writes_no_more_than_the_limit() {
     assert_eq!(page.log(), "true,false,false");
     assert_eq!(page.json("!!document.getElementById('d')"), Value::from(true));
     let errors = super::script_sizes_tests::console_errors(&page.engine, page.view, 0);
-    assert_eq!(errors, ["Not written: a document may write 24 MiB and 5000 scripts, and this one has."]);
+    assert_eq!(errors, ["Not written: a document may write 24 MiB and 5000 scripts, and this one has"]);
     assert_eq!(crate::script_sizes::ScriptSizeLimits::default().script, rustkit_bindings::MAX_WRITTEN_BYTES);
 }
 

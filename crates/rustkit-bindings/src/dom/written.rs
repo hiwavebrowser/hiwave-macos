@@ -54,6 +54,9 @@ pub(crate) struct Written {
     /// The first `<base href>` that was written.
     base: Option<usize>,
     stopped: bool,
+    /// Something was not written for a limit, and whether that was told.
+    over: bool,
+    over_told: bool,
     module_runs: bool,
     /// Topmost nodes that came and that the scripts have not been told of.
     came: Vec<usize>,
@@ -77,6 +80,8 @@ impl Written {
             waits_for_sheet: false,
             base: None,
             stopped: false,
+            over: false,
+            over_told: false,
             module_runs: false,
             came: Vec::new(),
             held: Vec::new(),
@@ -102,6 +107,7 @@ impl Written {
         }
         self.bytes = self.bytes.saturating_add(text.len());
         if self.bytes > MAX_WRITTEN_BYTES || self.scripts > MAX_WRITTEN_SCRIPTS {
+            self.over = true;
             return Answer::Limit;
         }
         if self.writing.write(text) { Answer::Taken } else { Answer::Nothing }
@@ -144,6 +150,7 @@ impl Written {
             }
             self.scripts += 1;
             if self.scripts > MAX_WRITTEN_SCRIPTS {
+                self.over = true;
                 continue;
             }
             match kind {
@@ -322,6 +329,13 @@ impl DomBindings {
             text[..end].to_string()
         })
         .unwrap_or_default()
+    }
+
+    /// What to tell of a document that reached a limit. Once.
+    pub fn take_written_over(&self) -> Option<String> {
+        let first = self.with_written(|written| written.over && !std::mem::replace(&mut written.over_told, true));
+        let mib = MAX_WRITTEN_BYTES >> 20;
+        first?.then(|| format!("Not written: a document may write {mib} MiB and {MAX_WRITTEN_SCRIPTS} scripts, and this one has"))
     }
 
     /// Whether a stylesheet was written that the scripts behind it wait for. Asked once for each.

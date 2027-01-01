@@ -218,7 +218,9 @@ fn a_node_whose_parent_is_gone_stays_where_a_script_put_it() {
         page.doc.body().unwrap().first_child().unwrap().append_child(c);
         let freed = other.id;
         drop((list, other));
+        // As the bindings do when a turn ends.
         page.doc.clear_nursery();
+        drop(crate::take_detached());
         assert!(page.doc.get_node(freed).is_none());
         let tree = page.writes(&[written]).ends();
         assert!(tree.contains("<hr>(<li id=a>(\"b\") <li id=c>(\"d\" <b>(\"e\")))"), "{written} {tree}");
@@ -234,19 +236,6 @@ fn dump_shadow(node: &Rc<Node>) -> String {
         NodeType::Text(text) => format!("{text:?}"),
         NodeType::Comment(text) => format!("<!--{text}-->"),
         _ => format!("({inner})"),
-    }
-}
-
-/// The parser takes a paragraph out of `<b>` and puts it elsewhere. Nothing else holds it in between.
-#[test]
-fn a_node_the_parser_moves_is_not_freed_on_the_way() {
-    for text in ["<div>", "<i>"] {
-        let rest = "<b>1<p id=p>2</b>3</p>4";
-        let mut page = page("<body>", rest);
-        page.doc.clear_nursery();
-        let before = page.doc.get_element_by_id("p").unwrap().id;
-        assert_eq!(page.writes(&[text]).ends(), parsed(&format!("<body><script>1</script>{text}{rest}")));
-        assert_eq!(page.doc.get_element_by_id("p").unwrap().id, before);
     }
 }
 

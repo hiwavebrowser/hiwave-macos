@@ -162,8 +162,6 @@ pub(super) struct Live {
     /// searched for: a page can have a parent with very many children.
     rest_in: HashMap<usize, Option<usize>>,
     rest_before: HashMap<usize, Option<usize>>,
-    /// The parser took it out to put it somewhere else, and nothing else may hold it in between.
-    taken: Option<Rc<Node>>,
     /// For an open element that was freed: not in any tree.
     stand_ins: HashMap<usize, Rc<Node>>,
     /// Nodes of the rest that the page does not make any more.
@@ -194,7 +192,6 @@ impl Live {
             early: Vec::new(),
             rest_in: HashMap::new(),
             rest_before: HashMap::new(),
-            taken: None,
             stand_ins: HashMap::new(),
             dropped: HashSet::new(),
             watched: false,
@@ -385,7 +382,6 @@ impl Live {
             Some(next) => parent.insert_before(node.clone(), next.clone()),
             None => parent.append_child(node.clone()),
         }
-        self.taken = None;
         if id < self.until {
             return;
         }
@@ -646,7 +642,6 @@ impl TreeSink for Live {
             self.placing.swap_remove(at);
         }
         taken.remove_from_parent();
-        self.taken = Some(taken);
     }
 
     fn reparent_children(&mut self, from: &usize, to: &usize) {

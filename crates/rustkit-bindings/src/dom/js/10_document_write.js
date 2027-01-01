@@ -2,9 +2,8 @@
     // ---- document.write (HTML §8.4.3), for a script that the parser waits for: what it writes is read at once, where
     // the parser is, and a script in it runs before `write` returns, or the parser waits for it and the engine runs it
     // (dom/written.rs). docs/design/DOCUMENT_WRITE.md says what is not here: a write after the document was parsed.
-    var parseJson = JSON.parse, warnOf = g.console && g.console.warn, errorOf = g.console && g.console.error, runScript = __rk.runDocumentScript;
+    var parseJson = JSON.parse, warnOf = g.console && g.console.warn, runScript = __rk.runDocumentScript;
     var LATE = "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened.";
-    var FULL = 'Not written: a document may write 24 MiB and 5000 scripts, and this one has.';
     // The script the parser is at. Callbacks hear of what stands before it first, and one that writes runs it.
     var next = null;
     function runNext() {
@@ -54,11 +53,7 @@
         if (d !== doc) return void __rk.unsupported('Document', 'write (another document)');
         var how = N.writing('write', text + end);
         if (how === 0) while (readWritten());
-        else if (how === 2) {
-            __rk.unsupported('Document', 'write (too much written)');
-            if (errorOf) errorOf(FULL);
-            errorOf = null;
-        }
+        else if (how === 2) __rk.unsupported('Document', 'write (too much written)');
         else if (how === 4 || (how === 1 && currentScript !== null && N.attr(gen, slotOf(currentScript).id, 'src') !== null)) {
             if (warnOf) warnOf(LATE);
         } else if (how === 1) __rk.unsupported('Document', 'write (no parser script runs)');
