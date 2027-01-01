@@ -93,7 +93,7 @@ fn both_ways(list: &str, programs: Vec<String>, stresses: &'static [u32]) {
     let equal = |want: &str, got: &str| want == got;
     against_recorded_at(list, list, programs.clone(), equal, stresses, SgEngine::with_stress);
     against_recorded_at(list, list, programs.clone(), equal, stresses, |stress| SgEngine::with_stress(stress).putting_elements());
-    against_recorded_at(list, list, programs, equal, stresses, in_browsers_store);
+    against_recorded_in_browsers_store(list, list, programs, equal, stresses);
 }
 
 #[test]

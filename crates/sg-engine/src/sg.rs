@@ -83,6 +83,17 @@ impl<S: Store> SgEngine<S> {
         self
     }
 
+    /// Runs functions as machine code from their first call on, where there is any: on macOS arm64, and not on [`Model`].
+    pub fn compiling_at_first_call(self) -> Self {
+        self.vm.compile_at_first_call();
+        self
+    }
+
+    /// How many bytes of machine code it has made.
+    pub fn machine_code(&self) -> usize {
+        self.vm.jit_memory().0
+    }
+
     /// Takes the clock and the time zone from `host` instead.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.vm.set_host(host);
