@@ -69,7 +69,7 @@ thread_local! {
 /// in, the next build of a part builds them again: by then the pointer may be back where it was, and nothing else would
 /// tell that these boxes are of another time. What the tree says it was kept in stays, as the rest of it is from then.
 pub(crate) fn note_patched(lay: &layout_ctx::ViewLayout, patched: &[usize], around: &forced_reuse::Surroundings) {
-    if lay.script_unlaid_around.borrow().as_ref() == Some(around) || !counts(PATCHED) {
+    if lay.script_unlaid_around.borrow().as_ref() == Some(around) || counts(PATCHED) {
         return;
     }
     #[cfg(test)]
