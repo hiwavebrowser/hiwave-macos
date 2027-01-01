@@ -19,3 +19,4 @@ path = "src/bin/sg-shell.rs"
 
 [dev-dependencies]
 serde_json = "1.0"
+sg-store = { path = "../sg-store" }

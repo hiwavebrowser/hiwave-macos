@@ -27,9 +27,12 @@ fn modules_as_chrome(list: &'static str, programs: Vec<String>) {
         for (source, (hash, want)) in programs.iter().zip(cases) {
             assert_eq!(fnv64(source), hash, "changed since it was recorded; run tools/sg/oracle/record.py {list}\n{source}");
             for stress in [0, 1] {
-                let got = SgEngine::with_stress(stress).try_run_modules(&files(source));
-                if got.as_ref() != Ok(&want) {
-                    bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
+                let model = SgEngine::with_stress(stress).try_run_modules(&files(source));
+                let browsers = in_browsers_store(stress * NOW_AND_THEN).try_run_modules(&files(source));
+                for (store, got) in [("Model", model), ("HeapStore", browsers)] {
+                    if got.as_ref() != Ok(&want) {
+                        bad.push(format!("--- {store}, stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
+                    }
                 }
             }
         }
