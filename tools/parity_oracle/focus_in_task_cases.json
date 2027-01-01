@@ -1,0 +1,81 @@
+{
+ "chrome": "148.0.7778.216",
+ "page": "<!doctype html><body><style>body{margin:0}:focus{color:rgb(1,2,3)}#w:focus-within{width:50px}#w{width:200px}#b:focus-visible{border-top:7px solid}#i:focus+p{display:none}#i:focus~#z::before{content:'on'}</style><div id=w><input id=i><p id=p>p</p><button id=b>b</button><b id=z tabindex=0>z</b></div><input id=d disabled><i id=n>n</i><script>var log = [], $ = function (id) { return document.getElementById(id); }, cs = function (id, p, q) { return getComputedStyle($(id), q)[p]; };\n  ['focus','focusin','blur','focusout'].forEach(function (t) { document.addEventListener(t, function (e) { log.push(t + ':' + e.target.id + ':' + cs(e.target.id, 'color') + ':' + $('w').offsetWidth + ':' + (e.relatedTarget ? e.relatedTarget.id : '-')); }, true); });</script>",
+ "cases": [
+  {
+   "name": "color at once",
+   "script": "$('i').focus(); return cs('i', 'color');",
+   "answer": "rgb(1, 2, 3)"
+  },
+  {
+   "name": "color after a read",
+   "script": "var a = cs('i', 'color'); $('i').focus(); return a + ' ' + cs('i', 'color');",
+   "answer": "rgb(0, 0, 0) rgb(1, 2, 3)"
+  },
+  {
+   "name": "width of the box it is in",
+   "script": "var a = $('w').offsetWidth; $('i').focus(); return a + ' ' + $('w').offsetWidth;",
+   "answer": "200 50"
+  },
+  {
+   "name": "after blur",
+   "script": "$('i').focus(); var a = $('w').offsetWidth; $('i').blur(); return a + ' ' + $('w').offsetWidth + ' ' + cs('i', 'color');",
+   "answer": "50 200 rgb(0, 0, 0)"
+  },
+  {
+   "name": "a sibling that goes",
+   "script": "var a = $('p').offsetHeight > 0; $('i').focus(); var b = $('p').offsetHeight > 0; $('z').focus(); return [a, b, $('p').offsetHeight > 0].join();",
+   "answer": "true,false,true"
+  },
+  {
+   "name": "a pseudo-element of a sibling",
+   "script": "var a = cs('z', 'content', '::before'); $('i').focus(); return a + ' ' + cs('z', 'content', '::before');",
+   "answer": "none \"on\""
+  },
+  {
+   "name": "focus-visible on a button",
+   "script": "var a = cs('b', 'borderTopWidth'); $('b').focus(); return a + ' ' + cs('b', 'borderTopWidth') + ' ' + $('b').matches(':focus-visible');",
+   "answer": "2px 7px true"
+  },
+  {
+   "name": "from one to the other",
+   "script": "$('i').focus(); var a = cs('i', 'color'); $('b').focus(); return [a, cs('i', 'color'), cs('b', 'color')].join(' ');",
+   "answer": "rgb(1, 2, 3) rgb(0, 0, 0) rgb(1, 2, 3)"
+  },
+  {
+   "name": "one that takes no focus",
+   "script": "$('n').focus(); $('d').focus(); return [cs('n', 'color'), cs('d', 'color'), $('w').offsetWidth, document.activeElement.nodeName].join(' ');",
+   "answer": "rgb(0, 0, 0) rgb(84, 84, 84) 200 BODY"
+  },
+  {
+   "name": "with another write",
+   "script": "$('w').style.height = '90px'; $('i').focus(); return [$('w').offsetHeight, $('w').offsetWidth].join();",
+   "answer": "90,50"
+  },
+  {
+   "name": "a write after it",
+   "script": "$('i').focus(); $('w').style.height = '80px'; return [$('w').offsetHeight, $('w').offsetWidth].join();",
+   "answer": "80,50"
+  },
+  {
+   "name": "removed while focused",
+   "script": "$('i').focus(); var a = $('w').offsetWidth; $('i').remove(); return [a, $('w').offsetWidth, document.activeElement.nodeName].join();",
+   "answer": "50,200,BODY"
+  },
+  {
+   "name": "made and focused",
+   "script": "var e = document.createElement('input'); e.id = 'e'; $('w').append(e); e.focus(); return [cs('e', 'color'), $('w').offsetWidth].join(' ');",
+   "answer": "rgb(1, 2, 3) 50"
+  },
+  {
+   "name": "what the events see",
+   "script": "log.length = 0; $('i').focus(); $('b').focus(); $('b').blur(); return log.join(' ');",
+   "answer": "focus:i:rgb(1, 2, 3):50:- focusin:i:rgb(1, 2, 3):50:- blur:i:rgb(0, 0, 0):50:b focusout:i:rgb(0, 0, 0):50:b focus:b:rgb(1, 2, 3):50:i focusin:b:rgb(1, 2, 3):50:i blur:b:rgb(0, 0, 0):200:- focusout:b:rgb(0, 0, 0):200:-"
+  },
+  {
+   "name": "hidden under it",
+   "script": "$('i').focus(); var a = $('w').offsetWidth; $('i').style.display = 'none'; return [a, $('w').offsetWidth, cs('i', 'color'), document.activeElement.nodeName].join(' ');",
+   "answer": "50 50 rgb(1, 2, 3) INPUT"
+  }
+ ]
+}

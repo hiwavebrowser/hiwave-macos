@@ -1712,6 +1712,9 @@ mod svg_paint_state_tests;
 #[path = "tests/focus_pseudo_tests.rs"]
 mod focus_pseudo_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/focus_in_task_tests.rs"]
+mod focus_in_task_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/form_setter_calls_tests.rs"]
 mod form_setter_calls_tests;
 #[cfg(all(test, feature = "headless"))]
