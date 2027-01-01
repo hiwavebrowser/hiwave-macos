@@ -66,7 +66,8 @@ pub(crate) struct SgRuntime {
     pub(super) jobs: JobBudget,
     vm: Vm<HeapStore>,
     realms: Vec<Option<sg_vm::RealmId>>,
-    current_realm: RealmId,
+    /// Its index in `realms`; of no realm ([`RealmId::NONE`]) after another runtime's was entered.
+    current_realm: usize,
     shared: Persistent,
     realm_hosts: Vec<Option<Persistent>>,
     host_fns: HashMap<usize, HashMap<Box<str>, (Persistent, u64)>>,
@@ -80,7 +81,8 @@ pub(crate) struct SgRuntime {
     prev_ops: RefCell<Vec<u64>>,
     prev_gc: Cell<(u64, u64, u64, u64)>,
     kept: Vec<Persistent>,
-    kept_owner: u64,
+    /// [`crate::JsRuntime`]'s, which its handles carry.
+    id: u64,
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
@@ -119,7 +121,7 @@ impl SgRuntime {
         sync_net: SyncNet,
         modal: Modal,
         script_filter: ScriptFilter,
-        kept_owner: u64,
+        id: u64,
         config: &crate::JsRuntimeConfig,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
@@ -191,7 +193,7 @@ impl SgRuntime {
         Ok(Self {
             vm,
             realms: vec![Some(main_realm)],
-            current_realm: RealmId::MAIN,
+            current_realm: 0,
             shared,
             realm_hosts: vec![Some(main_host)],
             host_fns: HashMap::new(),
@@ -205,7 +207,7 @@ impl SgRuntime {
             prev_ops: RefCell::new(Vec::new()),
             prev_gc: Cell::new(init_gc),
             kept: Vec::new(),
-            kept_owner,
+            id,
             jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
             byte_stash,
             pixel_slot,
@@ -229,10 +231,10 @@ impl SgRuntime {
 
     fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
         self.realms
-            .get(self.current_realm.0)
+            .get(self.current_realm)
             .copied()
             .flatten()
-            .ok_or_else(|| JsError::ExecutionError("the realm was dropped".into()))
+            .ok_or_else(|| JsError::ExecutionError("the realm was dropped, or is another runtime's".into()))
     }
 
     fn in_current_realm<R>(&self, f: impl FnOnce(&Vm<HeapStore>) -> Result<R, JsError>) -> Result<R, JsError> {
@@ -242,17 +244,14 @@ impl SgRuntime {
 
     fn current_host_handle(&self) -> Result<Persistent, JsError> {
         self.realm_hosts
-            .get(self.current_realm.0)
+            .get(self.current_realm)
             .copied()
             .flatten()
             .ok_or_else(|| JsError::ExecutionError("the realm was dropped".into()))
     }
 
     pub(crate) fn realm_gone(&self) -> Result<(), JsError> {
-        if matches!(self.realms.get(self.current_realm.0), Some(None)) {
-            return Err(JsError::ExecutionError("the realm was dropped".into()));
-        }
-        Ok(())
+        self.current_sg_realm().map(drop)
     }
 
     pub(crate) fn create_realm(&mut self) -> Result<RealmId, JsError> {
@@ -281,28 +280,24 @@ impl SgRuntime {
         let idx = self.realms.len() - 1;
         self.diag.realm_map.borrow_mut().insert(sg_id.index() as u16, idx);
         self.diag.realm_hosts.borrow_mut().insert(idx, host);
-        Ok(RealmId(idx))
+        Ok(RealmId::of(self.id, idx))
     }
 
-    pub(crate) fn enter_realm(&mut self, realm: RealmId) -> RealmId {
-        let outer = self.current_realm;
-        if realm.0 < self.realms.len() {
-            self.current_realm = realm;
-            self.diag.current_realm.set(realm.0);
-        }
-        outer
+    pub(crate) fn enter_realm(&mut self, realm: usize) {
+        self.current_realm = realm;
+        self.diag.current_realm.set(realm);
     }
 
     pub(crate) fn expose_realm_global(
         &mut self,
-        holder: RealmId,
+        holder: usize,
         name: &str,
-        target: RealmId,
+        target: usize,
     ) -> Result<(), JsError> {
-        let Some(holder_sg) = self.realms.get(holder.0).copied().flatten() else {
+        let Some(holder_sg) = self.realms.get(holder).copied().flatten() else {
             return Err(JsError::ExecutionError("no such realm".into()));
         };
-        let Some(target_sg) = self.realms.get(target.0).copied().flatten() else {
+        let Some(target_sg) = self.realms.get(target).copied().flatten() else {
             return Err(JsError::ExecutionError("no such realm".into()));
         };
         self.vm
@@ -315,28 +310,29 @@ impl SgRuntime {
             .map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
     }
 
-    pub(crate) fn drop_realm(&mut self, realm: RealmId) -> bool {
-        if realm == RealmId::MAIN || realm == self.current_realm {
+    /// Not the main one, and not the one entered.
+    pub(crate) fn drop_realm(&mut self, realm: usize) -> bool {
+        if realm == 0 || realm == self.current_realm {
             return false;
         }
-        let Some(slot) = self.realms.get_mut(realm.0) else {
+        let Some(slot) = self.realms.get_mut(realm) else {
             return false;
         };
         let Some(sg_id) = slot.take() else {
             return false;
         };
-        if let Some(wasm) = self.wasm.remove(&realm.0) {
+        if let Some(wasm) = self.wasm.remove(&realm) {
             wasm.release(&self.vm);
         }
-        self.blobs.borrow_mut().drop_realm(realm.0);
+        self.blobs.borrow_mut().drop_realm(realm);
         self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
-        self.diag.drop_realm(realm.0, sg_id);
-        if let Some(host_slot) = self.realm_hosts.get_mut(realm.0) {
+        self.diag.drop_realm(realm, sg_id);
+        if let Some(host_slot) = self.realm_hosts.get_mut(realm) {
             if let Some(h) = host_slot.take() {
                 self.vm.unpin(h);
             }
         }
-        if let Some(fns) = self.host_fns.remove(&realm.0) {
+        if let Some(fns) = self.host_fns.remove(&realm) {
             for (_, (handle, _)) in fns {
                 self.vm.unpin(handle);
             }
@@ -409,7 +405,7 @@ impl SgRuntime {
             &self.vm,
             &self.diag,
             &self.realms,
-            self.current_realm.0,
+            self.current_realm,
             &|| {
                 let _ = self.drain(false);
             },
@@ -430,18 +426,18 @@ impl SgRuntime {
     }
 
     pub(crate) fn register_script(&mut self, name: &str, url: &str, muted: bool) {
-        self.diag.register_script(self.current_realm.0, name, url, muted);
+        self.diag.register_script(self.current_realm, name, url, muted);
     }
 
     pub(crate) fn set_document_url(&mut self, url: &str) {
-        self.diag.set_document_url(self.current_realm.0, url);
+        self.diag.set_document_url(self.current_realm, url);
     }
 
     pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
         if !self.diag.error_reports_on.get() {
             return Vec::new();
         }
-        events::drain_unannounced_rejection_reports(&self.vm, &self.diag, self.current_realm.0);
+        events::drain_unannounced_rejection_reports(&self.vm, &self.diag, self.current_realm);
         self.diag.take_reports()
     }
 
@@ -517,7 +513,7 @@ impl SgRuntime {
 
     pub(crate) fn enable_webassembly(&mut self) -> Result<(), JsError> {
         self.realm_gone()?;
-        let realm_idx = self.current_realm.0;
+        let realm_idx = self.current_realm;
         let realm = rustkit_wasm::SgWasmRealm::new();
         self.in_current_realm(|vm| {
             let cx = vm.scope();
@@ -619,7 +615,7 @@ impl SgRuntime {
         self.sync_locale();
         self.vm.release_finalized();
         self.check_entry_interrupt(drain_jobs)?;
-        let realm_idx = self.current_realm.0;
+        let realm_idx = self.current_realm;
         let announce = path.is_some();
         let origin = match path {
             Some(p) => ScriptOrigin {
@@ -724,7 +720,7 @@ impl SgRuntime {
         }
         self.host_fn_uses += 1;
         let uses = self.host_fn_uses;
-        let realm_idx = self.current_realm.0;
+        let realm_idx = self.current_realm;
         if let Some((handle, used)) = self
             .host_fns
             .get_mut(&realm_idx)
@@ -772,7 +768,7 @@ impl SgRuntime {
         let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
         let func_handle = self.host_function(wrapped, install)?;
         let host_handle = self.current_host_handle()?;
-        let realm_num = self.current_realm.0 as f64;
+        let realm_num = self.current_realm as f64;
         let val = self.in_current_realm(|vm| {
             let cx = vm.scope();
             let func = cx
@@ -885,13 +881,13 @@ impl SgRuntime {
         })?;
         self.kept.push(handle);
         Ok(KeptFunction {
-            runtime: self.kept_owner,
+            runtime: self.id,
             index: self.kept.len() - 1,
         })
     }
 
     pub(crate) fn call_kept(&mut self, function: KeptFunction, args: &[JsValue]) -> Result<JsValue, JsError> {
-        if function.runtime != self.kept_owner {
+        if function.runtime != self.id {
             return Err(JsError::ExecutionError("a kept function from another runtime".into()));
         }
         let Some(&handle) = self.kept.get(function.index) else {
@@ -1007,7 +1003,7 @@ impl SgRuntime {
     pub(crate) fn current_module_realm(&self) -> usize {
         self.current_sg_realm()
             .map(|r| r.index() as usize)
-            .unwrap_or(self.current_realm.0)
+            .unwrap_or(RealmId::NONE)
     }
 
     pub(crate) fn begin_module_served(&mut self, url: &str, served: &str, source: &str) -> Result<ModuleHandle, String> {
@@ -1024,7 +1020,7 @@ impl SgRuntime {
         if begun.is_err() {
             let _ = self.finish_turn(Ok(()));
         }
-        begun
+        begun.map(|()| ModuleHandle(url.to_owned(), realm_idx, self.id))
     }
 
     pub(crate) fn supply_module(&mut self, wanted: &WantedModule, outcome: Result<FetchedModule, String>) {
@@ -1047,6 +1043,9 @@ impl SgRuntime {
     }
 
     pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
+        if handle.2 != self.id {
+            return ModuleState::Failed("a module of another runtime".into());
+        }
         let Some(sg_realm) = self.realms.iter().flatten().find(|r| r.index() as usize == handle.1).copied() else {
             return ModuleState::Failed("the realm was dropped".into());
         };
