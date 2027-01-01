@@ -79,8 +79,7 @@
 //! tree that would have been reused with it box for box (styles and
 //! geometry), log and count every difference, and paint the full build.
 //! Reuse is off while `RUSTKIT_INCREMENTAL_LAYOUT=on` (that path keeps its
-//! own tree) and while `RUSTKIT_RETAINED_STYLES` is not `off` (its builds
-//! keep and splice trees of their own).
+//! own tree).
 
 use crate::layout_ctx::{BuildView, LayoutCtx, ViewLayout};
 use rustkit_dom::Document;
@@ -130,16 +129,10 @@ pub(crate) fn set_mode_for_test(mode: Option<Mode>) {
 }
 
 /// Whether forced layouts keep their laid-out tree for end-of-task reuse.
-/// Safe alongside `RetainedStyles::Boxes` (the forced build already saved its
+/// Safe alongside the kept box tree (the forced build already saved its
 /// unlaid tree, and `ForcedTree::reuse_outcome` checks every build input).
 pub(crate) fn keeps_end_of_task_tree() -> bool {
     mode() != Mode::Off && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
-}
-
-/// Whether forced layouts keep their tree for forced-splice seeding/root restyle
-/// (used when `RUSTKIT_RETAINED_STYLES=off`; `Boxes` runs its own `spliced_build`).
-pub(crate) fn keeps_trees() -> bool {
-    keeps_end_of_task_tree() && crate::retained_styles_off()
 }
 
 /// Whether a relayout that may reuse builds in full beside it and compares.
@@ -260,34 +253,6 @@ impl Stamp {
     pub(crate) fn unsettled(mut self, why: Option<&'static str>) -> Stamp {
         self.unsettled = why;
         self
-    }
-
-    /// The document element's class differs. That accounts for exactly one write.
-    pub(crate) fn single_write(mut self, now: &Stamp) -> bool {
-        self.dom = self.dom.wrapping_add(1);
-        let outcome = self.first_difference(now);
-        tracing::debug!(outcome, writes = now.dom.wrapping_sub(self.dom).wrapping_add(1), "Root style inputs");
-        outcome == "hit"
-    }
-
-    /// Reject a missing write even if the log appears complete. For an append
-    /// the earlier records must belong to the new subtree alone.
-    pub(crate) fn edits(mut self, now: &Stamp, log: &rustkit_bindings::MutationLog) -> Option<Edit> {
-        use rustkit_bindings::MutationKind;
-        if log.full || log.records.is_empty() || log.records.len() > 256 {
-            return None;
-        }
-        let (edit, extra) = match log.records.as_slice() {
-            [r] if r.kind == MutationKind::ChildList && r.child.is_some() && r.gap.is_some() => (Edit::Local, 0),
-            records if records.iter().all(|r| r.kind == MutationKind::Text) => (Edit::Local, 0),
-            [r] if r.kind == MutationKind::Style && r.attr.as_deref() == Some("style") => (Edit::Size(r.node), 0),
-            records => append_edit(&self.document.0, records)?,
-        };
-        let writes = now.dom.wrapping_sub(self.dom);
-        self.dom = self.dom.wrapping_add(log.records.len() as u64 + extra);
-        let outcome = self.first_difference(now);
-        tracing::debug!(writes, records = log.records.len(), extra, outcome, "Forced subtree inputs");
-        (outcome == "hit").then_some(edit)
     }
 
     /// The first field that differs from `other`, for the log line.
@@ -445,98 +410,50 @@ impl ForcedTree {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Edit {
-    Local,
-    Size(usize),
-    Append(usize),
-}
-
-/// Only one live child-list change, at the end of a nonempty block.
-/// An explicit move from another parent would carry a removal record.
-fn append_edit(document: &Document, records: &[rustkit_bindings::MutationRecord]) -> Option<(Edit, u64)> {
-    use rustkit_bindings::MutationKind;
-    use rustkit_dom::{NodeId, NodeType};
-
-    let (last, earlier) = records.split_last()?;
-    if last.kind != MutationKind::ChildList || last.gap.is_some() {
-        return None;
-    }
-    let child = last.child?;
-    let root = document.get_node(NodeId::new(child))?;
-    let parent = root.parent()?;
-    let html = |node: &rustkit_dom::Node| matches!(&node.node_type, NodeType::Element { namespace, .. }
-        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml");
-    if !html(&root) || !html(&parent) || parent.id.raw() != last.node || !matches!(parent.tag_name(), Some("div" | "section" | "main" | "article"))
-        || root.next_sibling().is_some() || !root.previous_sibling()?.is_element()
-        || !matches!(root.tag_name(), Some("div" | "span" | "section" | "p" | "article"))
-    {
-        return None;
-    }
-    // The first sibling of a formerly unique type gains an :nth-of-type
-    // segment in its reported selector. Leave that case to a full build.
-    if parent.children().iter().filter(|c| c.tag_name() == root.tag_name()).count() == 2 {
-        return None;
-    }
-    let mut fragment = false;
-    for record in earlier {
-        if record.gap.is_some() || !matches!(record.kind, MutationKind::Attribute | MutationKind::Style
-            | MutationKind::Text | MutationKind::ChildList)
-        {
-            return None;
-        }
-        let mut node = document.get_node(NodeId::new(record.node))?;
-        if !fragment && record.child == Some(child) && matches!(node.node_type, NodeType::DocumentFragment) {
-            // Inserting a fragment drains it. The log records insertion
-            // into the destination, but the unlink also advances the DOM.
-            fragment = true;
-            continue;
-        }
-        while node.id.raw() != child {
-            node = node.parent()?;
-        }
-    }
-    Some((Edit::Append(child), u64::from(fragment)))
-}
-
-/// Invalidation can reach nodes that no script directly wrote. Only the
-/// parent's child list and the new branch may be dirty for a tail append.
-pub(crate) fn append_is_local(
-    document: &Document,
-    child: usize,
-    set: &crate::restyle_invalidation::DirtySet,
-) -> bool {
-    use crate::restyle_invalidation::{BOX, LAYOUT};
-    use rustkit_dom::NodeId;
-    let Some(parent) = document.get_node(NodeId::new(child)).and_then(|node| node.parent()) else {
-        return false;
-    };
-    set.nodes.iter().all(|(&id, &bits)| {
-        if id == parent.id.raw() {
-            return bits == (BOX | LAYOUT);
-        }
-        let mut at = document.get_node(NodeId::new(id));
-        while let Some(node) = at {
-            if node.id.raw() == child {
-                return true;
-            }
-            at = node.parent();
-        }
-        false
-    })
-}
-
-/// A full build numbers an element before its parent decides whether to keep
-/// its box. Preserve those gaps across edits, including empty blocks and
-/// display:contents wrappers. Indexed by DOM node, not by layout box.
-pub(crate) type Spans = rustkit_layout::hashers::FxHashMap<usize, usize>;
-
-/// The numbered spans belong to a specific pair of unlaid and laid trees.
-/// Keeping the weak reference lets a later size edit use only that exact layout.
-pub(crate) struct SpliceBase {
+/// The laid-out tree that the kept tree with number `serial` (`ViewLayout::script_unlaid_serial`) became, and
+/// what its build read. Weak: the view and its readers own it.
+pub(crate) struct Laid {
     pub(crate) stamp: Stamp,
-    pub(crate) spans: Spans,
     pub(crate) layout: std::rc::Weak<LayoutBox>,
+    pub(crate) serial: u64,
+}
+
+/// A forced build for nothing but the size of one box: only that box may be laid out again.
+pub(crate) struct Resize {
+    node: usize,
+    previous: Rc<LayoutBox>,
+}
+
+/// What [`local_resize`] did: the element, and its new border box's width and height.
+#[derive(Clone, Copy)]
+pub(crate) struct Resized {
+    pub(crate) size: (usize, f32, f32),
+    /// The published tree's drawing commands stay as they are.
+    pub(crate) unchanged_paint: bool,
+}
+
+impl Resize {
+    /// `log` holds nothing but inline width and height writes of `node`.
+    pub(crate) fn only_sizes(log: &rustkit_bindings::MutationLog, document: &Document, node: usize) -> bool {
+        let style = |r: &rustkit_bindings::MutationRecord| {
+            r.node == node && r.kind == rustkit_bindings::MutationKind::Style && r.attr.as_deref() == Some("style")
+        };
+        let Some(element) = document.get_node(rustkit_dom::NodeId::new(node)) else {
+            return false;
+        };
+        let now = element.get_attribute("style");
+        log.records.iter().all(style)
+            && log.records.first().is_some_and(|r| rustkit_bindings::inline_size_change(r.old.as_deref(), now.as_deref()))
+    }
+
+    /// `None` when the tree before this build is gone, or the build reads something it did not.
+    pub(crate) fn from(node: usize, laid: Laid, lay: &ViewLayout, now: &Stamp) -> Option<Self> {
+        let previous = laid.layout.upgrade()?;
+        // The other holders of the tree a forced read laid out: both are replaced after this build.
+        lay.forced_laid.borrow_mut().take();
+        lay.forced_tree.borrow_mut().take();
+        laid.stamp.same_but_dom(now).then_some(Self { node, previous })
+    }
 }
 
 /// Loan the published tree for the duration of a synchronous script call.
@@ -562,19 +479,18 @@ impl Drop for LayoutLoan<'_> {
     }
 }
 
-/// Called only after the numbered subtree splice succeeded. Keep the newly
+/// Called only after the splice of the resized box succeeded. Keep the newly
 /// built tree unlaid for the next read and patch the previous layout instead.
 /// A shared layout (e.g. an earlier read in this turn) costs one clone, as
 /// keeping the unlaid tree for a normal layout would have done.
 pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<LayoutBox> {
-    let mut numbers = lay.forced_numbering.borrow_mut();
-    let numbers = numbers.as_mut()?;
-    let node = numbers.resize?;
-    let previous = numbers.base.upgrade()?;
+    let Resize { node, previous } = lay.resize.borrow_mut().take()?;
     let _time = crate::time_stage(crate::Stage::Layout);
     let change = rustkit_layout::incremental::prepare_resize(&previous, fresh, node)
         .map_err(|why| tracing::debug!(node, why, "Block resize needs full layout")).ok()?;
     let bb = change.replacement().dimensions.border_box();
+    let size = (node, crate::finite_f32(bb.width), crate::finite_f32(bb.height));
+    let mut unchanged_paint = false;
     let mut loan = lay.layout_loan.borrow_mut();
     if loan.as_ref().is_some_and(|root| Rc::ptr_eq(root, &previous)) && Rc::strong_count(&previous) == 2 {
         // Only the published tree qualifies. A second read within the
@@ -587,144 +503,15 @@ pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<Layout
                 && b.stacking_context.is_none()
                 && rustkit_layout::DisplayList::build(b).commands.is_empty()
         };
-        numbers.unchanged_paint = blank(old) && blank(change.replacement());
+        unchanged_paint = blank(old) && blank(change.replacement());
         loan.take();
     }
     let mut laid = Rc::unwrap_or_clone(previous);
     change.apply(&mut laid);
-    numbers.measured = Some((node, crate::finite_f32(bb.width), crate::finite_f32(bb.height)));
+    lay.resized.set(Some(Resized { size, unchanged_paint }));
     lay.block_resizes.set(lay.block_resizes.get() + 1);
     lay.layout_passes.set(lay.layout_passes.get() + 1);
     lay.layout_builds.set(lay.layout_builds.get() + 1);
     crate::work_counters::count(|c| c.layout_passes += 1);
     Some(laid)
-}
-
-#[derive(Default)]
-pub(crate) struct Numbering {
-    pub(crate) base: std::rc::Weak<LayoutBox>,
-    pub(crate) measured: Option<(usize, f32, f32)>,
-    pub(crate) unchanged_paint: bool,
-    pub(crate) previous: Spans,
-    pub(crate) current: Spans,
-    /// Only a terminal removal may shrink a numbered interval. A retained
-    /// tree would also need its ancestors' spans adjusted for the next edit.
-    pub(crate) terminal: bool,
-    pub(crate) append: Option<usize>,
-    /// A single inline size write. Check the computed change against the
-    /// previous pre-layout box before admitting the replacement.
-    pub(crate) resize: Option<usize>,
-    pub(crate) shrink: Option<(usize, usize)>,
-}
-
-impl Numbering {
-    pub(crate) fn replace(&mut self, node: usize, kept: &LayoutBox, fresh: &mut LayoutBox) -> Option<()> {
-        if let Some(target) = self.resize {
-            if target != node || kept.node_id != Some(node) || fresh.node_id != Some(node)
-                || !matches!(kept.box_type, rustkit_layout::BoxType::Block)
-                || !matches!(fresh.box_type, rustkit_layout::BoxType::Block)
-            {
-                return None;
-            }
-            let mut expected = (*kept.style).clone();
-            expected.width = fresh.style.width.clone();
-            expected.height = fresh.style.height.clone();
-            if expected != *fresh.style {
-                return None;
-            }
-        }
-        let old = *self.previous.get(&node)?;
-        let new = *self.current.get(&node)?;
-        let start = kept.identity.as_ref()?.element_id;
-        let from = fresh.identity.as_ref()?.element_id;
-        if old != new {
-            if !self.terminal || new > old || self.shrink.is_some() {
-                return None;
-            }
-            self.shrink = Some((start + old, old - new));
-        }
-        Self::align(fresh, from, start, new)
-    }
-
-    /// The new subtree follows all numbered boxes, including any dropped
-    /// children counted in the parent's span. No existing number moves.
-    pub(crate) fn append_child(
-        &mut self,
-        document: &Document,
-        tree: &mut LayoutBox,
-        child: usize,
-        mut fresh: LayoutBox,
-        max_id: usize,
-    ) -> Option<()> {
-        use rustkit_layout::BoxType;
-        let node = document.get_node(rustkit_dom::NodeId::new(child))?;
-        let parent = node.parent()?;
-        let raw = parent.id.raw();
-        let kept = crate::box_of_node_mut(tree, raw)?;
-        let children = parent.children();
-        // Reusing the prefix is safe only if child assembly cannot change
-        // its whitespace, anonymous boxes, pseudo-elements or list markers.
-        if !matches!(kept.box_type, BoxType::Block) || kept.style.display != rustkit_css::Display::Block
-            || kept.children.len() + 1 != children.len()
-            || !kept.children.iter().zip(&children).all(|(b, n)| {
-                b.node_id == Some(n.id.raw()) && matches!(b.box_type, BoxType::Block)
-                    && b.style.display == rustkit_css::Display::Block
-            })
-            || fresh.style.display_modifier == rustkit_css::DisplayModifier::ListItem
-            || !matches!(fresh.box_type, BoxType::Block | BoxType::Inline)
-            || !matches!(fresh.style.display, rustkit_css::Display::Block | rustkit_css::Display::Inline | rustkit_css::Display::InlineBlock)
-        {
-            return None;
-        }
-        let start = kept.identity.as_ref()?.element_id + *self.previous.get(&raw)?;
-        if start <= max_id {
-            return None;
-        }
-        let len = *self.current.get(&child)?;
-        let from = fresh.identity.as_ref()?.element_id;
-        Self::align(&mut fresh, from, start, len)?;
-        kept.children.push(fresh);
-        let mut at = Some(parent);
-        while let Some(n) = at {
-            if let Some(size) = self.previous.get_mut(&n.id.raw()) {
-                *size += len;
-            }
-            at = n.parent();
-        }
-        Some(())
-    }
-
-    fn align(b: &mut LayoutBox, from: usize, start: usize, len: usize) -> Option<()> {
-        if let Some(identity) = b.identity() {
-            let offset = identity.element_id.checked_sub(from)?;
-            if offset >= len {
-                return None;
-            }
-            b.renumber(start + offset);
-        }
-        for child in &mut b.children {
-            Self::align(child, from, start, len)?;
-        }
-        Some(())
-    }
-
-    pub(crate) fn finish(&mut self, tree: &mut LayoutBox) {
-        fn shift(b: &mut LayoutBox, end: usize, delta: usize) {
-            if let Some(identity) = b.identity() {
-                if identity.element_id >= end {
-                    b.renumber(identity.element_id - delta);
-                }
-            }
-            for child in &mut b.children {
-                shift(child, end, delta);
-            }
-        }
-        if let Some((end, delta)) = self.shrink {
-            shift(tree, end, delta);
-        }
-        if !self.terminal {
-            self.previous.extend(self.current.drain());
-            self.current = std::mem::take(&mut self.previous);
-        }
-    }
 }

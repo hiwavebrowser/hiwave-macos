@@ -476,7 +476,7 @@ pub(crate) fn memoized_element_style(
             STYLE_MEMO.with(|m| {
                 if let Some(memo) = m.borrow_mut().as_mut() {
                     memo.stale.remove(&node);
-                    let differs = memo.styles.get(&node).is_none_or(|old| !same_computed_style(old, &fresh));
+                    let differs = memo.styles.get(&node).is_none_or(|old| **old != *fresh);
                     if differs {
                         memo.changed.insert(node);
                     }

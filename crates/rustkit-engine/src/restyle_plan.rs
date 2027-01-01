@@ -1069,26 +1069,6 @@ pub(crate) struct RestylePlan {
     pub(crate) path: std::collections::HashSet<usize>,
 }
 
-/// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
-/// changed with no restyle: those whose class or id was written (their own segment, or `#id`), and
-/// parents whose children changed (their children's `:nth-of-type` segments).
-pub(crate) fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
-    let mut roots = Vec::new();
-    for record in &log.records {
-        let root = match (record.kind, record.attr.as_deref()) {
-            (rustkit_bindings::MutationKind::Attribute, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {
-                record.node
-            }
-            (rustkit_bindings::MutationKind::ChildList, _) => record.node,
-            _ => continue,
-        };
-        if !roots.contains(&root) {
-            roots.push(root);
-        }
-    }
-    roots
-}
-
 /// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
 /// `roots`, as a full build spells it (`child_selector_segments`, `child_selector_path`,
 /// `reported_selector`, from `body` down the flat tree). Elements outside `body` carry no identity.

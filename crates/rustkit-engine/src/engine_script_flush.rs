@@ -399,7 +399,7 @@ impl Engine {
             } else {
                 view.doc.pending_dirty = Some(set);
                 // Both sets describe this flush's log and must travel together.
-                view.doc.pending_identity = identity_roots(&log);
+                view.doc.pending_identity = splice_lists::IdentityWrites::of(&log);
                 // Only the relayout consuming these writes needs this flag.
                 view.doc.lay.scrolled_in_task.set(scrolled || element_scrolled);
             }
@@ -766,89 +766,19 @@ impl Engine {
             if boxes {
                 lay.want_script_unlaid.set(true);
             }
-            // A large geometry read after insertion or editing can seed the next
-            // localized edit. Keep only one pre-layout tree, in the existing slot.
-            // Avoid paying for it on small pages and on unrelated reads.
-            let previous = lay.forced_splice_stamp.borrow_mut().take()
-                .filter(|_| lay.script_unlaid.borrow().is_some());
-            let eligible = forced_reuse::keeps_trees()
-                && forced_reuse::animations_refuse(&lay).is_none()
-                && lay.container_sizes.borrow().is_empty()
-                && !document.has_shadow_roots()
-                && lay.hidden_styles.wanted.borrow().is_empty()
-                && lay.hidden_styles.svg_wanted.borrow().is_empty()
-                && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
-            // Repeated reads after resizing the same block can rebuild only
-            // that subtree. Independent blocks can also keep the rest of the layout.
-            let style = writes.log_since.as_ref().filter(|_| eligible).and_then(|log| {
-                let [r] = log.records.as_slice() else { return None };
-                if r.kind != rustkit_bindings::MutationKind::Style || r.attr.as_deref() != Some("style")
-                    || lay.container_rules.get() || lay.cq_units_seen.get()
-                {
-                    return None;
-                }
-                let index = lay.rule_reads.borrow();
-                let rules = &index.as_ref()?.reads.invalidation;
-                if rules.has || rules.attributes.contains_key("style")
-                    || lay.attr_reads.borrow().as_ref().as_ref()?.iter().any(|a| a == "style")
-                {
-                    return None;
-                }
-                let node = document.get_node(rustkit_dom::NodeId::new(r.node))?;
-                if matches!(node.tag_name(), None | Some("html" | "body"))
-                    || !rustkit_bindings::inline_size_change(r.old.as_deref(), node.get_attribute("style"))
-                    || !matches!(&node.node_type, NodeType::Element { namespace, .. }
-                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
-                {
-                    return None;
-                }
-                Some(r.node)
-            });
-            let last_style = lay.last_measured_style.replace(style);
-            let resize = style.filter(|_| previous.is_some() || style == last_style);
-            let seed = eligible
-                && (matches!(writes.probe.cause, "insert" | "text") || resize.is_some())
-                && (previous.is_some() || lay.last_build_elements.get() >= 1024);
-            let mut append = None;
-            let mut base = std::rc::Weak::new();
-            let spans = previous.filter(|_| eligible).and_then(|previous| {
-                let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
-                match previous.stamp.edits(&now, writes.log_since.as_ref()?)? {
-                    forced_reuse::Edit::Append(child) => {
-                        let index = lay.rule_reads.borrow();
-                        let rules = &index.as_ref()?.reads.invalidation;
-                        if rules.positional || rules.has {
-                            return None;
-                        }
-                        append = Some(child);
-                    }
-                    forced_reuse::Edit::Size(node) if resize != Some(node) => return None,
-                    forced_reuse::Edit::Size(_) => base = previous.layout,
-                    _ => {}
-                }
-                Some(previous.spans)
-            });
-            let splice = spans.is_some();
-            *lay.forced_numbering.borrow_mut() = (seed || splice).then(|| forced_reuse::Numbering {
-                previous: spans.unwrap_or_default(),
-                base,
-                append,
-                resize,
-                terminal: !seed,
-                ..Default::default()
-            });
-            debug!(eligible, seed, splice, "Forced subtree decision");
-            let keep_tree = (boxes || seed).then(|| FlagGuard::set(&lay.keep_forced_tree_now));
+            let keep_tree = boxes.then(|| FlagGuard::set(&lay.keep_forced_tree_now));
             // FORCED-SUBTREE-BUILD: in `boxes` mode the build splices the writes since the tree it
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
-            if boxes || splice {
-                let set = writes.log_since.take().filter(|log| !log.full).map(|log| {
+            if boxes {
+                let laid = lay.laid.borrow_mut().take().filter(|laid| laid.serial == lay.script_unlaid_serial.get());
+                let log = writes.log_since.take().filter(|log| !log.full);
+                let set = log.as_ref().map(|log| {
                     let index = lay.rule_reads.borrow();
                     let trees = lay.tree_styles.borrow();
                     restyle_invalidation::DirtySet::compute_in_trees(
-                        &log,
+                        log,
                         &document,
                         index.as_deref().map(|ix| &ix.reads.invalidation),
                         Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
@@ -861,10 +791,7 @@ impl Engine {
                 // tree. Now an empty set splices no root, and when the kept tree is still the one
                 // the last forced layout laid out and nothing else that layout read has changed,
                 // the read is answered from it: no build, no layout.
-                let empty = boxes
-                    && append.is_none()
-                    && resize.is_none()
-                    && set.as_ref().is_some_and(|set| set.full.is_none() && set.nodes.is_empty());
+                let empty = set.as_ref().is_some_and(|set| set.full.is_none() && set.nodes.is_empty());
                 if empty {
                     let laid = lay.forced_laid.borrow().as_ref().and_then(|(forced, serial)| {
                         let kept = lay.script_unlaid.borrow().is_some()
@@ -888,7 +815,6 @@ impl Engine {
                     };
                     if let Some(built) = laid {
                         drop(keep_tree);
-                        lay.forced_numbering.borrow_mut().take();
                         drop(memo_aside);
                         baseline.restore(&lay);
                         let root_element = document.document_element().map(|e| e.id.raw());
@@ -931,21 +857,23 @@ impl Engine {
                     }
                     if set.nodes.is_empty() {
                         // An empty set splices no root: the kept tree as it is, laid out again.
-                        return empty.then(Vec::new);
+                        return empty.then(splice_lists::Written::default);
                     }
-                    if let Some(child) = append {
-                        return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
-                    }
-                    if let Some(node) = resize {
-                        if set.nodes.len() != 1 || !set.nodes.contains_key(&node) {
-                            return None;
-                        }
-                    }
-                    let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
+                    Some(set.written())
                 });
+                // Writes of one box's size alone: only that box may have to be laid out again.
+                *lay.resize.borrow_mut() = match (roots.as_ref().map(|w| w.nodes.as_slice()), &log, laid) {
+                    (Some(&[node]), Some(log), Some(laid))
+                        if forced_reuse::Resize::only_sizes(log, &document, node)
+                            && forced_reuse::animations_refuse(&lay).is_none() =>
+                    {
+                        let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
+                        forced_reuse::Resize::from(node, laid, &lay, &now)
+                    }
+                    _ => None,
+                };
                 *lay.splice_roots.borrow_mut() = roots;
+                *lay.splice_identity.borrow_mut() = log.as_ref().map(splice_lists::IdentityWrites::of).unwrap_or_default();
             }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
@@ -958,9 +886,10 @@ impl Engine {
                 bounds,
             );
             drop(keep_tree);
-            let numbering = lay.forced_numbering.borrow_mut().take();
-            let measured = numbering.as_ref().and_then(|n| n.measured);
+            lay.resize.borrow_mut().take();
+            let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
+            lay.splice_identity.borrow_mut().clear();
             drop(memo_aside);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
@@ -1024,12 +953,12 @@ impl Engine {
                         None
                     },
                 );
-                let unchanged_paint = numbering.as_ref().is_some_and(|n| n.unchanged_paint);
-                if let Some(numbers) = numbering.filter(|_| seed) {
-                    *lay.forced_splice_stamp.borrow_mut() = Some(forced_reuse::SpliceBase {
-                        stamp: stamp.clone(), spans: numbers.current, layout: Rc::downgrade(&built),
-                    });
-                }
+                let unchanged_paint = resized.is_some_and(|r| r.unchanged_paint);
+                *lay.laid.borrow_mut() = (boxes && lay.script_unlaid.borrow().is_some()).then(|| forced_reuse::Laid {
+                    stamp: stamp.clone(),
+                    layout: Rc::downgrade(&built),
+                    serial: lay.script_unlaid_serial.get(),
+                });
                 forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint }
             });
             let stages = relayout_cause::stage_ms_so_far();
@@ -1047,7 +976,7 @@ impl Engine {
             // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
             // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
             // of a full forced build: #2925); a full build's charge is its elements, as before.
-            let charged = if measured.is_some() {
+            let charged = if resized.is_some() {
                 u64::from(cost.elements)
             } else {
                 fn element_boxes(b: &LayoutBox) -> u64 {
@@ -1058,7 +987,7 @@ impl Engine {
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
-            debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
+            debug!(?id, ms = cost.took_ms, local_resize = resized.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
             // `max_scroll`. Each element's computed style is formatted on
@@ -1067,7 +996,7 @@ impl Engine {
             let styled = lay.clone();
             let styles_of = built.clone();
             Some(rustkit_bindings::ForcedGeometry {
-                offset_size: measured.filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
+                offset_size: resized.map(|r| r.size).filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
                     .or_else(|| body_offset_size(&built)),
                 source: Box::new(move || {
                     let _snapshot_time = time_stage(Stage::Snapshot);
@@ -1121,7 +1050,7 @@ impl Engine {
                     view.dirty_set(&log)
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
-                view.pending_identity = identity_roots(&log);
+                view.pending_identity = splice_lists::IdentityWrites::of(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();

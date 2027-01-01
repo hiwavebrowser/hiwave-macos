@@ -793,11 +793,11 @@ pub(crate) struct ViewLayout {
     pub(crate) want_script_unlaid: Cell<bool>,
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
     /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
-    /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
-    pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
-    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
-    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
-    pub(crate) splice_identity: RefCell<Vec<usize>>,
+    /// the view keeps its box tree; the relayout's own build takes it).
+    pub(crate) splice_roots: RefCell<Option<crate::splice_lists::Written>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the writes for which this build's splice sets kept
+    /// boxes' identity selectors again (set beside `splice_roots`).
+    pub(crate) splice_identity: RefCell<crate::splice_lists::IdentityWrites>,
     /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
     /// a value of that time. A splice builds them again, and those that animate at its own time.
     pub(crate) script_unlaid_animated: RefCell<Vec<usize>>,
@@ -808,26 +808,22 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
-    /// Set while a forced layout saves a pre-layout tree for later edits. In
-    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
+    /// Set while a forced layout saves a pre-layout tree for later edits. That build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.
     pub(crate) keep_forced_tree_now: Cell<bool>,
-    /// Inputs of the pre-layout tree in `script_unlaid` when saved by a large forced
-    /// layout. Taken on the next layout, independently of the tree used for paint.
-    pub(crate) forced_splice_stamp: RefCell<Option<crate::forced_reuse::SpliceBase>>,
+    /// What the kept tree (`script_unlaid`) of a large page became when it was laid out. The next
+    /// forced read takes it.
+    pub(crate) laid: RefCell<Option<crate::forced_reuse::Laid>>,
     /// The published layout is available for exclusive reuse during a script turn.
     pub(crate) layout_loan: RefCell<Option<Rc<rustkit_layout::LayoutBox>>>,
     pub(crate) block_resizes: Cell<u64>,
     pub(crate) background_patches: Cell<u64>,
     pub(crate) spare_paint: RefCell<Option<crate::background_patch::Spare>>,
-    /// Element counts for a forced build, including boxes the parent drops.
-    pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
-    /// A lone inline style measurement does not justify keeping a second tree.
-    pub(crate) last_measured_style: Cell<Option<usize>>,
-    /// Styles of ordinary elements from a published build, before layout edits them.
-    pub(crate) root_styles: RefCell<Option<crate::root_restyle::Snapshot>>,
+    /// The forced build to come is for the size of one box, and then what it did.
+    pub(crate) resize: RefCell<Option<crate::forced_reuse::Resize>>,
+    pub(crate) resized: Cell<Option<crate::forced_reuse::Resized>>,
     /// The kept tree is a forced layout's, not the one the view laid out and published. LPF1's short
     /// path compares written boxes with the kept tree and patches the published tree to match, which
     /// is right only when the two are the same tree: it does not take a forced read's.
@@ -914,18 +910,18 @@ impl ViewLayout {
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {
-        self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
         self.spare_paint.borrow_mut().take();
         self.background_patches.set(0);
         self.block_resizes.set(0);
-        self.last_measured_style.set(None);
+        self.resize.borrow_mut().take();
+        self.resized.set(None);
         self.script_unlaid_animated.borrow_mut().clear();
         self.script_unlaid_svg_moved.set(false);
         self.forced_tree.borrow_mut().take();
         self.forced_laid.borrow_mut().take();
         self.answered_unverified.borrow_mut().take();
-        self.forced_splice_stamp.borrow_mut().take();
+        self.laid.borrow_mut().take();
         self.script_unlaid_unpublished.set(false);
         self.want_script_unlaid.set(false);
         self.script_cooldown.set(0);

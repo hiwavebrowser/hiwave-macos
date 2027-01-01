@@ -91,11 +91,7 @@ impl layout_ctx::LayoutCtx {
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
 
-                let (mut style, share_id, may_animate) = if let Some(saved) =
-                    root_restyle::reuse(node.id.raw(), attributes.get("class").map(String::as_str))
-                {
-                    (saved, None, false)
-                } else {
+                let (mut style, share_id) = {
                     // Rules of other trees that reach this element: its shadow
                     // tree's `:host` rules, its slot's `::slotted` rules.
                     let own_rules =
@@ -148,7 +144,7 @@ impl layout_ctx::LayoutCtx {
                     }
 
                     self.resolve_computed_values_layout(&mut style, parent_style);
-                    (style, share_id, may_animate)
+                    (style, share_id)
                 };
 
                 // Check for display: none. The element generates no box,
@@ -865,15 +861,7 @@ impl layout_ctx::LayoutCtx {
                     _ => unblockified,
                 };
 
-                if let Some(identity) = root_restyle::path(node.id.raw())
-                    .filter(|i| i.element_id == element_ids.get() + 1 && i.selector == selector_path)
-                {
-                    element_ids.set(identity.element_id);
-                    layout_box.element_id = Some(identity.element_id);
-                    layout_box.identity = Some(identity);
-                } else {
-                    Engine::attach_identity(&mut layout_box, selector_path, attributes, &tag_lower, element_ids);
-                }
+                Engine::attach_identity(&mut layout_box, selector_path, attributes, &tag_lower, element_ids);
 
                 // Every element box remembers which DOM node it came from.
                 // This is what lets a click resolve to an element (focus,
@@ -1011,11 +999,8 @@ impl layout_ctx::LayoutCtx {
                     .count();
                 // Text and comments never match selectors. A shadow host still
                 // needs its light chain for :host-context() and assigned nodes.
-                // If the only combinators are simple class descendants,
-                // borrow the outer chain until a class the rules read occurs.
-                let chain = root_restyle::chain(attributes.get("class").map(String::as_str));
                 let mut child_ancestors = Vec::new();
-                if (child_element_count != 0 && chain != root_restyle::Chain::Borrow) || node.shadow_root().is_some() {
+                if child_element_count != 0 || node.shadow_root().is_some() {
                     // Only the document's index filters. Shadow tree elements
                     // keep all attributes for the chains other trees read.
                     let carried = match document_rule_index(stylesheets) {
@@ -1059,11 +1044,9 @@ impl layout_ctx::LayoutCtx {
                     match (&slot_scope, host_scope.sheets(), host_scope.chain()) {
                         (Some(slot), _, _) => (slot.sheets(), slot.chain()),
                         (None, Some(sheets), Some(chain)) => (sheets, chain),
-                        _ if chain == root_restyle::Chain::Borrow => (stylesheets, ancestors),
                         _ => (stylesheets, &child_ancestors),
                     };
-                let mut preceding_siblings: Vec<SiblingKey> =
-                    Vec::with_capacity(if chain == root_restyle::Chain::Full { child_element_count } else { 0 });
+                let mut preceding_siblings: Vec<SiblingKey> = Vec::with_capacity(child_element_count);
                 let children_are_foreign =
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
@@ -1094,13 +1077,6 @@ impl layout_ctx::LayoutCtx {
                     Some(s) => s,
                     None => &layout_box.style,
                 };
-                // Cache only the unchanged output of resolve_computed_values.
-                // A float, flex item or scrollbar can have a different box style.
-                let root_parent = root_restyle::Parent::enter(
-                    node.id.raw(), &layout_box,
-                    !may_animate && unblockified.is_none() && !out_of_flow && !floated && !is_item
-                        && !Self::may_show_scrollbars(&layout_box.style),
-                );
                 // Style sharing keys a child's cascade on its parent's style.
                 // Everything done to this style since the cascade (font-size,
                 // line-height, blockification) was a function of the style
@@ -1147,10 +1123,8 @@ impl layout_ctx::LayoutCtx {
                     // The child's selector segment, spelled as
                     // `child_selector_segments` does, for the children that
                     // are built (S22: not for the hundreds a restyle skips).
-                    let previous = root_restyle::path(child.id.raw());
-                    let child_path: Cow<'_, str> = match (&child.node_type, previous.as_deref()) {
-                        (_, Some(identity)) => Cow::Borrowed(&identity.selector),
-                        (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
+                    let child_path: Cow<'_, str> = match &child.node_type {
+                        NodeType::Element { tag_name, attributes, .. } if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
                             let (seen, total) = type_counts.seen_and_total(&t);
                             let segment = Engine::selector_segment(
@@ -1178,7 +1152,6 @@ impl layout_ctx::LayoutCtx {
                         }
                         _ => SiblingContext::SOLE,
                     };
-                    let first_id = element_ids.get();
                     let mut child_box = match restyle {
                         RestyleChild::Skip => unreachable!("skipped above"),
                         _ => self.build_layout_from_parent_style_and_path(
@@ -1200,28 +1173,17 @@ impl layout_ctx::LayoutCtx {
                         ..
                     } = &child.node_type
                     {
-                        // A path ancestor was only partly walked. Keep its original
-                        // span, including the siblings the restyle skipped.
-                        if !matches!(restyle, RestyleChild::Walk) {
-                            self.with_building_lay(|lay| {
-                                if let Some(numbers) = lay.forced_numbering.borrow_mut().as_mut() {
-                                    numbers.current.insert(child.id.raw(), element_ids.get() - first_id);
-                                }
-                            });
-                        }
                         let t = lower_tag(tag_name);
                         type_counts.bump_seen(&t);
-                        if chain == root_restyle::Chain::Full {
-                            let live = self.live_attributes(child, &t, attributes);
-                            let child_classes = element_classes(&live);
-                            let state = ElementState::of(&t, &live);
-                            preceding_siblings.push((
-                                t.into_owned(),
-                                child_classes,
-                                attributes.get("id").cloned(),
-                                state,
-                            ));
-                        }
+                        let live = self.live_attributes(child, &t, attributes);
+                        let child_classes = element_classes(&live);
+                        let state = ElementState::of(&t, &live);
+                        preceding_siblings.push((
+                            t.into_owned(),
+                            child_classes,
+                            attributes.get("id").cloned(),
+                            state,
+                        ));
                     }
 
                     // A restyle build keeps the boxes of its roots and none
@@ -1380,7 +1342,6 @@ impl layout_ctx::LayoutCtx {
                 drop(share_chain);
                 drop(retain_parent);
                 drop(share_parent);
-                drop(root_parent);
                 drop(slot_scope);
                 drop(host_scope);
 
@@ -1511,7 +1472,7 @@ impl layout_ctx::LayoutCtx {
                     LayoutBox::new(BoxType::Inline, ComputedStyle::new())
                 } else {
                     // Inherit font properties from parent style
-                    let style = root_restyle::text_style(node.id.raw(), || if let Some(parent) = parent_style {
+                    let style = rustkit_layout::LayoutStyle::from(if let Some(parent) = parent_style {
                         let mut s = ComputedStyle::new();
                         // Inherit text-related properties
                         s.font_family = parent.font_family.clone();

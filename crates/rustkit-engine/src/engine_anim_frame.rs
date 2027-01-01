@@ -172,17 +172,12 @@ impl Engine {
                     script_note = format!("refused:{why}");
                     // No script paint write in a row of relayouts: the kept tree is let go.
                     if let Some(view) = self.views.get(&id) {
-                        // A measured edit still uses the same retained tree. Counting
-                        // it as idle evicted that tree on every frame after the eighth.
-                        let measured = view.lay.forced_tree.borrow().is_some()
-                            && view.lay.forced_splice_stamp.borrow().is_some();
-                        let idle = if measured { 0 } else { view.lay.script_idle.get().saturating_add(1) };
+                        let idle = view.lay.script_idle.get().saturating_add(1);
                         view.lay.script_idle.set(idle);
                         // With kept box trees every relayout may build from it.
                         if idle >= SCRIPT_RESTYLE_IDLE && !retained_styles_mode().keeps_boxes() {
                             view.lay.want_script_unlaid.set(false);
                             view.lay.script_unlaid.borrow_mut().take();
-                            view.lay.forced_splice_stamp.borrow_mut().take();
                             // ... and the run of misses has ended (LPF3).
                             view.lay.script_last_cooldown.set(None);
                         }
@@ -205,11 +200,7 @@ impl Engine {
             }
             let trusted = retained && STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.key.is_some()));
             *view.lay.splice_roots.borrow_mut() = match (boxes && trusted, dirty.as_ref()) {
-                (true, Some(dirty)) if !dirty.nodes.is_empty() => {
-                    let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
-                }
+                (true, Some(dirty)) if !dirty.nodes.is_empty() => Some(dirty.written()),
                 _ => None,
             };
             *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
@@ -479,11 +470,7 @@ impl Engine {
         let mut restyle_only = false;
         // FORCED-LAYOUT-REUSE: the task's forced layout's tree is this relayout's to take or drop.
         let mut forced = None;
-        // Any intervening publication (including a short path) retires
-        // the references to the previous frame's styles.
-        let mut root_styles = None;
         if let Some(view) = self.views.get_mut(&id) {
-            root_styles = view.lay.root_styles.borrow_mut().take();
             view.pointer_restyle = false;
             restyle_only = std::mem::take(&mut view.restyle_only);
             forced = view.lay.forced_tree.borrow_mut().take();
@@ -546,10 +533,6 @@ impl Engine {
         }
         // LPF1: script writes that change only paint build only the written elements.
         let script_roots = self.views.get(&id).and_then(|view| view.lay.script_roots.borrow_mut().take());
-        let root_styles = root_styles.filter(|_| script_roots.as_deref().is_some_and(|roots| {
-            self.views.get(&id).is_some_and(|v| v.lay.script_roots_declared.get())
-                && document.document_element().is_some_and(|html| roots == [html.id.raw()])
-        }));
         // A synchronous read already built the mutated document. A
         // speculative paint build here would overwrite last_build_elements
         // with a partial count and prevent the next measured edit from
@@ -572,7 +555,6 @@ impl Engine {
         // FORCED-LAYOUT-REUSE: the tree the task's last forced layout built, when nothing that
         // build read has changed since (`forced_reuse`).
         let reuse = early_reuse.or_else(|| self.check_forced_reuse(id, forced, &document, bounds));
-        let mut repainted = false;
         let mut measured_scroll = None;
         let mut retained_list = None;
         let root_box: Rc<LayoutBox> = match reuse {
@@ -599,47 +581,26 @@ impl Engine {
                 // build, also if the build unwinds.
                 let retaining = self.views.get(&id).map(|view| view.lay.clone());
                 let retain = retaining.as_ref().map(|lay| FlagGuard::set(&lay.retain_script_unlaid_now));
-                // A whole-page paint miss already saves a pre-layout tree.
-                // Record its inputs and element spans so the next geometry
-                // read can use it without another snapshot of the page.
                 let building = self.build_view(id);
-                let tracking = retaining.as_ref().filter(|lay| {
-                    lay.want_script_unlaid.get() && lay.last_build_elements.get() >= 1024
-                        && forced_reuse::keeps_trees() && !document.has_shadow_roots()
-                        && forced_reuse::animations_refuse(lay).is_none()
-                });
-                let before = tracking.map(|lay| {
-                    *lay.forced_numbering.borrow_mut() = Some(Default::default());
-                    (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
-                });
-                let styles = root_restyle::Publication::begin(
-                    &self.lctx, &building, &document, bounds, root_styles,
-                );
-                let prior = styles.as_ref().filter(|p| p.can_repaint()).and_then(|_| {
-                    let layout = self.views.get_mut(&id)?.layout.take()?;
-                    Rc::try_unwrap(layout).ok()
-                });
-                let built = self.lctx.lay_out_document(
+                let unsettled = |lay: &layout_ctx::ViewLayout| (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
+                let before = retaining.as_ref().map(|lay| unsettled(lay));
+                let built = Rc::new(self.lctx.lay_out_document(
                     building.clone(),
-                    prior,
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
                     bounds,
-                );
-                repainted = retaining.as_ref().is_some_and(|lay| lay.script_walked.get().is_some());
-                drop(styles);
-                let built = Rc::new(built);
-                if let Some(lay) = tracking {
-                    let numbers = lay.forced_numbering.borrow_mut().take();
-                    if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
-                        && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
-                    {
-                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds);
-                        *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| forced_reuse::SpliceBase {
-                            stamp, spans: n.current, layout: Rc::downgrade(&built),
-                        });
-                    }
+                ));
+                // A geometry read to come may lay out one box of a large page again: what this tree was built from.
+                if let Some(lay) = retaining.as_ref().filter(|lay| {
+                    before == Some(unsettled(lay)) && lay.last_build_elements.get() >= 1024
+                        && lay.script_unlaid.borrow().is_some() && forced_reuse::animations_refuse(lay).is_none()
+                }) {
+                    *lay.laid.borrow_mut() = Some(forced_reuse::Laid {
+                        stamp: forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds),
+                        layout: Rc::downgrade(&built),
+                        serial: lay.script_unlaid_serial.get(),
+                    });
                 }
                 drop(retain);
                 // Verify: the tree that would have been painted, against the full build.
@@ -781,7 +742,7 @@ impl Engine {
         // Render
         self.render(id)?;
 
-        Ok(repainted)
+        Ok(false)
     }
 
     /// The display list of a laid-out tree, as the renderer takes it.
@@ -1287,7 +1248,7 @@ impl Engine {
         };
         let images = self.lctx.image_generation(&view.lay);
         let kept = view.lay.script_unlaid.borrow_mut().take();
-        view.lay.forced_splice_stamp.borrow_mut().take();
+        view.lay.laid.borrow_mut().take();
         let published = !view.lay.script_unlaid_unpublished.replace(false);
         // #1825 R1: the styles, not only the shape: every box of the new build may differ from the
         // tree the published layout was built from in paint only (what the LPF1 path compares).
