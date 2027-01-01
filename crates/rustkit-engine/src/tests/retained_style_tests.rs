@@ -190,7 +190,6 @@ fn assert_same_as_a_full_cascade(name: &str, page: &str) {
 /// frames measured). Either way boxes-verify must find no splice that differs from a full build.
 fn assert_same_as_a_full_build(name: &str, page: &str, splices: Option<bool>) {
     let full = run(page, 8, RetainedStyles::Off);
-    let styles = run(page, 8, RetainedStyles::On);
     let boxes = run(page, 8, RetainedStyles::Boxes);
     // The gate's arm: each splice is compared with a full build beside it.
     let mismatches = splice_mismatches_for_test();
@@ -206,13 +205,8 @@ fn assert_same_as_a_full_build(name: &str, page: &str, splices: Option<bool>) {
         checked.splices.0,
         checked.splices.1
     );
-    // Not vacuous: the retained runs replayed styles, and the kept-boxes run spliced.
-    assert!(
-        styles.cascades < full.cascades,
-        "{name}: retained styles ran {} cascades, a full cascade {}",
-        styles.cascades,
-        full.cascades
-    );
+    // Not vacuous: the kept-boxes run spliced. (On these small pages a splice may build every element;
+    // `a_frame_that_shows_and_hides_tiles_cascades_those_tiles_alone` counts what it saves.)
     assert!(
         splices.is_none_or(|splices| (boxes.splices.0 > 0) == splices),
         "{name}: the kept-boxes run spliced {} builds, expected {} (built {} elements; last miss {:?})",
@@ -226,7 +220,6 @@ fn assert_same_as_a_full_build(name: &str, page: &str, splices: Option<bool>) {
         boxes.splices.1
     );
     for (arm, got) in [
-        ("retained styles", &styles),
         ("kept boxes", &boxes),
         ("boxes-verify", &checked),
     ] {
@@ -273,7 +266,7 @@ fn a_tune_frame_with_kept_boxes_builds_the_written_tiles_alone() {
 /// one and moves one cascades those tiles, not the stage (it cascaded all 1,000).
 #[test]
 fn a_frame_that_shows_and_hides_tiles_cascades_those_tiles_alone() {
-    set_retained_styles_for_test(Some(RetainedStyles::On));
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
     let (mut engine, view, _server) = load(&tiles(1_000, 10, TUNE));
     for _ in 0..3 {
         frame(&mut engine, view);
@@ -309,19 +302,18 @@ fn assert_replays_match_a_fresh_cascade(name: &str, page: &str, splices: Option<
     // On the frame grid (`load`) the runs are comparable too: every arm's display lists and styles
     // match a full build's, frame by frame (#1246 delta R1 follow-up).
     assert_same_as_a_full_build(name, page, splices);
-    let before = retained_mismatches_for_test();
-    let verified = run(page, 8, RetainedStyles::Verify);
+    let replays = retained_mismatches_for_test();
+    let before = splice_mismatches_for_test();
+    let checked = run(page, 8, RetainedStyles::BoxesVerify);
     assert_eq!(
-        retained_mismatches_for_test() - before,
+        retained_mismatches_for_test() - replays,
         0,
         "{name}: replays that would have served differ from a fresh cascade"
     );
     assert!(
-        verified.lists.windows(2).any(|w| w[0] != w[1]),
+        checked.lists.windows(2).any(|w| w[0] != w[1]),
         "{name}: nothing animated in the frames measured"
     );
-    let before = splice_mismatches_for_test();
-    let checked = run(page, 8, RetainedStyles::BoxesVerify);
     assert_eq!(
         splice_mismatches_for_test() - before,
         0,
@@ -383,7 +375,7 @@ fn a_running_animation_on_an_inherited_property_reaches_the_children() {
             "<div id=p><span id=s>x<em id=e>y</em></span></div><div id=w></div>",
             "document.getElementById('w').style.width = (10 + n % 50) + 'px';",
         ),
-        Some(false),
+        Some(true),
     );
 }
 
@@ -398,7 +390,7 @@ fn verify_counts_only_replays_that_would_have_served() {
         "document.getElementById('p').className = n % 2 ? 'b' : 'a';",
     );
     let before = retained_mismatches_for_test();
-    let verified = run(&page, 8, RetainedStyles::Verify);
+    let verified = run(&page, 8, RetainedStyles::BoxesVerify);
     assert!(verified.cascades > 0, "the verify run built");
     assert_eq!(
         retained_mismatches_for_test() - before,
@@ -501,7 +493,6 @@ fn measure_a_tune_frames_build_with_and_without_retained_styles() {
     for &n in &[1_000usize, 4_000, 8_000] {
         for mode in [
             RetainedStyles::Off,
-            RetainedStyles::On,
             RetainedStyles::Boxes,
         ] {
             set_retained_styles_for_test(Some(mode));
@@ -921,7 +912,7 @@ fn tiles_written_then_read_keep_a_full_builds_boxes() {
 /// did not ask for, the view lets it go and records none; script writes start it again.
 #[test]
 fn a_stretch_without_script_relayouts_lets_the_styles_go() {
-    set_retained_styles_for_test(Some(RetainedStyles::On));
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
     let (mut engine, view, _server) = load(&tiles(200, 10, TUNE));
     frame(&mut engine, view);
     frame(&mut engine, view);
@@ -1309,7 +1300,7 @@ fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read(
 /// `rgb(255, 0, 0)` (the same page with timers for frames, `--dump-dom`).
 #[test]
 fn svg_content_read_after_a_quiet_spell_follows_a_restyle() {
-    set_retained_styles_for_test(Some(RetainedStyles::On));
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
     // 50 filler elements: a restyle build builds a handful, a full build every one. The frames
     // write paint alone (LPF1's restyle path).
     let body = format!(

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A drop-down with transitions on a large page</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: sans-serif; font-size: 14px; line-height: 1.4; }
+  .navbar {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    background: #1a1a1a;
+    color: #fff;
+    position: relative;
+  }
+  .dropdown {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    width: 140px;
+  }
+  .dropdown-toggle {
+    display: flex;
+    position: absolute;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 30px;
+    left: 0;
+    top: 1px;
+    opacity: 0;
+  }
+  .dropdown-label {
+    background-color: #2c2c2c;
+    color: #fff;
+    height: 32px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    padding: 0 12px;
+  }
+  .dropdown-label-text { margin-right: 8px; }
+  .animated-icon {
+    width: 24px;
+    height: 24px;
+    position: relative;
+  }
+  .animated-icon-inner {
+    display: block;
+    position: absolute;
+    top: 10px;
+    left: 4px;
+    transition: all 0.3s ease;
+  }
+  .animated-icon-inner span {
+    width: 12px;
+    height: 2px;
+    display: block;
+    background-color: #fff;
+    position: absolute;
+    transition: all 0.3s ease;
+  }
+  .arrow-icon .animated-icon-inner span:nth-child(1) {
+    transform: translate(2px, 0) rotate(35deg);
+  }
+  .arrow-icon .animated-icon-inner span:nth-child(2) {
+    transform: translate(8px, 0) rotate(145deg);
+  }
+  .dropdown-toggle:checked ~ .dropdown-label div span span:nth-child(1) {
+    transform: translate(2px, 0) rotate(-35deg);
+  }
+  .dropdown-toggle:checked ~ .dropdown-label div span span:nth-child(2) {
+    transform: translate(8px, 0) rotate(215deg);
+  }
+  .dropdown-content {
+    list-style-type: none;
+    padding: 8px;
+    margin: 0;
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 200px;
+    background-color: #2c2c2c;
+    z-index: 10;
+  }
+  .dropdown-toggle:checked ~ .dropdown-content {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .dropdown-content li { padding: 4px 8px; }
+
+  /* Negative control: changing parent width (with transition) genuinely rewraps descendants
+     and shifts following siblings. */
+  .control-area { padding: 8px 16px; }
+  #parent-control {
+    width: 320px;
+    padding: 6px;
+    background: #eef;
+    transition: width 0.2s linear;
+  }
+  #parent-control.narrow { width: 90px; }
+  #parent-control .child-copy { margin: 0; }
+  #after-control { height: 20px; background: #cfc; }
+
+  /* The rest of the page: 805 elements no write reaches. */
+  .news-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    padding: 16px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #ddd;
+    padding: 8px;
+  }
+  .card-title { font-weight: bold; margin: 0 0 4px 0; }
+  .card-meta { display: flex; justify-content: space-between; font-size: 12px; color: #555; }
+  .card-body { margin: 4px 0 0 0; }
+</style>
+</head>
+<body>
+  <header class="navbar">
+    <div class="dropdown">
+      <input id="navbar-dropdown-toggle" type="checkbox" class="dropdown-toggle">
+      <label for="navbar-dropdown-toggle" class="dropdown-label">
+        <span class="dropdown-label-text">More</span>
+        <div class="animated-icon arrow-icon">
+          <span class="animated-icon-inner">
+            <span id="arrow-bar-1"></span>
+            <span id="arrow-bar-2"></span>
+          </span>
+        </div>
+      </label>
+      <ul id="dropdown-list" class="dropdown-content">
+        <li><a href="#us">US</a></li>
+        <li><a href="#world">World</a></li>
+        <li><a href="#politics">Politics</a></li>
+        <li><a href="#business">Business</a></li>
+        <li><a href="#opinion">Opinion</a></li>
+        <li><a href="#health">Health</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="control-area">
+    <div id="parent-control">
+      <p id="control-text" class="child-copy">One two three four five six seven eight nine ten eleven twelve</p>
+    </div>
+    <div id="after-control">After control</div>
+  </section>
+
+  <main id="news-grid" class="news-grid"></main>
+
+  <script>
+    (function populateGrid() {
+      const grid = document.getElementById('news-grid');
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 115; i++) {
+        const card = document.createElement('article');
+        card.className = 'card';
+        const h = document.createElement('h3');
+        h.className = 'card-title';
+        h.textContent = 'Headline item #' + i;
+        const meta = document.createElement('div');
+        meta.className = 'card-meta';
+        const s1 = document.createElement('span');
+        s1.textContent = 'Section ' + (i % 4);
+        const s2 = document.createElement('span');
+        s2.textContent = (i + 1) + 'm ago';
+        meta.appendChild(s1);
+        meta.appendChild(s2);
+        const p = document.createElement('p');
+        p.className = 'card-body';
+        p.textContent = 'Summary copy for story ' + i + ' with realistic text length.';
+        card.appendChild(h);
+        card.appendChild(meta);
+        card.appendChild(p);
+        frag.appendChild(card);
+      }
+      grid.appendChild(frag);
+    })();
+
+    window.runDropdownWorkload = function(pairs) {
+      const toggle = document.getElementById('navbar-dropdown-toggle');
+      const list = document.getElementById('dropdown-list');
+      const bar1 = document.getElementById('arrow-bar-1');
+      const reads = [];
+      const t0 = performance.now();
+      for (let i = 0; i < pairs; i++) {
+        toggle.click();
+        const b1 = document.body.getBoundingClientRect();
+        const l1 = list.getBoundingClientRect();
+        const h1 = document.elementFromPoint((b1.width / 2) | 0, (b1.height / 2) | 0);
+        reads.push({
+          step: i * 2,
+          checked: toggle.checked,
+          bodyW: Math.round(b1.width),
+          bodyH: Math.round(b1.height),
+          listW: Math.round(l1.width),
+          listH: Math.round(l1.height),
+          hit: h1 ? h1.tagName : null,
+          bar1T: getComputedStyle(bar1).transform
+        });
+
+        toggle.click();
+        const b2 = document.body.getBoundingClientRect();
+        const l2 = list.getBoundingClientRect();
+        const h2 = document.elementFromPoint((b2.width / 2) | 0, (b2.height / 2) | 0);
+        reads.push({
+          step: i * 2 + 1,
+          checked: toggle.checked,
+          bodyW: Math.round(b2.width),
+          bodyH: Math.round(b2.height),
+          listW: Math.round(l2.width),
+          listH: Math.round(l2.height),
+          hit: h2 ? h2.tagName : null,
+          bar1T: getComputedStyle(bar1).transform
+        });
+      }
+      const elapsedMs = performance.now() - t0;
+      return { elapsedMs, reads };
+    };
+  </script>
+</body>
+</html>

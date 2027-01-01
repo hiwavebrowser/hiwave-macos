@@ -1117,6 +1117,7 @@ impl layout_ctx::LayoutCtx {
                 let last_needed = restyle_last_needed(node.id.raw(), &child_nodes);
                 for (child_index, child) in child_nodes.iter().enumerate() {
                     if last_needed.is_none_or(|last| child_index > last) {
+                        container_query::left_out(child_nodes[child_index..].iter().map(|c| c.id.raw()));
                         break;
                     }
                     let restyle = restyle_child(node.id.raw(), child.id.raw());

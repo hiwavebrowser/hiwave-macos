@@ -975,14 +975,13 @@ pub(crate) fn restyle_styles(
     javascript_enabled: bool,
     plan: RestylePlan,
 ) -> Option<&'static str> {
-    let RestylePlan { roots, path, pending } = plan;
+    let RestylePlan { roots, path } = plan;
     let baseline = AnimationBaseline::save(lay);
     let memo_aside = StyleMemoAside::take();
     RESTYLE_BUILD.with(|build| {
         *build.borrow_mut() = Some(RestyleBuild {
             path,
             roots: roots.iter().copied().collect(),
-            pending,
             found: HashMap::new(),
             dropped: Default::default(),
             refused: None,

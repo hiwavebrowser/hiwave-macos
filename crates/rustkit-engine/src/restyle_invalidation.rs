@@ -91,6 +91,8 @@ pub(crate) struct InvalidationIndex {
     pub(crate) var_uses: std::rc::Rc<crate::style_paint_check::VarUses>,
     /// IDLE-RELAYOUT F3: some rule names `:defined` (a text test: any mention counts).
     pub(crate) defined: bool,
+    /// Some rule reads `:default` or `:indeterminate` where a control's answer depends on the others of its form.
+    pub(crate) form_groups: bool,
     /// Lowercased pseudo-class names, without the colon.
     pub(crate) pseudos: HashMap<String, u8>,
     /// Some rule reads position among siblings: a structural pseudo-class
@@ -330,6 +332,7 @@ impl InvalidationIndex {
         self.empty_any |= part.empty_any;
         self.layout_classes.extend(part.layout_classes.iter().cloned());
         self.defined |= part.defined;
+        self.form_groups |= part.form_groups;
         self.style_tests_unsure |= part.style_tests_unsure;
         self.style_tests.extend(part.style_tests.iter().cloned());
         // `var_uses` is not merged: it follows declarations, which a part (keyed on selectors)
@@ -581,6 +584,10 @@ impl InvalidationIndex {
                         // `:lang(en)`, `:dir(rtl)`, `:nth-of-type(2n)`: the
                         // argument is no selector.
                         _ => {
+                            // A checkbox and a progress bar answer for themselves.
+                            self.form_groups |= matches!(name.as_str(), "default" | "indeterminate")
+                                && !compound.contains("checkbox")
+                                && !compound.starts_with("progress");
                             self.in_has_argument(at, ':', &name);
                             *self.pseudos.entry(name).or_default() |= flags;
                         }
@@ -1127,6 +1134,9 @@ impl DirtySet {
                     };
                     set.mark(&node, bits);
                     set.apply(index, &node, index.attribute_state_flags(None));
+                    if index.form_groups && node.get_attribute("type").is_some_and(|t| t.eq_ignore_ascii_case("radio")) {
+                        set.set_full("form_group");
+                    }
                     // An option's selectedness is drawn by its select (the
                     // label a drop-down shows, the rows a list box marks):
                     // the select's box is built again.
@@ -1216,11 +1226,25 @@ impl DirtySet {
                 // A presentational hint, a UA rule (`[hidden]`, `<details
                 // open>`) or a state pseudo-class that reads this name (`state_reads`).
                 self.mark(node, STYLE | BOX);
+                self.beside_attribute(index, node, &name);
                 self.apply(index, node, index.attribute_state_flags(Some(name.as_str())));
                 if matches!(name.as_str(), "lang" | "dir") {
                     self.mark(node, SUBTREE_STYLE);
                 }
             }
+        }
+    }
+
+    /// What a write of attribute `name` on `node` changes of other elements with no selector between them: a
+    /// `<source>` gives its `<picture>`'s image its size, and a control can be its form's default button or in
+    /// a group of radio buttons.
+    fn beside_attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str) {
+        if is_tag(node, "source") {
+            for image in node.parent().iter().flat_map(|p| p.children()).filter(|c| is_tag(c, "img")) {
+                self.mark(&image, STYLE | BOX);
+            }
+        } else if index.form_groups && matches!(name, "type" | "name" | "form" | "checked") && is_grouped(node) {
+            self.set_full("form_group");
         }
     }
 
@@ -1263,6 +1287,10 @@ impl DirtySet {
         };
         if removed_sheet || is_sheet_owner(parent) || subtree.iter().any(contains_sheet_owner) {
             self.set_full("sheet");
+            return;
+        }
+        if index.form_groups && (replaced || subtree.iter().any(contains_grouped)) {
+            self.set_full("form_group");
             return;
         }
         self.mark(parent, BOX | LAYOUT);
@@ -1417,7 +1445,20 @@ fn contains_sheet_owner(node: &Rc<Node>) -> bool {
     is_sheet_owner(node) || node.children().iter().any(contains_sheet_owner)
 }
 
-fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
+fn is_tag(node: &Rc<Node>, tag: &str) -> bool {
+    node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(tag))
+}
+
+/// A control whose `:default` or `:indeterminate` can depend on others.
+fn is_grouped(node: &Rc<Node>) -> bool {
+    is_tag(node, "input") || is_tag(node, "button")
+}
+
+fn contains_grouped(node: &Rc<Node>) -> bool {
+    is_grouped(node) || node.children().iter().any(contains_grouped)
+}
+
+pub(crate) fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
     let mut at = node.clone();
     loop {
         if Rc::ptr_eq(&at, document.root()) {

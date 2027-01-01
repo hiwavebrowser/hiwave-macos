@@ -710,41 +710,37 @@ pub(crate) fn cascades_for_test() -> usize {
     CASCADES.with(std::cell::Cell::get)
 }
 
-/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES` keeps each view's per-element styles from one build to
-/// the next across script writes, and replays an element's style when nothing it depends on was
-/// written: `on`, `verify` (cascade anyway and count the replays that would differ), or `off`
-/// (default) (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1).
+/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES`. Each view keeps its elements' styles and the box tree of its last
+/// build. A build after script's writes makes only the elements the writes reached and puts them into that
+/// tree, and replays the style of every element nothing was written for
+/// (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1, PR 3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RetainedStyles {
+    /// `off`: every build makes the whole page. What the other two are compared with.
     Off,
-    On,
-    Verify,
-    /// `On`, and the view keeps its last build's box tree too: a relayout builds the elements the
-    /// writes reached and splices them into it (TREE-REUSE, `INCREMENTAL_RESTYLE.md` PR 3).
+    /// The default.
     Boxes,
-    /// `Boxes`, checked: every element cascades (as `Verify`), and after each splice a full build
-    /// runs beside it; the two box trees are compared and the first difference is logged and
-    /// counted, and the full build's tree is the one laid out. The gate for turning `Boxes` on.
+    /// `boxes-verify`: `Boxes`, checked. Every element cascades, and replays that would differ are
+    /// counted; after each splice a full build runs beside it, the two box trees are compared, the
+    /// first difference is logged and counted, and the full build's tree is the one laid out.
     BoxesVerify,
 }
 
 impl RetainedStyles {
     pub(crate) fn keeps_boxes(self) -> bool {
-        matches!(self, RetainedStyles::Boxes | RetainedStyles::BoxesVerify)
+        self != RetainedStyles::Off
     }
 
     pub(crate) fn verifies(self) -> bool {
-        matches!(self, RetainedStyles::Verify | RetainedStyles::BoxesVerify)
+        self == RetainedStyles::BoxesVerify
     }
 }
 
 pub(crate) fn retained_styles_from(value: Option<&str>) -> RetainedStyles {
     match value {
-        Some("on") | Some("1") => RetainedStyles::On,
-        Some("verify") => RetainedStyles::Verify,
-        Some("boxes") => RetainedStyles::Boxes,
+        Some("off") | Some("0") => RetainedStyles::Off,
         Some("boxes-verify") => RetainedStyles::BoxesVerify,
-        _ => RetainedStyles::Off,
+        _ => RetainedStyles::Boxes,
     }
 }
 
@@ -754,46 +750,6 @@ thread_local! {
     /// (`Engine::flush_script_dom_writes`), so something can happen between a
     /// task's forced layout and its relayout (FORCED-LAYOUT-REUSE).
     pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// MM-COUNT-CHANGE-FRAMES: `RUSTKIT_SCRIPT_SPLICE`: `on` (default), `verify` (a full build beside
-/// every splice, the two compared, the full build's tree laid out) or `0`/`off`. Reaches only the
-/// writes the script short path takes (`script_restyle_roots`) while `RUSTKIT_RETAINED_STYLES` is off.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ScriptSplice {
-    Off,
-    On,
-    Verify,
-}
-
-pub(crate) fn script_splice_mode() -> ScriptSplice {
-    #[cfg(test)]
-    if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
-        return mode;
-    }
-    env_once!(ScriptSplice, match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
-        Some("0") | Some("off") => ScriptSplice::Off,
-        Some("verify") => ScriptSplice::Verify,
-        _ => ScriptSplice::On,
-    })
-}
-
-thread_local! {
-    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
-    /// read's or a retained-styles mode's: its builds number elements in document order and
-    /// `verify` checks them.
-    pub(crate) static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SCRIPT_SPLICE_TEST: std::cell::Cell<Option<ScriptSplice>> = const { std::cell::Cell::new(None) };
-}
-
-/// Run this thread's relayouts with the script splice `mode`; `None` goes back to the environment's.
-#[cfg(test)]
-pub(crate) fn set_script_splice_for_test(mode: Option<ScriptSplice>) {
-    SCRIPT_SPLICE_TEST.with(|m| m.set(mode));
 }
 
 /// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
@@ -894,10 +850,6 @@ impl Focused {
 pub(crate) struct RestyleBuild {
     pub(crate) path: std::collections::HashSet<usize>,
     pub(crate) roots: std::collections::HashSet<usize>,
-    /// For each element on `path`, how many of its children on `path` or in
-    /// `roots` the build has still to reach: after the last one its other
-    /// children are skipped, as nothing they hold is read under a root.
-    pub(crate) pending: HashMap<usize, usize>,
     pub(crate) found: HashMap<usize, LayoutBox>,
     /// BOXES-DIFF: the roots in `found` whose box their parent's build drops (a full build has no
     /// box for them), and why a splice of this build must not be made, if it must not.
@@ -974,8 +926,7 @@ pub(crate) enum RestyleChild {
 
 /// BOX-REBUILD-ON-STYLE: the index of the last of `children` (of `parent`) a build must reach. In a
 /// restyle build under a parent on its path, the last child that is on the path or a root (after
-/// it every child is skipped); otherwise the last child. Read only: `restyle_child` counts the
-/// children it reaches down in `pending`, so this must not call it.
+/// it every child is skipped); otherwise the last child.
 pub(crate) fn restyle_last_needed(parent: usize, children: &[Rc<rustkit_dom::Node>]) -> Option<usize> {
     RESTYLE_BUILD.with(|build| {
         let build = build.borrow();
@@ -997,9 +948,6 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
         let what = if !build.path.contains(&parent) {
             RestyleChild::Build
         } else if build.roots.contains(&child) || build.path.contains(&child) {
-            if let Some(left) = build.pending.get_mut(&parent) {
-                *left = left.saturating_sub(1);
-            }
             match build.roots.contains(&child) {
                 #[cfg(test)]
                 true if RESTYLE_SKIP_ROOTS.with(std::cell::Cell::get) => RestyleChild::Skip,
@@ -1009,23 +957,16 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 }
                 false => RestyleChild::Walk,
             }
-        } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
-            && container_query::earlier_siblings_matter()
-        {
-            // The `@container` walk reads earlier siblings (a float in one
-            // makes later containers unknown): a placeholder would hide it
-            // and the root's queries would answer otherwise than in the
-            // full build (#782 R2). Build the sibling; its box is dropped
-            // with its parent's. Not one after the last child that leads to
-            // a root, which the walk reads only after the roots, nor one
-            // once a float is on record, which another cannot change
-            // (#782 follow-up: each hover built the whole page twice).
-            RestyleChild::Build
         } else {
             RestyleChild::Skip
         };
-        if what != RestyleChild::Skip {
+        // The `@container` walk reads earlier siblings (a float in one makes the sizes of later
+        // containers unknown, #782): one left out counts as it did when it was built.
+        if what == RestyleChild::Skip {
+            container_query::left_out(std::iter::once(child));
+        } else {
             build.walked += 1;
+            container_query::built_again(child);
         }
         what
     })
@@ -1129,13 +1070,11 @@ pub(crate) fn root_scrollbar_overlay(
 }
 
 /// The build a set of written elements needs: the topmost of them (`roots`), the elements above
-/// them (`path`), and for each of those how many of its children on the way down the build has to
-/// reach (`pending`). Refused when a written element left the document or the root element or
+/// them (`path`). Refused when a written element left the document or the root element or
 /// body was written (they have no box of their own to put back).
 pub(crate) struct RestylePlan {
     pub(crate) roots: Vec<usize>,
     pub(crate) path: std::collections::HashSet<usize>,
-    pub(crate) pending: HashMap<usize, usize>,
 }
 
 /// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
@@ -1315,18 +1254,7 @@ pub(crate) fn restyle_plan(document: &Document, written: &[usize]) -> Result<Res
         }
         path.extend(above[root].iter().copied());
     }
-    let mut pending: HashMap<usize, usize> = HashMap::new();
-    let mut steps = std::collections::HashSet::new();
-    for root in &roots {
-        let mut child = *root;
-        for parent in &above[root] {
-            if steps.insert((*parent, child)) {
-                *pending.entry(*parent).or_insert(0) += 1;
-            }
-            child = *parent;
-        }
-    }
-    Ok(RestylePlan { roots, path, pending })
+    Ok(RestylePlan { roots, path })
 }
 
 /// Where two box trees as built (before layout) first differ, as the path of child indices to it

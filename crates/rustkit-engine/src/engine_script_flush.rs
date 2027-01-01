@@ -860,6 +860,7 @@ impl Engine {
                 false => String::new(),
             };
             if boxes || splice {
+                let laid = lay.laid.borrow_mut().take().filter(|laid| laid.serial == lay.script_unlaid_serial.get());
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the
                 // splice's path was empty and its walk built every child of body: a full build
@@ -875,7 +876,8 @@ impl Engine {
                     let laid = lay.forced_laid.borrow().as_ref().and_then(|(forced, serial)| {
                         let kept = lay.script_unlaid.borrow().is_some()
                             && *serial == lay.script_unlaid_serial.get()
-                            && !lay.script_unlaid_animated.get()
+                            && lay.script_unlaid_animated.borrow().is_empty()
+                            && !lay.script_unlaid_svg_moved.get()
                             // The splice's own guards (`spliced_build`): what moves boxes no write
                             // reached. Script animations are in the stamp (`animated`).
                             && !lay.animations.borrow().running()
@@ -950,6 +952,10 @@ impl Engine {
                     roots.sort_unstable();
                     Some(roots)
                 });
+                // Writes of one box's size alone: only that box may have to be laid out again.
+                if let (Some(&[node]), Some(log), Some(laid)) = (roots.as_deref(), &log, laid) {
+                    *lay.resize.borrow_mut() = forced_reuse::Resize::of(node, log, laid, &lctx, &lay, &document, &building, bounds);
+                }
                 *lay.splice_roots.borrow_mut() = roots;
             }
             let build_as = building.for_build();
@@ -964,7 +970,8 @@ impl Engine {
             );
             drop(keep_tree);
             let numbering = lay.forced_numbering.borrow_mut().take();
-            let measured = numbering.as_ref().and_then(|n| n.measured);
+            lay.resize.borrow_mut().take();
+            let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
@@ -1029,12 +1036,13 @@ impl Engine {
                         None
                     },
                 );
-                let unchanged_paint = numbering.as_ref().is_some_and(|n| n.unchanged_paint);
+                let unchanged_paint = resized.is_some_and(|r| r.unchanged_paint);
                 if let Some(numbers) = numbering.filter(|_| seed) {
                     *lay.forced_splice_stamp.borrow_mut() = Some(forced_reuse::SpliceBase {
                         stamp: stamp.clone(), spans: numbers.current, layout: Rc::downgrade(&built),
                     });
                 }
+                *lay.laid.borrow_mut() = forced_reuse::Laid::of(&lay, &built, || stamp.clone());
                 forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint }
             });
             let stages = relayout_cause::stage_ms_so_far();
@@ -1052,7 +1060,7 @@ impl Engine {
             // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
             // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
             // of a full forced build: #2925); a full build's charge is its elements, as before.
-            let charged = if measured.is_some() {
+            let charged = if resized.is_some() {
                 u64::from(cost.elements)
             } else {
                 fn element_boxes(b: &LayoutBox) -> u64 {
@@ -1063,7 +1071,7 @@ impl Engine {
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &after, &cost);
-            debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
+            debug!(?id, ms = cost.took_ms, local_resize = resized.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
             // `max_scroll`. Each element's computed style is formatted on
@@ -1072,7 +1080,7 @@ impl Engine {
             let styled = lay.clone();
             let styles_of = built.clone();
             Some(rustkit_bindings::ForcedGeometry {
-                offset_size: measured.filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
+                offset_size: resized.map(|r| r.size).filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
                     .or_else(|| body_offset_size(&built)),
                 source: Box::new(move || {
                     let _snapshot_time = time_stage(Stage::Snapshot);

@@ -798,20 +798,18 @@ pub(crate) struct ViewLayout {
     /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
     /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
     pub(crate) splice_identity: RefCell<Vec<usize>>,
-    /// A transition or animation was moving when the kept tree (`script_unlaid`) was built, so
-    /// boxes no later write reaches may hold a value it has moved on from, or that went when it
-    /// ended: the kept tree is not spliced into (#1247 R1 item 2).
-    pub(crate) script_unlaid_animated: Cell<bool>,
-    /// The script animation layer's generation (`animated.generation`) when the kept tree was
-    /// built. Script animations (`element.animate`) are applied in the build from that layer and
-    /// can start, move or fill in paint-only frames no build sees; when the layer has been written
-    /// since, the kept tree is not spliced into (#1247 delta R1).
-    pub(crate) script_unlaid_generation: Cell<u64>,
+    /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
+    /// a value of that time. A splice builds them again, and those that animate at its own time.
+    pub(crate) script_unlaid_animated: RefCell<Vec<usize>>,
+    /// An svg paint transition ran then. A splice cannot build that again.
+    pub(crate) script_unlaid_svg_moved: Cell<bool>,
     /// The image cache's generation (`ImageManager::cache_generation`) when the kept tree was built.
     /// An image that arrives later is laid out by its own relayout (`ImageLoaded`, a full build), but
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
+    /// What else the build of the kept tree read that no write is on record for.
+    pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
     /// Set while a forced layout saves a pre-layout tree for later edits. In
     /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
@@ -828,6 +826,14 @@ pub(crate) struct ViewLayout {
     pub(crate) spare_paint: RefCell<Option<crate::background_patch::Spare>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
+    /// What the kept tree (`script_unlaid`) became when it was laid out, while box trees are kept. The
+    /// next forced read takes it.
+    pub(crate) laid: RefCell<Option<crate::forced_reuse::Laid>>,
+    /// The forced build to come is for the size of one box, and then what it did.
+    pub(crate) resize: RefCell<Option<crate::forced_reuse::Resize>>,
+    pub(crate) resized: Cell<Option<crate::forced_reuse::Resized>>,
+    /// How much was on record of elements when what had left the document was last dropped (`kept_records`).
+    pub(crate) records_kept: Cell<usize>,
     /// A lone inline style measurement does not justify keeping a second tree.
     pub(crate) last_measured_style: Cell<Option<usize>>,
     /// Styles of ordinary elements from a published build, before layout edits them.
@@ -907,16 +913,30 @@ pub(crate) struct ViewLayout {
 }
 
 impl ViewLayout {
+    /// The elements that animate now: those with a transition or a CSS animation, and those script animates.
+    pub(crate) fn animated_now(&self) -> Vec<usize> {
+        let mut nodes: Vec<usize> =
+            self.animations.borrow().record_nodes().into_iter().map(|key| crate::animations::split_key(key).0).collect();
+        nodes.extend(self.animated.borrow().script.keys());
+        nodes
+    }
+
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {
         self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
+        self.script_unlaid_around.borrow_mut().take();
         self.spare_paint.borrow_mut().take();
         self.background_patches.set(0);
         self.block_resizes.set(0);
         self.last_measured_style.set(None);
-        self.script_unlaid_animated.set(false);
+        self.laid.borrow_mut().take();
+        self.resize.borrow_mut().take();
+        self.resized.set(None);
+        self.records_kept.set(0);
+        self.script_unlaid_animated.borrow_mut().clear();
+        self.script_unlaid_svg_moved.set(false);
         self.forced_tree.borrow_mut().take();
         self.forced_laid.borrow_mut().take();
         self.answered_unverified.borrow_mut().take();

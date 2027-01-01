@@ -4,14 +4,16 @@
 
 use super::animation_test_support::{load, pump};
 use super::*;
+use crate::restyle_plan::splices_for_test;
 
-/// What differs from Chrome.
-fn differences() -> Vec<String> {
+/// What differs from Chrome, with kept box trees as `mode` says.
+fn differences(mode: Option<RetainedStyles>) -> Vec<String> {
     let text = include_str!("../../../../tools/parity_oracle/partial_transition_cases.json");
     let recorded: serde_json::Value = serde_json::from_str(text).expect("json");
     let text = |v: &serde_json::Value| v.as_str().expect("text").to_string();
     let mut wrong = Vec::new();
     for case in recorded["cases"].as_array().expect("cases") {
+        set_retained_styles_for_test(mode);
         let (mut engine, view, _server) = load(&text(&case["html"]));
         let mut run = |engine: &mut Engine, script: &str| engine.execute_script(view, script).map_or_else(|e| format!("{e}"), |v| {
             v.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&v).to_string()
@@ -31,12 +33,22 @@ fn differences() -> Vec<String> {
                 wrong.push(format!("{}, step {n}: {got}\n        Chrome: {}", text(&case["name"]), text(chrome)));
             }
         }
+        set_retained_styles_for_test(None);
     }
     wrong
 }
 
 #[test]
 fn transitions_beside_reads_are_chromes() {
-    let wrong = differences();
+    let wrong = differences(Some(RetainedStyles::Off));
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn transitions_beside_kept_boxes_are_chromes() {
+    let before = splices_for_test().0;
+    let wrong = differences(Some(RetainedStyles::Boxes));
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+    let splices = splices_for_test().0 - before;
+    assert!(splices > 40, "{splices} splices");
 }

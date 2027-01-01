@@ -109,6 +109,7 @@ mod accessibility;
 pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
+mod kept_records;
 mod load_schedule;
 mod svg_computed;
 mod media;
@@ -874,6 +875,18 @@ mod flex_item_child_max_height_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/forced_subtree_build_tests.rs"]
 mod forced_subtree_build_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/animated_splice_tests.rs"]
+mod animated_splice_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_floats_tests.rs"]
+mod kept_floats_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_elsewhere_tests.rs"]
+mod kept_elsewhere_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_resize_tests.rs"]
+mod kept_resize_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/flex_item_paint_order_tests.rs"]
 mod flex_item_paint_order_tests;
@@ -2879,7 +2892,7 @@ impl ViewState {
             || self.layout.is_none() || self.display_list.is_none()
             || self.pending_dirty.is_some() || !self.relayout_pending.is_empty()
             || self.pointer_restyle || self.lay.forced_tree.borrow().is_some()
-            || incremental_layout::mode() != incremental_layout::Mode::Off || !retained_styles_off()
+            || incremental_layout::mode() != incremental_layout::Mode::Off
             || forced_reuse::animations_refuse(&self.lay).is_some()
         {
             return false;
