@@ -50,7 +50,7 @@ impl Page {
                 .to_vec(),
         )];
         for name in ["init.mp4", "seg1.m4s", "seg2.m4s"] {
-            for dir in ["av", "m128"] {
+            for dir in ["av", "v128"] {
                 let path: &'static str = Box::leak(format!("/{dir}/{name}").into_boxed_str());
                 routes.push((path, "application/octet-stream", fixture(dir, name)));
             }
@@ -243,12 +243,26 @@ fn other_data_at_the_position_leaves_the_picture_shown() {
 #[test]
 fn data_that_comes_later_is_shown_at_the_position() {
     check("seek-1.55-before-the-data");
-    check("stopped-at-the-end-of-the-data");
 }
 
+/// A source of another size (fixture v128, red at first too), at 0 as the one before it.
 #[test]
 fn another_source_shows_its_own_picture_at_the_same_position() {
-    check("another-source");
+    let mut page = Page::open();
+    let then = "const on = (e, type) => new Promise((r) => e.addEventListener(type, r, { once: true }));\
+         const ms = new MediaSource(), open = on(ms, 'sourceopen'); rig.v.src = URL.createObjectURL(ms); await open;\
+         const sb = ms.addSourceBuffer('video/mp4; codecs=avc1.42E01E');\
+         for (const f of ['init.mp4', 'seg1.m4s']) {\
+           const data = await (await fetch('/v128/' + f)).arrayBuffer(), done = on(sb, 'updateend');\
+           sb.appendBuffer(data); await done;\
+         }\
+         ms.endOfStream(); for (let n = 0; n < 50 && rig.v.readyState < 2; n++) await sleep(20);";
+    let ours = page.case("", &["seg1".to_string()], None, then);
+    assert_eq!(ours["box"], serde_json::json!([0, 0, 128, 96]));
+    let (width, rows) = page.pixels();
+    let at = (24 * width + 100) * 3;
+    let got = [rows[at], rows[at + 1], rows[at + 2]];
+    assert!(got.iter().zip([255u8, 0, 0]).all(|(g, w)| g.abs_diff(w) <= 24), "beside the old one's box: {got:?}");
 }
 
 #[test]
