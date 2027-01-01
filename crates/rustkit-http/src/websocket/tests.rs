@@ -222,7 +222,8 @@ async fn a_cookies_bytes_are_left_as_they_are() {
     let page = Url::parse("http://a.test/").unwrap();
     let ask = Handshake { url: &page, origin: "null", protocols: &[], accept_language: "en", site: &CookieSite::User };
     let head = request_head("x", &ask, &page, "k", Some(b"a=\xe9; b=\xc3\xa9".to_vec()));
-    assert!(head.windows(21).any(|w| w == b"\r\nCookie: a=\xe9; b=\xc3\xa9"), "{}", head.escape_ascii());
+    let head = head.escape_ascii().to_string();
+    assert!(head.contains(r"\r\nCookie: a=\xe9; b=\xc3\xa9\r\n"), "{head}");
     let (_, headers, early) = read_head(&mut &b"HTTP/1.1 101 x\r\nSet-Cookie: a=\xe9; Path=/\r\n\r\nrest"[..]).await.unwrap();
     assert_eq!(headers.get("set-cookie").unwrap().as_bytes(), b"a=\xe9; Path=/");
     assert_eq!(early, b"rest");
