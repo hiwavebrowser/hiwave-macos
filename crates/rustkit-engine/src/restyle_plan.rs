@@ -243,7 +243,8 @@ pub(crate) fn check_frame_over(
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
-/// pseudo-elements' styles take its values, and so does the record of an element without a box.
+/// pseudo-elements' styles take its values, and so does the record of an element without a box. A pseudo-element that
+/// shows its element's colour goes on showing it, as its box does (`apply_animation_frame`).
 pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout_ctx::FrameChange]) {
     fn take(style: &mut ComputedStyle, change: &layout_ctx::FrameChange) {
         for (index, _, is) in &change.props {
@@ -265,6 +266,13 @@ pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout
             (node, None) => {
                 if let Some(note) = boxless.get_mut(&node) {
                     take(&mut note.box_.style, change);
+                }
+                let colour = change.props.iter().find(|(index, _, _)| animations::prop_name(*index) == "color");
+                let Some((_, animations::AnimValue::Color(was), animations::AnimValue::Color(is))) = colour else { continue };
+                for pseudo in ["::before", "::after"] {
+                    if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)).filter(|style| style.color == *was) {
+                        style.color = *is;
+                    }
                 }
             }
         }
