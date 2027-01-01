@@ -316,6 +316,9 @@ mod frame_commit_tests;
 #[path = "tests/frame_log_tests.rs"]
 mod frame_log_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/last_frame_tests.rs"]
+mod last_frame_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/wgate_engine_tests.rs"]
 mod wgate_engine_tests;
 #[cfg(all(test, feature = "headless"))]
