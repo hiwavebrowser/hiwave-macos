@@ -12,7 +12,7 @@ const server = http.createServer((q, r) => {
     if (cases[n][1] === null) return send('application/xhtml+xml', `<html xmlns="http://www.w3.org/1999/xhtml"><body><script>var L=[]; for (const m of ['write','writeln','open','close']) { try { document[m]('a'); L.push(m) } catch (e) { L.push(e.name + ': ' + e.message) } } fetch('/r/${n}', { method: 'POST', body: JSON.stringify({ log: L, tree: '' }) }).then(() => location.replace('/c/${n + 1}'))</script></body></html>`);
     return send('text/html; charset=utf-8', page(cases[n][1], first(n, /setTimeout\(done/.test(cases[n][1])))); }
   if (m) { let b = ''; q.on('data', (d) => b += d); q.on('end', () => { const g = JSON.parse(b); out.push({ name: cases[+m[2]][0], page: cases[+m[2]][1] && page(cases[+m[2]][1], ''), log: g.log, tree: g.tree, asked: asked.map(([p, t]) => p) }); send('text/plain', 'ok'); }); return; }
-  const name = u.pathname.split('/').pop(); asked.push([u.pathname + u.search, Date.now() - t0]);
+  const name = u.pathname.split('/').pop(); if (name !== 'favicon.ico') asked.push([u.pathname + u.search, Date.now() - t0]);
   const wait = +u.search.slice(1) || 0;
   setTimeout(() => { if (name === 's.css') send('text/css', '#w{color:rgb(4,5,6)}'); else if (files[name]) send('text/javascript', file(name)); else send('text/plain', '', 404); }, wait);
 }).listen(0, '127.0.0.1', async () => {

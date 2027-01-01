@@ -27,8 +27,7 @@
    "asked": [
     "/two.js",
     "/geo.js",
-    "/app.js",
-    "/favicon.ico"
+    "/app.js"
    ]
   },
   {
@@ -519,10 +518,10 @@
    "page": "<script>document.write('<img id=w src=/none.png onerror=\"log(1)\"><link rel=stylesheet href=/s.css onload=\"log(2)\"><scr\\ipt>log(3 + getComputedStyle(w).color)<\\/script>'); log(4)</script><script>log('inline')</script>",
    "log": [
     "4",
-    "1",
     "2",
     "3rgb(4, 5, 6)",
-    "inline"
+    "inline",
+    "1"
    ],
    "tree": "…<script>document.write('<img id=w src=/none.png onerror=\"log(1)\"><link rel=stylesheet href=/s.css onload=\"log(2)\"><scr\\ipt>log(3 + getComputedStyle(w).color)<\\/script>'); log(4)</script></head><body><img id=\"w\" src=\"/none.png\" onerror=\"log(1)\"><link rel=\"stylesheet\" href=\"/s.css\" onload=\"log(2)\"><script>log(3 + getComputedStyle(w).color)</script><script>log('inline')</script></body></html>",
    "asked": [

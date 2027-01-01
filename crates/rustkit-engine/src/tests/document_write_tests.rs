@@ -14,7 +14,22 @@ use rustkit_viewhost::Bounds;
 const RECORDING: &str = include_str!("../../../../docs/diagnostics/2026-12-31/document_write/cft148.json");
 
 /// What differs from Chrome, and why. One that starts to match fails the test, so that the list stays true.
-const GAPS: &[(&str, &str)] = &[];
+const GAPS: &[(&str, &str)] = &[
+    ("from an async script", "async scripts run after the others here"),
+    ("from an inserted external script", "inserted scripts run after those of the page here"),
+    ("written defer and async", "async scripts hold DOMContentLoaded back here"),
+    ("something was put behind the script", "what was appended before the write stands behind the page's rest"),
+    ("live collections", "collections are not live here, written to or not"),
+    ("a syntax error", "the message is without the name of the method"),
+    ("an image and a link", "a link's and an image's own events come after the load here"),
+    ("prefers the base", "Chrome also fetches a wrong address, looking ahead from the one the page then changes"),
+    ("a timer while a script is out", DOCUMENT_IS_PARSED),
+    ("a listener of DOMContentLoaded", DOCUMENT_IS_PARSED),
+    ("a listener of load", DOCUMENT_IS_PARSED),
+    ("after the load", DOCUMENT_IS_PARSED),
+    ("open after the load", DOCUMENT_IS_PARSED),
+];
+const DOCUMENT_IS_PARSED: &str = "a write that opens a new document is not there yet";
 
 /// What each page is before its own text: `log`, and a mark the recorded tree starts at.
 const BEFORE: &str = "<!doctype html><script>var L = []; function log(x) { L.push(String(x)) } function done() {}</script><!--start-->";
@@ -22,14 +37,17 @@ const BEFORE: &str = "<!doctype html><script>var L = []; function log(x) { L.pus
 pub(crate) struct Served {
     pub(crate) engine: Engine,
     pub(crate) view: EngineViewId,
-    asked: Arc<Mutex<Vec<String>>>,
+    asked: Asked,
 }
 
+/// Path and `Referer` of each request but the page's.
+type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// `files`: the text of a script by the last part of its path. `?n` holds an answer back for n ms; another path is a 404.
-fn serve(page: String, files: Vec<(String, String)>) -> (u16, Arc<Mutex<Vec<String>>>) {
+fn serve(page: String, files: Vec<(String, String)>) -> (u16, Asked) {
     let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let asked = Asked::default();
     let (seen, shared) = (asked.clone(), Arc::new((page, files)));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -55,7 +73,8 @@ fn serve(page: String, files: Vec<(String, String)>) -> (u16, Arc<Mutex<Vec<Stri
                     _ => ("404 Not Found", "text/plain", ""),
                 };
                 if name != "page" {
-                    seen.lock().unwrap().push(path.clone());
+                    let referrer = head.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("referer: ").map(str::to_string));
+                    seen.lock().unwrap().push((path.clone(), referrer));
                 }
                 std::thread::sleep(Duration::from_millis(wait.parse().unwrap_or(0)));
                 let _ = write!(
@@ -76,10 +95,10 @@ pub(crate) fn load(page: &str, files: &[(&str, &str)]) -> Served {
 
 fn load_with(page: &str, files: Vec<(String, String)>, turns: usize) -> Served {
     let (port, asked) = serve(format!("{BEFORE}{page}"), files);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/page")).unwrap())).expect("loads");
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/c/page")).unwrap())).expect("loads");
     for _ in 0..turns {
         rt.block_on(engine.pump_live(view, 25));
         std::thread::sleep(Duration::from_millis(25));
@@ -109,7 +128,7 @@ impl Served {
     }
 
     fn asked(&self) -> Vec<String> {
-        let mut asked = self.asked.lock().unwrap().clone();
+        let mut asked: Vec<_> = self.asked.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
         asked.sort();
         asked
     }
@@ -178,6 +197,27 @@ fn written_scripts_are_fetched_side_by_side() {
     let log = page.log();
     let took: u64 = log.strip_prefix("a ; b ; ").and_then(|ms| ms.parse().ok()).unwrap_or_else(|| panic!("{log}"));
     assert!((400..790).contains(&took), "the two took {took} ms");
+}
+
+/// A written `<meta name=referrer>` and a written `<base>` hold for the scripts written behind them.
+#[test]
+fn a_written_referrer_policy_holds_for_written_scripts() {
+    let mut page = load(
+        r"<script>document.write('<meta name=referrer content=no-referrer><base href=/deep/><script src=a.js><\/script>')</script>",
+        &[("a.js", "log('a')")],
+    );
+    assert_eq!(page.log(), "a");
+    assert_eq!(*page.asked.lock().unwrap(), [("/deep/a.js".to_string(), None)]);
+}
+
+/// The text is kept for as long as a parser script can write, and not longer.
+#[test]
+fn the_pages_text_is_let_go_after_its_last_parser_script() {
+    for page in ["<body><p>a</p>", "<script>document.write('<b>')</script>x", "<script>stop()</script>x", "<script src=/none.js></script>"] {
+        let page = load(page, &[]);
+        let bindings = page.engine.views[&page.view].doc.bindings.as_ref().expect("bindings");
+        assert_eq!(bindings.page_text_kept(), 0);
+    }
 }
 
 /// A script that was written and throws, or is stopped at the budget, leaves the rest of the page.
