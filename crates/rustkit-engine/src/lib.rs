@@ -1515,6 +1515,9 @@ mod cq_units_tests;
 #[cfg(test)]
 #[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
+#[cfg(test)]
+#[path = "tests/defined_empty_tests.rs"]
+mod defined_empty_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/nav_forms2_tests.rs"]
 mod nav_forms2_tests;
