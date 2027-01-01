@@ -476,6 +476,13 @@ impl Numbering {
 /// is a layout.
 pub(crate) fn adopt_number(fresh: &mut LayoutBox, kept: &LayoutBox) {
     if let (Some(f), Some(k)) = (fresh.list_marker.as_deref_mut(), kept.list_marker.as_deref()) {
+        // Text of its own has no number, but for the counters it may print.
+        let own = |marker: &ListMarker| {
+            marker.style.as_ref().is_some_and(|s| s.content.is_some() && s.content_counters.is_none())
+        };
+        if own(f) || own(k) {
+            return;
+        }
         if let (MarkerKind::Text(shown), MarkerKind::Text(numbered)) = (&mut f.kind, &k.kind) {
             shown.clone_from(numbered);
         }

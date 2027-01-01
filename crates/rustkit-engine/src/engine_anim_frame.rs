@@ -1287,6 +1287,7 @@ impl Engine {
             }
         }
         let started = std::time::Instant::now();
+        let around = forced_reuse::Surroundings::take(&view.lay, &self.build_view(id));
         let fresh = {
             let _build_time = time_stage(Stage::Build);
             self.build_layout_for_view(id, document, external_stylesheets)
@@ -1335,6 +1336,7 @@ impl Engine {
             view.lay.script_unlaid_animated.borrow_mut().clear();
             view.lay.script_unlaid_svg_moved.set(false);
             view.lay.script_unlaid_images.set(images);
+            *view.lay.script_unlaid_around.borrow_mut() = Some(around);
             view.lay.script_unlaid_serial.set(view.lay.script_unlaid_serial.get() + 1);
             *view.lay.script_unlaid.borrow_mut() = Some(fresh);
         }

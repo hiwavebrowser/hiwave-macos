@@ -25,6 +25,48 @@ pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, memo: &mut StyleMemo
     lay.records_kept.set(held(memo));
 }
 
+pub(crate) const FLOATS_MOVED: &str = "a float came or went beside containers";
+
+/// Why the kept box tree cannot take in a build of some elements only, if it cannot: something no write is on record
+/// for changed since it was built (`Surroundings`), or a float did (`BuildFacts::floats_moved`).
+pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surroundings) -> Option<&'static str> {
+    let moved = lay.container_facts.borrow().floats_moved.then_some(FLOATS_MOVED);
+    let before = lay.script_unlaid_around.borrow();
+    let other = before.as_ref().filter(|before| *before != around);
+    other.map(|before| before.first_difference(around)).or(moved)
+}
+
+/// Parts of a table stand in boxes that no element has: whether `fresh` would stand in others than `kept` did.
+pub(crate) fn other_table_part(kept: &LayoutBox, fresh: &LayoutBox) -> bool {
+    let (was, is) = (kept.style.display, fresh.style.display);
+    was != is && (was.is_table_internal() || is.is_table_internal())
+}
+
+/// Whether `fresh` may need such a box between it and `parent`.
+pub(crate) fn needs_table_box(parent: &LayoutBox, fresh: &LayoutBox) -> bool {
+    let (above, is) = (parent.style.display, fresh.style.display);
+    let of_table = is.is_table_internal() || above.is_table() || above.is_table_internal();
+    of_table && !parent.children.first().is_some_and(|first| first.style.display == is)
+}
+
+/// Drops the styles on record of what has no box at and under `roots`, which are built again: an element that is
+/// not met this time has none.
+pub(crate) fn forget_under(lay: &layout_ctx::ViewLayout, document: &Document, roots: &[usize]) {
+    let (mut boxless, mut pseudos) = (lay.boxless_styles.borrow_mut(), lay.pseudo_styles.borrow_mut());
+    if boxless.is_empty() && pseudos.is_empty() {
+        return;
+    }
+    let mut under: Vec<Rc<Node>> = roots.iter().filter_map(|root| document.get_node(rustkit_dom::NodeId::new(*root))).collect();
+    let mut met = HashSet::new();
+    while let Some(node) = under.pop() {
+        met.insert(node.id.raw());
+        under.extend(node.children());
+        under.extend(node.shadow_root());
+    }
+    boxless.retain(|node, _| !met.contains(node));
+    pseudos.retain(|(node, _), _| !met.contains(node));
+}
+
 #[cfg(all(test, feature = "headless"))]
 mod tests {
     use super::*;

@@ -808,6 +808,8 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
+    /// What else the build of the kept tree read that no write is on record for.
+    pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
     /// Set while a forced layout saves a pre-layout tree for later edits. In
     /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
@@ -924,6 +926,7 @@ impl ViewLayout {
     pub(crate) fn forget_script_restyle(&self) {
         self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
+        self.script_unlaid_around.borrow_mut().take();
         self.spare_paint.borrow_mut().take();
         self.background_patches.set(0);
         self.block_resizes.set(0);

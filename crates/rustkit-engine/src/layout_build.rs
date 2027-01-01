@@ -709,6 +709,7 @@ impl layout_ctx::LayoutCtx {
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
         written: &[usize],
+        around: &forced_reuse::Surroundings,
     ) -> Option<LayoutBox> {
         let miss = |why: &str| {
             debug!(why, "Kept box tree: a full build");
@@ -719,9 +720,8 @@ impl layout_ctx::LayoutCtx {
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
             return miss("no kept tree");
         };
-        const FLOATS_MOVED: &str = "a float came or went beside containers";
-        if lay.container_facts.borrow().floats_moved {
-            return miss(FLOATS_MOVED);
+        if let Some(why) = kept_records::outdated(lay, around) {
+            return miss(why);
         }
         // An svg's moving paint is in its raster, not in a box that could be built alone.
         if lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get() {
@@ -784,6 +784,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("a written node is not an element");
             }
         }
+        kept_records::forget_under(lay, document, &plan.roots);
         RESTYLE_BUILD.with(|build| {
             *build.borrow_mut() = Some(RestyleBuild {
                 path: plan.path,
@@ -799,10 +800,7 @@ impl layout_ctx::LayoutCtx {
         let Some(build) = RESTYLE_BUILD.with(|build| build.borrow_mut().take()) else {
             return miss("no restyle build");
         };
-        if container_query::floats_moved() {
-            return miss(FLOATS_MOVED);
-        }
-        if let Some(why) = build.refused {
+        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED)) {
             return miss(why);
         }
         let lost = unstyled_since(&lay.animations.borrow(), document, &plan.roots);
@@ -890,6 +888,7 @@ impl layout_ctx::LayoutCtx {
                     };
                     if kept.style.display.is_inline_level() != fresh.style.display.is_inline_level()
                         || kept.style.display == rustkit_css::Display::Contents
+                        || kept_records::other_table_part(kept, &fresh)
                     {
                         return miss("a box changed level");
                     }
@@ -949,7 +948,7 @@ impl layout_ctx::LayoutCtx {
                     let Some(parent_box) = box_of_node_mut(&mut tree, parent.id.raw()) else {
                         return miss("no parent box");
                     };
-                    if !plain_parent(parent_box) {
+                    if !plain_parent(parent_box) || kept_records::needs_table_box(parent_box, &fresh) {
                         return miss("a box came into a parent with anonymous or inline boxes");
                     }
                     let at = before
@@ -997,14 +996,15 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
+        let around = lay.as_ref().map(|lay| forced_reuse::Surroundings::take(lay, &building));
         let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
             let _build_time = time_stage(Stage::Build);
             self.with_building(building, || {
-                let spliced = match (splice, lay.as_ref()) {
-                    (Some(written), Some(lay)) => {
-                        let mut tree = self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written);
+                let spliced = match (splice, lay.as_ref(), around.as_ref()) {
+                    (Some(written), Some(lay), Some(around)) => {
+                        let mut tree = self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written, around);
                         if let Some(tree) = tree.as_mut() {
                             lists::number_tree(tree);
                         }
@@ -1028,7 +1028,11 @@ impl layout_ctx::LayoutCtx {
                 };
                 let verify = retained_styles_mode() == RetainedStyles::BoxesVerify;
                 match spliced {
-                    Some(spliced) if verify => {
+                    Some(mut spliced) if verify => {
+                        // What a box is called in reports follows with the published build.
+                        if let Some(body) = document.body().filter(|_| lay.as_ref().is_some_and(|lay| lay.keep_forced_tree_now.get())) {
+                            refresh_identities(&mut spliced, document, &[body.id.raw()]);
+                        }
                         // What the animation state's sweep would drop if the build ended with the
                         // splice, as `with_building` decides it (#1257 delta R1): the comparison
                         // build below visits every element, so the real sweep never shows it.
@@ -1083,6 +1087,7 @@ impl layout_ctx::LayoutCtx {
             *lay.script_unlaid_animated.borrow_mut() = if keep { lay.animated_now() } else { Vec::new() };
             lay.script_unlaid_svg_moved.set(keep && lay.animations.borrow().svg_moving());
             lay.script_unlaid_images.set(self.image_generation(lay));
+            *lay.script_unlaid_around.borrow_mut() = around;
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
