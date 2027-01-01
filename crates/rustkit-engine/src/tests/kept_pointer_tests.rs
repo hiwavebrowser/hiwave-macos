@@ -2,6 +2,7 @@
 //! then than when the tree was kept, and back again before the next build of a part.
 
 use super::*;
+use crate::kept_records::{FLOATS_MOVED, IGNORED, SVG_MOVES};
 use crate::restyle_plan::{last_restyle_miss_for_test, set_retained_styles_for_test, splices_for_test, RetainedStyles};
 
 enum Step {
@@ -9,8 +10,11 @@ enum Step {
     Pointer(f32, f32),
     Press(f32, f32),
     Release(f32, f32),
+    Resize(u32, u32),
+    Zoom(f32),
+    Wait(u64),
 }
-use Step::{Pointer, Press, Release, Script};
+use Step::{Pointer, Press, Release, Resize, Script, Wait, Zoom};
 
 const ON: Step = Pointer(10.0, 10.0);
 const OFF: Step = Pointer(300.0, 250.0);
@@ -36,6 +40,9 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[Step]) -> (String, bool) {
                 engine.mouse_down_at_point(view, *x, *y);
             }
             Release(x, y) => engine.release_at_point(view, *x, *y),
+            Resize(width, height) => engine.resize_view(view, Bounds { x: 0, y: 0, width: *width, height: *height }).expect("resize"),
+            Zoom(zoom) => drop(engine.set_view_zoom(view, *zoom).expect("zoom")),
+            Wait(ms) => animation_test_support::pump(&mut engine, view, *ms, 16),
         }
         short += &format!("{}; ", last_restyle_miss_for_test());
     }
@@ -81,4 +88,41 @@ fn a_state_that_came_and_went_leaves_nothing_in_the_kept_tree() {
         }
     }
     assert!(wrong.is_empty(), "{} of {count} wrong:\n{}", wrong.len(), wrong.join("\n\n"));
+}
+
+/// Each check for what no write is on record for, by what it says (`kept_records::outdated`): a page that comes out
+/// right with it, and wrong without.
+#[test]
+fn without_any_one_check_a_page_comes_out_wrong() {
+    const W1: Step = Script("w.style.width = '10px'");
+    const W2: Step = Script("w.style.width = '20px'");
+    const DOWN: Step = Press(10.0, 10.0);
+    const UP: Step = Release(10.0, 10.0);
+    let cases: Vec<(&'static str, &str, Vec<Step>)> = vec![
+        ("miss:hover", "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, W2]),
+        ("miss:active", "<style>#a:active{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![ON, W1, DOWN, W2]),
+        ("miss:focus", "<style>#a:focus{background-color:rgb(9,0,0)}</style><div id=a tabindex=0></div>", vec![W1, Script("a.focus()"), W2]),
+        ("miss:controls", "<style>#a:checked{outline:3px solid red}</style><input id=a type=checkbox>", vec![ON, DOWN, UP, W1, DOWN, UP, W2]),
+        ("miss:viewport", "<style>#a{width:50vw;background-color:red}</style><div id=a></div>", vec![W1, Resize(300, 300), W2]),
+        ("miss:dpr", "<style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a></div>", vec![W1, Zoom(2.0), W2]),
+        (SVG_MOVES, "<style>@keyframes k{from{fill:red}to{fill:blue}}circle{animation:k 10s linear}</style><svg id=a><circle r=9 /></svg>", vec![W1, Wait(2000), W2]),
+        (
+            FLOATS_MOVED,
+            "<style>.c{container-type:inline-size}@container (min-width:10px){#b{color:red}}</style><div><i id=a>f</i><div class=c><b id=b>b</b></div></div>",
+            vec![W1, Script("a.style.float = 'left'"), W2],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (check, page, steps) in cases {
+        let whole = end_of(RetainedStyles::Off, page, &steps).0;
+        let kept = end_of(RetainedStyles::Boxes, page, &steps).0;
+        IGNORED.with(|ignored| ignored.set(check));
+        let (without, spliced) = end_of(RetainedStyles::Boxes, page, &steps);
+        IGNORED.with(|ignored| ignored.set(""));
+        eprintln!("KEPT-CHECK {check}: right with it {}, without it {}, the last write built alone then {spliced}", kept == whole, without == whole);
+        if kept != whole || without == whole {
+            wrong.push(check);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

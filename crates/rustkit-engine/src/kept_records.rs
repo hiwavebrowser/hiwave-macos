@@ -29,22 +29,33 @@ pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, mut memo: Option<&mu
 }
 
 pub(crate) const FLOATS_MOVED: &str = "a float came or went beside containers";
+pub(crate) const UNSETTLED: &str = "container sizes had not settled";
+pub(crate) const SVG_MOVES: &str = "an svg's paint moves";
 
 /// Why the kept box tree cannot take in a build of some elements only, if it cannot: something no write is on record
 /// for changed since it was built (`Surroundings`), a float did (`BuildFacts::floats_moved`), or the sizes of containers
 /// had not settled.
 pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surroundings) -> Option<&'static str> {
-    if lay.script_unlaid_unsettled.get() {
-        return Some("container sizes had not settled");
-    }
+    let unsettled = lay.script_unlaid_unsettled.get().then_some(UNSETTLED);
     let moved = lay.container_facts.borrow().floats_moved.then_some(FLOATS_MOVED);
     let before = lay.script_unlaid_around.borrow();
-    let other = before.as_ref().filter(|before| *before != around);
-    other.map(|before| before.first_difference(around)).or(moved)
+    let other = before.as_ref().filter(|before| *before != around).map(|before| before.first_difference(around));
+    [unsettled, other, moved].into_iter().flatten().find(|why| counts(why))
+}
+
+/// Whether the check that says `why` counts. Always, but for tests that show what goes wrong without it.
+pub(crate) fn counts(why: &str) -> bool {
+    #[cfg(test)]
+    let ignored = IGNORED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let ignored = "";
+    why != ignored
 }
 
 #[cfg(test)]
 thread_local! {
+    /// The check that does not count (`counts`).
+    pub(crate) static IGNORED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
     /// How often [`note_patched`] had something to note.
     pub(crate) static PATCHED_ELSEWHERE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
