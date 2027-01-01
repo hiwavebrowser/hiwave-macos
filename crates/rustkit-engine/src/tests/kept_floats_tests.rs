@@ -194,3 +194,35 @@ fn a_long_row_of_layout_writes_keeps_the_box_tree() {
         assert_eq!(splices_for_test().0, before + height - 9, "at {height}: {}", splices_for_test().1);
     }
 }
+
+/// Four containers in each other, each as wide as the one around it lets it be: a new width of the outer one takes more
+/// layouts than one relayout makes, and the next relayout goes on. The tree that is kept in between answers by sizes of
+/// before, so nothing may be built alone into it.
+#[test]
+fn a_tree_whose_containers_had_not_settled_is_not_kept() {
+    let page = "<!doctype html><style>body{margin:0}#r{display:flex;width:500px}#x{width:300px;height:5px}.c{container-type:inline-size}\
+        #a{flex:1}#b,#c,#d{width:100px}#e{width:10px;height:10px}@container (min-width:300px){#b,#c,#d{width:300px}#e{width:77px}}</style>\
+        <div id=r><div id=x></div><div id=a class=c><div id=b class=c><div id=c class=c><div id=d class=c><div id=e></div></div></div></div></div></div><p id=w>w</p>";
+    let widths = "['a', 'b', 'c', 'd', 'e'].map(function (k) { return document.getElementById(k).offsetWidth; }).join()";
+    let of = |mode, steps: &[&str]| {
+        let _kept = Kept::new(mode);
+        let (mut engine, view) = load(page);
+        for step in steps {
+            run(&mut engine, view, step);
+        }
+        run(&mut engine, view, widths)
+    };
+    let narrow = "document.getElementById('x').style.width = '50px'";
+    let narrow_and_read = "document.getElementById('x').style.width = '50px'; document.body.offsetHeight";
+    let other = ["document.getElementById('w').style.width = '9px'", "document.getElementById('w').style.width = '8px'"];
+    let mut wrong = Vec::new();
+    for steps in [vec!["0", narrow, other[0]], vec!["0", narrow, other[0], other[1]], vec!["0", narrow_and_read, other[0]], vec!["0", narrow_and_read]] {
+        let (whole, kept) = (of(RetainedStyles::Off, &steps), of(RetainedStyles::Boxes, &steps));
+        eprintln!("KEPT-UNSETTLED {steps:?}: whole {whole}, kept {kept}");
+        if whole != kept {
+            wrong.push(format!("{steps:?}: whole {whole}, kept {kept}"));
+        }
+    }
+    assert_eq!(of(RetainedStyles::Off, &["0", narrow, other[0], other[1]]), "450,300,300,300,77", "the page settles in the end");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
