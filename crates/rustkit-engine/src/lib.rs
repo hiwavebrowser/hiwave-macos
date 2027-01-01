@@ -164,6 +164,8 @@ mod incremental_layout;
 mod forced_reuse;
 mod background_patch;
 mod root_restyle;
+mod hidden_styles;
+use hidden_styles::style_hidden_reads;
 mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
@@ -623,6 +625,9 @@ mod font_cascade_tests;
 #[path = "tests/svg_child_computed_style_tests.rs"]
 mod svg_child_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_root_aspect_tests.rs"]
+mod svg_root_aspect_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_shape_visual_rect_tests.rs"]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -725,6 +730,9 @@ mod wrapped_inline_align_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/ro_hidden_target_tests.rs"]
 mod ro_hidden_target_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/hidden_style_read_tests.rs"]
+mod hidden_style_read_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/root_class_paint_tests.rs"]
 mod root_class_paint_tests;
@@ -1277,6 +1285,9 @@ mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_autoplay_tests.rs"]
 mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_new_source_tests.rs"]
+mod media_new_source_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_audio_reserve_tests.rs"]
 mod media_mse_audio_reserve_tests;
@@ -1415,6 +1426,7 @@ mod export_json;
 use export_json::*;
 mod query_match;
 mod selector_match;
+mod selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
 use selector_index::*;
@@ -1435,7 +1447,7 @@ mod style_memo;
 use style_memo::*;
 mod layout_build;
 #[cfg(test)]
-use layout_build::HIDDEN_WALK_GRACE_BUILDS;
+use layout_build::SVG_WALK_GRACE_BUILDS;
 mod box_build;
 mod svg_layout;
 use svg_layout::*;
@@ -1485,6 +1497,9 @@ mod ancestor_attribute_tests;
 #[cfg(test)]
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
+#[cfg(test)]
+#[path = "tests/query_syntax_tests.rs"]
+mod query_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/attr_value_escape_tests.rs"]
 mod attr_value_escape_tests;

@@ -30,7 +30,8 @@
 //!    (`script_ms`, `script_turns`, `script_longest_ms`, `script_stopped`:
 //!    those the watchdog stopped) and, on a load, what it waited for
 //!    (`parse_ms`, `style_ms`, `doc_fetch_ms`, `sheets_ms`, `fonts_ms`,
-//!    `images_ms`, `script_fetch_ms`, `script_net_ms`; [`HoldBucket`]).
+//!    `images_ms`, `script_fetch_ms`, `script_net_ms`; [`HoldBucket`]). In a live turn, `prepare_ms`,
+//!    `decode_ms`, `sound_ms` and `observers_ms`. The handlers of media events are script turns.
 //!    One moment is charged once. A wait is wall clock, whatever else the
 //!    thread did between its polls.
 //!
@@ -170,9 +171,17 @@ pub(crate) enum HoldBucket {
     /// The script phase awaiting the network: fetch/XHR, imports and inserted
     /// scripts, less the script turns those run.
     ScriptNet,
+    /// What comes before the boxes of a relayout or a forced layout are built: fonts and the SVG caches.
+    Prepare,
+    /// Decoding a MediaSource's video for the picture shown now.
+    Decode,
+    /// Decoding and queueing a MediaSource's sound.
+    Sound,
+    /// The IntersectionObserver and ResizeObserver tick after a layout, with the callbacks it runs.
+    Observers,
 }
 
-const BUCKETS: usize = 9;
+const BUCKETS: usize = 13;
 
 /// Milliseconds a hold spent in each stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,6 +287,10 @@ fn charge() {
             });
             if bucket == HoldBucket::Script {
                 crate::frame_stages::add_script(ms);
+            } else if bucket == HoldBucket::Prepare {
+                // Not also the host call's that forced the layout (SCRIPT-SPLIT).
+                crate::frame_stages::add_svg(ms);
+                rustkit_js::host_call_exclude(ms);
             }
             active.set(Some((bucket, now)));
         }
@@ -385,7 +398,8 @@ impl fmt::Display for HoldMs {
             f,
             "build_ms={:.1} layout_ms={:.1} display_list_ms={:.1} snapshot_ms={:.1} render_ms={:.1} acquire_ms={:.1} execute_ms={:.1} present_ms={:.1} \
              script_ms={:.1} script_turns={} script_longest_ms={:.1} script_stopped={} parse_ms={:.1} style_ms={:.1} doc_fetch_ms={:.1} \
-             sheets_ms={:.1} fonts_ms={:.1} images_ms={:.1} script_fetch_ms={:.1} script_net_ms={:.1}",
+             sheets_ms={:.1} fonts_ms={:.1} images_ms={:.1} script_fetch_ms={:.1} script_net_ms={:.1} \
+             prepare_ms={:.1} decode_ms={:.1} sound_ms={:.1} observers_ms={:.1}",
             self.ms[0],
             self.ms[1],
             self.ms[2],
@@ -406,6 +420,10 @@ impl fmt::Display for HoldMs {
             self.buckets[HoldBucket::Images as usize],
             self.buckets[HoldBucket::ScriptFetch as usize],
             self.buckets[HoldBucket::ScriptNet as usize],
+            self.buckets[HoldBucket::Prepare as usize],
+            self.buckets[HoldBucket::Decode as usize],
+            self.buckets[HoldBucket::Sound as usize],
+            self.buckets[HoldBucket::Observers as usize],
         )
     }
 }
@@ -563,15 +581,23 @@ pub(crate) fn add(stage: HoldStage, ms: f64) {
     });
 }
 
-/// `ms` of the inline SVG pre-pass, which the hold has no stage for (its
-/// time stays in the hold's `other_ms`): only the FRAME-STAGES totals take
-/// it, out of the script turn it ran in, as `add` does for a stage.
+/// `ms` of a relayout's SVG pre-pass, just timed: [`HoldBucket::Prepare`]'s, out of the bucket it ran in.
 pub(crate) fn add_svg_total(ms: f64) {
     charge();
     crate::frame_stages::add_svg(ms);
-    if ACTIVE.with(|active| active.get()).is_some_and(|(bucket, _)| bucket == HoldBucket::Script) {
+    let around = ACTIVE.with(|active| active.get()).map(|(bucket, _)| bucket);
+    if around == Some(HoldBucket::Script) {
         crate::frame_stages::add_script(-ms);
     }
+    HOLD_MS.with(|c| {
+        let mut hold = c.get();
+        if let Some(bucket) = around {
+            let charged = &mut hold.buckets[bucket as usize];
+            *charged = (*charged - ms).max(0.0);
+        }
+        hold.buckets[HoldBucket::Prepare as usize] += ms;
+        c.set(hold);
+    });
     rustkit_js::host_call_exclude(ms);
 }
 
@@ -1165,7 +1191,7 @@ mod tests {
         // they are not counted again: `other` is 612 - 300 - 40.
         assert_eq!(
             line,
-            "Window thread hold entry=live_turn ms=612 build_ms=0.0 layout_ms=300.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=40.0 acquire_ms=32.0 execute_ms=0.0 present_ms=0.0 script_ms=0.0 script_turns=0 script_longest_ms=0.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script_net_ms=0.0 other_ms=272.0"
+            "Window thread hold entry=live_turn ms=612 build_ms=0.0 layout_ms=300.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=40.0 acquire_ms=32.0 execute_ms=0.0 present_ms=0.0 script_ms=0.0 script_turns=0 script_longest_ms=0.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script_net_ms=0.0 prepare_ms=0.0 decode_ms=0.0 sound_ms=0.0 observers_ms=0.0 other_ms=272.0"
         );
         // Without the layout: a 100 ms hold with a 40 ms render whose
         // acquire took 32 has 60 ms of `other`, not 28.
@@ -1202,10 +1228,14 @@ mod tests {
         stages.buckets[HoldBucket::Images as usize] = 60.0;
         stages.buckets[HoldBucket::ScriptFetch as usize] = 70.0;
         stages.buckets[HoldBucket::ScriptNet as usize] = 80.0;
+        stages.buckets[HoldBucket::Prepare as usize] = 1.0;
+        stages.buckets[HoldBucket::Decode as usize] = 2.0;
+        stages.buckets[HoldBucket::Sound as usize] = 3.0;
+        stages.buckets[HoldBucket::Observers as usize] = 4.0;
         let line = hold_line("Content", "load", 700.0, &stages).expect("reported");
         assert_eq!(
             line,
-            "Content thread hold entry=load ms=700 build_ms=0.0 layout_ms=100.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=200.0 script_turns=3 script_longest_ms=150.0 script_stopped=1 parse_ms=10.0 style_ms=20.0 doc_fetch_ms=30.0 sheets_ms=40.0 fonts_ms=50.0 images_ms=60.0 script_fetch_ms=70.0 script_net_ms=80.0 other_ms=40.0"
+            "Content thread hold entry=load ms=700 build_ms=0.0 layout_ms=100.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=200.0 script_turns=3 script_longest_ms=150.0 script_stopped=1 parse_ms=10.0 style_ms=20.0 doc_fetch_ms=30.0 sheets_ms=40.0 fonts_ms=50.0 images_ms=60.0 script_fetch_ms=70.0 script_net_ms=80.0 prepare_ms=1.0 decode_ms=2.0 sound_ms=3.0 observers_ms=4.0 other_ms=30.0"
         );
     }
 

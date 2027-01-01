@@ -99,16 +99,13 @@ pub(crate) struct DomHost {
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
     /// `None` until the engine installs it: assumed yes.
     pub(crate) container_rules: Option<Rc<dyn Fn() -> bool>>,
-    /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
-    /// (`DomBindings::set_hidden_styles`). A computed read of an element
-    /// under `display: none` or in `<head>` that no build styled sets
-    /// `wanted` and forces that build.
-    pub(crate) hidden_styles: Option<Rc<crate::HiddenStyles>>,
-    /// A read already forced a build for hidden styles since this layout
-    /// was published: the next miss answers from the fallback, so a
-    /// page that reads an element no build styles cannot force a build
-    /// per read.
-    pub(crate) hidden_retried: bool,
+    /// YAHOO-Y1: what is shared with the engine of hidden elements' styles, and whether one has a
+    /// style already (`DomBindings::set_hidden_styles`).
+    #[allow(clippy::type_complexity)]
+    pub(crate) hidden_styles: Option<(Rc<crate::HiddenStyles>, Rc<dyn Fn(usize) -> bool>)>,
+    /// The hidden elements (raw NodeIds) that had no style after a read asked for it, until the next
+    /// build: a page that reads an element nothing styles cannot cause work per read.
+    pub(crate) hidden_refused: std::collections::HashSet<usize>,
     /// NATIVE-SETPROPERTY: each element's inline declarations as last parsed, with the attribute text
     /// they were parsed from (`style_decls`). A pure function of the text, so an entry is right for any
     /// element whose attribute holds that text; at most `STYLE_DECLS_KEPT` are kept.
