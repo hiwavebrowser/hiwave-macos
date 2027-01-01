@@ -343,7 +343,7 @@ impl Engine {
             view.doc.title_stale = true;
         }
         Self::note_forced_layouts(id, &mut view.doc.relayout_stats, bindings);
-        Self::apply_script_control_writes(&mut view.doc.lay.edit_states.borrow_mut(), &mut view.doc.lay.checked_states.borrow_mut(), bindings);
+        Self::apply_script_control_writes(&view.doc.lay, bindings, Some(&log));
         let max = Self::script_scroll_clamp(view.doc.max_scroll_offset, dirty);
         let scrolled = Self::apply_script_scroll(&mut view.doc.scroll_offset, max, bindings);
         let element_scrolled = std::mem::take(&mut view.doc.lay.element_scrolls.borrow_mut().unpainted);
@@ -502,9 +502,9 @@ impl Engine {
     /// Script-set control values and checkedness, copied into the view's
     /// edit and checked state, which is what layout paints from.
     pub(crate) fn apply_script_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         bindings: &DomBindings,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
         let mut writes = rustkit_bindings::ControlWrites {
             values: bindings.take_value_writes(),
@@ -515,16 +515,21 @@ impl Engine {
             log_since: None,
             probe: Default::default(),
         };
-        Self::apply_control_writes(edit_states, checked_states, &mut writes);
+        Self::apply_control_writes(lay, &mut writes, log);
     }
 
     /// [`Engine::apply_script_control_writes`] of writes already taken,
-    /// which are drained.
+    /// which are drained. `log`: the writes the next build places.
     pub(crate) fn apply_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         writes: &mut rustkit_bindings::ControlWrites,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
+        if writes.values.is_empty() && writes.checked.is_empty() {
+            return;
+        }
+        let recorded = forced_reuse::RecordedControls::of(lay, writes, log);
+        let (mut edit_states, mut checked_states) = (lay.edit_states.borrow_mut(), lay.checked_states.borrow_mut());
         // Script-set control values reach layout through edit state, the
         // same path typed text takes.
         for (raw, value) in writes.values.drain(..) {
@@ -547,6 +552,8 @@ impl Engine {
                 None => checked_states.remove(&raw),
             };
         }
+        drop((edit_states, checked_states));
+        recorded.written(lay);
     }
 
     /// The forced layouts of the script task that just settled: one log
@@ -679,11 +686,9 @@ impl Engine {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
                 built_since_publish.set(true);
-                Engine::apply_control_writes(
-                    &mut lay.edit_states.borrow_mut(),
-                    &mut lay.checked_states.borrow_mut(),
-                    writes,
-                );
+                let log = writes.log_since.take();
+                Engine::apply_control_writes(&lay, writes, log.as_ref());
+                writes.log_since = log;
                 lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
@@ -737,11 +742,9 @@ impl Engine {
             let baseline = AnimationBaseline::save(&lay);
             built_since_publish.set(true);
             let prepare = wgate::bucket(wgate::HoldBucket::Prepare);
-            Engine::apply_control_writes(
-                &mut lay.edit_states.borrow_mut(),
-                &mut lay.checked_states.borrow_mut(),
-                writes,
-            );
+            let log = writes.log_since.take();
+            Engine::apply_control_writes(&lay, writes, log.as_ref());
+            writes.log_since = log;
             lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
@@ -1118,7 +1121,7 @@ impl Engine {
         let mut element_scrolled = false;
         if let Some(view) = self.views.get_mut(&id) {
             Self::note_forced_layouts(id, &mut view.relayout_stats, bindings);
-            Self::apply_script_control_writes(&mut view.lay.edit_states.borrow_mut(), &mut view.lay.checked_states.borrow_mut(), bindings);
+            Self::apply_script_control_writes(&view.lay, bindings, Some(&log));
             let max = Self::script_scroll_clamp(view.max_scroll_offset, dirty);
             let scrolled = Self::apply_script_scroll(&mut view.scroll_offset, max, bindings);
             element_scrolled = std::mem::take(&mut view.lay.element_scrolls.borrow_mut().unpainted);

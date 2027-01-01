@@ -403,6 +403,36 @@ impl<T> std::fmt::Debug for SameList<T> {
     }
 }
 
+/// What the controls held before script's writes to them, when every one of the writes is on record: the kept boxes then
+/// stand for what the controls hold now, but for what a build places.
+pub(crate) struct RecordedControls(Option<u64>);
+
+impl RecordedControls {
+    pub(crate) fn of(
+        lay: &ViewLayout,
+        writes: &rustkit_bindings::ControlWrites,
+        log: Option<&rustkit_bindings::MutationLog>,
+    ) -> RecordedControls {
+        let Some(log) = log.filter(|log| !log.full && lay.script_unlaid_around.borrow().is_some()) else {
+            return RecordedControls(None);
+        };
+        let kind = rustkit_bindings::MutationKind::FormValue;
+        let known: std::collections::HashSet<usize> = log.records.iter().filter(|r| r.kind == kind).map(|r| r.node).collect();
+        let checked = writes.checked.iter().map(|(raw, _)| raw & !rustkit_bindings::INDETERMINATE_KEY_BIT);
+        let all = writes.values.iter().map(|(raw, _)| *raw).chain(checked).all(|raw| known.contains(&raw));
+        RecordedControls(all.then(|| controls_fingerprint(lay)))
+    }
+
+    /// The writes are made.
+    pub(crate) fn written(self, lay: &ViewLayout) {
+        if let (Some(before), Some(around)) = (self.0, lay.script_unlaid_around.borrow_mut().as_mut()) {
+            if around.controls == before {
+                around.controls = controls_fingerprint(lay);
+            }
+        }
+    }
+}
+
 /// Control state a build reads: `:checked`, values (`:placeholder-shown`,
 /// the text drawn) and selections.
 fn controls_fingerprint(lay: &ViewLayout) -> u64 {
