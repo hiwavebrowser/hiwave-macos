@@ -426,11 +426,15 @@ impl SgRuntime {
     }
 
     pub(crate) fn register_script(&mut self, name: &str, url: &str, muted: bool) {
-        self.diag.register_script(self.current_realm, name, url, muted);
+        if self.realm_gone().is_ok() {
+            self.diag.register_script(self.current_realm, name, url, muted);
+        }
     }
 
     pub(crate) fn set_document_url(&mut self, url: &str) {
-        self.diag.set_document_url(self.current_realm, url);
+        if self.realm_gone().is_ok() {
+            self.diag.set_document_url(self.current_realm, url);
+        }
     }
 
     pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {

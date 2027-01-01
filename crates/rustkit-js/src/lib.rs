@@ -195,7 +195,8 @@ impl JsRuntime {
 
     /// Make `realm` the one evaluation and host-function registration act
     /// in, and return the one that was. While a dropped realm or one of
-    /// another runtime is entered, nothing runs: each call is an error.
+    /// another runtime is entered, nothing runs and nothing is kept for it:
+    /// a call that can fail is an error, the others do nothing.
     /// Only between evaluations: a script that is
     /// running keeps the realm it was started in.
     pub fn enter_realm(&mut self, realm: RealmId) -> RealmId {

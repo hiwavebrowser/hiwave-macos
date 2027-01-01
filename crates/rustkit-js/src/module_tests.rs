@@ -700,7 +700,12 @@ fn served(url: &str, source: &str) -> Result<FetchedModule, String> {
 }
 
 fn wanted(url: &str, integrity: &str) -> WantedModule {
-    WantedModule { url: url.into(), integrity: Some(integrity.into()) }
+    WantedModule { integrity: Some(integrity.into()), ..url.into() }
+}
+
+/// The requests as an embedder would write them itself, without the runtime's name.
+fn take_requests(rt: &mut JsRuntime) -> Vec<WantedModule> {
+    rt.take_module_requests().into_iter().map(|asked| WantedModule { runtime: None, ..asked }).collect()
 }
 
 const IMPORT_V: &str = "import('/v.js').then(function () { log.push('ran'); }, function () { log.push('refused'); });";
@@ -715,7 +720,7 @@ fn each_realm_holds_a_module_to_its_own_rule() {
     rt.name_module(V, Some("sha256-x"));
     rt.evaluate_script(IMPORT_V).unwrap();
     rt.enter_realm(outer);
-    assert_eq!(rt.take_module_requests(), vec![V.into(), wanted(V, "sha256-x")]);
+    assert_eq!(take_requests(&mut rt), vec![V.into(), wanted(V, "sha256-x")]);
     rt.supply_module(V, served(V, "log.push('v');"));
     assert_eq!(log(&mut rt), "v,ran");
     assert_eq!(realm_log(&mut rt, frame), "", "the page's answer is not the frame's");
@@ -763,7 +768,7 @@ fn a_redirect_does_not_answer_for_a_url_with_another_rule() {
     rt.supply_module(&asked[0], served(V, "log.push('v');"));
     assert_eq!(log(&mut rt), "v,moved");
     rt.evaluate_script(IMPORT_V).unwrap();
-    assert_eq!(rt.take_module_requests(), vec![wanted(V, "sha256-x")]);
+    assert_eq!(take_requests(&mut rt), vec![wanted(V, "sha256-x")]);
 }
 
 /// A script element's module is the one of the URL it named, and resolves its imports where it was served from.
@@ -788,7 +793,7 @@ fn an_import_map_does_not_change_an_elements_src() {
     let mut rt = runtime_with_map(r#"{ "imports": { "/v.js": "/w.js" } }"#);
     rt.register_module_script_function("element").unwrap();
     rt.evaluate_script(&format!("import(element('{V}', 'sha256-x'));")).unwrap();
-    assert_eq!(rt.take_module_requests(), vec![wanted(V, "sha256-x")]);
+    assert_eq!(take_requests(&mut rt), vec![wanted(V, "sha256-x")]);
     rt.evaluate_script(IMPORT_V).unwrap();
     assert_eq!(rt.take_module_requests(), vec!["https://site.test/w.js"]);
     // A page's own use of the engine's prefix names nothing.

@@ -44,9 +44,9 @@ pub(crate) struct SgDiag {
     rejection_reports: RefCell<VecDeque<ErrorReport>>,
     reported_texts: RefCell<VecDeque<String>>,
     unsupported: RefCell<Vec<(String, String, u64, Option<ScriptPosition>)>>,
-    /// Maps `sg_vm::RealmId.0` -> `rustkit_js::RealmId.0`.
+    /// From the index of an `sg_vm::RealmId` to the realm's index in this runtime.
     pub(crate) realm_map: RefCell<HashMap<u16, usize>>,
-    /// Maps `rustkit_js::RealmId.0` -> realm's pinned `__rk` host object.
+    /// From a realm's index in this runtime to its pinned `__rk` host object.
     pub(crate) realm_hosts: RefCell<HashMap<usize, Persistent>>,
     pub(crate) current_realm: Cell<usize>,
 }

@@ -41,7 +41,7 @@ pub(crate) struct SgModuleHost {
     /// The last [`MAX_IMPORT_FAILURES`].
     dynamic_failures: VecDeque<DynamicImportFailure>,
     /// Realms waiting for each `(url, integrity)` request handed to the host.
-    waiting_realms: HashMap<WantedModule, Vec<usize>>,
+    waiting_realms: HashMap<(String, Option<String>), Vec<usize>>,
     cache: ModuleCache,
 }
 
@@ -134,7 +134,7 @@ impl SgModuleHost {
     }
 
     pub(crate) fn take_waiting_realms(&mut self, wanted: &WantedModule) -> Vec<usize> {
-        self.waiting_realms.remove(wanted).unwrap_or_default()
+        self.waiting_realms.remove(&(wanted.url.clone(), wanted.integrity.clone())).unwrap_or_default()
     }
 
     pub(crate) fn unpin_all(&mut self, vm: &Vm<HeapStore>) {
@@ -264,9 +264,8 @@ impl SgModuleHost {
         };
         if should_ask {
             let integrity = self.integrity_for(realm, url);
-            let wanted = WantedModule { url: url.to_owned(), integrity };
-            self.rules.requested.borrow_mut().push(wanted.clone());
-            self.waiting_realms.entry(wanted).or_default().push(realm);
+            self.waiting_realms.entry((url.to_owned(), integrity.clone())).or_default().push(realm);
+            self.rules.requested.borrow_mut().push(WantedModule { url: url.to_owned(), integrity, runtime: None });
         }
     }
 
@@ -769,10 +768,14 @@ pub(crate) fn state_after(modules: &Rc<RefCell<SgModuleHost>>, handle: &ModuleHa
 
 impl JsRuntime {
     pub fn set_module_base(&mut self, url: &str) {
+        if self.sg.realm_gone().is_err() {
+            return;
+        }
         self.sg.modules.borrow_mut().set_base(url);
     }
 
     pub fn add_import_map(&mut self, text: &str) -> Result<Vec<String>, String> {
+        self.sg.realm_gone().map_err(|e| e.to_string())?;
         let realm = self.sg.current_module_realm();
         self.sg.modules.borrow_mut().add_import_map(realm, text)
     }
@@ -790,6 +793,9 @@ impl JsRuntime {
     }
 
     pub fn name_module(&mut self, url: &str, integrity: Option<&str>) {
+        if self.sg.realm_gone().is_err() {
+            return;
+        }
         let realm = self.sg.current_module_realm();
         let host = self.sg.modules.borrow();
         if host.rules.asked.borrow().get(url).is_some_and(|list| list.contains(&realm)) {
@@ -814,12 +820,15 @@ impl JsRuntime {
     }
 
     pub fn take_module_requests(&mut self) -> Vec<WantedModule> {
-        self.sg.modules.borrow().rules.requested.borrow_mut().drain(..).collect()
+        let runtime = Some(self.id);
+        self.sg.modules.borrow().rules.requested.borrow_mut().drain(..).map(|wanted| WantedModule { runtime, ..wanted }).collect()
     }
 
     pub fn supply_module(&mut self, requested: impl Into<WantedModule>, outcome: Result<FetchedModule, String>) {
         let wanted = requested.into();
-        self.sg.supply_module(&wanted, outcome);
+        if wanted.runtime.is_none_or(|runtime| runtime == self.id) {
+            self.sg.supply_module(&wanted, outcome);
+        }
     }
 
     pub fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {

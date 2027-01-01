@@ -11,17 +11,19 @@ use url::Url;
 /// import map changes ([`crate::JsRuntime::register_module_script_function`]).
 pub(crate) const ELEMENT_SRC: &str = "rk-module-src:";
 
-/// A module the host must fetch.
+/// A module the host must fetch. It names the runtime that asked, which alone takes the answer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WantedModule {
     pub url: String,
     /// The integrity metadata its body must match, if any.
     pub integrity: Option<String>,
+    /// `None`: made from a URL, for whichever runtime it is handed to.
+    pub(crate) runtime: Option<u64>,
 }
 
 impl From<&str> for WantedModule {
     fn from(url: &str) -> Self {
-        Self { url: url.to_string(), integrity: None }
+        Self { url: url.to_string(), integrity: None, runtime: None }
     }
 }
 
