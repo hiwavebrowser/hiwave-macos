@@ -1773,6 +1773,10 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
+        // A copy brings its attributes along.
+        if let Some(key) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.by_id_first(key, &node);
+        }
         self.note_default_muted(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
@@ -1938,9 +1942,6 @@ impl Document {
     /// one as a detached subtree.
     fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
         let copy = self.create_node(node.node_type.clone());
-        if let Some(value) = copy.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &copy);
-        }
         for child in node.children() {
             copy.append_child(self.adopt_subtree(&child));
         }
