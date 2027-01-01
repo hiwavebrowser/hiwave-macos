@@ -1,0 +1,284 @@
+//! Connections that have ended or gone dead, and which requests are sent again. What a server saw is
+//! counted in each test: a request that may have been acted on is there once.
+
+use tokio::net::TcpListener;
+
+use super::network_tests::{client, page, server, text, tls, Seen, LIMIT};
+use super::*;
+use crate::session::Check;
+
+/// A client that asks a connection whether it lives after 300 ms of silence, and gives it 700 ms.
+fn asking() -> Client {
+    let pool = ConnectionPool { check: Check { after: Duration::from_millis(300), within: Duration::from_millis(700) }, ..Default::default() };
+    client().with_connection_pool(Arc::new(pool)).with_timeout(Duration::from_secs(20))
+}
+
+async fn send(client: &Client, method: Method, url: &str) -> Result<Response, HttpError> {
+    client.request(method, url, HeaderMap::new(), None).await
+}
+
+fn rest(ms: u64) -> tokio::time::Sleep {
+    tokio::time::sleep(Duration::from_millis(ms))
+}
+
+#[test]
+fn a_request_the_server_refused_is_sent_once_more() {
+    for method in [Method::GET, Method::POST, Method::DELETE] {
+        let (server, client) = (server(), client());
+        let url = format!("{}/refused", server.base);
+        assert_eq!(text(page().block_on(send(&client, method.clone(), &url))), "c2");
+        assert_eq!(server.seen.times(&format!("{method} /refused")), 2);
+    }
+}
+
+#[test]
+fn a_dead_connection_is_found_out_and_replaced() {
+    let (server, client) = (server(), asking());
+    let (now, page) = (format!("{}/now", server.base), page());
+    page.block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        server.die();
+        rest(500).await;
+        // What may have arrived is not repeated, a GET is.
+        let (post, get) = tokio::join!(send(&client, Method::POST, &now), client.get(&now));
+        assert!(matches!(post, Err(ref e) if !matches!(e, HttpError::Timeout)), "{:?}", post.map(|r| r.status));
+        assert_eq!(text(get), "c2");
+        assert_eq!(text(send(&client, Method::POST, &now).await), "c2");
+    });
+}
+
+#[test]
+fn a_slow_answer_is_no_dead_connection() {
+    let (server, client) = (server(), asking());
+    page().block_on(async {
+        assert_eq!(text(client.get(&format!("{}/now", server.base)).await), "c1");
+        rest(500).await;
+        let (never, late) = (format!("{}/never", server.base), format!("{}/late", server.base));
+        let waiting = tokio::time::timeout(Duration::from_secs(3), client.get(&never));
+        assert!(waiting.await.is_err(), "it has no answer");
+        assert_eq!(text(client.get(&late).await), "late");
+        assert_eq!(text(client.get(&format!("{}/now", server.base)).await), "c1");
+    });
+}
+
+#[test]
+fn a_connection_a_request_timed_out_on_takes_no_new_ones() {
+    let (server, client) = (server(), client());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        server.die();
+        assert!(matches!(client.get(&now).await, Err(HttpError::Timeout)));
+        assert_eq!(text(client.get(&now).await), "c2");
+    });
+}
+
+#[test]
+fn a_timeout_on_a_connection_that_lives_changes_nothing() {
+    let (server, client) = (server(), client());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        let never = format!("{}/never", server.base);
+        let others = async {
+            for _ in 0..8 {
+                rest(LIMIT.as_millis() as u64 / 5).await;
+                assert_eq!(text(client.get(&now).await), "c1");
+            }
+        };
+        let (timed_out, ()) = tokio::join!(client.get(&never), others);
+        assert!(matches!(timed_out, Err(HttpError::Timeout)));
+    });
+}
+
+/// A sink that waits for this test before it takes a body.
+struct Waits(std::sync::Mutex<std::sync::mpsc::Receiver<()>>, Seen);
+
+impl BodySink for Waits {
+    fn begin(&self, _: &Url, _: StatusCode, _: &HeaderMap) -> bool {
+        self.1.note("waits".into());
+        let _ = self.0.lock().unwrap().recv();
+        true
+    }
+    fn write(&self, chunk: &[u8]) -> std::io::Result<()> {
+        self.1.note(format!("{}", chunk.len()));
+        Ok(())
+    }
+}
+
+#[test]
+fn downloads_that_wait_for_their_sinks_leave_room_for_others() {
+    let (server, client, page) = (server(), client(), page());
+    let now = format!("{}/now", server.base);
+    assert_eq!(text(page.block_on(client.get(&now))), "c1");
+    let downloads: Vec<_> = (0..3)
+        .map(|_| {
+            let (go, wait) = std::sync::mpsc::channel();
+            let seen = Seen::default();
+            let sink = Arc::new(Waits(std::sync::Mutex::new(wait), seen.clone()));
+            let (client, big) = (client.clone().with_body_sink(sink), format!("{}/big", server.base));
+            let thread = std::thread::spawn(move || super::network_tests::page().block_on(client.get(&big)).map(|r| r.encoded_body_size));
+            (go, seen, thread)
+        })
+        .collect();
+    downloads.iter().for_each(|(_, seen, _)| seen.wait("waits"));
+    // Time for the three streams to fill.
+    std::thread::sleep(LIMIT / 2);
+    for _ in 0..3 {
+        assert_eq!(text(page.block_on(client.get(&now))), "c1");
+    }
+    for (go, _, thread) in downloads {
+        go.send(()).unwrap();
+        assert_eq!(thread.join().unwrap().unwrap(), super::network_tests::BIG as u64);
+    }
+}
+
+/// What a server does with the first request on each connection, by its number.
+#[derive(Clone, Copy, PartialEq)]
+enum First {
+    /// Closes the connection.
+    Close,
+    /// Says GOAWAY, and that it has acted on no stream.
+    GoAway,
+}
+
+fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+    let mut frame = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+    frame.extend([kind, flags]);
+    frame.extend(stream.to_be_bytes());
+    frame.extend(payload);
+    frame
+}
+
+/// An HTTP/2 server by hand: connection `n` answers `answered[n]` requests, then does `then` to the next one.
+async fn by_hand(answered: &'static [usize], then: First) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("https://localhost:{}/", listener.local_addr().unwrap().port());
+    let (seen, tls) = (Seen::default(), tls(b"h2"));
+    let noted = seen.clone();
+    tokio::spawn(async move {
+        for connection in 0.. {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (seen, tls) = (noted.clone(), tls.clone());
+            tokio::spawn(async move {
+                let mut socket = tls.accept(socket).await.unwrap();
+                let mut preface = [0u8; 24];
+                socket.read_exact(&mut preface).await.unwrap();
+                socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
+                let mut left = answered.get(connection).copied().unwrap_or(usize::MAX);
+                let mut head = [0u8; 9];
+                while socket.read_exact(&mut head).await.is_ok() {
+                    let mut payload = vec![0; u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize];
+                    socket.read_exact(&mut payload).await.unwrap();
+                    let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+                    match head[3] {
+                        4 if head[4] & 1 == 0 => socket.write_all(&frame(4, 1, 0, &[])).await.unwrap(),
+                        1 => {
+                            seen.note(format!("request on {connection}"));
+                            if left == 0 {
+                                if then == First::GoAway {
+                                    socket.write_all(&frame(7, 0, 0, &[0; 8])).await.unwrap();
+                                }
+                                return socket.shutdown().await.unwrap();
+                            }
+                            left = left.saturating_sub(1);
+                            // `:status: 200` is entry 8 of HPACK's table.
+                            socket.write_all(&frame(1, 5, stream, &[0x88])).await.unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+    });
+    (base, seen)
+}
+
+#[tokio::test]
+async fn a_request_the_server_says_it_did_not_act_on_is_sent_once_more() {
+    for method in [Method::GET, Method::POST, Method::PUT] {
+        let (base, seen) = by_hand(&[1], First::GoAway).await;
+        let client = client();
+        client.get(&base).await.unwrap();
+        assert!(send(&client, method, &base).await.is_ok());
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 1));
+    }
+}
+
+#[tokio::test]
+async fn it_is_sent_once_more_and_not_twice() {
+    let (base, seen) = by_hand(&[1, 0, 0], First::GoAway).await;
+    let client = client();
+    client.get(&base).await.unwrap();
+    assert!(client.get(&base).await.is_err());
+    assert_eq!((seen.times("request on 1"), seen.times("request on 2")), (1, 0));
+}
+
+#[tokio::test]
+async fn a_connection_that_ends_without_an_answer_repeats_what_changes_nothing() {
+    for (method, again) in [(Method::GET, 1), (Method::HEAD, 1), (Method::POST, 0), (Method::PUT, 0), (Method::DELETE, 0)] {
+        let (base, seen) = by_hand(&[1], First::Close).await;
+        let client = client();
+        client.get(&base).await.unwrap();
+        assert_eq!(send(&client, method.clone(), &base).await.is_ok(), again == 1, "{method}");
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, again), "{method}");
+    }
+}
+
+/// An HTTP/1.1 server whose first connection answers once. Then it closes: at once, or when the next
+/// request is there.
+async fn closes(at_once: bool) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let seen = Seen::default();
+    let noted = seen.clone();
+    tokio::spawn(async move {
+        for connection in 0.. {
+            let (socket, _) = listener.accept().await.unwrap();
+            let seen = noted.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(socket);
+                let mut left = if connection == 0 { 1 } else { usize::MAX };
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.is_ok_and(|n| n > 0) {
+                    if line == "\r\n" {
+                        seen.note(format!("request on {connection}"));
+                        if left == 0 {
+                            return;
+                        }
+                        left -= 1;
+                        reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+                        if left == 0 && at_once {
+                            return;
+                        }
+                    }
+                    line.clear();
+                }
+            });
+        }
+    });
+    (base, seen)
+}
+
+#[tokio::test]
+async fn an_idle_connection_that_was_closed_is_not_written_to() {
+    for method in [Method::GET, Method::POST] {
+        let (base, seen) = closes(true).await;
+        let client = client();
+        client.get(&base).await.unwrap();
+        rest(300).await;
+        assert!(send(&client, method, &base).await.is_ok());
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (1, 1));
+    }
+}
+
+#[tokio::test]
+async fn what_was_written_to_an_idle_connection_is_repeated_if_it_changes_nothing() {
+    for (method, again) in [(Method::GET, 1), (Method::POST, 0), (Method::PUT, 0), (Method::DELETE, 0)] {
+        let (base, seen) = closes(false).await;
+        let client = client();
+        client.get(&base).await.unwrap();
+        assert_eq!(send(&client, method.clone(), &base).await.is_ok(), again == 1, "{method}");
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, again), "{method}");
+    }
+}
