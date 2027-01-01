@@ -1,6 +1,6 @@
 //! What is asked before an iframe shows a document: the page's `frame-src`, on the request and each of its
 //! redirects, and the response's `frame-ancestors` and `X-Frame-Options`, which every document above the frame has
-//! to satisfy (docs/design/CROSS_ORIGIN_FRAMES.md, section 5). A refused frame has no document and hears one
+//! to satisfy. A refused frame has no document and hears one
 //! `load`, as a frame of another origin does, so the page cannot tell why.
 //!
 //! The expected answers are Chrome 148's (tools/parity_oracle/frame_load_cases.json); the matching is
@@ -23,7 +23,7 @@ fn referrer_policy(attribute: &str) -> Option<ReferrerPolicy> {
 }
 
 /// The values of a response's `name` headers. One with other bytes than text still counts.
-fn values<'a>(headers: &'a http::HeaderMap, name: &str) -> Vec<Cow<'a, str>> {
+pub(crate) fn values<'a>(headers: &'a http::HeaderMap, name: &str) -> Vec<Cow<'a, str>> {
     headers.get_all(name).iter().map(|value| String::from_utf8_lossy(value.as_bytes())).collect()
 }
 

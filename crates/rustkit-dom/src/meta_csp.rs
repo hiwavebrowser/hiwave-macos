@@ -1,6 +1,6 @@
 //! The Content Security Policies a document's `<meta>`s bring (CSP 3 §3.3): one for each
-//! `<meta http-equiv=Content-Security-Policy>` that went into its head, in that order. A policy stays when its
-//! meta goes, as in Chrome 148 (tools/parity_oracle/frame_load_cases.json).
+//! `<meta http-equiv=Content-Security-Policy>` that went into its head, in that order, and no policy twice.
+//! One stays when its meta goes, as in Chrome 148 (tools/parity_oracle/frame_load_cases.json).
 
 use super::{Node, NodeType};
 use std::cell::{Cell, RefCell};
@@ -61,7 +61,10 @@ pub(super) fn note(root: &Rc<Node>, node: &Rc<Node>) {
                 if !all.contains_key(&key) {
                     all.retain(|_, (root, _)| root.strong_count() > 0);
                 }
-                all.entry(key).or_insert_with(|| (Rc::downgrade(root), Vec::new())).1.push(policy.to_string());
+                let list = &mut all.entry(key).or_insert_with(|| (Rc::downgrade(root), Vec::new())).1;
+                if !list.iter().any(|known| known == policy) {
+                    list.push(policy.to_string());
+                }
             });
         }
         above = at.parent();

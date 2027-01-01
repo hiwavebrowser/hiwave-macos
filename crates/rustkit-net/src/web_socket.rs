@@ -89,7 +89,8 @@ impl ConnectSrc {
             let find = |name: &str| {
                 policy.split(';').find_map(|directive| {
                     let mut words = directive.split_ascii_whitespace();
-                    words.next().filter(|n| n.eq_ignore_ascii_case(name))?;
+                    // Chrome drops a directive with any other character in it.
+                    words.next().filter(|n| directive.is_ascii() && n.eq_ignore_ascii_case(name))?;
                     Some(words.map(lowercase_except_path).collect::<Vec<_>>())
                 })
             };

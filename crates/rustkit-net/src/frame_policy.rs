@@ -314,7 +314,8 @@ impl Source {
         };
         let (host, port) = match authority.rsplit_once(':') {
             Some((host, "*")) => (host, PortPattern::Any),
-            Some((host, port)) => (host, PortPattern::Number(port.parse().ok()?)),
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (host, PortPattern::Number(port.parse().ok()?)),
+            Some(_) => return None,
             None => (authority, PortPattern::Default),
         };
         let host = if host == "*" {

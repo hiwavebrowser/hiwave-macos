@@ -22,6 +22,28 @@ pub(crate) enum CacheProbe {
     },
 }
 
+/// Whether a stored response's `name` headers stay as they are when a 304 names them too: those that go with the
+/// body it has, those of the connection, and a few more. As Chrome 148 does
+/// (`tools/parity_oracle/revalidated_headers.json`).
+fn stays_as_stored(name: &str) -> bool {
+    const STAY: [&str; 20] = [
+        "clear-site-data", "connection", "content-encoding", "content-length", "content-location", "content-md5", "content-range", "content-type",
+        "etag", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+        "www-authenticate", "x-frame-options", "x-xss-protection",
+    ];
+    STAY.contains(&name) || name.starts_with("x-content-") || name.starts_with("x-webkit-")
+}
+
+/// A 304's headers take the place of the stored ones of their names, all lines of a name for all lines.
+fn update_stored_headers(stored: &mut HeaderMap, sent: &HeaderMap) {
+    for name in sent.keys().filter(|name| !stays_as_stored(name.as_str())) {
+        stored.remove(name);
+        for value in sent.get_all(name) {
+            stored.append(name.clone(), value.clone());
+        }
+    }
+}
+
 impl ResourceLoader {
     /// Build effective request headers for `Vary` matching and check the HTTP cache for a fresh
     /// hit or a stale entry that can be revalidated with `If-None-Match` / `If-Modified-Since`.
@@ -128,9 +150,7 @@ impl ResourceLoader {
         cache_key: Option<CacheKey>,
         vary_req_headers: &HeaderMap,
     ) -> Response {
-        for (name, value) in &http_response.headers {
-            stale.headers.insert(name.clone(), value.clone());
-        }
+        update_stored_headers(&mut stale.headers, &http_response.headers);
         if let Some(key) = cache_key {
             let ttl = if self.cache.respects_cache_control() {
                 parse_cache_control(&stale.headers).unwrap_or_else(|| self.cache.default_ttl())
@@ -225,5 +245,34 @@ impl ResourceLoader {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_304_changes_the_stored_headers_it_changes_in_chrome() {
+        let file: serde_json::Value = serde_json::from_str(include_str!("../../../tools/parity_oracle/revalidated_headers.json")).unwrap();
+        assert_eq!(file["chrome"], "148.0.7778.216");
+        let (mut wrong, mut ran) = (Vec::new(), 0);
+        for row in file["rows"].as_array().unwrap() {
+            let name: http::HeaderName = row[0].as_str().unwrap().parse().unwrap();
+            let headers = |lines: &serde_json::Value| -> HeaderMap {
+                lines.as_array().unwrap().iter().map(|v| (name.clone(), v.as_str().unwrap().parse().unwrap())).collect()
+            };
+            // Chrome fails a response with two of some, and gives a page or its cache none of some others.
+            let (Some(chrome), false) = (row[3].as_str().or((row[1] == serde_json::json!([])).then_some("")), row[3] == "failed") else { continue };
+            let mut stored = headers(&row[1]);
+            update_stored_headers(&mut stored, &headers(&row[2]));
+            let ours: Vec<_> = stored.get_all(&name).iter().map(|v| v.to_str().unwrap()).collect();
+            if ours.join(", ") != chrome {
+                wrong.push(format!("{row}: ours {ours:?}"));
+            }
+            ran += 1;
+        }
+        assert!(ran >= 190, "the file has its rows ({ran})");
+        assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     }
 }
