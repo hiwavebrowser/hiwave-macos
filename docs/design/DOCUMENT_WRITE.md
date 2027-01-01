@@ -50,6 +50,13 @@ and 21 writes inside each other as in Chrome (`MAX_DEPTH`, `rustkit-dom/src/writ
 `unsupported` event, `write (too much written)`. A script that is stopped at its budget, or a panic, in the middle of a
 write ends the parser: what was read and the rest of the page stay.
 
+A text node that is written ends at 65,536 UTF-16 units and the next one begins, as in Chrome (not in a `<style>`): so the work
+of many small writes grows with their number. The page's own text is one node however long.
+
+What the engine needs of a script is copied when the parser comes to it (`WrittenScript`): what the page does to its `src`, `type`
+or text after that, or taking it out, changes nothing. A script the parser waits for and that the engine does not have is
+passed.
+
 ## What is ignored, and what is missing
 
 - From an `async` or `defer` script, from a module and from an external script that a script inserted: nothing is written, and the

@@ -142,7 +142,7 @@ fn text_goes_in_front_of_what_waits() {
 /// What a `<style>` or `<textarea>` holds so far is in the tree before its end tag comes.
 #[test]
 fn text_is_there_before_its_end_tag() {
-    for (text, shown) in [("<textarea>a", "a"), ("<textarea>a</text", "a"), ("<textarea>a&am", "a"), ("<style>a<b", "a<b"), ("<style>a<", "a")] {
+    for (text, shown) in [("<textarea>a", "a"), ("<textarea>a</text", "a"), ("<textarea>a&am", "a"), ("<style>a<b", "a<b"), ("<style>a<", "a"), ("<style>a <é", "a <é"), ("<title>a&é<é</", "a&é<é")] {
         let mut parser = Parser::new(Tree::new(), true).with_sink(Tree::new(), |n| *n);
         parser.feed(text);
         assert!(parser.run(None).is_none());

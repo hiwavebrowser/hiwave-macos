@@ -7,7 +7,7 @@ use super::node_info::{number_arg, string_arg};
 use crate::{BindingError, DomBindings, DomDirty, Logged};
 use rustkit_dom::script_kind::{is_import_map, script_kind, ScriptKind};
 use rustkit_dom::writing::{Contents, Stop, Writing, Written as Change};
-use rustkit_dom::{Document, Node, NodeId};
+use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_js::JsValue;
 use std::rc::Rc;
 
@@ -30,10 +30,14 @@ enum Answer {
     Module = 4,
 }
 
-/// A script that was written and that the engine runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A script that was written and that the engine runs, as it was when the parser came to it: what a script does to its
+/// attributes or its text after that is without effect (HTML, "prepare the script element").
+#[derive(Clone)]
 pub struct WrittenScript {
-    pub node: usize,
+    /// A copy of the element, with its id.
+    pub element: Rc<Node>,
+    /// The `href` of the first `<base>` that was written.
+    pub base: Option<String>,
     /// The parser waits for it.
     pub blocks: bool,
 }
@@ -122,7 +126,7 @@ impl Written {
             if self.writing.of_page(script) {
                 // The engine has it already.
                 if classic {
-                    self.block(script);
+                    self.writing.block(script);
                 }
                 continue;
             }
@@ -132,18 +136,25 @@ impl Written {
             }
             match kind {
                 Some(ScriptKind::Classic { external: false }) if !self.waits_for_sheet => return Some(script),
-                Some(_) if classic => self.block(script),
-                Some(_) => self.given.push(WrittenScript { node: script.raw(), blocks: false }),
-                None if is_import_map(&node) => self.given.push(WrittenScript { node: script.raw(), blocks: false }),
+                Some(_) => {
+                    if classic {
+                        self.writing.block(script);
+                    }
+                    self.give(&node, document, classic);
+                }
+                None if is_import_map(&node) => self.give(&node, document, false),
                 None => {}
             }
         }
         None
     }
 
-    fn block(&mut self, script: NodeId) {
-        self.writing.block(script);
-        self.given.push(WrittenScript { node: script.raw(), blocks: true });
+    fn give(&mut self, script: &Node, document: &Document, blocks: bool) {
+        let element = Node::new(script.id, script.node_type.clone());
+        element.append_child(Node::new(script.id, NodeType::Text(script.text_content())));
+        let base = self.base.and_then(|base| document.get_node(NodeId::new(base)));
+        let base = base.and_then(|base| base.get_attribute("href").map(str::to_string));
+        self.given.push(WrittenScript { element, base, blocks });
     }
 
     fn look_at_new(&mut self, document: &Document) {
@@ -278,6 +289,18 @@ impl DomBindings {
         self.with_written(|written| written.writing.blocked()).flatten().map(|node| node.raw())
     }
 
+    /// The engine does not have the script the parser waits for (the page's own, which was a data block when the page was
+    /// parsed): the parser goes on without it. `false`: it waits for none.
+    pub fn pass_blocking_script(&self) -> bool {
+        self.with_written(|written| {
+            let Some(node) = written.writing.blocked() else { return false };
+            let level = written.writing.enter(node);
+            written.writing.leave(level);
+            true
+        })
+        .unwrap_or(false)
+    }
+
     /// The scripts that were written since the last call and that the engine runs, in their order.
     pub fn take_written_scripts(&self) -> Vec<WrittenScript> {
         self.with_written(|written| std::mem::take(&mut written.given)).unwrap_or_default()
@@ -299,11 +322,6 @@ impl DomBindings {
     /// Whether a stylesheet was written that the scripts behind it wait for. Asked once for each.
     pub fn take_written_sheet(&self) -> bool {
         self.with_written(|written| std::mem::take(&mut written.waits_for_sheet)).unwrap_or(false)
-    }
-
-    /// The first `<base href>` that was written.
-    pub fn written_base(&self) -> Option<usize> {
-        self.with_written(|written| written.base).flatten()
     }
 
     /// Whether the page's script `node` is no longer there: what was written before it took its text in.

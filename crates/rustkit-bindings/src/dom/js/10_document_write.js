@@ -36,7 +36,8 @@
     function writeText(d, args, end) {
         var text = '';
         docStateOf(d);
-        for (var i = 0; i < args.length; i++) text += typeof args[i] === 'symbol' ? '' + args[i] : String(args[i]);
+        // Not by the global `String`, which a page may replace. A symbol throws.
+        for (var i = 0; i < args.length; i++) text += `${args[i]}`;
         if (d !== doc) return void __rk.unsupported('Document', 'write (another document)');
         var how = N.writing('write', text + end);
         if (how === 0) while (readWritten());

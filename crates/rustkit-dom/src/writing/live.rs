@@ -118,6 +118,15 @@ impl TreeSink for Read {
     }
 }
 
+/// The longest text node the parser makes, in UTF-16 units (Chrome's `Text::kDefaultLengthLimit`): many small writes into one
+/// place copy no more than this each time.
+const MAX_TEXT: usize = 65_536;
+
+/// Its text is one node however long it is, as in Chrome.
+fn is_style(node: &Node) -> bool {
+    matches!(node.tag_name(), Some("style" | "script"))
+}
+
 /// The page as it was parsed, when its rest is read again over the live tree.
 struct Before {
     doc: Document,
@@ -368,15 +377,38 @@ impl Live {
         }
     }
 
-    /// Put `text` behind `previous` if that is text.
+    /// Put `text` behind `previous` if that is text, and if the two are not too long for one node.
     fn join(&mut self, previous: Option<Rc<Node>>, text: &str) -> bool {
         let Some(previous) = previous else { return false };
         let NodeType::Text(old) = &previous.node_type else { return false };
+        let long = old.len() + text.len() > MAX_TEXT && old.encode_utf16().count() + text.encode_utf16().count() > MAX_TEXT;
+        if long && self.before.is_none() && !previous.parent().is_some_and(|p| is_style(&p)) {
+            return false;
+        }
         if self.watched {
             self.changes.push(Written::Text { node: previous.id.raw(), old: old.clone() });
         }
         self.doc.replace_node_data(previous.id, NodeType::Text(format!("{old}{text}")));
         true
+    }
+
+    /// Written `text` for `parent` as Chrome cuts it: no text node is longer than `MAX_TEXT`. The page's own is one node
+    /// here, however long.
+    fn pieces(&self, text: String, parent: &Node) -> Vec<String> {
+        if text.len() <= MAX_TEXT || self.before.is_some() || is_style(parent) {
+            return vec![text];
+        }
+        let (mut pieces, mut piece, mut length) = (Vec::new(), String::new(), 0);
+        for c in text.chars() {
+            if length + c.len_utf16() > MAX_TEXT {
+                pieces.push(std::mem::take(&mut piece));
+                length = 0;
+            }
+            piece.push(c);
+            length += c.len_utf16();
+        }
+        pieces.push(piece);
+        pieces
     }
 
     fn text(&mut self, text: String) -> usize {
@@ -543,10 +575,12 @@ impl TreeSink for Live {
         let node = self.node(*parent);
         let home = self.home(node);
         let next = self.rest_in(&home);
-        let previous = self.previous(next.as_ref(), &home);
-        if !self.join(previous, &text) {
-            let node = self.text(text);
-            self.append(parent, node);
+        let mut previous = self.previous(next.as_ref(), &home);
+        for text in self.pieces(text, &home) {
+            if !self.join(previous.take(), &text) {
+                let node = self.text(text);
+                self.append(parent, node);
+            }
         }
     }
 
@@ -554,10 +588,12 @@ impl TreeSink for Live {
         let node = self.node(*sibling);
         let Some(parent) = node.parent() else { return };
         let next = self.rest_before(&node);
-        let previous = self.previous(Some(&next), &parent);
-        if !self.join(previous, &text) {
-            let node = self.text(text);
-            self.insert_before(sibling, node);
+        let mut previous = self.previous(Some(&next), &parent);
+        for text in self.pieces(text, &parent) {
+            if !self.join(previous.take(), &text) {
+                let node = self.text(text);
+                self.insert_before(sibling, node);
+            }
         }
     }
 

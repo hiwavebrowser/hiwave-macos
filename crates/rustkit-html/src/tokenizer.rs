@@ -645,11 +645,13 @@ impl Tokenizer {
         if self.state == TextState::ScriptData {
             return 0;
         }
-        let begins_end_tag = |tail: &str| {
-            let name = tail.get(2..).unwrap_or("");
-            "</".starts_with(&tail[..tail.len().min(2)]) && starts_with_ignore_case(self.last_start_tag.as_bytes(), name.as_bytes())
+        // In bytes: what follows the `<` may be a character of several.
+        let begins_end_tag = |tail: &[u8]| match tail {
+            [b'<'] => true,
+            [b'<', b'/', name @ ..] => starts_with_ignore_case(self.last_start_tag.as_bytes(), name),
+            _ => false,
         };
-        let sure = rest.rfind('<').filter(|at| begins_end_tag(&rest[*at..])).unwrap_or(rest.len());
+        let sure = rest.rfind('<').filter(|at| begins_end_tag(&rest.as_bytes()[*at..])).unwrap_or(rest.len());
         let reference = rest[..sure].rfind('&').filter(|_| self.state == TextState::RcData);
         reference.filter(|at| rest[at + 1..sure].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'#')).unwrap_or(sure)
     }

@@ -87,6 +87,18 @@ export const cases = [
   ['the text is cut in a character reference and the page goes on', '<body>' + s("document.write('a&l')") + 't;b'],
   ['a written title and meta', '<head>' + s("document.write('<title>n</title><meta name=referrer content=no-referrer><S src=/geo.js></S>'); log(document.title)") + s("log('inline')")],
   ['what scripts did to the page stays', '<body>' + s("document.write('<div id=w>')") + '<p id=a>b</p><input id=i>' + s("a.hidden = true; a.onclick = () => log('heard'); i.value = 'v'; document.write('<section>'); a.click(); log(a.parentNode.id + i.value + a.hidden)") + '<p>c</p>' + s("a.click(); log(i.value)")],
+  // What the parser took of a script when it came to it stays.
+  ['its type is changed after the write', '<body>' + s("document.write('<S id=w src=/app.js></S><i>i</i>'); w.type = 'text/plain'; log('w')") + s("log('next ' + w.type)")],
+  ['its src is changed after the write', '<body>' + s("document.write('<S id=w src=/app.js></S><i>i</i>'); w.src = '/geo.js'; log('w')") + s("log('next ' + w.getAttribute('src'))")],
+  ['taken out after the write', '<body>' + s("document.write('<S id=w src=/app.js></S><i>i</i>'); w.remove(); log('w')") + s("log('next')")],
+  ['a module is changed after the write', '<body>' + s("document.write('<S id=w type=module>log(1)</S><S id=x type=text/plain>log(2)</S>'); w.textContent = 'log(3)'; x.type = ''; log('w')") + s("log('next')")],
+  // Chrome's script cannot find the element: it is not there yet.
+  ['a data block of the page is changed by an earlier script', '<body>' + s("const d = document.getElementById('d'); if (d) d.type = 'text/javascript'; document.write('<b>')") + '<p>x</p><script id=d type=text/plain>log("data")</script>' + s("document.getElementById('d').type = 'text/plain'; log('next')") + '<i>i</i>'],
+  ['the page has its own String', '<body>' + s("window.String = () => 'no'; document.write(1, null, { toString: () => '<b>b</b>' }); try { document.write(Symbol()) } catch (e) { log(e.name) }") + '<i>i</i>'],
+  ['characters of several bytes', '<body>' + s("for (const t of ['title', 'style', 'textarea', 'p']) { document.write(`<${t}>a <é`); document.write('&é<\u{1f600}</'); document.write(`${t}>ü`); } log(document.title)") + '<i>i</i>'],
+  ['a long text in many writes', '<body>' + s("document.write('<pre id=w>'); for (let i = 0; i < 20000; i++) document.write('0123456\u{1f600}9'); log([...w.childNodes].map((t) => t.data.length)); document.write('<b>'); w.textContent = ''") + '<i>i</i>'],
+  ['a long text in a few writes', '<body>' + s("document.write('<pre id=w>'); for (const n of [60000, 10000, 200000, 3]) document.write('x'.repeat(n)); log([...w.childNodes].map((t) => t.data.length)); w.textContent = ''") + '<i>i</i>'],
+  ['a long text in a style and a textarea', '<body>' + s("for (const t of ['style', 'textarea', 'title']) { document.write(`<${t}>`); for (let i = 0; i < 9000; i++) document.write('0123456789'); const e = document.querySelector(t); log([...e.childNodes].map((t) => t.data.length)); document.write(`</${t}>`); e.textContent = '' }") + '<i>i</i>'],
   ['an xml page', null],
 ];
 const tags = (t) => t.replace(/<S(?=[ >])/g, '<script').replace(/<\/S>/g, '</script>').replace(/createElement\('S'\)/g, "createElement('script')");

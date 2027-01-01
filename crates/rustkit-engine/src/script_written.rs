@@ -43,6 +43,11 @@ impl ScriptRun {
         }
     }
 
+    /// The position of `node`, if it is still to run: one that was written, or one of the page's own.
+    fn has(&self, feed: &ScriptFeed, node: usize) -> Option<usize> {
+        feed.position_of(node).filter(|position| feed.is_written(*position) || self.rest.contains(position))
+    }
+
     /// One that runs later goes behind those of its kind that come before it in the document.
     fn insert(&mut self, feed: &ScriptFeed, position: usize) {
         let order = |at: usize| (feed.entries[at].2, feed.page_position(at));
@@ -96,15 +101,18 @@ impl Engine {
                 break;
             }
             self.take_written_scripts(id, run, feed, bindings, after);
-            if let Some(position) = bindings.blocking_script().and_then(|node| feed.position_of(node)) {
+            if let Some(position) = bindings.blocking_script().and_then(|node| run.has(feed, node)) {
                 run.rest.retain(|other| *other != position);
                 if bindings.take_written_sheet() {
                     self.load_written_sheets(id, feed, bindings, watch).await;
                 }
                 return Some(position);
             }
-            if read(bindings).is_none() {
-                // Stopped in the middle: the rest of the page is there, and goes on without what was not read.
+            let passed = bindings.pass_blocking_script();
+            let more = read(bindings);
+            // Stopped in the middle: the rest of the page is there, and goes on without what was not read. Each turn here
+            // reads something or is the last: the parser that waits for nothing and reads nothing has come to its end.
+            if more.is_none() || more == Some(false) && !passed && bindings.blocking_script().is_none() {
                 bindings.end_parser();
             }
         }
@@ -125,20 +133,18 @@ impl Engine {
     /// Start what was written and is run here, and look for more to fetch in the text that waits.
     fn take_written_scripts(&mut self, id: EngineViewId, run: &mut ScriptRun, feed: &mut ScriptFeed, bindings: &DomBindings, after: usize) {
         let scripts = bindings.take_written_scripts();
-        let Some(document) = self.views.get(&id).and_then(|view| view.document.clone()).filter(|_| !scripts.is_empty()) else { return };
-        let node = |id: usize| document.get_node(rustkit_dom::NodeId::new(id));
-        let base = bindings.written_base().and_then(node);
-        let base = feed.base_behind(after, base.as_ref().and_then(|base| base.get_attribute("href")));
+        let Some(last) = scripts.last() else { return };
         let referrer = self.subresource_referrer(id);
         for script in &scripts {
-            let Some(element) = node(script.node).filter(|_| feed.position_of(script.node).is_none()) else { continue };
-            if rustkit_dom::script_kind::is_import_map(&element) {
+            let element = &script.element;
+            if rustkit_dom::script_kind::is_import_map(element) {
                 if let Err(message) = bindings.add_import_map(&element.text_content()) {
                     warn!(message, "A written import map is not usable");
                 }
                 continue;
             }
-            let position = feed.add(&element, &base, after, referrer.clone());
+            let base = feed.base_behind(after, script.base.as_deref());
+            let position = feed.add(element, &base, after, referrer.clone());
             if let Some(position) = position.filter(|_| !script.blocks) {
                 run.insert(feed, position);
             }
@@ -146,6 +152,7 @@ impl Engine {
         if bindings.blocking_script().is_some() {
             let waiting = bindings.waiting_text();
             if contains_script(&waiting) {
+                let base = feed.base_behind(after, last.base.as_deref());
                 feed.look_ahead(&waiting, &base, after, referrer);
             }
         }

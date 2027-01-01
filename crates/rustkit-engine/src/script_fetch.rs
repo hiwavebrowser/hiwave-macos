@@ -371,6 +371,10 @@ impl ScriptFeed {
         self.nodes.iter().rposition(|(n, _)| *n == node)
     }
 
+    pub(crate) fn is_written(&self, position: usize) -> bool {
+        self.nodes[position].1.is_some()
+    }
+
     /// The script of the page's own text at `position`, or that the one there, being written, goes behind.
     pub(crate) fn page_position(&self, position: usize) -> usize {
         self.nodes[position].1.unwrap_or(position)
