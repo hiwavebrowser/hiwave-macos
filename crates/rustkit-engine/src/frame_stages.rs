@@ -43,7 +43,7 @@ pub struct FrameStageTotals {
     /// Inline SVG's pre-pass before the build.
     pub svg_ms: f64,
     /// #1825: the whole-page paint path's compare of the new build with the kept tree
-    /// (`declared_restyle_needs_layout`), after the build and before any layout.
+    /// (`script_restyle_needs_layout`), after the build and before any layout.
     pub paint_compare_ms: f64,
     /// `Engine::render`: the commit and the presenter's draw. Its
     /// breakdown follows (not more time).
