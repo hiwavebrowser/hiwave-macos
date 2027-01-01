@@ -345,3 +345,18 @@ fn long_text_is_cut_into_nodes() {
     assert_eq!(lengths(&["0123456\u{1f600}9"; 20_000]), [65_530, 65_530, 65_530, 3_410]);
     assert_eq!(lengths(&[&"x".repeat(60_000), &"x".repeat(10_000), &"x".repeat(200_000), "xxx"]), [60_000, 10_000, 65_536, 65_536, 65_536, 3_395]);
 }
+
+/// Each write to a text node makes it another `Rc`; the one before is not kept until the script is over.
+#[test]
+fn the_text_before_a_write_is_let_go() {
+    let mut page = page("<body>", "<i>");
+    page.writing.enter(scripts(&page.doc)[0]);
+    let mut text = |more: &str| {
+        page.writing.write(more);
+        page.writing.go_on();
+        Rc::downgrade(&page.doc.body().unwrap().children()[1])
+    };
+    let (first, second, third) = (text("a"), text("b"), text("c"));
+    assert_eq!((first.upgrade().is_none(), second.upgrade().is_none()), (true, true));
+    assert_eq!(third.upgrade().unwrap().text_content(), "abc");
+}
