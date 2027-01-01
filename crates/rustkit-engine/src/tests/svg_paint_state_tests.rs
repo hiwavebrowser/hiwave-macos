@@ -377,6 +377,11 @@ const BESIDE: &[(&str, bool, (u8, u8, u8))] = &[
     ("b.style.setProperty('--x','3px')", false, RED),
     ("b.className='on'", false, RED),
     ("b.className=''", true, BLACK),
+    ("b.className='a'", true, BLACK),
+    ("b.className='A'", true, GREEN),
+    ("b.className='A B'", false, GREEN),
+    ("b.className='a B'", true, BLACK),
+    ("b.className=''", true, BLACK),
     ("b.setAttribute('data-green','')", true, GREEN),
     ("b.removeAttribute('data-green')", true, BLACK),
     ("b.setAttribute('disabled','')", true, BLUE),
@@ -393,7 +398,7 @@ const BESIDE: &[(&str, bool, (u8, u8, u8))] = &[
 #[test]
 fn a_write_no_paint_rule_reads_keeps_the_paint_map() {
     let html = "<!doctype html><style>body{margin:0}svg path{fill:rgb(0,0,0)}.on ~ p path{fill:rgb(255,0,0)}\
-        [data-green=''] ~ p path{fill:rgb(0,128,0)}button:disabled ~ p path{fill:rgb(0,0,255)}\
+        [data-green=''] ~ p path,.A ~ p path{fill:rgb(0,128,0)}button:disabled ~ p path{fill:rgb(0,0,255)}\
         #orange ~ p path{fill:rgb(255,165,0)}</style>\
         <button id=b>text</button><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p>";
     let (mut engine, view) = page(html);
@@ -408,6 +413,18 @@ fn a_write_no_paint_rule_reads_keeps_the_paint_map() {
         let painted = list(&engine, view);
         assert_eq!(painted, list_by_a_fresh_build(&mut engine, view), "{script}");
     }
+}
+
+/// `customElements.define()` writes to no element, and changes what `:defined` matches.
+#[test]
+fn a_definition_has_the_paint_map_worked_out_again() {
+    let html = "<!doctype html><style>svg path{fill:rgb(0,0,0)}x-b:defined ~ p path{fill:rgb(0,128,0)}</style>\
+        <x-b id=b>text</x-b><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p>";
+    let (mut engine, view) = page(html);
+    assert_eq!(path_fills(&engine, view), [BLACK]);
+    engine.execute_script(view, "customElements.define('x-b', class extends HTMLElement {})").expect("script");
+    engine.relayout(view).expect("relayout");
+    assert_eq!(path_fills(&engine, view), [GREEN]);
 }
 
 /// One rule whose answer hangs on more than names: every write is followed.
@@ -435,13 +452,13 @@ button:disabled + * path{fill:rgb(7,0,0)}.i:empty + p path{fill:rgb(8,0,0)}.v{--
 var seed=1;function r(n){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%n}
 function of(a){return a[r(a.length)]}
 var st=document.getElementById('st'),w=document.getElementById('w');
-var rules=['.c ~ p path{fill:rgb(0,0,1)}','.c path{fill:rgb(0,0,2)}','[data-h=x] + p path{fill:rgb(0,0,3)}','p:first-of-type{--c:rgb(0,0,4)}',
+var rules=['.A ~ p path{fill:rgb(0,0,8)}','.B ~ p path{stroke:rgb(0,0,9)}','.c ~ p path{fill:rgb(0,0,1)}','.c path{fill:rgb(0,0,2)}','[data-h=x] + p path{fill:rgb(0,0,3)}','p:first-of-type{--c:rgb(0,0,4)}',
  '.i:not(.a,[title]) + p path{fill:rgb(0,0,5)}','@media (min-width:350px){.a + p path{fill:rgb(0,0,6)}}','button:valid ~ p path{stroke:rgb(0,0,7)}'];
 var step=function(){
  var all=w.querySelectorAll('*'),e=of(all),h=w.children.length?of(w.children):w;
- switch(r(20)){
- case 0:case 1:case 2:h.classList.toggle(of(['a','b','c','i','v','zz']));break;
- case 3:e.classList.toggle(of(['a','b','c','q','r','zz']));break;
+ switch(r(22)){
+ case 0:case 1:case 2:h.classList.toggle(of(['a','A','b','c','i','v','zz']));break;
+ case 3:e.classList.toggle(of(['a','b','B','c','q','r','zz']));break;
  case 4:case 5:var n=of(['data-g','data-h','title','aria-x','disabled','role']);h.hasAttribute(n)?h.removeAttribute(n):h.setAttribute(n,of(['x','t','']));break;
  case 6:h.style.setProperty(of(['--c','color','transform','left','fill']),of(['rgb(1,2,3)','none','3px']));break;
  case 7:w.style.setProperty(of(['--c','color']),'rgb('+r(9)+',2,3)');break;
@@ -456,6 +473,7 @@ var step=function(){
  case 16:var b=w.querySelector('input');if(b)b.checked=!b.checked;break;
  case 17:var u=w.querySelector('use');if(u)u.setAttribute('href',of(['#s1','#s2']));break;
  case 18:var s=new CSSStyleSheet();s.replaceSync(of(rules));document.adoptedStyleSheets=r(2)?[s]:[];break;
+ case 20:case 21:h.className=h.className===h.className.toLowerCase()?h.className.toUpperCase():h.className.toLowerCase();break;
  case 19:e.setAttribute('style',of(['','color:rgb(4,4,4)','--c:rgb(5,5,5)','fill:rgb(6,6,6)']));break;
  }}
 </script>"##;

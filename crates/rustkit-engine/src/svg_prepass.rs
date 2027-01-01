@@ -396,7 +396,13 @@ impl Follows {
                 tracing::debug!(selector, "The svg paint map follows every write");
                 Follows::Everything
             }
-            None => Follows::Names(Rc::new(names)),
+            None => {
+                let names = Rc::new(names);
+                match rustkit_dom::follow_names(&names) {
+                    true => Follows::Names(names),
+                    false => Follows::Everything,
+                }
+            }
         }
     }
 }
@@ -429,7 +435,7 @@ pub(crate) fn selector_reads(selector: &str, names: &mut HashSet<String>) -> boo
             '[' => {
                 at += selector[at..].len() - selector[at..].trim_start().len();
                 let name = ident(selector, &mut at);
-                if name.is_empty() || selector[at..].starts_with('|') {
+                if name.is_empty() || selector[at..].starts_with(['|', '\\']) {
                     return false;
                 }
                 names.insert(name.to_ascii_lowercase());
@@ -1098,7 +1104,7 @@ mod tests {
         assert_eq!(reads("#x + [Data-y='.z]:lang(q)' i]~p::before").as_deref(), Some("data-y id"));
         assert_eq!(reads("a:link:not(.b, :disabled):nth-child(2n+1 of .c)").as_deref(), Some(".b .c disabled href"));
         assert_eq!(reads(".a:hover:has(> .b:checked) *").as_deref(), Some(".a .b checked selected type"));
-        for selector in [":lang(en) + p", "p:valid", ".a\\:b + p", "[*|x] + p", "[lang|=en] + p", ":target ~ svg", "[x='"] {
+        for selector in ["[data\\-x] + p", "[\\64 ata] + p", ":lang(en) + p", "p:valid", ".a\\:b + p", "[*|x] + p", "[lang|=en] + p", ":target ~ svg", "[x='"] {
             assert_eq!(reads(selector), None, "{selector}");
         }
     }

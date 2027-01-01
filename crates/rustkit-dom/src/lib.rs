@@ -38,7 +38,7 @@ pub use images::{
 pub use attr_map::{value_ignores_case, AttrMap};
 pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
-pub use svg_track::{style_generation, svg_generation, unnamed_generation, written_since};
+pub use svg_track::{follow_names, style_generation, svg_generation, unnamed_generation, written_since};
 
 use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
@@ -2471,6 +2471,8 @@ mod form_encoding_tests;
 mod form_generation_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
+#[cfg(test)]
+mod named_write_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
