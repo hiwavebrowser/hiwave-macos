@@ -764,26 +764,19 @@ impl Node {
         if !META_POLICY_SEEN.with(Cell::get) {
             return;
         }
-        let mut last = None;
-        let mut document = None;
+        let document = std::cell::LazyCell::new(|| self.document_node().filter(|_| !meta_csp::in_contents(self)));
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             // Any node may hold one (a fragment inserted whole); only an element is one.
             if let Some(token) = meta_referrer_token(&node) {
-                last = Some(token);
+                document.iter().for_each(|document| document.set_meta_referrer(token));
             }
             if meta_csp::policy_of(&node.node_type).is_some() {
-                document = document.or_else(|| self.document_node());
-                if let Some(document) = &document {
-                    meta_csp::note(document, &node);
-                }
+                document.iter().for_each(|document| meta_csp::note(document, &node));
             }
-            // Children in reverse so the stack visits them in tree order.
-            pending.extend(node.children.borrow().iter().rev().cloned());
-        }
-        if let Some(token) = last {
-            if let Some(document) = self.document_node() {
-                document.set_meta_referrer(token);
+            if !meta_csp::holds_contents(&node) {
+                // Children in reverse so the stack visits them in tree order.
+                pending.extend(node.children.borrow().iter().rev().cloned());
             }
         }
     }
@@ -1235,12 +1228,12 @@ impl rustkit_html::TreeSink for DocumentSink {
     }
 
     fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
-        parent.append_child(child);
+        meta_csp::by_parser(|| parent.append_child(child));
     }
 
     fn insert_before(&mut self, sibling: &Rc<Node>, child: Rc<Node>) {
         if let Some(parent) = sibling.parent() {
-            parent.insert_before(child, sibling.clone());
+            meta_csp::by_parser(|| parent.insert_before(child, sibling.clone()));
         }
     }
 
@@ -1275,7 +1268,7 @@ impl rustkit_html::TreeSink for DocumentSink {
             child.remove_from_parent();
         }
         for child in children {
-            to.append_child(child);
+            meta_csp::by_parser(|| to.append_child(child));
         }
     }
 

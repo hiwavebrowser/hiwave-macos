@@ -3,13 +3,37 @@
 //! meta goes, as in Chrome 148 (tools/parity_oracle/frame_load_cases.json).
 
 use super::{Node, NodeType};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 thread_local! {
     /// By the address of a document's root, which the `Weak` keeps from being used again. Few documents have one.
     static POLICIES: RefCell<HashMap<usize, (Weak<Node>, Vec<String>)>> = RefCell::default();
+    /// Whether the parser of a whole page puts a node in now.
+    static PARSER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `insert` is the parser's. What it puts under a `<template>` is that template's contents, which are in no
+/// document. They leave the tree before a script runs: what is put under a template later is its child as any
+/// element's, and counts.
+pub(super) fn by_parser<R>(insert: impl FnOnce() -> R) -> R {
+    let before = PARSER.replace(true);
+    let out = insert();
+    PARSER.set(before);
+    out
+}
+
+/// Whether what is under `node` is the contents of a `<template>`.
+pub(super) fn holds_contents(node: &Node) -> bool {
+    PARSER.get()
+        && matches!(&node.node_type, NodeType::Element { tag_name, namespace, .. }
+            if tag_name == "template" && namespace == "http://www.w3.org/1999/xhtml")
+}
+
+/// Whether a child of `node` is in the contents of a `<template>`.
+pub(super) fn in_contents(node: &Rc<Node>) -> bool {
+    PARSER.get() && std::iter::successors(Some(node.clone()), |at| at.parent()).any(|at| holds_contents(&at))
 }
 
 /// The content of a `<meta http-equiv=Content-Security-Policy>`, wherever it is.
