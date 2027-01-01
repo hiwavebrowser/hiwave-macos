@@ -155,8 +155,8 @@ impl Engine {
     }
 
     /// WEB-STORAGE-ORIGIN: fire the `storage` events queued for view `id`'s
-    /// tab (another tab of its origin changed `localStorage`), then apply
-    /// what their listeners wrote.
+    /// document (another one of its origin changed an area both have), then
+    /// apply what their listeners wrote.
     pub(crate) fn deliver_storage_events(&mut self, id: EngineViewId) {
         let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) else {
             return;
@@ -170,6 +170,7 @@ impl Engine {
         };
         for event in events {
             if let Err(e) = bindings.dispatch_storage_event(
+                event.area == web_storage::Area::Session,
                 event.key.as_deref(),
                 event.old_value.as_deref(),
                 event.new_value.as_deref(),
@@ -1155,7 +1156,7 @@ impl Engine {
 
 /// One Storage operation from a document's script (`DomBindings::set_web_storage`).
 pub(crate) fn storage_call(
-    tab: u64,
+    caller: impl Into<web_storage::Caller>,
     origin: &rustkit_storage::Partition,
     url: &str,
     area: &str,
@@ -1169,7 +1170,7 @@ pub(crate) fn storage_call(
         "session" => web_storage::Area::Session,
         _ => return JsValue::Undefined,
     };
-    match web_storage::call(area, tab, origin, url, op, key.as_deref(), value.as_deref()) {
+    match web_storage::call(area, caller, origin, url, op, key.as_deref(), value.as_deref()) {
         Err(()) => JsValue::Boolean(false),
         Ok(web_storage::Answer::Value(v)) => v.map_or(JsValue::Null, JsValue::String),
         Ok(web_storage::Answer::Length(n)) => JsValue::Number(n as f64),

@@ -12,9 +12,9 @@
 //! the origin's within one tab: a view keeps its [`Tab`] across
 //! navigations, so its session areas outlive them and a reload.
 //!
-//! A `localStorage` write that changes the area queues a `storage` event
-//! for every other tab showing a document of that origin (Chrome 148; the
-//! writer gets none). Each engine takes its views' events at its next script
+//! A write that changes the area queues a `storage` event for every other
+//! document that has the area: for `localStorage` in every tab, for
+//! `sessionStorage` in the same one (Chrome 148; the writer gets none). Each engine takes its views' events at its next script
 //! turn and dispatches them ([`take_events`]).
 
 use rustkit_storage::{LocalStore, Partition};
@@ -76,9 +76,10 @@ impl Items {
     }
 }
 
-/// A `storage` event for one tab to dispatch.
+/// A `storage` event for one document to dispatch.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StorageEvent {
+    pub area: Area,
     pub key: Option<String>,
     pub old_value: Option<String>,
     pub new_value: Option<String>,
@@ -86,12 +87,33 @@ pub(crate) struct StorageEvent {
     pub url: String,
 }
 
+/// Who calls: the tab whose `sessionStorage` it has, and the document in that tab, by its view's key. A tab's own
+/// page has the tab's key.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Caller {
+    pub tab: u64,
+    pub document: u64,
+}
+
+impl From<u64> for Caller {
+    fn from(tab: u64) -> Self {
+        Self { tab, document: tab }
+    }
+}
+
+/// A live document: its partition, its tab and its undelivered events.
+struct Shown {
+    partition: Partition,
+    tab: u64,
+    events: Vec<StorageEvent>,
+}
+
 #[derive(Default)]
 struct Store {
     local: HashMap<Partition, Items>,
     session: HashMap<(u64, Partition), Items>,
-    /// Each live tab's current document partition and its undelivered events.
-    tabs: HashMap<u64, (Partition, Vec<StorageEvent>)>,
+    /// The live documents, by [`Caller::document`].
+    shown: HashMap<u64, Shown>,
     /// Where `localStorage` is kept on disk; `None`: memory only.
     disk: Option<Arc<dyn Disk>>,
     /// The same store as `disk`, as the file it is (to close it when it is replaced).
@@ -140,7 +162,7 @@ impl Drop for Tab {
     fn drop(&mut self) {
         let id = self.0;
         with(|s| {
-            s.tabs.remove(&id);
+            s.shown.remove(&id);
             s.session.retain(|(tab, _), _| *tab != id);
         });
     }
@@ -162,7 +184,7 @@ pub(crate) fn app_tab_key(app_tab: u64) -> u64 {
 pub(crate) fn close_app_tab(app_tab: u64) {
     let key = app_tab_key(app_tab);
     with(|s| {
-        s.tabs.remove(&key);
+        s.shown.remove(&key);
         s.session.retain(|(tab, _), _| *tab != key);
     });
 }
@@ -171,7 +193,7 @@ pub(crate) fn close_app_tab(app_tab: u64) {
 /// hears no events until it shows one again.
 pub(crate) fn hide(tab: u64) {
     with(|s| {
-        s.tabs.remove(&tab);
+        s.shown.remove(&tab);
     });
 }
 
@@ -185,19 +207,24 @@ pub(crate) fn session_areas_of_app_tab(app_tab: u64) -> usize {
 /// The tab now shows a document of `partition`: it hears that partition's
 /// events from here on, and any it had not taken are dropped.
 pub(crate) fn show(tab: u64, partition: &Partition) {
+    show_in(tab.into(), partition);
+}
+
+/// [`show`] for any document of a tab, its page's or a frame's.
+pub(crate) fn show_in(caller: Caller, partition: &Partition) {
     with(|s| {
-        s.tabs.insert(tab, (partition.clone(), Vec::new()));
+        s.shown.insert(caller.document, Shown { partition: partition.clone(), tab: caller.tab, events: Vec::new() });
     });
 }
 
-/// The events queued for `tab` since it last took them.
-pub(crate) fn take_events(tab: u64) -> Vec<StorageEvent> {
-    with(|s| s.tabs.get_mut(&tab).map(|(_, queue)| std::mem::take(queue)).unwrap_or_default())
+/// The events queued for `document` since it last took them.
+pub(crate) fn take_events(document: u64) -> Vec<StorageEvent> {
+    with(|s| s.shown.get_mut(&document).map(|shown| std::mem::take(&mut shown.events)).unwrap_or_default())
 }
 
-/// True when some event waits for `tab`.
-pub(crate) fn has_events(tab: u64) -> bool {
-    with(|s| s.tabs.get(&tab).is_some_and(|(_, queue)| !queue.is_empty()))
+/// True when some event waits for `document`.
+pub(crate) fn has_events(document: u64) -> bool {
+    with(|s| s.shown.get(&document).is_some_and(|shown| !shown.events.is_empty()))
 }
 
 fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {
@@ -292,18 +319,26 @@ fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
     s.local.insert(partition.clone(), loaded);
 }
 
-/// Where a change to `partition`'s `localStorage` goes on disk: nowhere for a memory-only one.
-fn disk_for(s: &Store, partition: &Partition) -> Option<Arc<dyn Disk>> {
-    if s.memory_only.contains(partition) {
+/// Where a change to `partition`'s area goes on disk: nowhere for `sessionStorage` or a memory-only one.
+fn disk_for(s: &Store, area: Area, partition: &Partition) -> Option<Arc<dyn Disk>> {
+    if area == Area::Session || s.memory_only.contains(partition) {
         return None;
     }
     s.disk.clone()
 }
 
-fn notify(s: &mut Store, writer: u64, partition: &Partition, event: StorageEvent) {
-    for (tab, (shown, queue)) in s.tabs.iter_mut() {
-        if *tab != writer && shown == partition {
-            queue.push(event.clone());
+/// Queue what `event` makes for every other document that has the area. None: nothing is made.
+fn notify(s: &mut Store, area: Area, writer: Caller, partition: &Partition, event: impl FnOnce() -> StorageEvent) {
+    let hears = |document: &u64, shown: &Shown| {
+        *document != writer.document && shown.partition == *partition && (area == Area::Local || shown.tab == writer.tab)
+    };
+    if !s.shown.iter().any(|(document, shown)| hears(document, shown)) {
+        return;
+    }
+    let event = event();
+    for (document, shown) in s.shown.iter_mut() {
+        if hears(document, shown) {
+            shown.events.push(event.clone());
         }
     }
 }
@@ -319,27 +354,29 @@ pub(crate) enum Answer {
 
 pub(crate) fn call(
     area: Area,
-    tab: u64,
+    caller: impl Into<Caller>,
     origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
-    call_in(store(), area, tab, origin, url, op, key, value)
+    call_in(store(), area, caller, origin, url, op, key, value)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn call_in(
     shared: &Mutex<Store>,
     area: Area,
-    tab: u64,
+    caller: impl Into<Caller>,
     origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
+    let caller = caller.into();
+    let tab = caller.tab;
     ensure_loaded(shared, area, origin);
     let mut guard = lock(shared);
     let s = &mut *guard;
@@ -355,28 +392,33 @@ fn call_in(
         "set" => {
             let value = value.unwrap_or("");
             let old = items(s, area, tab, origin).set(key, value)?;
-            if area == Area::Local && old.as_deref() != Some(value) {
-                if let Some(disk) = disk_for(s, origin) {
+            if old.as_deref() != Some(value) {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.set(origin, key, value);
                 }
-                let event = StorageEvent {
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
                     key: Some(key.to_string()),
                     old_value: old,
                     new_value: Some(value.to_string()),
                     url: url.to_string(),
-                };
-                notify(s, tab, origin, event);
+                });
             }
             Answer::Done
         }
         "remove" => {
             let old = items(s, area, tab, origin).remove(key);
-            if area == Area::Local && old.is_some() {
-                if let Some(disk) = disk_for(s, origin) {
+            if old.is_some() {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.remove(origin, key);
                 }
-                let event = StorageEvent { key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
+                    key: Some(key.to_string()),
+                    old_value: old,
+                    new_value: None,
+                    url: url.to_string(),
+                });
             }
             Answer::Done
         }
@@ -384,12 +426,17 @@ fn call_in(
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
             *area_items = Items::default();
-            if area == Area::Local && had {
-                if let Some(disk) = disk_for(s, origin) {
+            if had {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.clear(origin);
                 }
-                let event = StorageEvent { key: None, old_value: None, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
+                    key: None,
+                    old_value: None,
+                    new_value: None,
+                    url: url.to_string(),
+                });
             }
             Answer::Done
         }

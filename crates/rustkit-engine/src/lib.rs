@@ -291,6 +291,7 @@ pub fn storage_tab_session_areas(app_tab: u64) -> usize {
 }
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
+mod frame_site_data;
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
@@ -2342,6 +2343,8 @@ impl DocState {
 
 struct DocState {
     url: Option<Url>,
+    /// The site data of the spare frame document this one holds ([`Engine::refill_spare`]).
+    spare_storage: Option<frame_site_data::FrameStorage>,
     /// The document base URL as last worked out ([`DocState::base_url`]), with the
     /// DOM generation and document URL it was worked out for.
     base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
@@ -4733,6 +4736,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 script_sizes: Rc::new(script_sizes::ScriptSizes::new(self.config.script_size_limits)),
                 load_tail: None,
+                spare_storage: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 load_by: std::cell::Cell::new(None),
