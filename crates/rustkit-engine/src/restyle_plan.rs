@@ -198,10 +198,11 @@ pub(crate) fn holds_fixed_or_sticky(b: &LayoutBox) -> bool {
 }
 
 /// The runs under element box `b` that take its colour: text and
-/// anonymous boxes, not other elements' boxes (or what is under them).
+/// anonymous boxes, not other elements' boxes (or what is under them), nor
+/// a pseudo-element with a colour of its own.
 pub(crate) fn for_inherited_runs(b: &mut LayoutBox, node: usize, f: &mut dyn FnMut(&mut LayoutBox)) {
     for child in &mut b.children {
-        if element_box_of_other(child, node) {
+        if element_box_of_other(child, node) || child.style.pseudo_has_own_color {
             continue;
         }
         f(child);
@@ -243,19 +244,37 @@ pub(crate) fn check_frame_over(
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
-/// pseudo-elements' styles take its values.
+/// pseudo-elements' styles take its values, and so does the record of an element without a box. A pseudo-element that
+/// has its element's colour goes on having it, as its box does (`apply_animation_frame`).
 pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout_ctx::FrameChange]) {
+    fn take(style: &mut ComputedStyle, change: &layout_ctx::FrameChange) {
+        for (index, _, is) in &change.props {
+            animations::set_prop_value(style, *index, is);
+        }
+        if let Some((_, settled)) = change.settled {
+            style.animation_settled_opacity = settled;
+        }
+    }
     let mut pseudo_styles = lay.pseudo_styles.borrow_mut();
+    let mut boxless = lay.boxless_styles.borrow_mut();
     for change in changes {
-        let (node, Some(pseudo)) = animations::split_key(change.node) else {
-            continue;
-        };
-        if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
-            for (index, _, is) in &change.props {
-                animations::set_prop_value(style, *index, is);
+        match animations::split_key(change.node) {
+            (node, Some(pseudo)) => {
+                if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
+                    take(style, change);
+                }
             }
-            if let Some((_, settled)) = change.settled {
-                style.animation_settled_opacity = settled;
+            (node, None) => {
+                if let Some(note) = boxless.get_mut(&node) {
+                    take(&mut note.box_.style, change);
+                }
+                let colour = change.props.iter().find(|(index, _, _)| animations::prop_name(*index) == "color");
+                let Some((_, animations::AnimValue::Color(was), animations::AnimValue::Color(is))) = colour else { continue };
+                for pseudo in ["::before", "::after"] {
+                    if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)).filter(|style| !style.pseudo_has_own_color && style.color == *was) {
+                        style.color = *is;
+                    }
+                }
             }
         }
     }

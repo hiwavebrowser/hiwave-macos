@@ -192,6 +192,21 @@ impl layout_ctx::LayoutCtx {
     }
 }
 
+/// Whether a declaration that wins gives a pseudo-element a `color` of its own (`ComputedStyle::pseudo_has_own_color`).
+/// `value` is `None` where it is invalid at computed-value time.
+pub(crate) fn note_own_color(style: &mut ComputedStyle, property: &str, value: Option<&str>) {
+    if !matches!(property, "color" | "all") {
+        return;
+    }
+    let own = match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("inherit" | "unset" | "revert" | "revert-layer" | "currentcolor") => false,
+        Some("initial") => true,
+        // One that does not parse changes nothing.
+        Some(value) => style.pseudo_has_own_color || (property == "color" && parse_color(value).is_some()),
+    };
+    style.pseudo_has_own_color = own;
+}
+
 /// The sides (top, right, bottom, left) a padding or border property covers.
 pub(crate) fn box_sides(property: &str) -> &'static [usize] {
     let Some(rest) = property.strip_prefix("padding").or_else(|| property.strip_prefix("border")) else {
