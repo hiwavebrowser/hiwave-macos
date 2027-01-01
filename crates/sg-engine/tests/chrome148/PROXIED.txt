@@ -1,0 +1,41 @@
+==== sg-case bed5e7c36a96ed05
+receiver a,b | p.keys p.proto p.desc a p.desc b
+receiver over plain a,z | p.keys p.proto p.desc a p.desc z p.proto
+receiver over proxy a,z,y | p.keys p.proto q.keys q.proto p.desc a p.desc z p.proto q.desc z p.desc y p.proto q.desc y q.proto
+receiver over plain over proxy a,m,z,y | p.keys p.proto q.keys q.proto p.desc a p.desc m p.proto p.desc z p.proto q.desc z p.desc y p.proto q.desc y q.proto
+in chain o,a | p.keys p.proto p.desc a
+two up o,m,a | p.keys p.proto p.desc a
+chain proxy over proxy o,a | p.keys p.proto p.desc a
+empty proxy in chain o | p.keys p.proto
+hidden in receiver a | p.keys p.proto p.desc a p.desc b
+hidden in receiver, shown above a | p.keys p.proto p.desc a p.desc b
+hidden in chain o,a | p.keys p.proto p.desc a p.desc b
+hidden own hides the proxy o,b | p.keys p.proto p.desc b
+shown own hides the proxy a,b | p.keys p.proto p.desc b
+hidden between o,b | p.keys p.proto p.desc b
+array over proxy 0,1,5,a | p.keys p.proto p.desc 5 p.desc a
+symbols 1,3,a | p.keys p.proto p.desc 1 p.desc 3 p.desc a
+no proto a | p.keys p.proto p.desc a
+absent a | p.proto p.desc x p.proto p.desc a
+absent found above x,a | p.proto p.desc x p.proto p.desc a
+# ok
+==== sg-case 4238dd7847443e01
+deleted o,b | p.keys p.proto p.desc a p.proto p.desc b
+own hidden midway o,q,a | p.keys p.proto p.desc a
+plain hidden midway o,q,a | 
+proxy hides midway a | p.keys p.proto p.desc a p.desc b
+proxy hides midway, shown above a | p.keys p.proto p.desc a p.desc b
+proxy in chain hides midway o,a | p.keys p.proto p.desc a p.desc b
+comes in a,b,c | p.desc b p.proto p.desc c
+comes in, own stays a,b | 
+comes in hidden a,c | p.desc b
+goes out a,c,b | p.keys p.proto
+throws RangeError | 
+throws desc a,RangeError | p.keys p.proto
+throws proto RangeError | p.keys
+revoked a,TypeError | 
+revoked in chain o,TypeError | 
+typed 0,1,a | p.keys p.proto p.desc a
+string 0,1,a | p.keys p.proto p.desc a
+array shrinks 0,1 | p.keys p.proto p.desc 1 p.desc 2 p.proto
+# ok
