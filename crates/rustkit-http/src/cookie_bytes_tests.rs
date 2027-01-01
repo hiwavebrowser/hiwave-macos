@@ -81,6 +81,12 @@ async fn site(is_h2: bool, cookies: Vec<Vec<u8>>) -> (String, Came) {
     (base, came)
 }
 
+/// A request the user makes: every cookie may go.
+async fn get(client: &Client, url: &str) -> Result<Response, HttpError> {
+    let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+    client.request_with_hooks(Method::GET, url, HeaderMap::new(), None, hooks).await
+}
+
 /// A jar with another cookie in it, which is always the first to go.
 fn jar(at: &Url) -> Arc<CookieJar> {
     let jar = Arc::new(CookieJar::new());
@@ -90,6 +96,12 @@ fn jar(at: &Url) -> Arc<CookieJar> {
 
 fn beside_other(cookie: &[u8]) -> Vec<u8> {
     if cookie.is_empty() { b"other=1".to_vec() } else { [&b"other=1; "[..], cookie].concat() }
+}
+
+/// The other cookie alone arrives: without that, no difference below says anything.
+async fn the_other_arrives(base: &str, came: &Came, at: &Url) {
+    get(&client().with_cookies(Some(jar(at))), &format!("{base}/cookie")).await.unwrap();
+    assert_eq!(came.lock().unwrap().take().as_deref(), Some(&b"other=1"[..]));
 }
 
 /// The differences between what went to the server and what it got in Chrome, `theirs`, and of what a script reads.
@@ -116,15 +128,16 @@ async fn set_by_a_server(version: &str) {
     let cookies = cases.values().map(|cookie| bytes(&format!("{}; Path=/", cookie.as_str().unwrap()))).collect();
     let (base, came) = site(version == "HTTP/2", cookies).await;
     let at = Url::parse(&base).unwrap();
+    the_other_arrives(&base, &came, &at).await;
     let mut wrong = Vec::new();
     for (n, name) in cases.keys().enumerate() {
         let jar = jar(&at);
         let client = client().with_cookies(Some(jar.clone()));
-        if let Err(error) = client.get(&format!("{base}/set/{n}")).await {
+        if let Err(error) = get(&client, &format!("{base}/set/{n}")).await {
             wrong.push(format!("{name}: {error}"));
             continue;
         }
-        client.get(&format!("{base}/cookie")).await.unwrap();
+        get(&client, &format!("{base}/cookie")).await.unwrap();
         wrong.extend(differences(name, &came, &jar, &at, &recorded[version]["cookies"][name]));
     }
     assert!(wrong.is_empty(), "{version}: {} differ\n{}", wrong.len(), wrong.join("\n"));
@@ -135,11 +148,12 @@ async fn set_by_a_script(version: &str) {
     let recorded = recorded();
     let (base, came) = site(version == "HTTP/2", Vec::new()).await;
     let at = Url::parse(&base).unwrap();
+    the_other_arrives(&base, &came, &at).await;
     let mut wrong = Vec::new();
     for (cookie, theirs) in recorded[version]["written"].as_object().unwrap() {
         let jar = jar(&at);
         jar.set(&at, cookie.as_str(), CookieSource::Script, SiteAccess::SameSite);
-        client().with_cookies(Some(jar.clone())).get(&format!("{base}/cookie")).await.unwrap();
+        get(&client().with_cookies(Some(jar.clone())), &format!("{base}/cookie")).await.unwrap();
         wrong.extend(differences(cookie, &came, &jar, &at, theirs));
     }
     assert!(wrong.is_empty(), "{version}: {} differ\n{}", wrong.len(), wrong.join("\n"));
