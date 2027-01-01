@@ -253,6 +253,8 @@ pub struct ForcedReadProbe {
     pub read: &'static str,
     /// The kind of the first write since the last published layout.
     pub cause: &'static str,
+    /// The kind of the last write since the last forced build that left no `MutationLog` record.
+    pub unlogged: Option<&'static str>,
     /// The element read, when the read is of one element.
     pub read_node: Option<usize>,
     /// A write other than Web Animations' layer is pending (a style,
