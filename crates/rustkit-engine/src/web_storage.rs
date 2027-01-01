@@ -27,6 +27,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// the fifth throws `QuotaExceededError`).
 pub(crate) const QUOTA_BYTES: usize = 10 * 1024 * 1024;
 
+/// What may wait for one document ([`Waiting`]): six times what its area can hold.
+const MAX_WAITING_BYTES: usize = 64 * 1024 * 1024;
+
 /// Which storage a call is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Area {
@@ -39,7 +42,7 @@ pub(crate) enum Area {
 #[derive(Default, Clone)]
 struct Items {
     order: Vec<String>,
-    values: HashMap<String, String>,
+    values: HashMap<String, Arc<str>>,
     bytes: usize,
 }
 
@@ -49,11 +52,11 @@ fn utf16_bytes(s: &str) -> usize {
 
 impl Items {
     fn get(&self, key: &str) -> Option<String> {
-        self.values.get(key).cloned()
+        self.values.get(key).map(|value| value.to_string())
     }
 
     /// The old value, or `Err` when the area would go over quota.
-    fn set(&mut self, key: &str, value: &str) -> Result<Option<String>, ()> {
+    fn set(&mut self, key: &str, value: &str) -> Result<Option<Arc<str>>, ()> {
         let old = self.values.get(key).cloned();
         let before = old.as_deref().map_or(0, |v| utf16_bytes(key) + utf16_bytes(v));
         let after = utf16_bytes(key) + utf16_bytes(value);
@@ -64,11 +67,11 @@ impl Items {
         if old.is_none() {
             self.order.push(key.to_string());
         }
-        self.values.insert(key.to_string(), value.to_string());
+        self.values.insert(key.to_string(), value.into());
         Ok(old)
     }
 
-    fn remove(&mut self, key: &str) -> Option<String> {
+    fn remove(&mut self, key: &str) -> Option<Arc<str>> {
         let old = self.values.remove(key)?;
         self.bytes -= utf16_bytes(key) + utf16_bytes(&old);
         self.order.retain(|k| k != key);
@@ -76,15 +79,56 @@ impl Items {
     }
 }
 
-/// A `storage` event for one document to dispatch.
-#[derive(Clone, Debug, PartialEq)]
+/// A `storage` event to dispatch: one for all the documents that hear it, its values the area's own.
+#[derive(Debug, PartialEq)]
 pub(crate) struct StorageEvent {
     pub area: Area,
     pub key: Option<String>,
-    pub old_value: Option<String>,
-    pub new_value: Option<String>,
+    pub old_value: Option<Arc<str>>,
+    pub new_value: Option<Arc<str>>,
     /// The writing document's URL.
     pub url: String,
+}
+
+impl StorageEvent {
+    fn bytes(&self) -> usize {
+        let value = |v: &Option<Arc<str>>| v.as_ref().map_or(0, |v| v.len());
+        let key = self.key.as_ref().map_or(0, String::len);
+        std::mem::size_of::<Self>() + key + value(&self.old_value) + value(&self.new_value) + self.url.len()
+    }
+}
+
+/// The events a document has not taken yet, in the order of the writes. Full, it ends there: the later ones are let
+/// go until these are taken, so what is heard has no gap in it.
+#[derive(Default)]
+struct Waiting {
+    events: Vec<Arc<StorageEvent>>,
+    bytes: usize,
+    full: bool,
+}
+
+impl Waiting {
+    /// Whether `event` was the first one without room. One of any size has room when nothing else waits.
+    fn push(&mut self, event: &Arc<StorageEvent>, limit: usize) -> bool {
+        if self.full {
+            return false;
+        }
+        let bytes = self.bytes + event.bytes();
+        self.full = bytes > limit && !self.events.is_empty();
+        if !self.full {
+            self.bytes = bytes;
+            self.events.push(event.clone());
+        }
+        self.full
+    }
+}
+
+impl IntoIterator for Waiting {
+    type Item = Arc<StorageEvent>;
+    type IntoIter = std::vec::IntoIter<Arc<StorageEvent>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.events.into_iter()
+    }
 }
 
 /// Who calls: the tab whose `sessionStorage` it has, and the document in that tab, by its view's key. A tab's own
@@ -105,7 +149,9 @@ impl From<u64> for Caller {
 struct Shown {
     partition: Partition,
     tab: u64,
-    events: Vec<StorageEvent>,
+    events: Waiting,
+    /// The log has said that `events` was full.
+    told: bool,
 }
 
 #[derive(Default)]
@@ -130,6 +176,16 @@ struct Store {
     /// The tests' [`MAX_WAITING_BYTES`].
     #[cfg(test)]
     waiting_limit: Option<usize>,
+}
+
+impl Store {
+    fn waiting_limit(&self) -> usize {
+        #[cfg(test)]
+        if let Some(limit) = self.waiting_limit {
+            return limit;
+        }
+        MAX_WAITING_BYTES
+    }
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -216,18 +272,18 @@ pub(crate) fn show(tab: u64, partition: &Partition) {
 /// [`show`] for any document of a tab, its page's or a frame's.
 pub(crate) fn show_in(caller: Caller, partition: &Partition) {
     with(|s| {
-        s.shown.insert(caller.document, Shown { partition: partition.clone(), tab: caller.tab, events: Vec::new() });
+        s.shown.insert(caller.document, Shown { partition: partition.clone(), tab: caller.tab, events: Waiting::default(), told: false });
     });
 }
 
 /// The events queued for `document` since it last took them.
-pub(crate) fn take_events(document: u64) -> Vec<StorageEvent> {
-    with(|s| s.shown.get_mut(&document).map(|shown| std::mem::take(&mut shown.events)).unwrap_or_default())
+pub(crate) fn take_events(document: u64) -> impl Iterator<Item = Arc<StorageEvent>> {
+    with(|s| s.shown.get_mut(&document).map(|shown| std::mem::take(&mut shown.events)).unwrap_or_default()).into_iter()
 }
 
 /// True when some event waits for `document`.
 pub(crate) fn has_events(document: u64) -> bool {
-    with(|s| s.shown.get(&document).is_some_and(|shown| !shown.events.is_empty()))
+    with(|s| s.shown.get(&document).is_some_and(|shown| !shown.events.events.is_empty()))
 }
 
 fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {
@@ -338,10 +394,11 @@ fn notify(s: &mut Store, area: Area, writer: Caller, partition: &Partition, even
     if !s.shown.iter().any(|(document, shown)| hears(document, shown)) {
         return;
     }
-    let event = event();
+    let event = Arc::new(event());
+    let limit = s.waiting_limit();
     for (document, shown) in s.shown.iter_mut() {
-        if hears(document, shown) {
-            shown.events.push(event.clone());
+        if hears(document, shown) && shown.events.push(&event, limit) && !std::mem::replace(&mut shown.told, true) {
+            tracing::warn!(document, limit, "site storage: a document has too many storage events waiting; it misses the next ones");
         }
     }
 }
@@ -394,7 +451,9 @@ fn call_in(
         }
         "set" => {
             let value = value.unwrap_or("");
-            let old = items(s, area, tab, origin).set(key, value)?;
+            let area_items = items(s, area, tab, origin);
+            let old = area_items.set(key, value)?;
+            let new = area_items.values.get(key).cloned();
             if old.as_deref() != Some(value) {
                 if let Some(disk) = disk_for(s, area, origin) {
                     disk.set(origin, key, value);
@@ -403,7 +462,7 @@ fn call_in(
                     area,
                     key: Some(key.to_string()),
                     old_value: old,
-                    new_value: Some(value.to_string()),
+                    new_value: new,
                     url: url.to_string(),
                 });
             }
@@ -619,7 +678,7 @@ mod tests {
         let site = p("https://a.test", "https://a.test");
         let shared = Mutex::new(Store { waiting_limit: Some(4000), ..Default::default() });
         for document in [2, 3] {
-            let shown = Shown { partition: site.clone(), tab: 1, events: Default::default() };
+            let shown = Shown { partition: site.clone(), tab: 1, events: Default::default(), told: false };
             lock(&shared).shown.insert(document, shown);
         }
         let write = |n: usize, size: usize| {
@@ -634,6 +693,13 @@ mod tests {
         (0..40).for_each(|n| write(n, 500));
         // A small one after the bound would stand out of its order.
         write(40, 1);
+        {
+            let s = lock(&shared);
+            let waiting = |document: u64| &s.shown[&document].events.events;
+            assert!(Arc::ptr_eq(&waiting(2)[0], &waiting(3)[0]), "one event for both");
+            let (new, old) = (waiting(2)[0].new_value.as_ref().unwrap(), waiting(2)[1].old_value.as_ref().unwrap());
+            assert!(Arc::ptr_eq(new, old), "one copy of a value");
+        }
         let (one, other) = (heard(2), heard(3));
         assert!((2..=7).contains(&one.len()), "{one:?}");
         assert_eq!(one, (0..one.len()).map(|n| n.to_string()).collect::<Vec<_>>(), "the first ones, in order");
