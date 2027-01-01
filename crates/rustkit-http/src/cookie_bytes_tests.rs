@@ -2,6 +2,8 @@
 //! beside another cookie, against Chrome for Testing 148.0.7778.216 (docs/diagnostics/2027-01-01/header_bytes). Run by the
 //! crate's own suite.
 
+use std::sync::Mutex;
+
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
 
@@ -42,7 +44,7 @@ impl Site {
         let cookie = lines.find_map(|line| line.strip_prefix(b"Cookie: "));
         let mut answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n".to_vec();
         if let Some(set) = self.answer(asked.split(' ').nth(1).unwrap(), cookie) {
-            answer.extend([b"Set-Cookie: ", set, b"\r\n"].concat());
+            answer.extend([&b"Set-Cookie: "[..], set, b"\r\n"].concat());
         }
         answer.extend(b"\r\n");
         socket.write_all(&answer).await.unwrap();
@@ -87,7 +89,7 @@ fn jar(at: &Url) -> Arc<CookieJar> {
 }
 
 fn beside_other(cookie: &[u8]) -> Vec<u8> {
-    if cookie.is_empty() { b"other=1".to_vec() } else { [b"other=1; ", cookie].concat() }
+    if cookie.is_empty() { b"other=1".to_vec() } else { [&b"other=1; "[..], cookie].concat() }
 }
 
 /// The differences between what went to the server and what it got in Chrome, `theirs`, and of what a script reads.
