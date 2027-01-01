@@ -382,10 +382,9 @@ impl Engine {
         let mut needs_relayout = dirty != DomDirty::Clean;
         if needs_relayout {
             // A mark with no log record behind it: the set from the log is not the whole.
-            let set = if unlogged {
-                restyle_invalidation::DirtySet::full("unlogged_mark")
-            } else {
-                view.dirty_set(&log)
+            let set = match unlogged {
+                Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                None => view.dirty_set(&log),
             };
             if set.full.is_none() && set.nodes.is_empty() && view.only_unread_metadata(&log) {
                 bindings.take_script_mutations();
@@ -512,6 +511,7 @@ impl Engine {
             checked: bindings.take_checked_writes(),
             layer_only: false,
             style_only: false,
+            hidden_only: false,
             log_since: None,
             probe: Default::default(),
         };
@@ -577,6 +577,15 @@ impl Engine {
             );
             stats.forced_styles = stats.forced_styles.saturating_add(report.styled);
             stats.forced_style_ms += report.styled_ms;
+        }
+        if report.hidden > 0 {
+            debug!(
+                ?id,
+                reads = report.hidden,
+                ms = %format!("{:.1}", report.hidden_ms),
+                "Reads of hidden elements that styled only those"
+            );
+            stats.hidden_reads = stats.hidden_reads.saturating_add(report.hidden);
         }
         if report.framed > 0 {
             debug!(
@@ -644,6 +653,10 @@ impl Engine {
                 debug!(?id, busy, "Forced layout skipped: build state in use");
                 return None;
             }
+            if writes.hidden_only {
+                return style_hidden_reads(&lctx, &lay, &document, &building, &sheets, javascript_enabled)
+                    .then(|| rustkit_bindings::ForcedGeometry::styles(None));
+            }
             // REBUILD-AUDIT-READS: a read of computed style alone (`getComputedStyle(el).display`,
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
@@ -676,6 +689,7 @@ impl Engine {
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
                 lctx.cache_inline_svgs(&document, Some(&lay));
+                let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
                 let memo_aside = StyleMemoAside::take();
                 let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
                 drop(memo_aside);
@@ -690,15 +704,8 @@ impl Engine {
                     "Forced style (no layout)"
                 );
                 let styled = Rc::new(styled);
-                return Some(rustkit_bindings::ForcedGeometry {
-                    offset_size: None,
-                    source: Box::new(|| (HashMap::new(), HashMap::new())),
-                    text_rects: None,
-                    hit_tester: None,
-                    computed_lines: Some(computed_lines_source(move || Some(styled.clone()), root_element, lay.clone())),
-                    max_scroll: (0.0, 0.0),
-                    framed: false,
-                });
+                let lines = computed_lines_source(move || Some(styled.clone()), root_element, lay.clone());
+                return Some(rustkit_bindings::ForcedGeometry::styles(Some(lines)));
             }
             // LAT22 probe: why this read builds the tree instead of being
             // answered from an animation frame (same decisions as before,
@@ -740,6 +747,7 @@ impl Engine {
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);
             lctx.cache_inline_svgs(&document, Some(&lay));
+            let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
             // The load's style memo replays cascades recorded before script
             // wrote: this build neither replays nor records. The memo goes
             // back when the guard drops, also if the build unwinds.
@@ -766,7 +774,7 @@ impl Engine {
                 && forced_reuse::animations_refuse(&lay).is_none()
                 && lay.container_sizes.borrow().is_empty()
                 && !document.has_shadow_roots()
-                && !lay.hidden_styles.wanted.get()
+                && lay.hidden_styles.wanted.borrow().is_empty()
                 && lay.hidden_styles.svg_wanted.borrow().is_empty()
                 && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
             // Repeated reads after resizing the same block can rebuild only
@@ -780,7 +788,8 @@ impl Engine {
                 }
                 let index = lay.rule_reads.borrow();
                 let rules = &index.as_ref()?.reads.invalidation;
-                if rules.has || rules.attributes.contains_key("style")
+                // A `:has()` answers a style write only through a `[style]` test, which counts here too.
+                if rules.attributes.contains_key("style")
                     || lay.attr_reads.borrow().as_ref().as_ref()?.iter().any(|a| a == "style")
                 {
                     return None;
@@ -834,17 +843,23 @@ impl Engine {
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
+            let log = writes.log_since.take().filter(|log| !log.full);
+            let logged = restyle_plan::forced_read_is_logged();
+            let set = log.as_ref().filter(|_| boxes || splice || logged).map(|log| {
+                let index = lay.rule_reads.borrow();
+                let trees = lay.tree_styles.borrow();
+                restyle_invalidation::DirtySet::compute_in_trees(
+                    log,
+                    &document,
+                    index.as_deref().map(|ix| &ix.reads.invalidation),
+                    Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                )
+            });
+            let after = match logged {
+                true => forced_read_log::after(log.as_ref(), set.as_ref(), writes.probe.unlogged, &document),
+                false => String::new(),
+            };
             if boxes || splice {
-                let set = writes.log_since.take().filter(|log| !log.full).map(|log| {
-                    let index = lay.rule_reads.borrow();
-                    let trees = lay.tree_styles.borrow();
-                    restyle_invalidation::DirtySet::compute_in_trees(
-                        &log,
-                        &document,
-                        index.as_deref().map(|ix| &ix.reads.invalidation),
-                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
-                    )
-                });
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the
                 // splice's path was empty and its walk built every child of body: a full build
@@ -893,7 +908,7 @@ impl Engine {
                             elements: 0,
                             passes: 0,
                         };
-                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &cost);
+                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &after, &cost);
                         let snapshot_of = built.clone();
                         let styled = lay.clone();
                         let styles_of = built.clone();
@@ -1047,7 +1062,7 @@ impl Engine {
                 elements + element_boxes(&built).saturating_sub(elements) / 8
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
-            forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
+            forced_read_probe(id, &lay, &document, &writes.probe, &why, &after, &cost);
             debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
@@ -1105,10 +1120,9 @@ impl Engine {
             if dirty != DomDirty::Clean {
                 view.relayout_pending.note_script(None, writes);
                 // A mark with no log record behind it: the set from the log is not the whole.
-                view.pending_dirty = Some(if unlogged {
-                    restyle_invalidation::DirtySet::full("unlogged_mark")
-                } else {
-                    view.dirty_set(&log)
+                view.pending_dirty = Some(match unlogged {
+                    Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                    None => view.dirty_set(&log),
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
                 view.pending_identity = identity_roots(&log);

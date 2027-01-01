@@ -10,6 +10,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// What an iframe's attributes say of a navigation of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FrameAttributes {
+    pub(crate) sandbox: Option<String>,
+    pub(crate) referrer_policy: Option<String>,
+}
+
+impl FrameAttributes {
+    fn of(frame: &Node) -> Self {
+        let value = |name| frame.get_attribute(name).map(str::to_string);
+        FrameAttributes { sandbox: value("sandbox"), referrer_policy: value("referrerpolicy") }
+    }
+}
+
 /// The document the host functions read, and its generation.
 #[derive(Default)]
 pub(crate) struct DomHost {
@@ -99,16 +113,13 @@ pub(crate) struct DomHost {
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
     /// `None` until the engine installs it: assumed yes.
     pub(crate) container_rules: Option<Rc<dyn Fn() -> bool>>,
-    /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
-    /// (`DomBindings::set_hidden_styles`). A computed read of an element
-    /// under `display: none` or in `<head>` that no build styled sets
-    /// `wanted` and forces that build.
-    pub(crate) hidden_styles: Option<Rc<crate::HiddenStyles>>,
-    /// A read already forced a build for hidden styles since this layout
-    /// was published: the next miss answers from the fallback, so a
-    /// page that reads an element no build styles cannot force a build
-    /// per read.
-    pub(crate) hidden_retried: bool,
+    /// YAHOO-Y1: what is shared with the engine of hidden elements' styles, and whether one has a
+    /// style already (`DomBindings::set_hidden_styles`).
+    #[allow(clippy::type_complexity)]
+    pub(crate) hidden_styles: Option<(Rc<crate::HiddenStyles>, Rc<dyn Fn(usize) -> bool>)>,
+    /// The hidden elements (raw NodeIds) that had no style after a read asked for it, until the next
+    /// build: a page that reads an element nothing styles cannot cause work per read.
+    pub(crate) hidden_refused: std::collections::HashSet<usize>,
     /// NATIVE-SETPROPERTY: each element's inline declarations as last parsed, with the attribute text
     /// they were parsed from (`style_decls`). A pure function of the text, so an entry is right for any
     /// element whose attribute holds that text; at most `STYLE_DECLS_KEPT` are kept.
@@ -506,21 +517,20 @@ impl DomHost {
         self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
     }
 
-    /// The `sandbox` attribute of the bound document's node `node`, as it
-    /// is now (`None`: no such attribute, or no such node).
-    pub(crate) fn frame_sandbox(&self, node: usize) -> Option<String> {
-        let node = self.document.as_ref()?.get_node(NodeId::new(node))?;
-        node.get_attribute("sandbox").map(str::to_string)
+    /// Those of the bound document's node `node`, as they are now (none: no such node).
+    pub(crate) fn frame_attributes(&self, node: usize) -> FrameAttributes {
+        let node = self.document.as_ref().and_then(|document| document.get_node(NodeId::new(node)));
+        node.map(|node| FrameAttributes::of(&node)).unwrap_or_default()
     }
 
-    /// The bound document's iframes that have a `sandbox` attribute, with
-    /// its value, by NodeId.
-    pub(crate) fn frames_with_sandbox(&self) -> HashMap<usize, String> {
+    /// Those of the bound document's iframes that have any, by NodeId.
+    pub(crate) fn frames_with_attributes(&self) -> HashMap<usize, FrameAttributes> {
         let mut found = HashMap::new();
         if let Some(document) = &self.document {
             for frame in document.get_elements_by_tag_name("iframe") {
-                if let Some(value) = frame.get_attribute("sandbox") {
-                    found.insert(frame.id.raw(), value.to_string());
+                let attributes = FrameAttributes::of(&frame);
+                if attributes != FrameAttributes::default() {
+                    found.insert(frame.id.raw(), attributes);
                 }
             }
         }

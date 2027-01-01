@@ -310,7 +310,7 @@ fn what_object_assign_copies_from_the_shape() {
             ("JSON.parse('{\"a\": 1, \"b\": [2]}')", 2),
             ("new (class { a = 1; b = 2; #c = 3; get d() { return 4; } })()", 2),
             ("new (function F() { this.a = 1; })()", 1),
-            ("(function () { var o = {a: 1, b: 2}; delete o.a; return o; })()", 1),
+            ("(function () { var o = {a: 1, b: 2}; delete o.b; return o; })()", 1),
         ] {
             assert_eq!(places(source, Listed::Copy), Some(count), "{source}");
         }
@@ -321,6 +321,8 @@ fn what_object_assign_copies_from_the_shape() {
             "({a: 1, get b() { return 2; }})",
             "[1]",
             "({a: 1, 0: 2})",
+            // Without a key that is not its last, an object has a shape of its own.
+            "(function () { var o = {a: 1, b: 2}; delete o.a; return o; })()",
         ] {
             assert_eq!(places(source, Listed::Copy), None, "{source}");
         }

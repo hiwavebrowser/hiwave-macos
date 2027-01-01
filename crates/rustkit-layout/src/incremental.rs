@@ -328,7 +328,7 @@ fn layout_at_old_position(
     // formatting context the floats so far; none reach it (`scan`).
     let shares_floats = matches!(nb.box_type, BoxType::Block | BoxType::AnonymousBlock)
         && !nb.style.display.is_atomic_inline()
-        && !crate::margin_collapse::establishes_bfc(&nb.style, nb.float);
+        && !nb.formats_its_content();
     nb.context_floats = shares_floats.then(FloatContext::new);
     // Its top margin counts as already adjoined (the context resolves to
     // 0), so its content edge lands at the old one.
@@ -775,6 +775,8 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // A note width measuring keeps, used only within the measuring pass that wrote it.
         table_widths: _,
         used_grid_tracks: _,
+        // Set by every layout of the children.
+        content_height: _,
         scrollbar_overflows,
         pseudo_animation_key,
         list_marker,
@@ -1137,6 +1139,10 @@ enum Ancestor {
 
 fn classify_ancestor(a: &LayoutBox, parent: Option<&LayoutBox>) -> Ancestor {
     let s = &a.style;
+    // Its content moves by half of what it grows by.
+    if a.centres_content() {
+        return Ancestor::Hoist("ancestor_button");
+    }
     if !matches!(a.box_type, BoxType::Block | BoxType::AnonymousBlock) {
         return Ancestor::Hoist("ancestor_not_block");
     }

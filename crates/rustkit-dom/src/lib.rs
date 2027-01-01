@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod autofocus;
+mod meta_csp;
 pub mod slot_changes;
 mod svg_track;
 pub mod xml;
@@ -38,7 +39,7 @@ pub use images::{
 pub use attr_map::{value_ignores_case, AttrMap};
 pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
-pub use svg_track::{style_generation, svg_generation};
+pub use svg_track::{follow_names, style_generation, svg_generation, unnamed_generation, written_since};
 
 use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
@@ -50,11 +51,11 @@ use tracing::debug;
 
 thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
-    /// META-REFERRER-STICKY: whether a `<meta name=referrer>` node was made on this thread (a page's
-    /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
-    /// one is, an insertion skips the walk for one.
-    static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
-    /// Whether an element with `autofocus` was made on this thread, as `META_REFERRER_SEEN`. From then on each subtree
+    /// Whether a `<meta name=referrer>` or a `<meta http-equiv=Content-Security-Policy>` was made on this
+    /// thread (a page's nodes are all made on its engine thread; an attribute write makes a new node too).
+    /// Until one is, an insertion skips the walk for one.
+    static META_POLICY_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an element with `autofocus` was made on this thread, as `META_POLICY_SEEN`. From then on each subtree
     /// that goes into a document is looked through, once per insertion.
     static AUTOFOCUS_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
@@ -439,12 +440,13 @@ impl Node {
 
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
-        if !META_REFERRER_SEEN.with(Cell::get)
+        if !META_POLICY_SEEN.with(Cell::get)
             && matches!(&node_type, NodeType::Element { tag_name, attributes, .. }
                 if tag_name.eq_ignore_ascii_case("meta")
-                    && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")))
+                    && (attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer"))
+                        || meta_csp::policy_of(&node_type).is_some()))
         {
-            META_REFERRER_SEEN.with(|seen| seen.set(true));
+            META_POLICY_SEEN.with(|seen| seen.set(true));
         }
         if !AUTOFOCUS_SEEN.with(Cell::get) && has_autofocus(&node_type) {
             AUTOFOCUS_SEEN.with(|seen| seen.set(true));
@@ -715,7 +717,7 @@ impl Node {
         children.push(child.clone());
         drop(children);
         svg_track::on_insert(self, &child);
-        self.note_meta_referrer(&child);
+        self.note_meta_policies(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
     }
@@ -755,25 +757,26 @@ impl Node {
     /// if it is, or holds, a valid `<meta name=referrer>` and the tree it joined is a document's
     /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
     /// as they are inserted in tree order). Nothing is cleared on removal.
-    fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
-        // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
+    /// Each Content Security Policy `<meta>` in it gives the document its policy (`meta_csp`).
+    fn note_meta_policies(self: &Rc<Self>, inserted: &Rc<Node>) {
+        // No such <meta> made on this thread yet: no subtree can hold one (the common
         // insert pays one flag read, not a walk).
-        if !META_REFERRER_SEEN.with(Cell::get) {
+        if !META_POLICY_SEEN.with(Cell::get) {
             return;
         }
-        let mut last = None;
+        let document = std::cell::LazyCell::new(|| self.document_node().filter(|_| !meta_csp::in_contents(self)));
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             // Any node may hold one (a fragment inserted whole); only an element is one.
             if let Some(token) = meta_referrer_token(&node) {
-                last = Some(token);
+                document.iter().for_each(|document| document.set_meta_referrer(token));
             }
-            // Children in reverse so the stack visits them in tree order.
-            pending.extend(node.children.borrow().iter().rev().cloned());
-        }
-        if let Some(token) = last {
-            if let Some(document) = self.document_node() {
-                document.set_meta_referrer(token);
+            if meta_csp::policy_of(&node.node_type).is_some() {
+                document.iter().for_each(|document| meta_csp::note(document, &node));
+            }
+            if !meta_csp::holds_contents(&node) {
+                // Children in reverse so the stack visits them in tree order.
+                pending.extend(node.children.borrow().iter().rev().cloned());
             }
         }
     }
@@ -882,7 +885,7 @@ impl Node {
             children.insert(idx, new_child.clone());
             drop(children);
             svg_track::on_insert(self, &new_child);
-            self.note_meta_referrer(&new_child);
+            self.note_meta_policies(&new_child);
             slot_changes::note_inserted(self, &new_child);
             self.note_autofocus(&new_child);
         } else {
@@ -1225,12 +1228,12 @@ impl rustkit_html::TreeSink for DocumentSink {
     }
 
     fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
-        parent.append_child(child);
+        meta_csp::by_parser(|| parent.append_child(child));
     }
 
     fn insert_before(&mut self, sibling: &Rc<Node>, child: Rc<Node>) {
         if let Some(parent) = sibling.parent() {
-            parent.insert_before(child, sibling.clone());
+            meta_csp::by_parser(|| parent.insert_before(child, sibling.clone()));
         }
     }
 
@@ -1265,7 +1268,7 @@ impl rustkit_html::TreeSink for DocumentSink {
             child.remove_from_parent();
         }
         for child in children {
-            to.append_child(child);
+            meta_csp::by_parser(|| to.append_child(child));
         }
     }
 
@@ -1748,6 +1751,11 @@ impl Document {
         self.root.meta_referrer_policy()
     }
 
+    /// The Content Security Policies of the document's `<meta>`s, in the order they came into force.
+    pub fn meta_policies(&self) -> Vec<String> {
+        meta_csp::of(&self.root)
+    }
+
     /// The elements with `autofocus` inserted into this document since the last call, in the order they were.
     pub fn take_autofocus_candidates(&self) -> Vec<NodeId> {
         autofocus::take(&self.root)
@@ -1893,6 +1901,10 @@ impl Document {
                     self.root.set_meta_referrer(token);
                 }
             }
+        }
+        let policy = meta_csp::policy_of(&new.node_type);
+        if policy.is_some() && policy != meta_csp::policy_of(&old.node_type) && new.document_node().is_some_and(|d| Rc::ptr_eq(&d, &self.root)) {
+            meta_csp::note(&self.root, &new);
         }
         new
     }
@@ -2471,6 +2483,8 @@ mod form_encoding_tests;
 mod form_generation_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
+#[cfg(test)]
+mod named_write_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
