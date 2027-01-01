@@ -373,10 +373,7 @@
             this.removeAttribute('open');
             if (returnValue !== undefined) dlgRet.set(this, String(returnValue));
             var self = this;
-            var q = typeof __rk === 'object' && __rk && typeof __rk.queueTask === 'function' ? __rk.queueTask : g.setTimeout;
-            if (typeof q === 'function' && typeof g.Event === 'function') {
-                q(function () { try { self.dispatchEvent(new g.Event('close')); } catch (_) {} }, 0);
-            }
+            __rk.queueTask(function () { __rk.send(self, 'Event', 'close'); });
         };
     }
 })(typeof globalThis === 'object' ? globalThis : this);

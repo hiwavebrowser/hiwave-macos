@@ -67,7 +67,7 @@
         return typeof g.DOMException === 'function' ? new g.DOMException(message, name) : new Error(message);
     }
     function fire(w, ev) {
-        try { w.dispatchEvent(ev); } catch (e) { try { __rk.reportError(e); } catch (_) {} }
+        try { __rk.dispatchTo(w, ev); } catch (e) { try { __rk.reportError(e); } catch (_) {} }
     }
     function failLoad(w, st) {
         // Chrome fires an `error` event on the Worker, asynchronously: a task, which a hidden

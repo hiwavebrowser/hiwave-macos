@@ -223,9 +223,9 @@
             var oldURL = loc.href;
             index = to;
             setLocation(entries[to].url);
-            g.dispatchEvent(new PopStateEvent('popstate', { state: entries[to].state }));
+            __rk.send(g, 'PopStateEvent', 'popstate', { state: entries[to].state });
             if (new URL(oldURL).hash !== loc.hash) {
-                g.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: oldURL, newURL: loc.href }));
+                __rk.send(g, 'HashChangeEvent', 'hashchange', { oldURL: oldURL, newURL: loc.href });
             }
         });
     }
@@ -243,7 +243,7 @@
         }
         __rk.scrollToLocationFragment();
         if (oldURL !== href) {
-            g.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: oldURL, newURL: loc.href }));
+            __rk.send(g, 'HashChangeEvent', 'hashchange', { oldURL: oldURL, newURL: loc.href });
         }
     };
     // Scroll to what the URL's fragment names, if it has one (a URL ending in

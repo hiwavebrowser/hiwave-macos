@@ -58,7 +58,7 @@
         });
         var fireProgress = function (reader, type, loaded, total) {
             var init = { lengthComputable: true, loaded: loaded, total: total };
-            reader.dispatchEvent(typeof g.ProgressEvent === 'function' ? new g.ProgressEvent(type, init) : new g.Event(type));
+            __rk.send(reader, 'ProgressEvent', type, init);
         };
         var startRead = function (reader, method, blob, produce) {
             var s = st(reader);

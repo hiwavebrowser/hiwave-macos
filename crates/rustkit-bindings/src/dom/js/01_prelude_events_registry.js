@@ -119,14 +119,15 @@
     // from nothing before the engine reads or writes a field of it.
     function bare(o) { return setProto(o, null); }
     // An event's dispatch state under the engine's own keys: own
-    // properties of an engine event from the start (`make`). The keys are
-    // the frame tree's, like the event state above: an event stopped
+    // properties of an engine event from the start (`make`). The event's
+    // bookkeeping is kept in private symbols (`define_private_symbols`).
+    // They are the frame tree's, like the event state above: an event stopped
     // through one window's prototype is stopped in another's dispatch,
     // and its path reads the same through either.
-    var STOP = SHARED.stop || (SHARED.stop = Symbol('rustkit.stop')),
-        STOP_NOW = SHARED.stopNow || (SHARED.stopNow = Symbol('rustkit.stopNow'));
-    var ORIGIN = SHARED.origin || (SHARED.origin = Symbol('rustkit.origin')),
-        PATH = SHARED.path || (SHARED.path = Symbol('rustkit.path'));
+    var STOP = SHARED.stop || (SHARED.stop = __rk.eventStop),
+        STOP_NOW = SHARED.stopNow || (SHARED.stopNow = __rk.eventStopNow);
+    var ORIGIN = SHARED.origin || (SHARED.origin = __rk.eventOrigin),
+        PATH = SHARED.path || (SHARED.path = __rk.eventPath);
     function getterDesc(get) {
         var d = objCreate(null);
         d.get = get; d.set = undefined; d.enumerable = true; d.configurable = false;
@@ -190,6 +191,7 @@
         if (typeof C !== 'function') return;
         CTORS[name] = C;
         PROTOS[name] = C.prototype;
+        if (name === 'MouseEvent') setAdd(MOUSE, C.prototype);
         if (typeof parent === 'string') { PARENT[name] = parent; FIELDS[name] = fields || []; }
         // An interface's prototype cannot be replaced (Web IDL).
         try { defineOwn(C, 'prototype', { writable: false }); } catch (_) {}
@@ -201,11 +203,13 @@
     function evType(e) { return mapHas(EVTYPE, e) ? mapGet(EVTYPE, e) : e.type; }
     __rk.keepFinish = function (name, fn) { if (typeof fn === 'function') FINISH[name] = fn; };
     // A click made by the engine as a mouse or pointer event, or made by
-    // script with the MouseEvent of install time.
+    // script with the MouseEvent of install time, any window's of the tree.
+    var MOUSE = SHARED.mouse || (SHARED.mouse = new WeakSet()), protoOf = Object.getPrototypeOf;
     function isMouseClick(e) {
         var k = mapGet(KIND, e);
         if (k !== undefined) return k === 'MouseEvent' || k === 'PointerEvent';
-        return !!PROTOS.MouseEvent && isProto(PROTOS.MouseEvent, e);
+        for (var p = protoOf(e); p !== null; p = protoOf(p)) if (setHas(MOUSE, p)) return true;
+        return false;
     }
     __rk.hasCtor = function (name) { return typeof CTORS[name] === 'function'; };
     // The engine's event: an object of the interface's prototype with

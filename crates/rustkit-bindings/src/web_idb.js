@@ -115,9 +115,7 @@
         if (typeof handler === 'function') {
             try { handler.call(target, ev); } catch (_) {}
         }
-        if (typeof target.dispatchEvent === 'function') {
-            try { target.dispatchEvent(ev); } catch (_) {}
-        }
+        try { __rk.dispatchTo(target, ev); } catch (_) {}
         return ev;
     }
 

@@ -104,16 +104,6 @@
     }
     Object.defineProperty(g, 'matchMedia', { value: matchMedia, writable: true, configurable: true, enumerable: true });
 
-    function changeEvent(s, matches) {
-        var init = { media: s.media, matches: matches };
-        if (typeof g.MediaQueryListEvent === 'function') {
-            try { return new g.MediaQueryListEvent('change', init); } catch (_) {}
-        }
-        var e = new g.Event('change');
-        e.media = s.media;
-        e.matches = matches;
-        return e;
-    }
     // Can anything hear `change` from this list right now?
     function heard(mql, s) {
         if (s.onchange !== null) return true;
@@ -122,7 +112,7 @@
     // Report the lists whose answer flipped since it was last reported;
     // answers how many heard `change`. A list nothing can hear any more is
     // dropped instead (see the header). Listener exceptions go to the
-    // engine's error log through dispatchEvent, as any listener's do.
+    // engine's error log, as any listener's do.
     __rk.mediaChanges = function () {
         var lists = live.slice(), fired = 0;
         for (var i = 0; i < lists.length; i++) {
@@ -136,7 +126,7 @@
             var now = current(s);
             if (now === s.reported) continue;
             s.reported = now;
-            mql.dispatchEvent(changeEvent(s, now));
+            __rk.send(mql, 'MediaQueryListEvent', 'change', { media: s.media, matches: now });
             fired++;
         }
         return fired;

@@ -45,17 +45,35 @@
     // How many wheel and mousewheel listeners there are, and how many of
     // them are not passive, plus whether a handler was ever set; the
     // engine is told when either answer changes (`noteWheel`).
+    // A node's and a window's are counted for the window they belong to (`ownerOf`).
     // An entry keeps the counts it was added to (numbers alone, no window):
-    // another window of the tree may remove it. The window that added it
-    // tells its engine at its own next change, and until then only says
-    // that somebody may listen.
+    // for another target the window that removes it may not be the one that added it.
     var WHEEL = objCreate(null), wheelHandler = false, wheelSaid = '';
     WHEEL.all = WHEEL.blocking = WHEEL.legacy = 0;
-    function countWheel(l, type, by) {
+    function countWheel(owner, l, type, by) {
         l.wheel.all += by;
         if (!l.passive) l.wheel.blocking += by;
         if (type === 'mousewheel') l.wheel.legacy += by;
-        noteWheel();
+        owner.noteWheel();
+    }
+    // What the frame tree's other windows use of this one: a window's functions may be called on another's nodes,
+    // and only the window of a node knows its record, its parents and its engine.
+    var HOME = SHARED.home || (SHARED.home = __rk.eventHome), OWN = objCreate(null);
+    OWN.wheel = WHEEL;
+    OWN.noteWheel = noteWheel;
+    OWN.has = function (t) { return t === g || t === doc || !!t[SLOT]; };
+    OWN.isRoot = function (t) { return t === g || t === doc || t === doc.documentElement || t === doc.body; };
+    OWN.dispatch = function (t, event) { return dispatchTo(t, event); };
+    [g, g.Node.prototype].forEach(function (o) {
+        var d = objCreate(null);
+        d.value = OWN; d.writable = false; d.enumerable = false; d.configurable = false;
+        defineOwn(o, HOME, d);
+    });
+    // The window `t` belongs to, this one for what is neither a node nor a window.
+    function ownerOf(t) {
+        if (OWN.has(t)) return OWN;
+        var home = t[HOME];
+        return home !== undefined && home.has(t) ? home : OWN;
     }
     // Whether anything could hear the legacy `mousewheel`: only then does a
     // wheel carry the legacy type, so a page without one pays nothing for
@@ -92,10 +110,10 @@
         // Left out, it is on for `wheel`, `mousewheel` and the touch moves
         // on the window, the document, its root and its body, as in Chrome.
         passive = passive !== undefined ? !!passive
-            : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
+            : PASSIVE_BY_DEFAULT[type] === true && ownerOf(t).isRoot(t);
         var l = listenerEntry(cb, capture, once, passive);
         addEntry(changing(all, type), l);
-        if (wheelType(type)) { l.wheel = WHEEL; countWheel(l, type, 1); }
+        if (wheelType(type)) { var owner = ownerOf(t); l.wheel = owner.wheel; countWheel(owner, l, type, 1); }
         if (signal != null && typeof signal.addEventListener === 'function') {
             signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
         }
@@ -109,12 +127,12 @@
     };
     EventTarget.prototype.removeEventListener = function (type, cb, opts) {
         type = String(type);
-        var capture = flag(opts, 'capture'), all = mapGet(LISTENERS, thisTarget(this)), list = all && all[type];
+        var t = thisTarget(this), capture = flag(opts, 'capture'), all = mapGet(LISTENERS, t), list = all && all[type];
         if (!list) return;
         for (var i = 0; i < list.length; i++) {
             if (list[i].cb === cb && list[i].capture === capture) {
                 list[i].removed = true;
-                if (wheelType(type)) countWheel(list[i], type, -1);
+                if (wheelType(type)) countWheel(ownerOf(t), list[i], type, -1);
                 removeEntry(changing(all, type), i);
                 return;
             }
@@ -534,10 +552,11 @@
         if (setHas(DISPATCHING, event)) {
             throw new DOMException("Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.", 'InvalidStateError');
         }
+        var t = thisTarget(this), owner = ownerOf(t), path = null, i, pinfo = null;
+        if (owner !== OWN) return owner.dispatch(t, event);
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = null, i, pinfo = null;
         if (HOOKS.shadowEvent) {
             var built = shadowPath(t, event);
             if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
@@ -554,7 +573,7 @@
         try {
             for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
             // At its target a node's capturing listeners are first; window and other targets call theirs in order.
-            if (t === g || (t !== doc && !t[SLOT])) { if (path.length && !event[STOP]) invoke(t, event, 2, null); }
+            if (t === g || !OWN.has(t)) { if (path.length && !event[STOP]) invoke(t, event, 2, null); }
             else {
                 if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
                 if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
@@ -596,6 +615,8 @@
     // in place of `dispatchEvent` since.
     var dispatchTo = uncurry(EventTarget.prototype.dispatchEvent);
     __rk.dispatchTo = dispatchTo;
+    // An event of the engine's at `target`: trusted, built and dispatched with nothing a page can replace.
+    __rk.send = function (target, name, type, init) { return dispatchTo(target, trust(make(name, type, init))); };
     // Promise rejection events (HTML §8.1.7.4 "unhandled promise
     // rejections"). The runtime calls this when a turn's microtasks have
     // run (`JsRuntime::set_rejection_events`): once for each promise

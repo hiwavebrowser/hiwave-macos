@@ -23,7 +23,7 @@
     var HOOKS = __rk.domHooks;
     if (!internals || !HOOKS) return;
     // Captured before page script can replace them.
-    var indirectEval = g.eval, resolved = Promise.resolve(), URL_ = g.URL, Event_ = g.Event;
+    var indirectEval = g.eval, resolved = Promise.resolve(), URL_ = g.URL;
     var STATE = Symbol('rustkit.script');
     // HTML §4.12.1 "force async": an element script made is async until its
     // `async` is set or its `async` attribute changes; the parser's are not.
@@ -49,7 +49,7 @@
         return t === 'module' ? 'module' : null;
     }
     function fire(el, type) {
-        resolved.then(function () { el.dispatchEvent(new Event_(type)); });
+        resolved.then(function () { __rk.send(el, 'Event', type); });
     }
     function prepare(el) {
         if (el[STATE] !== 'fresh' || !el.isConnected) return;

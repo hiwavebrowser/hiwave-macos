@@ -21,6 +21,8 @@
     if (!HOOKS || typeof HOOKS.windowNamed !== 'function' || typeof Window !== 'function') return;
     var named = HOOKS.windowNamed, FRAME = named.FRAME;
     var W = Window.prototype;
+    // Of install time, and the traps inherit from nothing: most reads of a window's name pass here.
+    var has = Reflect.has, get = Reflect.get, ownDesc = Reflect.getOwnPropertyDescriptor, objCreate = Object.create;
     var target = Object.create(Object.getPrototypeOf(W));
     Object.defineProperty(target, Symbol.toStringTag, { value: 'WindowProperties', configurable: true });
 
@@ -36,24 +38,25 @@
         return undefined;
     }
     function lookup(t, key) {
-        if (typeof key !== 'string' || Reflect.has(t, key)) return undefined;
+        if (typeof key !== 'string' || has(t, key)) return undefined;
         return resolve(key);
     }
-    var WindowProperties = new Proxy(target, {
-        has: function (t, key) {
-            return Reflect.has(t, key) || lookup(t, key) !== undefined;
-        },
-        get: function (t, key, receiver) {
-            var v = lookup(t, key);
-            return v !== undefined ? v : Reflect.get(t, key, receiver);
-        },
-        getOwnPropertyDescriptor: function (t, key) {
-            var own = Reflect.getOwnPropertyDescriptor(t, key);
-            if (own || typeof key !== 'string') return own;
-            var v = resolve(key);
-            return v === undefined ? undefined : { value: v, writable: true, enumerable: false, configurable: true };
-        }
-    });
+    var traps = objCreate(null);
+    traps.has = function (t, key) { return has(t, key) || lookup(t, key) !== undefined; };
+    traps.get = function (t, key, receiver) {
+        var v = lookup(t, key);
+        return v !== undefined ? v : get(t, key, receiver);
+    };
+    traps.getOwnPropertyDescriptor = function (t, key) {
+        var own = ownDesc(t, key);
+        if (own || typeof key !== 'string') return own;
+        var v = resolve(key);
+        if (v === undefined) return undefined;
+        var d = objCreate(null);
+        d.value = v; d.writable = true; d.enumerable = false; d.configurable = true;
+        return d;
+    };
+    var WindowProperties = new Proxy(target, traps);
     // The Window's own tag: without one, `Object.prototype.toString.call(window)` finds the tag above.
     Object.defineProperty(W, Symbol.toStringTag, { value: 'Window', configurable: true });
     Object.setPrototypeOf(W, WindowProperties);

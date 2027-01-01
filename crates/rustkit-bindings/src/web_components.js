@@ -608,7 +608,7 @@
     function invalidEvent(r) {
         var ev;
         try { ev = __rk.make('Event', 'invalid', { cancelable: true }); __rk.trust(ev); } catch (_) { return true; }
-        return r.el.dispatchEvent(ev);
+        return __rk.dispatchTo(r.el, ev);
     }
     // The body of checkValidity, called by the prototype method and by a form's own check (`customForm`): a
     // form never calls a method a page can replace with an element's internals as `this`.

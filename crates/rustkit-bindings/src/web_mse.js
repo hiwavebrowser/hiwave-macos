@@ -50,7 +50,7 @@
             obj.addEventListener(t, function (e) { var h = st.on[t]; if (h) h.call(obj, e); });
         });
     }
-    function fire(target, type) { target.dispatchEvent(new g.Event(type)); }
+    function fire(target, type) { __rk.send(target, 'Event', type); }
     function fireLater(target, type) { task(function () { fire(target, type); }); }
     function tag(C, name) {
         Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
