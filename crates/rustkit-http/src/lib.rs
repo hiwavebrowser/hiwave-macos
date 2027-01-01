@@ -973,7 +973,7 @@ impl Client {
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.bytes_for(&url, false, access).and_then(|v| HeaderValue::try_from(v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
@@ -1182,17 +1182,13 @@ image/avif,image/webp,*/*;q=0.8",
                 written.push(name);
                 continue;
             }
-            let value = headers
-                .get(*name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-                .or_else(|| {
-                    // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
-                    let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
-                    header_default(name, default, headers).map(str::to_string)
-                });
+            let value = headers.get(*name).map(HeaderValue::as_bytes).or_else(|| {
+                // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
+                let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
+                header_default(name, default, headers).map(str::as_bytes)
+            });
             if let Some(v) = value {
-                writeln!(request, "{}: {}\r", canonical(name), v)?;
+                write_header(&mut request, &canonical(name), v);
                 written.push(name);
             }
         }
@@ -1206,9 +1202,7 @@ image/avif,image/webp,*/*;q=0.8",
             {
                 continue;
             }
-            if let Ok(v) = value.to_str() {
-                writeln!(request, "{}: {}\r", canonical(name.as_str()), v)?;
-            }
+            write_header(&mut request, &canonical(name.as_str()), value.as_bytes());
         }
 
         // Content-Length for body
@@ -1895,11 +1889,16 @@ struct SinkSlot {
     jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
 }
 
+/// A header line of an HTTP/1.1 request, with the value's bytes as they are (a [`HeaderValue`] holds no line end).
+fn write_header(request: &mut Vec<u8>, name: &str, value: &[u8]) {
+    for part in [name.as_bytes(), b": ", value, b"\r\n"] {
+        request.extend_from_slice(part);
+    }
+}
+
 fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
     for value in headers.get_all(http::header::SET_COOKIE) {
-        if let Ok(value) = value.to_str() {
-            jar.set(url, value, CookieSource::Http, access);
-        }
+        jar.set(url, value, CookieSource::Http, access);
     }
 }
 

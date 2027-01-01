@@ -321,7 +321,7 @@ fn same_site_is_kept_across_a_restart() {
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     };
-    let kept = |name: &str, same_site| (name.to_string(), same_site);
+    let kept = |name: &str, same_site| (name.as_bytes().to_vec(), same_site);
     assert_eq!(
         read(),
         [kept("l", Some(SameSite::Lax)), kept("n", Some(SameSite::None)), kept("odd", None), kept("plain", None), kept("s", Some(SameSite::Strict))]
@@ -344,7 +344,7 @@ fn rows_past_the_cap_at_restore_are_deleted() {
         let changes: Vec<_> = (0..3001u64)
             .map(|i| {
                 rustkit_http::CookieChange::Upsert(rustkit_http::PersistentCookie {
-                    name: format!("c{i}"),
+                    name: format!("c{i}").into(),
                     value: "1".into(),
                     domain: one_of_many_sites(i),
                     host_only: true,
@@ -481,4 +481,21 @@ fn turning_off_keeps_the_files_until_the_writer_has_finished() {
     jar.set_observer(Box::new(|_| {}));
     crate::turn_off(profile, dir.path(), FLUSH).expect("the writer finished");
     assert!(!dir.path().join("cookies.sqlite").exists());
+}
+
+/// A name and a value that are not UTF-8 are kept as they are, and deleted like any other.
+#[test]
+fn a_cookie_that_is_not_text_comes_back_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |header: &[u8]| {
+        let (jar, profile) = start(dir.path(), &key());
+        jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
+        flush(&profile);
+    };
+    let read = || start(dir.path(), &key()).0.bytes_for(&site(), false, SiteAccess::SameSite);
+    write(b"\xe9=\x80\xff; Max-Age=3600");
+    write("\u{e9}=\u{65e5}; Max-Age=3600".as_bytes());
+    assert_eq!(read().unwrap().escape_ascii().to_string(), b"\xe9=\x80\xff; \xc3\xa9=\xe6\x97\xa5".escape_ascii().to_string());
+    write(b"\xe9=; Max-Age=0");
+    assert_eq!(read().unwrap(), "\u{e9}=\u{65e5}".as_bytes());
 }

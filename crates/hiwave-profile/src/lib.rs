@@ -26,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngCore;
+use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OpenFlags};
 use rustkit_http::{CookieChange, CookieJar, CookieKey, PersistentCookie, SameSite};
 
@@ -333,8 +334,17 @@ fn now_ms() -> i64 {
     unix_ms(SystemTime::now())
 }
 
-fn aad(name: &str, domain: &str, path: &str) -> Vec<u8> {
-    [name, domain, path].join("\u{0}").into_bytes()
+fn aad(name: &[u8], domain: &str, path: &str) -> Vec<u8> {
+    [name, domain.as_bytes(), path.as_bytes()].join(&0)
+}
+
+/// A cookie's name in its column, which is TEXT: SQLite keeps and compares the bytes as they are, UTF-8 or not.
+struct Name<'a>(&'a [u8]);
+
+impl ToSql for Name<'_> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::Borrowed(ValueRef::Text(self.0)))
+    }
 }
 
 impl Store {
@@ -414,7 +424,7 @@ impl Store {
     fn load(&mut self) -> (Vec<PersistentCookie>, usize) {
         let now = now_ms();
         let mut cookies = Vec::new();
-        let mut dead: Vec<(String, String, String)> = Vec::new();
+        let mut dead: Vec<(Vec<u8>, String, String)> = Vec::new();
         {
             let Ok(mut stmt) = self.conn.prepare(
                 "SELECT name, domain, path, value, host_only, expires_ms, secure, http_only, created, same_site FROM cookies",
@@ -423,7 +433,7 @@ impl Store {
             };
             let rows = stmt.query_map([], |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
+                    r.get_ref(0)?.as_bytes()?.to_vec(),
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, Vec<u8>>(3)?,
@@ -459,29 +469,28 @@ impl Store {
         let dropped = dead.len();
         if let Ok(tx) = self.conn.transaction() {
             for (name, domain, path) in dead {
-                let _ = tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![name, domain, path]);
+                let _ = tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![Name(&name), domain, path]);
             }
             let _ = tx.commit();
         }
         (cookies, dropped)
     }
 
-    fn seal(&self, value: &str, name: &str, domain: &str, path: &str) -> Option<Vec<u8>> {
+    fn seal(&self, value: &[u8], name: &[u8], domain: &str, path: &str) -> Option<Vec<u8>> {
         let mut nonce = [0u8; 12];
         rand::rngs::OsRng.fill_bytes(&mut nonce);
         let aad = aad(name, domain, path);
-        let sealed = self.cipher.encrypt(Nonce::from_slice(&nonce), Payload { msg: value.as_bytes(), aad: &aad }).ok()?;
+        let sealed = self.cipher.encrypt(Nonce::from_slice(&nonce), Payload { msg: value, aad: &aad }).ok()?;
         Some([nonce.as_slice(), &sealed].concat())
     }
 
-    fn open_value(&self, sealed: &[u8], name: &str, domain: &str, path: &str) -> Option<String> {
+    fn open_value(&self, sealed: &[u8], name: &[u8], domain: &str, path: &str) -> Option<Vec<u8>> {
         if sealed.len() < 12 {
             return None;
         }
         let (nonce, body) = sealed.split_at(12);
         let aad = aad(name, domain, path);
-        let plain = self.cipher.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: &aad }).ok()?;
-        String::from_utf8(plain).ok()
+        self.cipher.decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: &aad }).ok()
     }
 
     /// The writer on its thread, and the way to it.
@@ -581,7 +590,7 @@ impl Store {
                          (name, domain, path, value, host_only, expires_ms, secure, http_only, created, same_site)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         params![
-                            k.name,
+                            Name(&k.name),
                             k.domain,
                             k.path,
                             sealed,
@@ -596,7 +605,7 @@ impl Store {
                     .map_err(|e| e.to_string())?;
                 }
                 CookieChange::Remove(CookieKey { name, domain, path }) => {
-                    tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![name, domain, path])
+                    tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![Name(&name), domain, path])
                         .map_err(|e| e.to_string())?;
                 }
             }
