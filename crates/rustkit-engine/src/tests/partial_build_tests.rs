@@ -451,7 +451,7 @@ fn check_parts(page: usize, seeds: u64) {
 }
 
 /// For one of [`WITH_PARTS`].
-const SEEDS: u64 = 18;
+const SEEDS: u64 = 60;
 
 /// `cargo test -p rustkit-engine --features headless --lib partial_build_tests::sixty -- --ignored`
 #[test]
