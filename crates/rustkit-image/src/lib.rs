@@ -1156,8 +1156,8 @@ fn find_svg_circles(svg: &str) -> Vec<(f32, f32, f32, (u8, u8, u8, u8))> {
 fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
     let s = s.trim();
 
-    // Hex colors
-    if let Some(hex) = s.strip_prefix('#') {
+    // Hex colors. The digits are taken by byte, so only ASCII text is a hex colour.
+    if let Some(hex) = s.strip_prefix('#').filter(|hex| hex.is_ascii()) {
         match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).unwrap_or(0);
@@ -1176,7 +1176,7 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
     }
 
     // URL-encoded hex (e.g., %23ff0000 for #ff0000)
-    if let Some(hex) = s.strip_prefix("%23") {
+    if let Some(hex) = s.strip_prefix("%23").filter(|hex| hex.is_ascii()) {
         if hex.len() == 6 {
             let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
             let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
