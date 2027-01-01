@@ -280,9 +280,9 @@
   },
   {
    "name": "inline_grid",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}button{border:0;padding:0;margin:0;font:16px/20px Arial;display:block}i{display:inline-block;width:20px;height:10px}b{display:block;height:10px;width:20px}</style><body><button id=o style=\"display:inline-grid;height:60px;width:100px\"><b id=a></b></button>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}button{border:0;padding:0;margin:0;font:16px/20px Arial;display:block}i{display:inline-block;width:20px;height:10px}b{display:block;height:10px;width:20px}</style><body><button id=o style=\"display:inline-grid;height:60px;width:100px\"><b id=a style=\"height:auto\">x</b></button>",
    "js": "[...document.querySelectorAll('[id]')].map(e=>{var r=e.getBoundingClientRect();return e.id+':'+[r.x,r.y,r.width,r.height].map(v=>Math.round(v*100)/100)}).join(' ')",
-   "chrome": "o:0,5,100,60 a:0,5,20,10"
+   "chrome": "o:0,0,100,60 a:0,0,20,60"
   },
   {
    "name": "inline_flex_centered",
