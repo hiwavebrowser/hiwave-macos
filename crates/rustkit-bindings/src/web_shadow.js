@@ -101,11 +101,7 @@
         asked = 0;
         var owed = S.nodes('slotchanges', document);
         if ((owed.length || observersTurn) && HOOKS.notifyObservers) HOOKS.notifyObservers();
-        owed.forEach(function (slot) {
-            var e = __rk.make('Event', 'slotchange', { bubbles: true });
-            __rk.trust(e);
-            __rk.dispatchTo(slot, e);
-        });
+        for (var i = 0; i < owed.length; i++) __rk.send(owed[i], 'Event', 'slotchange', { bubbles: true });
     }
     var installed = false;
     function installHooks() {

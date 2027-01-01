@@ -469,7 +469,7 @@
         if (!chain) return null;
         var n = chain.nodes.length;
         if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
-            fixed(chain.nodes, n, g); fixed(chain.flags, n, 0); fixed(chain.ids, n, -1); fixed(chain.roots, n, -1);
+            addEntry(chain.nodes, g); addEntry(chain.flags, 0); addEntry(chain.ids, -1); addEntry(chain.roots, -1);
         }
         var total = chain.nodes.length;
         var related = rt0 ? HOOKS.retarget(rt0, t) : null;

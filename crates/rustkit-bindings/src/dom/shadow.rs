@@ -295,6 +295,8 @@ const SHADOW_JS: &str = r#"
         var s = I.slotOf(node), gen = I.gen();
         return s.gen === gen ? SH(gen, op, s.id, a, b) : null;
     }
+    var create = Object.create;
+    function list() { var l = create(null); l.length = 0; return l; }
     function nodes(ids) {
         return typeof ids === 'string' && ids !== '' ? ids.split(' ').map(function (id) { return I.wrap(Number(id)); }) : [];
     }
@@ -326,11 +328,18 @@ const SHADOW_JS: &str = r#"
                 if (s.gen !== gen) return undefined;
                 var text = SH(gen, 'path', s.id, composed ? 'c' : '');
                 if (typeof text !== 'string' || text === '') return undefined;
-                var parts = text.split(' '), out = { nodes: [n], flags: [], ids: [], roots: [] };
-                for (var i = 0; i < parts.length; i++) {
-                    var f = parts[i].split(':');
-                    if (i > 0) out.nodes.push(I.wrap(Number(f[0])));
-                    out.ids.push(Number(f[0])); out.flags.push(Number(f[1])); out.roots.push(Number(f[2]));
+                // Read and listed by place: no method of a string or an array, which a page can replace.
+                var out = { nodes: list(), flags: list(), ids: list(), roots: list() };
+                for (var i = 0, k = 0; i < text.length; k++) {
+                    for (var part = 0; part < 3; part++, i++) {
+                        var value = 0, sign = 1, c;
+                        for (; i < text.length && (c = text[i]) !== ' ' && c !== ':'; i++) {
+                            if (c === '-') sign = -1; else value = value * 10 + +c;
+                        }
+                        var to = part === 0 ? out.ids : part === 1 ? out.flags : out.roots;
+                        to[k] = value * sign; to.length = k + 1;
+                    }
+                    out.nodes[k] = k === 0 ? n : I.wrap(out.ids[k]); out.nodes.length = k + 1;
                 }
                 return out;
             },
