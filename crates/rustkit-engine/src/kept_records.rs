@@ -31,6 +31,9 @@ pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, mut memo: Option<&mu
 pub(crate) const FLOATS_MOVED: &str = "a float came or went beside containers";
 pub(crate) const UNSETTLED: &str = "container sizes had not settled";
 pub(crate) const SVG_MOVES: &str = "an svg's paint moves";
+/// Not misses: what these find is built again with what was written.
+pub(crate) const MOVED: &str = "animated when the tree was kept";
+pub(crate) const PATCHED: &str = "put in while other things were around";
 
 /// Why the kept box tree cannot take in a build of some elements only, if it cannot: something no write is on record
 /// for changed since it was built (`Surroundings`), a float did (`BuildFacts::floats_moved`), or the sizes of containers
@@ -64,7 +67,7 @@ thread_local! {
 /// in, the next build of a part builds them again: by then the pointer may be back where it was, and nothing else would
 /// tell that these boxes are of another time. What the tree says it was kept in stays, as the rest of it is from then.
 pub(crate) fn note_patched(lay: &layout_ctx::ViewLayout, patched: &[usize], around: &forced_reuse::Surroundings) {
-    if lay.script_unlaid_around.borrow().as_ref() == Some(around) {
+    if lay.script_unlaid_around.borrow().as_ref() == Some(around) || !counts(PATCHED) {
         return;
     }
     #[cfg(test)]

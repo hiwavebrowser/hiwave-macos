@@ -740,7 +740,9 @@ impl layout_ctx::LayoutCtx {
         // What animates, now or when the kept tree was built, moved with no write and maybe in frames no build saw: it
         // is built again as a written element is.
         let mut animated = lay.animated_now();
-        animated.extend(lay.script_unlaid_animated.borrow().iter());
+        if kept_records::counts(kept_records::MOVED) {
+            animated.extend(lay.script_unlaid_animated.borrow().iter());
+        }
         animated.retain(|raw| Engine::node_connected(document, *raw));
         let mut known = std::collections::HashSet::new();
         for raw in written.iter().chain(&animated) {

@@ -2,7 +2,7 @@
 //! then than when the tree was kept, and back again before the next build of a part.
 
 use super::*;
-use crate::kept_records::{FLOATS_MOVED, IGNORED, SVG_MOVES};
+use crate::kept_records::{FLOATS_MOVED, IGNORED, MOVED, PATCHED, SVG_MOVES};
 use crate::restyle_plan::{last_restyle_miss_for_test, set_retained_styles_for_test, splices_for_test, RetainedStyles};
 
 enum Step {
@@ -18,6 +18,10 @@ use Step::{Pointer, Press, Release, Resize, Script, Wait, Zoom};
 
 const ON: Step = Pointer(10.0, 10.0);
 const OFF: Step = Pointer(300.0, 250.0);
+const W1: Step = Script("w.style.paddingLeft = '10px'");
+/// Read in its task. After the pointer moved, a relayout builds the page whole (the key of its kept styles names the
+/// state), but a read in a task builds into the kept tree.
+const W2: Step = Script("w.style.paddingLeft = '20px'; w.offsetWidth");
 
 /// What is painted and what script reads of `a` and `b` after `steps`, each settled by itself, with nothing read between
 /// them, and whether the last one was a build of a part.
@@ -57,8 +61,6 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[Step]) -> (String, bool) {
 
 #[test]
 fn a_state_that_came_and_went_leaves_nothing_in_the_kept_tree() {
-    const W1: Step = Script("w.style.width = '10px'");
-    const W2: Step = Script("w.style.width = '20px'");
     const A: Step = Script("a.style.outlineColor = 'blue'");
     const B: Step = Script("b.style.outlineColor = 'blue'");
     let hover = "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>";
@@ -94,8 +96,6 @@ fn a_state_that_came_and_went_leaves_nothing_in_the_kept_tree() {
 /// right with it, and wrong without.
 #[test]
 fn without_any_one_check_a_page_comes_out_wrong() {
-    const W1: Step = Script("w.style.width = '10px'");
-    const W2: Step = Script("w.style.width = '20px'");
     const DOWN: Step = Press(10.0, 10.0);
     const UP: Step = Release(10.0, 10.0);
     let cases: Vec<(&'static str, &str, Vec<Step>)> = vec![
@@ -105,6 +105,8 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         ("miss:controls", "<style>#a:checked{outline:3px solid red}</style><input id=a type=checkbox>", vec![ON, DOWN, UP, W1, DOWN, UP, W2]),
         ("miss:viewport", "<style>#a{width:50vw;background-color:red}</style><div id=a></div>", vec![W1, Resize(300, 300), W2]),
         ("miss:dpr", "<style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a></div>", vec![W1, Zoom(2.0), W2]),
+        (PATCHED, "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, Script("a.style.outlineColor = 'blue'"), OFF, W2]),
+        (MOVED, "<style>#a{transition:background-color .2s}</style><div id=a></div>", vec![Script("a.style.backgroundColor = 'rgb(200,0,0)'"), Wait(320), W2]),
         (SVG_MOVES, "<style>@keyframes k{from{fill:red}to{fill:blue}}circle{animation:k 10s linear}</style><svg id=a><circle r=9 /></svg>", vec![W1, Wait(2000), W2]),
         (
             FLOATS_MOVED,
