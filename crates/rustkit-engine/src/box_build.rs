@@ -448,8 +448,12 @@ impl layout_ctx::LayoutCtx {
                     } else if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
                         // #1840 R2: a restyle keeps the notes it does not walk, and these may be
                         // stale under the svg it built. Forgotten, a read finds paint rows alone and
-                        // asks for the walk again.
-                        self.with_building_lay(|lay| lay.forget_hidden_notes(node));
+                        // asks for the walk again. Only a read leaves any.
+                        self.with_building_lay(|lay| {
+                            if lay.hidden_styles.held.get() {
+                                lay.forget_hidden_notes(node);
+                            }
+                        });
                     }
                     let attr_px = |name: &str| {
                         attributes

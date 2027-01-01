@@ -686,7 +686,7 @@ impl Engine {
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
                 lctx.cache_inline_svgs(&document, Some(&lay));
-                lay.expect_hidden_reads(&document, &writes.probe);
+                let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
                 let memo_aside = StyleMemoAside::take();
                 let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
                 drop(memo_aside);
@@ -743,7 +743,7 @@ impl Engine {
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);
             lctx.cache_inline_svgs(&document, Some(&lay));
-            lay.expect_hidden_reads(&document, &writes.probe);
+            let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
             // The load's style memo replays cascades recorded before script
             // wrote: this build neither replays nor records. The memo goes
             // back when the guard drops, also if the build unwinds.

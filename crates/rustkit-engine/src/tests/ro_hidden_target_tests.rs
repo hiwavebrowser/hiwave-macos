@@ -1,10 +1,10 @@
 //! RO-TICK-FORCED-LAYOUT: a ResizeObserver whose target sits in a
-//! `display: none` subtree (yahoo's search widget iframe) is polled with
-//! `getComputedStyle` on every observer tick, and the engine ticks after
-//! each layout it publishes. Such a tick finds the target unstyled (YAHOO-Y1)
-//! after each build and has it styled, beside the layout there is: it must not
-//! force a layout (yahoo: ~31-41 forced a minute, ~2 s). What the read styles,
-//! and that later builds style nothing for it, is `hidden_style_read_tests`'.
+//! `display: none` subtree is polled with `getComputedStyle` on every observer
+//! tick, and the engine ticks after each layout it publishes: a loop that reads
+//! computed styles of hidden elements many times a minute. Such a tick finds the
+//! target unstyled after each build and has it styled, beside the
+//! layout there is: it must not force a layout. What the read styles, and that
+//! later builds style nothing for it, is `hidden_style_read_tests`'.
 //! Runs in: the headless engine suite (`cargo test -p rustkit-engine --lib
 //! --features headless ro_hidden_target_tests`), batch gate stage 1.
 
