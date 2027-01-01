@@ -326,6 +326,22 @@ fn a_late_answer_to_a_ping_or_none_does_not_end_the_asking() {
 }
 
 #[test]
+fn a_post_goes_out_at_the_first_sign_of_life() {
+    in_time(|| block_on(async {
+        let (base, seen) = by_hand(&[], First::Silent(Pong::OtherBytes)).await;
+        let check = Check { after: Duration::from_millis(300), within: Duration::from_secs(20) };
+        let client = client().with_connection_pool(Arc::new(ConnectionPool::with_check(check))).with_timeout(Duration::from_secs(30));
+        client.get(&base).await.unwrap();
+        rest(500).await;
+        // Other bytes come after 300 ms, and the answer to the PING never.
+        let began = std::time::Instant::now();
+        assert!(send(&client, Method::POST, &base).await.is_ok());
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 0));
+    }));
+}
+
+#[test]
 fn a_connection_can_be_asked_again_after_an_answer_that_came_late() {
     in_time(|| block_on(async {
         let (base, seen) = by_hand(&[], First::Silent(Pong::AfterTheThird)).await;

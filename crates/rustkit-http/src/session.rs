@@ -1,9 +1,11 @@
 //! An HTTP/2 connection in the pool: whether it still lives, and which requests may be sent again
 //! (docs/NETWORK_RUNTIME.md, "Dead connections").
 
-use std::pin::pin;
+use std::future::{poll_fn, Future};
+use std::pin::{pin, Pin};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -44,7 +46,7 @@ impl Moment {
 }
 
 /// When the other side of a connection was last heard of: a byte came in, or a socket that was full took
-/// bytes again, because the other side had read some.
+/// bytes again, because the other side's system had acknowledged some. (Its program need not have read them.)
 pub(crate) struct Pulse(Mutex<Moment>);
 
 impl Pulse {
@@ -194,26 +196,25 @@ enum Pings {
 }
 
 impl Pings {
-    fn send(mut pings: PingPong) -> Self {
-        Pings::UnderWay(Box::pin(async move {
-            let _ = pings.ping(h2::Ping::opaque()).await;
-            pings
-        }))
-    }
-
-    /// Sends a PING, unless one is without its answer still, and waits for the answer. May be dropped.
-    async fn ask(&mut self) {
-        *self = match std::mem::replace(self, Pings::Gone) {
-            Pings::Free(pings) => Pings::send(pings),
-            Pings::UnderWay(mut answer) => match (&mut answer).now_or_never() {
-                Some(pings) => Pings::send(pings),
+    /// Gives the connection a PING to send, unless one is without its answer still. Nobody waits for the answer
+    /// here: it is heard as every byte is.
+    fn ask(&mut self) {
+        if let Pings::UnderWay(answer) = self {
+            match answer.now_or_never() {
+                Some(pings) => *self = Pings::Free(pings),
+                None => return,
+            }
+        }
+        if let Pings::Free(mut pings) = std::mem::replace(self, Pings::Gone) {
+            let mut answer: BoxFuture<'static, PingPong> = Box::pin(async move {
+                let _ = pings.ping(h2::Ping::opaque()).await;
+                pings
+            });
+            // Asked once, which gives it away.
+            *self = match (&mut answer).now_or_never() {
+                Some(pings) => Pings::Free(pings),
                 None => Pings::UnderWay(answer),
-            },
-            Pings::Gone => Pings::Gone,
-        };
-        match self {
-            Pings::UnderWay(answer) => *self = Pings::Free(answer.await),
-            _ => std::future::pending().await,
+            };
         }
     }
 }
@@ -233,13 +234,17 @@ where
         connection.set_target_window_size(line.window());
         if line.pulse.age() >= line.check.after {
             let asked = Instant::now();
-            tokio::select! {
-                _ = &mut connection => return,
-                _ = tokio::time::timeout(line.check.within, pings.ask()) => {}
-            }
-            // What was heard since is the sign of life, whatever became of the PING.
-            if !line.pulse.beats_since(asked) {
-                tracing::debug!("an HTTP/2 connection did not answer and is closed");
+            pings.ask();
+            // Whatever is heard first is the sign of life, be it the answer to the PING or not. The connection is what
+            // reads and writes, so that is known when it has been polled.
+            let heard = poll_fn(|cx| match Pin::new(&mut connection).poll(cx) {
+                Poll::Ready(_) => Poll::Ready(false),
+                Poll::Pending if line.pulse.beats_since(asked) => Poll::Ready(true),
+                Poll::Pending => Poll::Pending,
+            });
+            let alive = tokio::time::timeout(line.check.within, heard).await.unwrap_or(false);
+            if !alive {
+                tracing::debug!("an HTTP/2 connection ended or did not answer, and is closed");
                 return;
             }
         }
