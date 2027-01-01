@@ -182,7 +182,8 @@ fn a_thread_ends_when_it_is_told_and_another_goes_on_where_it_was() {
         until("the end of the thread", || Arc::strong_count(&video.shared) == 1);
         assert_eq!(nr(video.show(f64::from(round) / 10.0, true)), Some(round as u64));
     }
-    assert_eq!(video.given(), 11);
+    // Nine in the first round, and one more when the second of them was shown.
+    assert_eq!(video.given(), 10);
 }
 
 /// The video goes in the middle of a frame (its tab is closed): nobody waits, and the thread ends after it.
