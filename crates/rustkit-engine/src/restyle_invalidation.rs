@@ -16,7 +16,7 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
-use rustkit_bindings::{Gap, MutationKind, MutationLog};
+use rustkit_bindings::{Gap, MutationKind, MutationLog, MutationRecord};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -778,6 +778,19 @@ pub(crate) struct DirtySet {
 /// Past this many dirty nodes the set stops growing and is full.
 const MAX_DIRTY_NODES: usize = 1 << 16;
 
+/// A write for the log: its kind, and the attribute or which way a child list changed. Never a value.
+pub(crate) fn write_name(record: &MutationRecord) -> String {
+    let what = record.attr.as_deref().unwrap_or(match record.kind {
+        MutationKind::Style => "style",
+        // All children replaced (`textContent`, `innerHTML`), one that left, or one that came.
+        MutationKind::ChildList if record.child.is_none() => "all",
+        MutationKind::ChildList if record.gap.is_some() => "left",
+        MutationKind::ChildList => "came",
+        _ => "-",
+    });
+    format!("{}:{what}", format!("{:?}", record.kind).to_ascii_lowercase())
+}
+
 impl DirtySet {
     /// A set that covers everything, for `reason`.
     pub(crate) fn full(reason: &'static str) -> Self {
@@ -1116,9 +1129,7 @@ impl DirtySet {
         if let (Some("root_or_body"), Some((at, tag, path))) = (set.full, set.root_at) {
             set.full_path = path;
             let record = &log.records[at];
-            let kind = format!("{:?}", record.kind).to_ascii_lowercase();
-            let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
-            set.root_write = Some(format!("{tag}:{kind}:{attr}"));
+            set.root_write = Some(format!("{tag}:{}", write_name(record)));
         }
         set
     }

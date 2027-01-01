@@ -6,9 +6,10 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, HasSubject, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, PAINT_DECLARED, POSITIONAL, SIBLING, STYLE,
+    write_name, DirtySet, HasSubject, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, PAINT_DECLARED, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
+use rustkit_bindings::{Gap, MutationKind, MutationRecord};
 
 fn index(selectors: &[&str]) -> InvalidationIndex {
     let mut ix = InvalidationIndex::default();
@@ -1183,6 +1184,14 @@ fn a_root_or_body_full_names_the_write_that_caused_it() {
     // No root write, no name.
     let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
     assert_eq!(set.root_write, None);
+}
+
+#[test]
+fn a_child_list_write_is_logged_with_the_way_it_changed() {
+    let record = |child, gap| MutationRecord { node: 1, kind: MutationKind::ChildList, attr: None, old: None, child, gap };
+    assert_eq!(write_name(&record(None, None)), "childlist:all");
+    assert_eq!(write_name(&record(Some(2), None)), "childlist:came");
+    assert_eq!(write_name(&record(Some(2), Some(Gap { after: None }))), "childlist:left");
 }
 
 /// BODY-CHILDLIST (c): a write that replaces the children of body (`innerHTML`, `textContent`,

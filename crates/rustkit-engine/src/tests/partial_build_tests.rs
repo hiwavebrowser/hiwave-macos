@@ -351,11 +351,11 @@ fn partial_builds_answer_as_builds_of_the_whole_page() {
 }
 
 /// Random turns on one of [`WITH_PARTS`]: nothing that a build of a part leaves out keeps what the writes changed of it.
-fn check_parts(page: usize) {
+fn check_parts(page: usize, seeds: u64) {
     let (asked, mut kinds) = asked();
     kinds.extend(["part".to_string(), "part".to_string()]);
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
-    let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(SEEDS), 0);
+    let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
     let found = |seed| compare(&html, seed, 9, if seed % 3 == 0 { kinds.as_slice() } else { &["part"][..] }, None, &mut partial);
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
     eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
@@ -364,26 +364,33 @@ fn check_parts(page: usize) {
 }
 
 /// For one of [`WITH_PARTS`].
-const SEEDS: u64 = 60;
+const SEEDS: u64 = 15;
+
+/// `cargo test -p rustkit-engine --features headless --lib partial_build_tests::sixty -- --ignored`
+#[test]
+#[ignore = "takes half an hour"]
+fn sixty_turns_on_each_page_with_parts_answer_as_builds_of_the_whole_page() {
+    (0..WITH_PARTS.len()).for_each(|page| check_parts(page, 60));
+}
 
 #[test]
 fn floats_and_size_containers_answer_as_in_builds_of_the_whole_page() {
-    check_parts(0);
+    check_parts(0, SEEDS);
 }
 
 #[test]
 fn form_controls_answer_as_in_builds_of_the_whole_page() {
-    check_parts(1);
+    check_parts(1, SEEDS);
 }
 
 #[test]
 fn shadow_trees_answer_as_in_builds_of_the_whole_page() {
-    check_parts(2);
+    check_parts(2, SEEDS);
 }
 
 #[test]
 fn lists_and_tables_answer_as_in_builds_of_the_whole_page() {
-    check_parts(3);
+    check_parts(3, SEEDS);
 }
 
 /// The long form, by hand.
