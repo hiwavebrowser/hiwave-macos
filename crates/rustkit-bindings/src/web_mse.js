@@ -84,12 +84,18 @@
     }
     var GONE = 'This SourceBuffer has been removed from the parent media source.';
     var BUSY = 'This SourceBuffer is still processing an \'appendBuffer\' or \'remove\' operation.';
+    // What of a MediaSource its element reads and is held here (readyState, duration, init, video): written
+    // with this, as the element asks again only after a change that was told (web_media.rs, MediaStore::mse_at).
+    function tell(m, values) {
+        for (var k in values) m[k] = values[k];
+        call(0, 0, 'mseChanged', m.id);
+    }
     // MSE §3.5.4 prepare append and the setters' shared steps: an ended MediaSource
     // opens again.
     function reopen(ms) {
         var m = STATE.get(ms);
         if (m.readyState === 'ended') {
-            m.readyState = 'open';
+            tell(m, { readyState: 'open' });
             fireLater(ms, 'sourceopen');
         }
     }
@@ -179,9 +185,8 @@
             if (m.errored) throw sbError('appendBuffer', 'The HTMLMediaElement.error attribute is not null.', 'InvalidStateError');
             reopen(st.ms);
             // MSE §3.5.13 coded frame eviction, at the attached element's playback
-            // position (0 until the attach supplies one).
-            var size = data.byteLength;
-            if (!call(0, 0, 'mseEvict', m.id, st.index, m.now || 0, size)) {
+            // position.
+            if (!call(0, 0, 'mseEvict', m.id, st.index, data.byteLength)) {
                 throw sbError('appendBuffer', 'The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
             }
             var payload = stashBytes ? stashBytes(data) : binary(data);
@@ -209,8 +214,8 @@
                 if (got.init) {
                     // MSE §3.5.7 initialization segment received. The attached element
                     // reads it (and the video size) through __rk.mseStatus.
-                    if (got.video) m.video = got.video;
-                    if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
+                    if (got.video) tell(m, { video: got.video });
+                    if (m.duration !== m.duration) tell(m, { duration: got.duration === null ? Infinity : got.duration });
                     if (!st.active) {
                         st.active = true;
                         var active = state(m.active);
@@ -219,7 +224,7 @@
                         fireLater(m.active, 'addsourcebuffer');
                     }
                     // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
-                    m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
+                    tell(m, { init: m.init || state(m.buffers).items.every(function (x) { return state(x).active; }) });
                 }
                 done(sb, st);
             });
@@ -302,12 +307,9 @@
         if (highest) {
             // Ended, the MediaSource's last range runs to the highest end of any track.
             var list = JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, true) || '[]');
-            if (list.length) {
-                m.duration = list[list.length - 1][1];
-                m.told = true;
-            }
+            if (list.length) tell(m, { duration: list[list.length - 1][1], told: true });
         }
-        m.readyState = 'ended';
+        tell(m, { readyState: 'ended' });
         fireLater(ms, 'sourceended');
     }
     class MediaSource extends ET {
@@ -343,8 +345,7 @@
             if (v < call(0, 0, 'mseHighestPts', st.id)) {
                 throw dom("Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.", 'InvalidStateError');
             }
-            st.duration = v;
-            st.told = true;
+            tell(st, { duration: v, told: true });
         }
         addSourceBuffer(type) {
             var st = state(this);
@@ -423,7 +424,7 @@
     __rk.mseOpen = function (ms) {
         var st = STATE.get(ms);
         if (!st || st.readyState !== 'closed') return false;
-        st.readyState = 'open';
+        tell(st, { readyState: 'open' });
         fireLater(ms, 'sourceopen');
         return true;
     };
@@ -476,11 +477,7 @@
         if (!ms) return;
         ATTACHED.delete(id);
         var m = STATE.get(ms);
-        m.readyState = 'closed';
-        m.duration = NaN;
-        m.told = false;
-        m.init = false;
-        m.video = null;
+        tell(m, { readyState: 'closed', duration: NaN, told: false, init: false, video: null });
         var active = state(m.active).items;
         while (active.length) {
             active.pop();
@@ -531,15 +528,13 @@
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
     // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
-    // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
-    // playback position, where coded frame eviction keeps data. `held`: the element is in
+    // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `held`: the element is in
     // the document or in use outside it, so the MediaSource is kept whoever holds it.
-    __rk.mseStatus = function (id, now, held) {
+    __rk.mseStatus = function (id, held) {
         var ms = attached(id);
         if (!ms) return null;
         ATTACHED.get(id).held = held ? ms : null;
         var m = STATE.get(ms);
-        if (typeof now === 'number' && now === now) m.now = now;
         var ended = m.readyState === 'ended';
         var list = m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, ended) || '[]') : [];
         var d = m.duration;

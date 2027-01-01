@@ -1495,6 +1495,7 @@ mod mse_audio;
 mod mse_decode;
 #[cfg(any(target_os = "macos", test))]
 mod mse_sound_queue;
+mod mse_told;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;

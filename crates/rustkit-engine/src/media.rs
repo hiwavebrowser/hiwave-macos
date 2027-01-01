@@ -151,6 +151,7 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
     Some(frame.clone())
 }
 
+use crate::mse_told::{Asked, Told};
 #[cfg(target_os = "macos")]
 use crate::mse_audio::MSE_AUDIO_AHEAD;
 use crate::mse_audio::{AudioStart, MseAudio};
@@ -438,6 +439,8 @@ enum Stage {
         clock: Option<(f64, f64)>,
         /// How long before buffered data a position still plays it (`mse::range_at`).
         near: f64,
+        /// What the MediaSource last said.
+        told: Option<Rc<Told>>,
     },
 }
 
@@ -742,39 +745,31 @@ impl MediaElements {
             .collect()
     }
 
-    /// The attached MediaSource's state (`status`, web_mse.js `__rk.mseStatus`), taken
+    /// Whether `node` has what its MediaSource says as of `asked` ([`Told`]).
+    pub(crate) fn mse_knows(&self, node: usize, asked: Option<Asked>) -> bool {
+        let stage = self.elements.get(&node).map(|e| &e.stage);
+        matches!(stage, Some(Stage::Mse { told: Some(told), .. }) if told.holds(asked))
+    }
+
+    pub(crate) fn mse_told(&mut self, node: usize, asked: Option<Asked>, status: Option<&str>) {
+        if let Some(Stage::Mse { told, .. }) = self.elements.get_mut(&node).map(|e| &mut e.stage) {
+            *told = status.and_then(|s| Told::read(asked, s)).map(Rc::new);
+        }
+    }
+
+    /// The attached MediaSource's state ([`MediaElements::mse_told`]), taken
     /// into the element (HTML §4.8.11.5 and MSE §2.4.4): the first init segment brings
     /// the metadata (HAVE_METADATA, the duration, the video size: `durationchange`,
     /// `resize`, `loadedmetadata`); a later duration fires `durationchange`; buffered is
     /// the MediaSource's; data at the playback position is HAVE_ENOUGH_DATA (`loadeddata`
     /// the first time, `canplay`, `canplaythrough`), none drops it to HAVE_METADATA.
     /// Returns whether the video's size came (its box is laid out again).
-    pub(crate) fn mse_status(&mut self, node: usize, status: Option<&str>) -> bool {
-        let Some(status) = status.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        else {
+    pub(crate) fn mse_status(&mut self, node: usize) -> bool {
+        let Some(Stage::Mse { told: Some(told), .. }) = self.elements.get(&node).map(|e| &e.stage) else {
             return false;
         };
-        let duration = match &status["duration"] {
-            serde_json::Value::String(s) if s == "Infinity" => Some(f64::INFINITY),
-            v => v.as_f64(),
-        };
-        let buffered: Vec<(f64, f64)> = status["buffered"]
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter_map(|r| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        // MSE §2.4.4: the whole of it, or with no end as far as there is data.
-        let end = duration.filter(|d| d.is_finite()).or(buffered.last().map(|r| r.1));
-        let seekable: Vec<(f64, f64)> = end.map(|end| (0.0, end)).into_iter().collect();
-        let size = status["video"]
-            .as_array()
-            .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
-        let init = status["init"].as_bool().unwrap_or(false);
-        let near_now = status["near"].as_f64().unwrap_or(0.0);
-        let ended = status["state"].as_str() == Some("ended");
+        let told = told.clone();
+        let Told { init, ended, duration, size, ref buffered, ref seekable, near: near_now, .. } = *told;
         let Some(e) = self.elements.get_mut(&node) else {
             return false;
         };
@@ -810,8 +805,8 @@ impl MediaElements {
                 // With audio alone too (Chrome 148 init_audio_only).
                 kinds.push(("resize", e.state.clone()));
             }
-            e.state.buffered = buffered.clone();
-            e.state.seekable = seekable.clone();
+            e.state.buffered.clone_from(buffered);
+            e.state.seekable.clone_from(seekable);
             // The position script set before the metadata. An endless source with no data has none to
             // seek to and starts at 0 (Chrome 148, media_new_source_cft148 start_set_with_an_endless_source).
             let start = e.play.default_start.take().filter(|t| *t > 0.0);
@@ -829,13 +824,13 @@ impl MediaElements {
         let mut ready = false;
         // A seek to the start position comes first: the next turn finds what is there.
         if *metadata && start_at.is_none() {
-            e.state.buffered = buffered.clone();
-            e.state.seekable = seekable.clone();
+            e.state.buffered.clone_from(buffered);
+            e.state.seekable.clone_from(seekable);
             let t = e.state.current_time;
             // At the end of an ended MediaSource the last frame is all there is to have:
             // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
             let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
-            let covered = at_end || rustkit_media::mse::range_at(&buffered, t, near_now).is_some();
+            let covered = at_end || rustkit_media::mse::range_at(buffered, t, near_now).is_some();
             if e.state.error.is_some() {
                 // After a decode error the readiness stays where it was.
             } else if e.state.seeking {
@@ -1712,6 +1707,7 @@ impl MediaElements {
                             source_ended: false,
                             clock: None,
                             near: 0.0,
+                            told: None,
                         };
                         self.queue(raw, "loadstart");
                         continue;

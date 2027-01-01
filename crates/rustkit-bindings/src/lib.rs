@@ -82,6 +82,8 @@ mod web_interfaces_tests;
 #[cfg(test)]
 mod web_mse_tests;
 #[cfg(test)]
+mod web_mse_revision_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod web_beacon_tests;
@@ -3309,13 +3311,18 @@ impl DomBindings {
         Ok(())
     }
 
+    /// The element attached to MediaSource `id` is at `now`, where coded frame eviction keeps the data. Answers
+    /// the source's revision: while it is the same, so is [`Self::mse_status`]. `None` once script let go of it.
+    pub fn mse_at(&self, id: u32, now: f64) -> Option<u64> {
+        self.media.borrow_mut().mse_at(id, now)
+    }
+
     /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
-    /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
-    /// playback position `now`, and whether the element is in the document or in use
-    /// outside it (`held`; else script alone keeps the two). `None` once it is detached.
-    pub fn mse_status(&self, id: u32, now: f64, held: bool) -> Result<Option<String>, BindingError> {
-        let now = if now.is_finite() { now } else { 0.0 };
-        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1], __a[2] === '1');", &[&id, &now, &(held as u8)])?;
+    /// `state`, `duration`, `init`, `video`, `buffered`), telling it whether the element is
+    /// in the document or in use outside it (`held`; else script alone keeps the two).
+    /// `None` once it is detached.
+    pub fn mse_status(&self, id: u32, held: bool) -> Result<Option<String>, BindingError> {
+        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], __a[1] === '1');", &[&id, &(held as u8)])?;
         Ok(match value {
             JsValue::String(s) => Some(s),
             _ => None,
