@@ -423,6 +423,10 @@ enum Stage {
         key: MseFrameKey,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
+        /// The time that frame ends at, and the position the last look was for: while the video stands in
+        /// the frame, it stays.
+        shown_until: f64,
+        looked_at: Option<f64>,
         /// A decoded frame was posted (the stream has decoded once).
         presented: bool,
         /// The video decoder, once a frame was decoded.
@@ -1183,11 +1187,19 @@ impl MediaElements {
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
+        // What all of the page's videos have decoded and not shown.
+        let decoders = self.elements.values().filter_map(|e| match &e.stage {
+            Stage::Mse { decoder, .. } => decoder.as_ref(),
+            _ => None,
+        });
+        let mut held: usize = decoders.map(MseDecoder::held).sum();
         for (node, e) in self.elements.iter_mut() {
             let Stage::Mse {
                 id,
                 key,
                 shown,
+                shown_until,
+                looked_at,
                 presented,
                 decoder,
                 ..
@@ -1198,24 +1210,35 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
-            with_video(*id, e.state.current_time, *shown, &mut |codec, gop, shown_idx, pts| {
+            // Other data in its place shows after a seek (Chrome 148, media_mse_frame_cft148 replaced).
+            let now = e.state.current_time;
+            if looked_at.replace(now) == Some(now) && shown.is_some() && now < *shown_until {
+                continue;
+            }
+            held -= decoder.as_ref().map_or(0, MseDecoder::held);
+            with_video(*id, now, *shown, &mut |codec, gop, at, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
                 *shown = Some(pts);
-                match decode_shown(decoder, codec, gop, shown_idx, pts) {
+                *shown_until = pts + gop[at].duration;
+                match decode_shown(decoder, codec, gop, pts, held) {
                     Ok(Some(picture)) => {
                         post_frame(key.as_str(), picture);
                         *presented = true;
                         posted = true;
                     }
-                    Ok(None) => {}
+                    // After a seek in the frame that is shown.
+                    Ok(None) if decoder.as_ref().is_some_and(|d| d.shows(pts)) => {}
+                    // It gave no picture: what takes its place may.
+                    Ok(None) => *shown = None,
                     Err(Undecodable) => {
                         tracing::debug!(target: "media_trace", node = *node, pts, "MSE frame did not decode");
                         failed.push(*node);
                     }
                 }
             });
+            held += decoder.as_ref().map_or(0, MseDecoder::held);
         }
         self.mse_posted |= posted;
         for node in failed {
@@ -1702,6 +1725,8 @@ impl MediaElements {
                             changed: true,
                             key: mse_video_key(raw),
                             shown: None,
+                            shown_until: 0.0,
+                            looked_at: None,
                             decoder: None,
                             audio: None,
                             audio_failed: false,
@@ -2699,6 +2724,10 @@ pub(crate) fn can_play_type(mime: &str) -> &'static str {
         "maybe"
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "tests/media_picture_room_tests.rs"]
+mod picture_room_tests;
 
 #[cfg(test)]
 mod tests {

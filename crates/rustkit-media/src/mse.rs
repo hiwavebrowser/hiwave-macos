@@ -20,6 +20,7 @@
 use crate::fmp4::{self, Codec, TrackKind};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// A time range, in seconds.
 pub type Span = (f64, f64);
@@ -37,9 +38,10 @@ pub struct CodedFrame {
     /// Which append's frame it is: no other frame of the process has this number, one put in its place at
     /// the same time neither. By it a decoder knows the frames it was fed.
     pub nr: u64,
-    /// The frame's bytes (boxed: a frame record is 56 bytes, within
-    /// [`FRAME_OVERHEAD`] with its allocation).
-    pub data: Box<[u8]>,
+    /// The frame's bytes. Shared: a copy of the record for another thread copies none of them, and
+    /// they live until the last one goes. (The record is 56 bytes, within [`FRAME_OVERHEAD`] with
+    /// its allocation.)
+    pub data: Arc<[u8]>,
 }
 
 /// Where a playing element was at the last step, for a `pause()` before the next one.
@@ -1300,7 +1302,7 @@ mod tests {
             sync,
             config: 0,
             nr: 0,
-            data: Box::default(),
+            data: Arc::default(),
         };
         let mut sb = SourceBuffer::new();
         sb.tracks.push(TrackBuffer {
@@ -1343,7 +1345,7 @@ mod tests {
             sync: n < 2,
             config: 0,
             nr: n as u64,
-            data: Box::default(),
+            data: Arc::default(),
         };
         let decoded = [0.0, 8.0, 4.0, 2.0, 6.0, 10.0];
         for (start, end, left) in [

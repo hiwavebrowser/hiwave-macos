@@ -32,9 +32,9 @@ fn a_buffer_holds_packets_that_follow_one_another() {
 #[test]
 fn a_packet_without_data_is_in_no_buffer() {
     let mut frames: Vec<_> = (0..6).map(|k| frame(k as f64 * 0.02, 0.02, 10)).collect();
-    frames[2].data = Box::default();
+    frames[2].data = Default::default();
     assert_eq!(batches(&frames, 0.02), [2, 0, 3]);
-    frames.iter_mut().for_each(|f| f.data = Box::default());
+    frames.iter_mut().for_each(|f| f.data = Default::default());
     assert_eq!(batches(&frames, 0.02), [0; 6]);
     assert_eq!(batch_len(&[], 0.02), 0);
 }
@@ -103,7 +103,7 @@ mod output {
     fn packets_without_data_are_passed() {
         let (asc, mut frames) = sound();
         frames.truncate(5);
-        frames.iter_mut().for_each(|f| f.data = Box::default());
+        frames.iter_mut().for_each(|f| f.data = Default::default());
         let out = AacOutput::new(&asc).unwrap();
         let all: Vec<&CodedFrame> = frames.iter().collect();
         let mut to = 0.0;

@@ -43,7 +43,7 @@ fn queued() -> (Out, SoundQueue, Vec<CodedFrame>, f64) {
         sync: true,
         config: 0,
         nr: u64::from(k),
-        data: Box::new([1]),
+        data: vec![1].into(),
     };
     let (out, mut queue, mut fed_to) = (Out::default(), SoundQueue::default(), 0.0);
     let frames: Vec<_> = (0..80).map(frame).collect();
