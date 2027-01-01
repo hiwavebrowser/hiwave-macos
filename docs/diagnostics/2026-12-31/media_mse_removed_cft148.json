@@ -1,0 +1,287 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "a_frame_others_refer_to": {
+   "steps": [
+    [
+     "remove",
+     0.4,
+     0.5
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.1
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "a_frame_nothing_refers_to": {
+   "steps": [
+    [
+     "remove",
+     0.3,
+     0.4
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.1
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "the_start_of_the_second_half": {
+   "steps": [
+    [
+     "remove",
+     0.5,
+     0.6
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.5
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "the_last_frame": {
+   "steps": [
+    [
+     "remove",
+     0.9,
+     1
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.9
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "over_the_next_sync_frame": {
+   "steps": [
+    [
+     "remove",
+     0.85,
+     1.05
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.9
+    ]
+   ]
+  },
+  "up_to_the_next_sync_frame": {
+   "steps": [
+    [
+     "remove",
+     0.7,
+     1
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.5
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "from_the_start": {
+   "steps": [
+    [
+     "remove",
+     0,
+     0.15
+    ]
+   ],
+   "buffered": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "replaced_from_the_middle": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.4
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.1
+    ],
+    [
+     0.4,
+     1.4
+    ]
+   ]
+  },
+  "replaced_near_the_start": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.2
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     1.2
+    ]
+   ]
+  },
+  "replaced_near_the_end": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.7
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     1.7
+    ]
+   ]
+  },
+  "replaced_just_before_a_frame_others_refer_to": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.79
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     1.79
+    ]
+   ]
+  },
+  "replaced_at_a_frame_others_refer_to": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.8
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.5
+    ],
+    [
+     0.8,
+     1.8
+    ]
+   ]
+  },
+  "replaced_between_two_frames": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     0.85
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     1.85
+    ]
+   ]
+  },
+  "put_after_a_removal": {
+   "steps": [
+    [
+     "remove",
+     0.8,
+     5
+    ],
+    [
+     "append",
+     "seg3",
+     0.7
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     0.5
+    ],
+    [
+     0.7,
+     1.7
+    ]
+   ]
+  },
+  "put_into_what_a_removal_left": {
+   "steps": [
+    [
+     "remove",
+     0.9,
+     5
+    ],
+    [
+     "append",
+     "seg3",
+     0.7
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     1.7
+    ]
+   ]
+  },
+  "replaced_from_the_next_sync_frame": {
+   "steps": [
+    [
+     "append",
+     "seg3",
+     1
+    ]
+   ],
+   "buffered": [
+    [
+     0,
+     2
+    ]
+   ]
+  }
+ }
+}

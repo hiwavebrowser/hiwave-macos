@@ -512,6 +512,7 @@ impl Engine {
             checked: bindings.take_checked_writes(),
             layer_only: false,
             style_only: false,
+            hidden_only: false,
             log_since: None,
             probe: Default::default(),
         };
@@ -577,6 +578,15 @@ impl Engine {
             );
             stats.forced_styles = stats.forced_styles.saturating_add(report.styled);
             stats.forced_style_ms += report.styled_ms;
+        }
+        if report.hidden > 0 {
+            debug!(
+                ?id,
+                reads = report.hidden,
+                ms = %format!("{:.1}", report.hidden_ms),
+                "Reads of hidden elements that styled only those"
+            );
+            stats.hidden_reads = stats.hidden_reads.saturating_add(report.hidden);
         }
         if report.framed > 0 {
             debug!(
@@ -644,6 +654,10 @@ impl Engine {
                 debug!(?id, busy, "Forced layout skipped: build state in use");
                 return None;
             }
+            if writes.hidden_only {
+                return style_hidden_reads(&lctx, &lay, &document, &building, &sheets, javascript_enabled)
+                    .then(|| rustkit_bindings::ForcedGeometry::styles(None));
+            }
             // REBUILD-AUDIT-READS: a read of computed style alone (`getComputedStyle(el).display`,
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
@@ -676,6 +690,7 @@ impl Engine {
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
                 lctx.cache_inline_svgs(&document, Some(&lay));
+                let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
                 let memo_aside = StyleMemoAside::take();
                 let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
                 drop(memo_aside);
@@ -690,15 +705,8 @@ impl Engine {
                     "Forced style (no layout)"
                 );
                 let styled = Rc::new(styled);
-                return Some(rustkit_bindings::ForcedGeometry {
-                    offset_size: None,
-                    source: Box::new(|| (HashMap::new(), HashMap::new())),
-                    text_rects: None,
-                    hit_tester: None,
-                    computed_lines: Some(computed_lines_source(move || Some(styled.clone()), root_element, lay.clone())),
-                    max_scroll: (0.0, 0.0),
-                    framed: false,
-                });
+                let lines = computed_lines_source(move || Some(styled.clone()), root_element, lay.clone());
+                return Some(rustkit_bindings::ForcedGeometry::styles(Some(lines)));
             }
             // LAT22 probe: why this read builds the tree instead of being
             // answered from an animation frame (same decisions as before,
@@ -740,6 +748,7 @@ impl Engine {
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);
             lctx.cache_inline_svgs(&document, Some(&lay));
+            let _every = lay.hidden_reads.read_builds().then(|| FlagGuard::set(&lay.hidden_reads.every));
             // The load's style memo replays cascades recorded before script
             // wrote: this build neither replays nor records. The memo goes
             // back when the guard drops, also if the build unwinds.
@@ -766,7 +775,7 @@ impl Engine {
                 && forced_reuse::animations_refuse(&lay).is_none()
                 && lay.container_sizes.borrow().is_empty()
                 && !document.has_shadow_roots()
-                && !lay.hidden_styles.wanted.get()
+                && lay.hidden_styles.wanted.borrow().is_empty()
                 && lay.hidden_styles.svg_wanted.borrow().is_empty()
                 && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
             // Repeated reads after resizing the same block can rebuild only
