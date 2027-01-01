@@ -444,6 +444,66 @@
       ]
     },
     {
+      "label": "seg1-seek-0.55-again-replaced-later",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": 0.55,
+      "then": "const seeked = rig.until('seeked', 3000); rig.v.currentTime = 0.57; await seeked; await sleep(100); rig.sbs[0].timestampOffset = 0.53; await rig.append(0, '/av/seg1.m4s');",
+      "rs": 4,
+      "t": 0.57,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        0,
+        254
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            253,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
       "label": "seg1-seek-0.55-replaced-later",
       "style": "",
       "segments": [

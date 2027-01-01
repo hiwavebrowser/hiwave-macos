@@ -146,6 +146,19 @@ fn a_seek_back_shows_the_asked_frame() {
     assert_eq!([0.0, 0.9, 0.4, 0.4, 0.5].map(&mut show), [Some(0), Some(9), Some(4), None, Some(5)]);
 }
 
+/// The frames that are not decoded belong to the page's buffer alone, which may remove them.
+#[test]
+fn a_decoder_keeps_no_frame_it_has_not_decoded() {
+    let buffer = stream("b1080");
+    let (codec, gop, _, pts) = buffer.video_gop(0.05).expect("a GOP");
+    let mut decoder = None;
+    decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes").expect("a picture");
+    let decoded = decoder.as_ref().unwrap().decoded;
+    assert!(decoded < gop.len());
+    let holders: Vec<usize> = gop[decoded..].iter().map(|f| std::sync::Arc::strong_count(&f.data)).collect();
+    assert_eq!(holders, vec![1; gop.len() - decoded]);
+}
+
 /// The same bytes appended again, and what a removal leaves: other frames, or fewer than were fed.
 #[test]
 fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {

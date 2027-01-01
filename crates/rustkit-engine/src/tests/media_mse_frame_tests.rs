@@ -242,6 +242,8 @@ fn a_seek_paints_the_frame_at_the_new_position() {
 fn other_data_at_the_position_leaves_the_picture_shown() {
     check("seg1-seek-0.55-replaced");
     check("seg1-seek-0.55-replaced-later");
+    // After a seek in the same frame, which gives no new picture.
+    check("seg1-seek-0.55-again-replaced-later");
 }
 
 #[test]

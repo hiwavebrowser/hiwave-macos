@@ -70,7 +70,9 @@ impl Decoder {
     fn give(&mut self, pictures: &mut Pictures<Sample>, keep: usize, from: f64) {
         let out: Vec<f64> = self.held.drain(..self.held.len().saturating_sub(keep)).collect();
         let size = self.size;
-        pictures.decoded(out.into_iter().filter(|t| *t >= from - SAME).map(|t| (t, Sample(size))));
+        // Its clock counts microseconds.
+        let out = out.into_iter().filter(|t| *t >= from - SAME).map(|t| ((t * 1e6).round() / 1e6, Sample(size)));
+        pictures.decoded(out);
     }
 }
 
@@ -319,4 +321,49 @@ fn without_room_a_picture_is_decoded_again() {
         assert!(pictures.held() <= 2 * UHD, "{} bytes", pictures.held());
     }
     assert!(decoder.decoded > 10);
+}
+
+/// Pictures passed over take no room from the one that is due, here at 30 pictures a second, whose times the
+/// decoder rounds up.
+#[test]
+fn without_room_the_picture_due_is_kept_and_not_one_passed_over() {
+    let all = || {
+        let mut all = frames(0, &[0, 4, 2, 1, 3, 8, 6, 5, 7], &[0]);
+        all.iter_mut().for_each(|f| f.pts /= 3.0);
+        all
+    };
+    let mut pictures = Pictures::default();
+    pictures.set_room(0);
+    let mut decoder = Decoder::new(UHD, 0);
+    for frame in [1, 8, 8] {
+        let now = all().iter().find(|f| (f.pts * 30.0).round() as u32 == frame).unwrap().pts;
+        pictures.hand_over(all(), now);
+        decoder.run(&mut pictures, now, NONE_AHEAD);
+        if let Some((t, _)) = pictures.show(now) {
+            assert_eq!((t * 30.0).round() as u32, frame);
+        }
+        assert!(pictures.shown.is_some_and(|t| (t - now).abs() < SAME), "{frame}: {:?} is shown", pictures.shown);
+    }
+}
+
+/// Frame 9 gives no picture, and the time goes back from there: those before it were not brought out.
+#[test]
+fn a_seek_back_from_a_frame_without_a_picture_starts_again() {
+    let all = || frames(0, &(0..20).collect::<Vec<_>>(), &[0]);
+    let mut pictures: Pictures<Sample> = Pictures::default();
+    let mut ask = |time: u32| {
+        let now = f64::from(time) / 10.0;
+        pictures.hand_over(all(), now);
+        loop {
+            match pictures.next(now, NONE_AHEAD) {
+                Next::Decode { frames, keep_from, .. } => {
+                    let out = frames.iter().filter(|f| f.nr != 9 && f.pts >= keep_from - SAME);
+                    pictures.decoded(out.map(|f| (f.pts, Sample(HD))));
+                }
+                Next::Finish => pictures.finished(),
+                Next::Wait => return pictures.show(now).map(|(t, _)| (t * 10.0).round() as u32),
+            }
+        }
+    };
+    assert_eq!([1, 9, 4, 5].map(&mut ask), [Some(1), None, Some(4), Some(5)]);
 }
