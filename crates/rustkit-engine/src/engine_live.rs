@@ -667,7 +667,7 @@ impl Engine {
                 debug!(error = %e, "frames: the layout before a frame's load failed");
             }
         }
-        let frame_src = self.frame_src(id);
+        let frame_src = (!idle).then(|| self.frame_src(id));
         let mut prefetched_frames = self
             .prefetch_same_origin_frames(&requests, &ancestry, page_url.as_ref(), &referrer, &frame_src)
             .await;
@@ -749,7 +749,7 @@ impl Engine {
                 };
                 match self.frame_answer(fetched, &target, &ancestry).await {
                     FrameAnswer::Document(markup, url, policies) => {
-                        own_frame_src = policies;
+                        own_frame_src = Some(policies);
                         (markup, url)
                     }
                     FrameAnswer::Kept => continue,
@@ -862,7 +862,7 @@ impl Engine {
                 frame.doc.url = Some(target.clone());
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();
-                frame.doc.frame_src = Some(own_frame_src);
+                frame.doc.frame_src = own_frame_src;
                 frame.announced_viewport = Some((bounds.width, bounds.height));
                 ((frame.zoom, frame.backing), frame.bounds_are_css) = (scale, true);
                 // Not yet scanned for its markup frames: the first turn of

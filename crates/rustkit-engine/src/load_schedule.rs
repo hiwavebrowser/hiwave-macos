@@ -441,7 +441,7 @@ impl Engine {
         ancestry: &[Option<Url>],
         page_url: Option<&Url>,
         referrer: &SubresourceReferrer,
-        frame_src: &Arc<rustkit_net::FrameSrc>,
+        frame_src: &Option<Arc<rustkit_net::FrameSrc>>,
     ) -> HashMap<usize, Result<rustkit_net::Response, rustkit_net::NetError>> {
         let mut prefetched = HashMap::new();
         if requests.len() <= 1 || ancestry.len() > MAX_FRAME_DEPTH {

@@ -36,11 +36,11 @@ pub(crate) fn document_request(
     page: &SubresourceReferrer,
     frame: &rustkit_bindings::FrameRequest,
     target: &Url,
-    frame_src: &Arc<FrameSrc>,
+    frame_src: &Option<Arc<FrameSrc>>,
 ) -> Request {
     let mut request = page.get_for(target.clone(), RequestDestination::Iframe);
     request.cache_site = rustkit_http::fetch_site::framed_site(request.cache_site.as_deref(), target);
-    request.frame_src = Some(frame_src.clone());
+    request.frame_src = frame_src.clone();
     if let Some(policy) = frame.referrer_policy.as_deref().and_then(referrer_policy) {
         request.referrer_policy = policy;
     }
