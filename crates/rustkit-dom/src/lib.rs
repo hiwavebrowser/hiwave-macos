@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod autofocus;
+mod shared_ids;
 pub mod slot_changes;
 mod svg_track;
 pub mod xml;
@@ -1010,6 +1011,8 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
+    /// Elements with an id that the table above gives to another (`shared_ids`).
+    shared_ids: RefCell<shared_ids::SharedIds>,
     /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
     by_id_since_prune: Cell<usize>,
     /// Next node ID.
@@ -1293,6 +1296,7 @@ impl Document {
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
+            shared_ids: Default::default(),
             by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
@@ -1508,7 +1512,8 @@ impl Document {
         self.get_elements_by_tag_name("body").into_iter().next()
     }
 
-    /// Get element by ID.
+    /// The element the id table names, in the tree or not. For the first in the tree of several
+    /// with one id: `first_element_with_id`.
     pub fn get_element_by_id(&self, id: &str) -> Option<Rc<Node>> {
         self.elements_by_id.borrow().get(id).and_then(Weak::upgrade)
     }
@@ -1517,7 +1522,9 @@ impl Document {
     /// freed.
     fn by_id_first(&self, key: &str, node: &Rc<Node>) {
         let held = self.elements_by_id.borrow().get(key).is_some_and(|held| held.strong_count() > 0);
-        if !held {
+        if held {
+            self.note_shared_id(key, node);
+        } else {
             self.by_id_put(key, node);
         }
     }

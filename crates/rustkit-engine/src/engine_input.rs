@@ -697,7 +697,7 @@ impl Engine {
             cur = cur.parent()?;
         };
         if let Some(target) = label.get_attribute("for") {
-            return doc.get_element_by_id(target);
+            return doc.first_element_with_id(target);
         }
         fn first_field(node: &Rc<Node>) -> Option<Rc<Node>> {
             node.children().into_iter().find_map(|child| {

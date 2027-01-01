@@ -259,15 +259,10 @@ pub(crate) fn install(
             args.first().and_then(|g| host.document_for(g)),
             string_arg(args, 1),
         ) {
-            // The id table is first-come and keeps removed nodes, so a
-            // stale entry (say, content replaced by innerHTML that
-            // reuses the id) falls back to the first match in tree order.
-            // A connected hit is trusted: with duplicate ids (invalid
-            // HTML) it may not be the first in tree order.
+            // An id the document was not told of falls back to a walk.
             (Some(document), Some(id)) if !id.is_empty() => node_id(
                 document
-                    .get_element_by_id(id)
-                    .filter(|n| is_connected(n, document))
+                    .first_element_with_id(id)
                     .or_else(|| first_with_id(document, id)),
             ),
             _ => JsValue::Null,
@@ -326,9 +321,8 @@ pub(crate) fn install(
                 }
                 if first {
                     if let Some(hit) = exact_id_selector(arg).and_then(|id| {
-                        document.get_element_by_id(id).filter(|h| {
-                            h.get_attribute("id") == Some(id)
-                                && is_descendant(h, &scope)
+                        document.first_element_with_id(id).filter(|h| {
+                            is_descendant(h, &scope)
                                 && matcher(h, arg, &host.checked) == Some(true)
                         })
                     }) {
