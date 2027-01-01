@@ -6,23 +6,26 @@ use super::*;
 /// Fewer records than this are never looked through.
 const FEW: usize = 1024;
 
-/// Drops what is on record of elements that left the document, when the records have doubled since it last did.
-pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, memo: &mut StyleMemo, document: &Document) {
-    let held = |memo: &StyleMemo| {
-        memo.memoized() + memo.stale.len() + lay.boxless_styles.borrow().len() + lay.pseudo_styles.borrow().len() + lay.container_facts.borrow().len()
+/// Drops what is on record of elements that left the document, when the records have doubled since it last did. Each
+/// relayout looks, and each forced read: that one without `memo`, which it does not add to.
+pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, mut memo: Option<&mut StyleMemo>, document: &Document) {
+    let held = |memo: &Option<&mut StyleMemo>| {
+        memo.as_ref().map_or(0, |memo| memo.memoized() + memo.stale.len()) + lay.boxless_styles.borrow().len() + lay.pseudo_styles.borrow().len() + lay.container_facts.borrow().len()
     };
-    if held(memo) <= FEW.max(2 * lay.records_kept.get()) {
+    if held(&memo) <= FEW.max(2 * lay.records_kept.get()) {
         return;
     }
     let mut known = HashMap::new();
     let mut here = |raw: usize| *known.entry(raw).or_insert_with(|| Engine::node_connected(document, raw));
-    memo.styles.retain(|node, _| here(node.raw()));
-    memo.pseudos.retain(|(node, _), _| here(node.raw()));
-    memo.stale.retain(|node| here(node.raw()));
+    if let Some(memo) = memo.as_mut() {
+        memo.styles.retain(|node, _| here(node.raw()));
+        memo.pseudos.retain(|(node, _), _| here(node.raw()));
+        memo.stale.retain(|node| here(node.raw()));
+    }
     lay.boxless_styles.borrow_mut().retain(|node, _| here(*node));
     lay.pseudo_styles.borrow_mut().retain(|(node, _), _| here(*node));
     lay.container_facts.borrow_mut().retain(here);
-    lay.records_kept.set(held(memo));
+    lay.records_kept.set(held(&memo));
 }
 
 pub(crate) const FLOATS_MOVED: &str = "a float came or went beside containers";

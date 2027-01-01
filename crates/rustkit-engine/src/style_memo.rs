@@ -105,8 +105,13 @@ pub(crate) struct StyleMemo {
     /// Elements this build cascaded to a style other than their entry's (or with no entry): their
     /// children cascade too.
     pub(crate) changed: rustkit_layout::hashers::FxHashSet<rustkit_dom::NodeId>,
-    /// Elements this build cascaded: their `::before`/`::after` cascade too.
+    /// Elements this build cascaded (a verifying one: had to): their `::before`/`::after` cascade too.
     pub(crate) recomputed: rustkit_layout::hashers::FxHashSet<rustkit_dom::NodeId>,
+    /// Elements this build gave values that no cascade gave them: those an animation lays a value over, with the
+    /// properties their children can take of it (`Captured::laid_over`), and what inherited such a value, with all.
+    /// Nothing is kept of a style that took one: an animation ends in a frame that no build sees, and an entry would
+    /// outlive it.
+    pub(crate) unsteady: rustkit_layout::hashers::FxHashMap<rustkit_dom::NodeId, u64>,
     /// The script-set control state (checkedness, values) the entries were cascaded with.
     pub(crate) controls: u64,
     /// Relayouts in a row the styles were not kept across (`RETAINED_IDLE`).
@@ -139,6 +144,11 @@ pub(crate) fn retained_controls_fingerprint(lay: &layout_ctx::ViewLayout) -> u64
 }
 
 impl StyleMemo {
+    /// Whether `style`, of a child or a pseudo-element of `parent`, took a value that an animation laid over `parent`'s.
+    fn takes_unsteady(&self, parent: rustkit_dom::NodeId, style: &ComputedStyle) -> bool {
+        self.unsteady.get(&parent).is_some_and(|laid| *laid == u64::MAX || style.explicit_inherits & laid != 0)
+    }
+
     /// An empty memo a view keeps across script writes (TREE-REUSE a). It keeps no box tree.
     pub(crate) fn retained(verify: bool) -> Self {
         StyleMemo {
@@ -159,6 +169,7 @@ impl StyleMemo {
             stale: Default::default(),
             changed: Default::default(),
             recomputed: Default::default(),
+            unsteady: Default::default(),
             controls: 0,
             untrusted_run: 0,
         }
@@ -277,6 +288,7 @@ impl StyleMemoScope {
                 stale: Default::default(),
                 changed: Default::default(),
                 recomputed: Default::default(),
+                unsteady: Default::default(),
                 controls: 0,
                 untrusted_run: 0,
             })
@@ -336,6 +348,7 @@ impl StyleMemoBuild {
             };
             memo.changed.clear();
             memo.recomputed.clear();
+            memo.unsteady.clear();
             memo.in_build = Some(use_);
             memo.hits = 0;
             memo.misses = 0;
@@ -434,8 +447,27 @@ pub(crate) fn memoized_style(
 /// [`memoized_style`] for an element under `dom_parent`. A retained memo (TREE-REUSE a) replays
 /// the element's entry only when no script write reached it and neither its DOM parent nor the
 /// element whose children are being built (`RetainParent`) cascaded to a new style this build.
-/// Otherwise it cascades, keeps the result, and marks the element changed if the style moved.
+/// Otherwise it cascades, keeps the result, and marks the element changed if the style moved. What took a value from
+/// an animation is not kept (`StyleMemo::unsteady`).
 pub(crate) fn memoized_element_style(
+    node: rustkit_dom::NodeId,
+    dom_parent: Option<rustkit_dom::NodeId>,
+    compute: impl FnOnce() -> LayoutStyle,
+) -> LayoutStyle {
+    let style = memoized_element_style_kept(node, dom_parent, compute);
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut().filter(|memo| !memo.unsteady.is_empty()) {
+            let built_under = RETAIN_PARENTS.with(|s| s.borrow().last().copied());
+            if dom_parent.into_iter().chain(built_under).any(|parent| memo.takes_unsteady(parent, &style)) {
+                memo.styles.remove(&node);
+                memo.unsteady.insert(node, u64::MAX);
+            }
+        }
+    });
+    style
+}
+
+fn memoized_element_style_kept(
     node: rustkit_dom::NodeId,
     dom_parent: Option<rustkit_dom::NodeId>,
     compute: impl FnOnce() -> LayoutStyle,
@@ -489,7 +521,9 @@ pub(crate) fn memoized_element_style(
                         RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));
                         warn!(?node, "Retained styles: a replay would differ from a fresh cascade");
                     }
-                    memo.recomputed.insert(node);
+                    if !serves {
+                        memo.recomputed.insert(node);
+                    }
                     memo.styles.insert(node, fresh.clone());
                 }
             });
@@ -505,9 +539,14 @@ pub(crate) fn memoized_element_style(
 /// script relayout, as without retained styles; the retained build saves
 /// nothing under it. Telling a transition on a non-inherited property (or one
 /// that is not running) apart would recover that; it is left conservative.
-pub(crate) fn note_retained_animating(node: rustkit_dom::NodeId) {
+///
+/// `laid_over`: the properties it has from an animation now and its children can take (`StyleMemo::unsteady`).
+pub(crate) fn note_retained_animating(node: rustkit_dom::NodeId, laid_over: u64) {
     STYLE_MEMO.with(|m| {
         if let Some(memo) = m.borrow_mut().as_mut() {
+            if memo.retained && memo.in_build.is_some() && laid_over != 0 {
+                memo.unsteady.insert(node, laid_over);
+            }
             if memo.retained && matches!(memo.in_build, Some(MemoUse::Replay | MemoUse::Verify)) {
                 memo.changed.insert(node);
                 memo.recomputed.insert(node);
@@ -677,8 +716,24 @@ pub(crate) fn blockify_box_style(
 }
 
 /// The `::before`/`::after` cascade for `node`, through the memo like
-/// `memoized_style`.
+/// `memoized_style`. Not kept where it took a value from an animation (`StyleMemo::unsteady`).
 pub(crate) fn memoized_pseudo_style(
+    node: rustkit_dom::NodeId,
+    pseudo: Pseudo,
+    compute: impl FnOnce() -> Option<ComputedStyle>,
+) -> Option<ComputedStyle> {
+    let style = memoized_pseudo_style_kept(node, pseudo, compute);
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut() {
+            if style.as_ref().is_some_and(|style| memo.takes_unsteady(node, style)) {
+                memo.pseudos.remove(&(node, pseudo));
+            }
+        }
+    });
+    style
+}
+
+fn memoized_pseudo_style_kept(
     node: rustkit_dom::NodeId,
     pseudo: Pseudo,
     compute: impl FnOnce() -> Option<ComputedStyle>,
@@ -704,7 +759,18 @@ pub(crate) fn memoized_pseudo_style(
         let fresh = compute();
         STYLE_MEMO.with(|m| {
             if let Some(memo) = m.borrow_mut().as_mut() {
-                memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
+                let before = memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
+                // As for the elements: what a replay would have served, and wrongly.
+                let differs = before.is_some_and(|before| match (&before, &fresh) {
+                    (Some(before), Some(fresh)) => !same_computed_style(before, fresh),
+                    (before, fresh) => before.is_some() != fresh.is_some(),
+                });
+                if memo.verify && differs && !memo.recomputed.contains(&node) {
+                    memo.mismatches += 1;
+                    #[cfg(test)]
+                    RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));
+                    warn!(?node, ?pseudo, "Retained styles: a pseudo-element's replay would differ from a fresh cascade");
+                }
             }
         });
         return fresh;

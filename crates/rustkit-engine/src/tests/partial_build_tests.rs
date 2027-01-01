@@ -57,8 +57,8 @@ impl Random {
 }
 
 /// The kinds of write there are, by name, for the failure's text.
-const KINDS: [&str; 11] =
-    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule"];
+const KINDS: [&str; 12] =
+    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule", "motion"];
 
 /// One write as script. `E` picks an element under body by number, `C` one of the class names the page uses.
 fn write(random: &mut Random, kind: &str) -> String {
@@ -98,6 +98,13 @@ fn write(random: &mut Random, kind: &str) -> String {
             "var s = document.getElementById('late') || document.head.appendChild(document.createElement('style')); s.id = 'late';
              s.textContent = '.' + C({n}) + '{{color:rgb(' + {m} % 256 + ', 0, 0)}} .' + C({m}) + ' > *{{margin-left:3px}}';"
         ),
+        // Of values that stand still: the two runs do not read at one time.
+        "motion" => match random.below(5) {
+            0 | 1 => format!("e.animate([{{ color: 'rgb({0}, 90, 3)' }}, {{ color: 'rgb({0}, 90, 3)' }}], {{ duration: 1e7 }});", m % 200),
+            2 => format!("e.animate([{{ fontSize: '{0}px' }}, {{ fontSize: '{0}px' }}], {{ duration: 1e7 }});", 15 + m % 9),
+            3 => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].cancel();"),
+            _ => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].finish();"),
+        },
         "part" => {
             let (target, change) = random
                 .of(&[
@@ -356,7 +363,14 @@ fn check_parts(page: usize, seeds: u64) {
     kinds.extend(["part".to_string(), "part".to_string()]);
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
     let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
-    let found = |seed| compare(&html, seed, 9, if seed % 3 == 0 { kinds.as_slice() } else { &["part"][..] }, None, &mut partial);
+    let found = |seed| {
+        let kinds = match seed % 3 {
+            0 => kinds.as_slice(),
+            1 => &["part"][..],
+            _ => &["part", "motion", "motion", "style", "text"][..],
+        };
+        compare(&html, seed, 9, kinds, None, &mut partial)
+    };
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
     eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
