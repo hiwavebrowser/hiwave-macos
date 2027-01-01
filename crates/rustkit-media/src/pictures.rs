@@ -14,6 +14,12 @@ use std::collections::VecDeque;
 /// Two presentation times nearer than this are the same frame's: a decoder's clock rounds them.
 const SAME: f64 = 1e-3;
 
+/// Whether the picture of the time `t` is due at `now`, which is a frame's own time: the decoder may have
+/// rounded `t` up. The only place that says so.
+fn is_due(t: f64, now: f64) -> bool {
+    t <= now + SAME / 2.0
+}
+
 /// What to do so that the pictures get on.
 #[derive(Debug, PartialEq)]
 pub enum Next {
@@ -102,6 +108,8 @@ pub struct Pictures<P> {
     shown: Option<f64>,
     /// Pictures from before this time are not wanted.
     from: f64,
+    /// The newest time a picture was asked for at. What is before it is not brought out any more.
+    asked: f64,
     fresh: bool,
     finished: bool,
     counts: Counts,
@@ -109,7 +117,7 @@ pub struct Pictures<P> {
 
 /// The time of the frame of `frames` shown at `now`.
 fn shown_at(frames: &[CodedFrame], now: f64) -> Option<f64> {
-    frames.iter().map(|f| f.pts).filter(|t| *t <= now + SAME).reduce(f64::max)
+    frames.iter().map(|f| f.pts).filter(|t| is_due(*t, now)).reduce(f64::max)
 }
 
 impl<P> Default for Pictures<P> {
@@ -124,6 +132,7 @@ impl<P> Default for Pictures<P> {
             room: MOST_BYTES,
             shown: None,
             from: f64::NEG_INFINITY,
+            asked: f64::NEG_INFINITY,
             fresh: true,
             finished: false,
             counts: Counts::default(),
@@ -149,8 +158,9 @@ impl<P: Picture> Pictures<P> {
         let first = self.fed.iter().position(|f| Some(f.nr) == frames.first().map(|f| f.nr))?;
         let fed = &self.fed[first..];
         let same = fed.len() <= frames.len() && fed.iter().zip(frames).all(|(a, b)| a.nr == b.nr);
-        // Asked for a time before the picture shown, or for a picture let go: only from the start again.
-        let back = self.shown.is_some_and(|shown| now < shown - SAME);
+        // Asked for a time before the last one or the picture shown, or for a picture let go: only from the
+        // start again.
+        let back = !is_due(self.asked, now) || self.shown.is_some_and(|shown| !is_due(shown, now));
         let at = shown_at(frames, now);
         let gone = self.let_go.iter().any(|t| at.is_some_and(|at| (at - t).abs() < SAME));
         (same && !back && !gone).then_some(fed.len())
@@ -170,25 +180,26 @@ impl<P: Picture> Pictures<P> {
     /// What to decode at the time `now` to have up to `ahead` ready.
     pub fn next(&mut self, now: f64, ahead: Ahead) -> Next {
         self.jump(now);
+        // The newest picture due by now is the only one of those that is still wanted.
+        let out = self.ready.iter().map(|(t, _)| *t).chain(self.owed.iter().map(|(t, _)| *t));
+        let times = self.coded.iter().map(|f| f.pts).chain(out);
+        let keep_from = times.filter(|t| is_due(*t, now)).fold(self.from, f64::max);
+        self.asked = self.asked.max(keep_from);
         if !self.lacks(now, ahead) && self.is_full(now, ahead) {
             return Next::Wait;
         }
         if self.coded.is_empty() {
             return if self.finished || self.fed.is_empty() { Next::Wait } else { Next::Finish };
         }
-        // The newest picture due by now is the only one of those that is still wanted.
-        let out = self.ready.iter().map(|(t, _)| *t).chain(self.owed.iter().map(|(t, _)| *t));
-        let times = self.coded.iter().map(|f| f.pts).chain(out);
-        let keep_from = times.filter(|t| *t <= now).fold(self.from, f64::max);
         let mut frames = Vec::new();
         while let Some(frame) = self.coded.pop_front() {
             self.give(&frame, keep_from);
             frames.push(frame);
-            if frames.len() == BATCH || !self.coded.iter().any(|f| f.pts >= keep_from && f.pts <= now) {
+            if frames.len() == BATCH || !self.coded.iter().any(|f| f.pts >= keep_from && is_due(f.pts, now)) {
                 break;
             }
         }
-        if let Some(at) = self.fed.iter().rposition(|f| f.sync && f.pts <= now) {
+        if let Some(at) = self.fed.iter().rposition(|f| f.sync && is_due(f.pts, now)) {
             self.fed.drain(..at);
         }
         self.finished = false;
@@ -207,7 +218,7 @@ impl<P: Picture> Pictures<P> {
 
     /// Leave out what is late, up to the last frame at or before `now` that stands alone.
     fn jump(&mut self, now: f64) {
-        let at = self.coded.iter().rposition(|f| f.sync && f.pts <= now);
+        let at = self.coded.iter().rposition(|f| f.sync && is_due(f.pts, now));
         let Some(at) = at.filter(|at| *at > 0) else { return };
         let from = self.from;
         self.counts.late += self.coded.drain(..at).filter(|f| f.pts >= from).count() as u64;
@@ -220,16 +231,16 @@ impl<P: Picture> Pictures<P> {
     /// Whether the picture for `now`, or with some ahead the one after it, is not out yet. Until it is,
     /// nothing later can be shown, however many pictures come out before it.
     fn lacks(&self, now: f64, ahead: Ahead) -> bool {
-        let later = self.ready.iter().map(|(t, _)| *t).find(|t| ahead.pictures > 0 && *t > now);
+        let later = self.ready.iter().map(|(t, _)| *t).find(|t| ahead.pictures > 0 && !is_due(*t, now));
         // One that would have been before the picture shown (it was appended late) is not waited for.
         let after = self.shown.map_or(self.from - SAME, |shown| shown + SAME);
-        let missing = |t: f64| t >= after && t <= later.unwrap_or(now);
+        let missing = |t: f64| t >= after && is_due(t, later.unwrap_or(now));
         self.coded.iter().any(|f| missing(f.pts))
             || self.owed.iter().any(|(t, nr)| missing(*t) && self.given < nr + HELD_BACK)
     }
 
     fn is_full(&self, now: f64, ahead: Ahead) -> bool {
-        let later = || self.ready.iter().filter(|(t, _)| *t > now).map(|(_, p)| p.bytes());
+        let later = || self.ready.iter().filter(|(t, _)| !is_due(*t, now)).map(|(_, p)| p.bytes());
         let one_more = later().next().unwrap_or(0);
         let bytes = later().fold(one_more, usize::saturating_add);
         later().count() >= ahead.pictures || (one_more > 0 && bytes > ahead.bytes)
@@ -249,6 +260,7 @@ impl<P: Picture> Pictures<P> {
             let at = self.ready.partition_point(|(other, _)| *other < t);
             self.ready.insert(at, (t, picture));
         }
+        self.pass_over(self.asked);
         let mut bytes = 0usize;
         // Besides the one due and the one after it.
         let fits = self.ready.iter().skip(2).take(MOST_OUT).take_while(|(_, picture)| {
@@ -268,15 +280,35 @@ impl<P: Picture> Pictures<P> {
         self.owed.clear();
     }
 
+    /// Let go of what is ready from before the newest picture due at `now`. Whether there is one.
+    fn pass_over(&mut self, now: f64) -> bool {
+        let due = self.ready.partition_point(|(t, _)| is_due(*t, now));
+        let late = due.saturating_sub(1);
+        self.counts.late += late as u64;
+        self.ready.drain(..late).for_each(|(_, late)| late.unused());
+        due > 0
+    }
+
     /// The picture to show at `now`, when that is another one than was shown last.
     pub fn show(&mut self, now: f64) -> Option<(f64, P)> {
-        let due = self.ready.partition_point(|(t, _)| *t <= now + SAME / 2.0);
-        let (t, picture) = self.ready.drain(due.checked_sub(1)?..due).next()?;
-        self.counts.late += due as u64 - 1;
-        self.ready.drain(..due - 1).for_each(|(_, late)| late.unused());
+        if !self.pass_over(now) {
+            return None;
+        }
+        let (t, picture) = self.ready.remove(0);
         self.counts.shown += 1;
         self.shown = Some(t);
         Some((t, picture))
+    }
+
+    /// The picture shown last is that of `now`.
+    pub fn shows(&self, now: f64) -> bool {
+        self.shown.is_some_and(|shown| (shown - now).abs() < SAME)
+    }
+
+    /// Keep no frame that is not decoded: [`Pictures::hand_over`] brings them again. Until then the page may
+    /// remove them.
+    pub fn leave_frames(&mut self) {
+        self.coded.clear();
     }
 
     /// When the next picture that is ready is due.

@@ -27,6 +27,11 @@ impl MseDecoder {
         self.pictures.held()
     }
 
+    /// The picture shown last is that of the frame at `pts`.
+    pub(crate) fn shows(&self, pts: f64) -> bool {
+        self.pictures.shows(pts)
+    }
+
     fn new(config: &Codec) -> Result<Option<MseDecoder>, VtError> {
         let vt = match config {
             Codec::Avc(avcc) => VideoDecoder::h264(avcc)?,
@@ -76,6 +81,10 @@ impl MseDecoder {
     pub(crate) fn held(&self) -> usize {
         0
     }
+
+    pub(crate) fn shows(&self, _: f64) -> bool {
+        false
+    }
 }
 
 /// The stream does not decode: `MEDIA_ERR_DECODE`.
@@ -84,7 +93,7 @@ pub(crate) struct Undecodable;
 
 /// The picture of `gop` (from a sync frame through the end of its GOP, in decode order) shown at
 /// `now`, decoded with `decoder` (made, or remade for a new configuration). `held`: the bytes the page's
-/// other videos have decoded. `Ok(None)`: nothing new to show; `Err`: the configuration or a frame does
+/// other videos have decoded. `Ok(None)`: nothing new to show ([`MseDecoder::shows`]: it is shown already); `Err`: the configuration or a frame does
 /// not decode.
 #[cfg(target_os = "macos")]
 pub(crate) fn decode_shown(
@@ -106,6 +115,7 @@ pub(crate) fn decode_shown(
     // One that failed is not used again.
     d.decode(now).map_err(|_| Undecodable)?;
     let shown = d.pictures.show(now);
+    d.pictures.leave_frames();
     *decoder = Some(d);
     Ok(shown.map(|(_, picture)| picture))
 }

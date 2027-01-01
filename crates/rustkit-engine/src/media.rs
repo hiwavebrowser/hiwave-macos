@@ -1317,6 +1317,8 @@ impl MediaElements {
                         *presented = true;
                         posted = true;
                     }
+                    // After a seek in the frame that is shown.
+                    Ok(None) if decoder.as_ref().is_some_and(|d| d.shows(pts)) => {}
                     // It gave no picture: what takes its place may.
                     Ok(None) => *shown = None,
                     Err(Undecodable) => {
