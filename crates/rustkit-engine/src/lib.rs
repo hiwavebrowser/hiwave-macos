@@ -859,6 +859,9 @@ mod load_virtual_frame_tests;
 #[path = "tests/forced_layout_cause_tests.rs"]
 mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/measuring_loop_tests.rs"]
+mod measuring_loop_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/forced_layout_reuse_tests.rs"]
 mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
