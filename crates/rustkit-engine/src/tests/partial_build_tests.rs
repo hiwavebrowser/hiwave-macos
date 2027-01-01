@@ -369,17 +369,7 @@ fn check_parts(page: usize, seeds: u64) {
             1 => &["part"][..],
             _ => &["part", "motion", "motion", "style", "text"][..],
         };
-        let found = compare(&html, seed, 9, kinds, None, &mut partial)?;
-        // A frame of an animated colour leaves what script reads of an element without a box as it was, until the next
-        // build. Without kept boxes too: where they are off and the same is found, it is not theirs.
-        set_retained_styles_for_test(Some(RetainedStyles::Off));
-        let without = compare(&html, seed, 9, kinds, None, &mut 0);
-        set_retained_styles_for_test(None);
-        if kinds.contains(&"motion") && without.as_ref() == Some(&found) {
-            eprintln!("PARTS page {page}, also without kept boxes: {found}");
-            return None;
-        }
-        Some(found)
+        compare(&html, seed, 9, kinds, None, &mut partial)
     };
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
     eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
