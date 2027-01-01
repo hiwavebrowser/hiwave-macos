@@ -213,6 +213,10 @@ pub(crate) struct Presenter {
     /// The newest commit of each view: what `present` draws.
     commits: HashMap<EngineViewId, FrameCommit>,
     image_commands: ImageCommands,
+    /// `(display_list, images_page_gen)` for which every static image in the list is
+    /// already uploaded to the renderer with zero missing images, so video-only frames on
+    /// the same display list only touch dynamic video/GPU-canvas keys.
+    uploaded_static: Option<(std::sync::Weak<DisplayList>, u64)>,
     /// The page images the renderer's textures were made from, their page generation, and their URLs.
     textures_of: std::sync::Weak<ImageManager>,
     textures_page_gen: u64,
@@ -245,29 +249,52 @@ pub(crate) struct Presenter {
 struct ImageCommands {
     list: std::sync::Weak<DisplayList>,
     indices: Vec<usize>,
+    dynamic_indices: Vec<usize>,
 }
 
 impl ImageCommands {
-    fn sources<'a>(&'a mut self, list: &'a Arc<DisplayList>) -> impl Iterator<Item = (&'a String, bool)> {
+    fn source(cmd: &rustkit_layout::DisplayCommand) -> Option<(&String, bool)> {
         use rustkit_layout::DisplayCommand as Cmd;
-        fn source(cmd: &Cmd) -> Option<(&String, bool)> {
-            match cmd {
-                Cmd::BackgroundImage { url, .. } | Cmd::Image { url, .. } => Some((url, false)),
-                Cmd::MaskedColor { url, .. } => Some((url, true)),
-                _ => None,
-            }
+        match cmd {
+            Cmd::BackgroundImage { url, .. } | Cmd::Image { url, .. } => Some((url, false)),
+            Cmd::MaskedColor { url, .. } => Some((url, true)),
+            _ => None,
         }
-        if self.list.as_ptr() != Arc::as_ptr(list) {
-            self.list = Arc::downgrade(list);
-            self.indices.clear();
-            let mut seen = HashSet::new();
-            for (i, cmd) in list.commands.iter().enumerate() {
-                if source(cmd).is_some_and(|key| seen.insert(key)) {
+    }
+
+    fn ensure_indexed(&mut self, list: &Arc<DisplayList>) {
+        if self.list.as_ptr() == Arc::as_ptr(list) {
+            return;
+        }
+        self.list = Arc::downgrade(list);
+        self.indices.clear();
+        self.dynamic_indices.clear();
+        let mut seen = HashSet::new();
+        for (i, cmd) in list.commands.iter().enumerate() {
+            if let Some(key @ (url, mask)) = Self::source(cmd) {
+                if seen.insert(key) {
                     self.indices.push(i);
+                    if !mask
+                        && (crate::media::is_video_key(url)
+                            || crate::canvas_paint::is_gpu_key(url))
+                    {
+                        self.dynamic_indices.push(i);
+                    }
                 }
             }
         }
-        self.indices.iter().filter_map(|&i| source(&list.commands[i]))
+    }
+
+    fn sources<'a>(&'a mut self, list: &'a Arc<DisplayList>) -> impl Iterator<Item = (&'a String, bool)> {
+        self.ensure_indexed(list);
+        self.indices.iter().filter_map(|&i| Self::source(&list.commands[i]))
+    }
+
+    fn dynamic_sources<'a>(&'a mut self, list: &'a Arc<DisplayList>) -> impl Iterator<Item = &'a String> {
+        self.ensure_indexed(list);
+        self.dynamic_indices
+            .iter()
+            .filter_map(|&i| Self::source(&list.commands[i]).map(|(url, _)| url))
     }
 }
 
@@ -305,6 +332,7 @@ impl Presenter {
             renderer: Some(renderer),
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            uploaded_static: None,
             textures_of: Default::default(),
             textures_page_gen: 0,
             image_textures: HashSet::new(),
@@ -328,6 +356,7 @@ impl Presenter {
             renderer: None,
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
+            uploaded_static: None,
             textures_of: Default::default(),
             textures_page_gen: 0,
             image_textures: HashSet::new(),
@@ -950,6 +979,7 @@ impl Presenter {
         }
         self.textures_of = Arc::downgrade(images);
         self.textures_page_gen = gen;
+        self.uploaded_static = None;
         let gone = std::mem::take(&mut self.image_textures);
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.retain_images(|key| {
@@ -967,6 +997,7 @@ impl Presenter {
         let had_page = self.textures_of.strong_count() > 0 || !self.image_textures.is_empty();
         self.textures_of = std::sync::Weak::new();
         self.textures_page_gen = 0;
+        self.uploaded_static = None;
         let gone = std::mem::take(&mut self.image_textures);
         if let Some(renderer) = self.renderer.as_mut() {
             if had_page || !gone.is_empty() {
@@ -1001,6 +1032,44 @@ impl Presenter {
             return missing;
         };
 
+        // Panel edits cannot add image resources. Keep the cached image
+        // positions relative to the original buffer.
+        let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
+
+        // Fast path for video-only / GPU-canvas present frames on an unchanged display list:
+        // all static page images are already uploaded, so skip scanning hundreds of static
+        // image URLs and `retain_images` across the entire texture cache.
+        let page_gen = images.page_generation();
+        if self
+            .uploaded_static
+            .as_ref()
+            .is_some_and(|(prev, g)| *g == page_gen && std::ptr::eq(prev.as_ptr(), Arc::as_ptr(list)))
+        {
+            let mut uploaded_count = 0;
+            for url in self.image_commands.dynamic_sources(list) {
+                if crate::canvas_paint::is_gpu_key(url) {
+                    let batches = crate::canvas_paint::take_gpu_batches(url);
+                    if !batches.is_empty() {
+                        let result = renderer.replay_canvas(url, &batches);
+                        crate::canvas_paint::gpu_replayed(url, result);
+                    }
+                } else if crate::media::is_video_key(url) {
+                    if let Some(frame) = crate::media::frame_to_upload(url, renderer.has_image(url)) {
+                        match renderer.update_video_image(url, frame.width, frame.height, &frame.rgba, frame.bgra) {
+                            Ok(()) => uploaded_count += 1,
+                            Err(e) => tracing::warn!(?e, "Failed to upload a video frame"),
+                        }
+                    }
+                }
+            }
+            #[cfg(test)]
+            {
+                self.images_uploaded += uploaded_count;
+            }
+            let _ = uploaded_count;
+            return missing;
+        }
+
         // Collect unique image URLs from display list
         // (url, image, whether it is uploaded as a mask texture)
         let mut urls_to_upload: Vec<(String, std::sync::Arc<rustkit_image::LoadedImage>, bool)> =
@@ -1010,9 +1079,6 @@ impl Presenter {
         let mut video_uploads = Vec::new();
         let mut gpu_canvases: Vec<String> = Vec::new();
 
-        // Panel edits cannot add image resources. Keep the cached image
-        // positions relative to the original buffer.
-        let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
         for (url, mask) in self.image_commands.sources(list) {
             if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
                 urls_seen.insert(url.as_str());
@@ -1124,6 +1190,9 @@ impl Presenter {
                 self.image_textures.insert(if mask { rustkit_renderer::mask_texture_key(&url_str) } else { url_str });
             }
         }
+        self.uploaded_static = missing
+            .is_empty()
+            .then(|| (Arc::downgrade(list), page_gen));
         #[cfg(test)]
         {
             self.images_uploaded += uploaded_count;

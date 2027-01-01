@@ -280,8 +280,9 @@ impl VideoDecoder {
                 }
             },
         );
-        // SAFETY: the sample buffer lives for the call; without the asynchronous flag the
-        // handler runs before the call returns, on this thread.
+        // SAFETY: the sample buffer lives for the call; without the asynchronous flag
+        // VideoToolbox runs the output handler synchronously before returning, so no
+        // extra `wait_for_asynchronous_frames()` IPC barrier is needed here.
         let status = unsafe {
             self.session.decode_frame_with_output_handler(
                 &sample,
@@ -293,8 +294,6 @@ impl VideoDecoder {
         if status != 0 {
             return Err(VtError::Os("VTDecompressionSessionDecodeFrame", status));
         }
-        // SAFETY: plain call on a live session.
-        unsafe { self.session.wait_for_asynchronous_frames() };
         let failure = self.failed.load(Ordering::Relaxed);
         if failure != 0 {
             return Err(VtError::Os("VTDecompressionOutputHandler", failure));

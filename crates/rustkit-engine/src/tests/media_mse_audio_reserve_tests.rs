@@ -341,3 +341,28 @@ fn a_play_for_a_later_load_does_not_sound_out_of_the_page() {
     assert!(!queue(&page).is_some_and(|(_, runs, _)| runs), "the clock runs");
     assert!(!page.engine.views[&page.view].media.audible());
 }
+
+/// A slow JS/layout turn (>250 ms inside one live turn, where `clock_now_ms()` stays stamped at
+/// turn start while CoreAudio advances smoothly) must adopt the live audio clock instead of
+/// rewinding and flushing the audio renderer back to the stale `wall_next`.
+#[test]
+fn a_slow_turn_does_not_rewind_or_restart_audio() {
+    let mut page = playing(4);
+    let before = number(&mut page, "r.v.currentTime");
+    // Schedule a 350 ms synchronous busy-wait inside a timer callback so it executes *during*
+    // a single `pump_live_real` turn, after `clock_now_ms()` was stamped for that turn.
+    script(
+        &mut page,
+        "setTimeout(() => { const end = Date.now() + 350; while (Date.now() < end) {} }, 0)",
+    );
+    // Run the slow turn AND several follow-up turns (to verify Turn 2 does not skip forward either).
+    run(&mut page, 700);
+    let after = number(&mut page, "r.v.currentTime");
+    assert!(after > before + 0.5, "playback advanced smoothly: {before} -> {after}");
+    assert_eq!(
+        (flushes(), starts()),
+        (0, 1),
+        "a 350 ms mid-turn stall must not flush, rewind, or restart audio"
+    );
+    in_step();
+}

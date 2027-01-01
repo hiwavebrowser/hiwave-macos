@@ -67,6 +67,12 @@ pub(crate) struct MediaStore {
     /// Each live MediaSource's SourceBuffers, by the id `mseNew` gave it; a removed buffer
     /// leaves `None` so the others keep their index.
     sources: HashMap<u32, Vec<Option<mse::SourceBuffer>>>,
+    /// Monotonic revision per MediaSource bumped whenever any buffer or metadata mutates,
+    /// allowing `poll_mse` to skip redundant JS/JSON `__rk.mseStatus` round-trips during steady playback.
+    mse_revs: HashMap<u32, u64>,
+    /// Latest playback position (`currentTime`) per MediaSource for coded-frame eviction
+    /// without crossing into JS on every frame.
+    mse_now: HashMap<u32, f64>,
     next_source: u32,
     /// The outputs that play the elements' MediaSources.
     pub(crate) sounds: HashMap<usize, std::rc::Weak<dyn mse::Sound>>,
@@ -168,6 +174,23 @@ impl MediaStore {
         Some(f(codec, &gop, shown_idx, shown))
     }
 
+    pub(crate) fn set_mse_now(&mut self, id: u32, now: f64) {
+        if now.is_finite() {
+            self.mse_now.insert(id, now);
+        }
+    }
+
+    pub(crate) fn mse_rev(&self, id: u32) -> Option<u64> {
+        self.sources
+            .contains_key(&id)
+            .then(|| self.mse_revs.get(&id).copied().unwrap_or(0))
+    }
+
+    fn bump_mse_rev(&mut self, id: u32) {
+        let rev = self.mse_revs.entry(id).or_insert(0);
+        *rev = rev.wrapping_add(1);
+    }
+
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
         let id = num(args, 3)? as u32;
         let i = num(args, 4)? as usize;
@@ -183,6 +206,8 @@ impl Drop for SourceGuard {
         if let Some(store) = self.0.upgrade() {
             if let Ok(mut store) = store.try_borrow_mut() {
                 store.sources.remove(&self.1);
+                store.mse_revs.remove(&self.1);
+                store.mse_now.remove(&self.1);
                 store.lost_audio.retain(|of| *of != self.1);
             }
         }
@@ -224,6 +249,54 @@ fn take_append_bytes(store: &MediaStore, arg: Option<&JsValue>) -> Vec<u8> {
     }
 }
 
+fn mse_append(store: &mut MediaStore, args: &[JsValue]) -> JsValue {
+    let (start, end) = (
+        num(args, 5).unwrap_or(0.0),
+        num(args, 6).unwrap_or(f64::INFINITY),
+    );
+    let source_id = num(args, 3).map(|id| id as u32);
+    let bytes = take_append_bytes(store, args.get(7));
+    let Some(sb) = store.buffer(args) else {
+        return JsValue::Null;
+    };
+    sb.append_window = start..end;
+    let result = sb.append(&bytes);
+    // MEDIA trace (RUST_LOG=media_trace=debug): what each append brought.
+    tracing::debug!(
+        target: "media_trace",
+        source = num(args, 3).unwrap_or(-1.0),
+        buffer = num(args, 4).unwrap_or(-1.0),
+        bytes = bytes.len(),
+        ok = result.is_ok(),
+        init = result.as_ref().is_ok_and(|d| d.init.is_some()),
+        frames = result.as_ref().map_or(0, |d| d.frames),
+        buffered = ?sb.buffered(false),
+        "mse append"
+    );
+    let out = match result {
+        Ok(done) => {
+            let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
+            // The video size an init segment gives (the element's `resize`).
+            let video = done.init.and_then(|i| i.video);
+            JsValue::String(format!(
+                "{{\"init\":{},\"duration\":{},\"offset\":{},\"video\":{}}}",
+                done.init.is_some(),
+                duration.map_or("null".into(), |d| d.to_string()),
+                sb.timestamp_offset,
+                video.map_or("null".into(), |(w, h)| format!("[{w},{h}]"))
+            ))
+        }
+        Err(_) => {
+            sb.reset_parser();
+            JsValue::Null
+        }
+    };
+    if let Some(id) = source_id {
+        store.bump_mse_rev(id);
+    }
+    out
+}
+
 /// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
 fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
     match op {
@@ -231,28 +304,42 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             store.next_source += 1;
             let id = store.next_source;
             store.sources.insert(id, Vec::new());
+            store.bump_mse_rev(id);
             JsValue::Number(id as f64)
+        }
+        "mseDirty" => {
+            if let Some(id) = num(args, 3) {
+                store.bump_mse_rev(id as u32);
+            }
+            JsValue::Undefined
         }
         // `(id)`: the new buffer's index.
         "mseAdd" => {
-            let Some(list) = num(args, 3).and_then(|id| store.sources.get_mut(&(id as u32))) else {
+            let Some(id) = num(args, 3).map(|id| id as u32) else {
+                return JsValue::Undefined;
+            };
+            let Some(list) = store.sources.get_mut(&id) else {
                 return JsValue::Undefined;
             };
             list.push(Some(mse::SourceBuffer::new()));
-            JsValue::Number((list.len() - 1) as f64)
+            let idx = (list.len() - 1) as f64;
+            store.bump_mse_rev(id);
+            JsValue::Number(idx)
         }
         // `(id, index)`.
         "mseDrop" => {
             if let (Some(id), Some(i)) = (num(args, 3), num(args, 4)) {
+                let id = id as u32;
                 if let Some(slot) = store
                     .sources
-                    .get_mut(&(id as u32))
+                    .get_mut(&id)
                     .and_then(|l| l.get_mut(i as usize))
                 {
                     let had = slot.take();
-                    if had.is_some_and(|b| b.codec(false).is_some()) && !store.lost_audio.contains(&(id as u32)) {
-                        store.lost_audio.push(id as u32);
+                    if had.is_some_and(|b| b.codec(false).is_some()) && !store.lost_audio.contains(&id) {
+                        store.lost_audio.push(id);
                     }
+                    store.bump_mse_rev(id);
                 }
             }
             JsValue::Undefined
@@ -278,48 +365,7 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         // stashed key from `__rk.stashBytes` (zero string conversion) or a binary string
         // (`__rk.binaryDecode`). Returns `{"init": bool, "duration": n|null, "offset": n}`
         // as JSON, or `null` when the bytes do not parse (the append error algorithm).
-        "mseAppend" => {
-            let (start, end) = (
-                num(args, 5).unwrap_or(0.0),
-                num(args, 6).unwrap_or(f64::INFINITY),
-            );
-            let bytes = take_append_bytes(store, args.get(7));
-            let Some(sb) = store.buffer(args) else {
-                return JsValue::Null;
-            };
-            sb.append_window = start..end;
-            let result = sb.append(&bytes);
-            // MEDIA trace (RUST_LOG=media_trace=debug): what each append brought.
-            tracing::debug!(
-                target: "media_trace",
-                source = num(args, 3).unwrap_or(-1.0),
-                buffer = num(args, 4).unwrap_or(-1.0),
-                bytes = bytes.len(),
-                ok = result.is_ok(),
-                init = result.as_ref().is_ok_and(|d| d.init.is_some()),
-                frames = result.as_ref().map_or(0, |d| d.frames),
-                buffered = ?sb.buffered(false),
-                "mse append"
-            );
-            match result {
-                Ok(done) => {
-                    let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
-                    // The video size an init segment gives (the element's `resize`).
-                    let video = done.init.and_then(|i| i.video);
-                    JsValue::String(format!(
-                        "{{\"init\":{},\"duration\":{},\"offset\":{},\"video\":{}}}",
-                        done.init.is_some(),
-                        duration.map_or("null".into(), |d| d.to_string()),
-                        sb.timestamp_offset,
-                        video.map_or("null".into(), |(w, h)| format!("[{w},{h}]"))
-                    ))
-                }
-                Err(_) => {
-                    sb.reset_parser();
-                    JsValue::Null
-                }
-            }
-        }
+        "mseAppend" => mse_append(store, args),
         // `(key)`: drop stashed appendBuffer bytes when an append is aborted/removed.
         "mseDropBytes" => {
             if let (Some(key), Some(stash)) = (num(args, 3), store.byte_stash.as_ref()) {
@@ -330,7 +376,12 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         // `(id, index, now, bytes)`: coded frame eviction before an append of `bytes`
         // bytes with the element at `now`; false when there is no room.
         "mseEvict" => {
-            let (now, bytes) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
+            let id = num(args, 3).map(|id| id as u32);
+            let fallback_now = num(args, 5).unwrap_or(0.0);
+            let now = id
+                .and_then(|id| store.mse_now.get(&id).copied())
+                .unwrap_or(fallback_now);
+            let bytes = num(args, 6).unwrap_or(0.0);
             match store.buffer(args) {
                 Some(sb) => JsValue::Boolean(sb.evict(now, bytes as usize)),
                 None => JsValue::Boolean(true),
@@ -338,16 +389,24 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         }
         // `(id, index, start, end)`.
         "mseRemove" => {
+            let source_id = num(args, 3).map(|id| id as u32);
             let (start, end) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
             if let Some(sb) = store.buffer(args) {
                 sb.remove(start, end);
+            }
+            if let Some(id) = source_id {
+                store.bump_mse_rev(id);
             }
             JsValue::Undefined
         }
         // `(id, index)`: abort()'s reset parser state.
         "mseReset" => {
+            let source_id = num(args, 3).map(|id| id as u32);
             if let Some(sb) = store.buffer(args) {
                 sb.reset_parser();
+            }
+            if let Some(id) = source_id {
+                store.bump_mse_rev(id);
             }
             JsValue::Undefined
         }

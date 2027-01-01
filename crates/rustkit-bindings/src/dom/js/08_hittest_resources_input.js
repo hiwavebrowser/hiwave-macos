@@ -188,6 +188,13 @@
     }
     // The media element `id` (web_mse.js ties an attached MediaSource to it).
     __rk.mediaElement = function (id) { return wrap(id); };
+    // Fast-path quiet `currentTime` update: avoids JSON.stringify + JSON.parse 60x/sec during playback.
+    __rk.mediaTime = function (id, t) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (!target) return;
+        var st = mediaStates.get(target);
+        if (st) st.t = t;
+    };
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;

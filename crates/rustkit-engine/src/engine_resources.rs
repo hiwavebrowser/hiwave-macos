@@ -1424,8 +1424,13 @@ impl Engine {
             if bindings.media_load_pending(node) {
                 continue;
             }
+            bindings.set_mse_now(source, now);
+            let rev = bindings.mse_rev(source);
+            if !media.mse_needs_status(node, rev, held) {
+                continue;
+            }
             let status = bindings.mse_status(source, now, held).ok().flatten();
-            resized |= media.mse_status(node, status.as_deref());
+            resized |= media.mse_status(node, status.as_deref(), rev, held);
         }
         resized
     }
@@ -1620,20 +1625,30 @@ impl Engine {
         }
         // A playing element's position moved with no event: pushed so its getters read
         // it (taken before the events, which carry their own state).
-        let quiet = view.media.take_quiet_states();
-        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
-            let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
-            for (node, state) in quiet {
-                if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
-                    debug!(?id, error = %e, "media state failed");
-                }
-            }
-            if fired > 0 {
-                inspector_glue::drain_errors(bindings, &view.inspector, "media");
-            }
-        }
+        Self::flush_media_updates(view, id);
         self.sync_tab_audible(id);
         tick
+    }
+
+    fn flush_media_updates(view: &mut ViewState, id: EngineViewId) {
+        let (quiet_states, quiet_times) = view.media.take_quiet_updates();
+        let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) else {
+            return;
+        };
+        let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
+        for (node, state) in quiet_states {
+            if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
+                debug!(?id, error = %e, "media state failed");
+            }
+        }
+        for (node, time) in quiet_times {
+            if let Err(e) = bindings.set_media_time(node, time) {
+                debug!(?id, error = %e, "media time failed");
+            }
+        }
+        if fired > 0 {
+            inspector_glue::drain_errors(bindings, &view.inspector, "media");
+        }
     }
 
     /// VT2: a tab playing sound keeps full-rate timers while hidden, as Chrome's does, whichever of

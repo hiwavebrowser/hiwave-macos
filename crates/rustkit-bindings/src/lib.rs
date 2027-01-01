@@ -683,7 +683,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaTime", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -3219,6 +3219,23 @@ impl DomBindings {
         let state = state.unwrap_or("");
         self.host_turn_with("return __rk.mediaEvent(+__a[0], __a[1] || null, __a[2] || null);", &[&node, &event, &state])?;
         Ok(())
+    }
+
+    /// Fast-path quiet `currentTime` push: updates `st.t` without JSON serialization/parsing.
+    pub fn set_media_time(&self, node: usize, time: f64) -> Result<(), BindingError> {
+        let time = if time.is_finite() { time } else { 0.0 };
+        self.host_bookkeeping_with("return __rk.mediaTime(+__a[0], +__a[1]);", &[&node, &time])?;
+        Ok(())
+    }
+
+    /// Updates MediaSource `id`'s eviction cursor in Rust without entering JS.
+    pub fn set_mse_now(&self, id: u32, now: f64) {
+        self.media.borrow_mut().set_mse_now(id, now);
+    }
+
+    /// Monotonic mutation revision of MediaSource `id`, or `None` once dropped.
+    pub fn mse_rev(&self, id: u32) -> Option<u64> {
+        self.media.borrow().mse_rev(id)
     }
 
     /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource

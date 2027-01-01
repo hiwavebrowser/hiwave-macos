@@ -90,6 +90,7 @@
         var m = STATE.get(ms);
         if (m.readyState === 'ended') {
             m.readyState = 'open';
+            call(0, 0, 'mseDirty', m.id);
             fireLater(ms, 'sourceopen');
         }
     }
@@ -305,6 +306,7 @@
             if (list.length) m.duration = list[list.length - 1][1];
         }
         m.readyState = 'ended';
+        call(0, 0, 'mseDirty', m.id);
         fireLater(ms, 'sourceended');
     }
     class MediaSource extends ET {
@@ -339,6 +341,7 @@
                 throw dom("Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.", 'InvalidStateError');
             }
             st.duration = v;
+            call(0, 0, 'mseDirty', st.id);
         }
         addSourceBuffer(type) {
             var st = state(this);
@@ -418,6 +421,7 @@
         var st = STATE.get(ms);
         if (!st || st.readyState !== 'closed') return false;
         st.readyState = 'open';
+        call(0, 0, 'mseDirty', st.id);
         fireLater(ms, 'sourceopen');
         return true;
     };
@@ -474,6 +478,7 @@
         m.duration = NaN;
         m.init = false;
         m.video = null;
+        call(0, 0, 'mseDirty', m.id);
         var active = state(m.active).items;
         while (active.length) {
             active.pop();
@@ -504,7 +509,10 @@
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
         var ms = attached(id);
-        if (ms) STATE.get(ms).errored = true;
+        if (ms) {
+            STATE.get(ms).errored = true;
+            call(0, 0, 'mseDirty', id);
+        }
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
     // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
