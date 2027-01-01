@@ -1,6 +1,6 @@
 {
  "chrome": "148.0.0.0",
- "setup": "var ran = 0, names = 'push slice splice indexOf concat filter forEach'.split(' ');for (var i = 0; i < names.length; i++) Array.prototype[names[i]] = function () { ran++; return 0; };Array.prototype[Symbol.iterator] = function () { ran++; return { next: function () { return { done: true }; } }; };for (i = 0; i < 4; i++) Object.defineProperty(Array.prototype, i, { get: function () { ran++; }, set: function () { ran++; }, configurable: true });function put(name, value, run) { Object.prototype[name] = value; try { return run(); } finally { delete Object.prototype[name]; } }ran = 0; 0",
+ "setup": "var ran = 0, names = 'push slice splice indexOf concat filter forEach'.split(' ');for (var i = 0; i < names.length; i++) Array.prototype[names[i]] = function () { ran++; return 0; };Array.prototype[Symbol.iterator] = function () { ran++; return { next: function () { return { done: true }; } }; };for (i = 0; i < 4; i++) Object.defineProperty(Array.prototype, i, { get: function () { ran++; }, set: function () { ran++; }, configurable: true });function counted(p, k) { var f = p[k]; p[k] = function () { ran++; return f.apply(this, arguments); }; }counted(WeakMap.prototype, 'get'); counted(WeakMap.prototype, 'set'); counted(WeakMap.prototype, 'has'); counted(WeakSet.prototype, 'has'); counted(WeakSet.prototype, 'add');function put(name, value, run) { Object.prototype[name] = value; try { return run(); } finally { delete Object.prototype[name]; } }ran = 0; 0",
  "cases": [
   {
    "name": "heard in order; one goes and one comes while they run",
@@ -130,6 +130,76 @@
     "a 0",
     "a 0",
     "a 0"
+   ]
+  },
+  {
+   "name": "a getter for capture that adds the same listener, while another runs",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } function a() { s += 'a'; n.removeEventListener('x', a); n.addEventListener('x', b, { get capture() { n.addEventListener('x', b); n.addEventListener('x', c); return false; } }); } n.addEventListener('x', a); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0"
+   ]
+  },
+  {
+   "name": "a getter for passive that adds the same listener, while another runs",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } function a() { s += 'a'; n.removeEventListener('x', a); n.addEventListener('x', b, { get passive() { n.addEventListener('x', b); n.addEventListener('x', c); return false; } }); } n.addEventListener('x', a); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0"
+   ]
+  },
+  {
+   "name": "a getter for signal that adds the same listener, while another runs",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } function a() { s += 'a'; n.removeEventListener('x', a); n.addEventListener('x', b, { get signal() { n.addEventListener('x', b); n.addEventListener('x', c); return undefined; } }); } n.addEventListener('x', a); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0"
+   ]
+  },
+  {
+   "name": "a getter for once that adds the same listener, while another runs",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } function a() { s += 'a'; n.removeEventListener('x', a); n.addEventListener('x', b, { get once() { n.addEventListener('x', b); n.addEventListener('x', c); return false; } }); } n.addEventListener('x', a); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0",
+    "a|bc 0"
+   ]
+  },
+  {
+   "name": "a getter for passive that adds the same listener",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } n.addEventListener('x', b, { get passive() { n.addEventListener('x', b); n.addEventListener('x', c); return false; } }); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "bc|bc 0",
+    "bc|bc 0",
+    "bc|bc 0",
+    "bc|bc 0"
+   ]
+  },
+  {
+   "name": "a getter for capture that removes another listener, while one runs",
+   "js": "(function () { var n = T.createElement('i'), s = ''; function b() { s += 'b'; } function c() { s += 'c'; } function d() { s += 'd'; } function a() { s += 'a'; n.removeEventListener('x', a); n.removeEventListener('x', c, { get capture() { n.removeEventListener('x', b); return false; } }); } n.addEventListener('x', a); n.addEventListener('x', b); n.addEventListener('x', c); n.addEventListener('x', d); n.dispatchEvent(new Event('x')); s += '|'; n.dispatchEvent(new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "ad|d 0",
+    "ad|d 0",
+    "ad|d 0",
+    "ad|d 0"
+   ]
+  },
+  {
+   "name": "the order the options are read in",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var o = {}; function look(k, v) { Object.defineProperty(o, k, { get: function () { s += k[0]; return v; } }); } look('signal', undefined); look('passive', false); look('once', false); look('capture', false); n.addEventListener('x', function () {}, o); s += '|'; n.removeEventListener('x', function () {}, o); return s + ' ' + ran; })()",
+   "answers": [
+    "cops|c 0",
+    "cops|c 0",
+    "cops|c 0",
+    "cops|c 0"
    ]
   }
  ],

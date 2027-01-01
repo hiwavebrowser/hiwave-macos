@@ -239,6 +239,28 @@ fn listeners_are_kept_apart_from_the_pages_prototypes() {
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// A `wheel` listener added through one window and removed through another is counted off where it was counted: the
+/// other window's next listener of its own is still one that can hear and cancel the wheel.
+#[test]
+fn a_wheel_listener_another_window_removes_is_counted_off_where_it_was_added() {
+    let (parent, _doc) = parent();
+    let child = child_of(&parent);
+    parent.expose_window("child", &child).unwrap();
+    for (type_, options) in [("wheel", "{ passive: false }"), ("mousewheel", "{ passive: false }"), ("wheel", "{ passive: true }")] {
+        let says = |window: &DomBindings| (window.wants_wheel(), window.wheel_blocking());
+        let heard = (true, options.contains("false"));
+        ev(&parent, &format!("var f = function () {{}}; document.addEventListener('{type_}', f, {options}); 0"));
+        assert_eq!(says(&parent), heard, "{type_} {options}: added");
+        ev(&parent, &format!("child.EventTarget.prototype.removeEventListener.call(document, '{type_}', f); 0"));
+        ev(&child, &format!("var f = function () {{}}; document.addEventListener('{type_}', f, {options}); 0"));
+        assert_eq!(says(&child), heard, "{type_} {options}: the other window's own");
+        ev(&child, &format!("document.removeEventListener('{type_}', f); 0"));
+        assert_eq!(says(&child), (false, false), "{type_} {options}: and none again");
+        ev(&parent, &format!("document.addEventListener('{type_}', f, {options}); document.removeEventListener('{type_}', f); 0"));
+        assert_eq!(says(&parent), (false, false), "{type_} {options}: none where it was added");
+    }
+}
+
 /// `stopPropagation()`, `stopImmediatePropagation()` and `composedPath()`
 /// work on an event of one window dispatched in the other, and a stop does
 /// not outlive the dispatch.
