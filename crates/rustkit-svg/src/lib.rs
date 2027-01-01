@@ -2556,6 +2556,37 @@ fn parse_svg_color(s: &str) -> Option<Color> {
     }
 }
 
+/// How deep containers (`g`, `a`, `svg`, `defs`, `symbol`) may nest. The reader takes a container's content with
+/// a call of its own, and so do the passes over the tree it builds; images are read on threads with a small
+/// stack. Content nested deeper is left out.
+const MAX_CONTAINER_DEPTH: u32 = 64;
+
+thread_local! {
+    static CONTAINER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One level of container nesting, given back when dropped.
+struct ContainerLevel;
+
+impl ContainerLevel {
+    /// `None` at the bound.
+    fn enter() -> Option<Self> {
+        CONTAINER_DEPTH.with(|d| {
+            if d.get() >= MAX_CONTAINER_DEPTH {
+                return None;
+            }
+            d.set(d.get() + 1);
+            Some(ContainerLevel)
+        })
+    }
+}
+
+impl Drop for ContainerLevel {
+    fn drop(&mut self) {
+        CONTAINER_DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
 /// Parse SVG content into elements.
 fn parse_svg_content(
     xml: &str,
@@ -2564,6 +2595,9 @@ fn parse_svg_content(
     viewport: (f32, f32),
 ) -> Result<SvgElement, SvgError> {
     let mut group = SvgGroup::new();
+    let Some(_level) = ContainerLevel::enter() else {
+        return Ok(SvgElement::Group(group));
+    };
     let lower = xml.to_ascii_lowercase();
 
     // Simple element parsing
