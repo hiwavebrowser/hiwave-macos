@@ -382,3 +382,49 @@ fn a_lazy_canvas_keeps_its_records_with_the_built_ins_of_realm_creation() {
         "9|1|4|1|true|"
     );
 }
+
+/// A `wheel` listener on a window's own target counts for that window, whichever window's function adds or removes it.
+#[test]
+fn a_wheel_listener_counts_for_the_window_of_its_target() {
+    let (parent, _doc) = parent();
+    let child = child_of(&parent);
+    parent.expose_window("child", &child).unwrap();
+    let says = || [&parent, &child].map(|w| (w.wants_wheel(), w.wheel_blocking()));
+    let none = (false, false);
+    for target in ["child.document.getElementById('c')", "child.document", "child"] {
+        let call = |what: &str| {
+            ev(&parent, &format!("var f = f || function () {{}}; EventTarget.prototype.{what}EventListener.call({target}, 'wheel', f, {{ passive: false }}); 0"));
+        };
+        call("add");
+        assert_eq!(says(), [none, (true, true)], "{target}: added");
+        call("remove");
+        assert_eq!(says(), [none, none], "{target}: removed");
+    }
+}
+
+/// The events the engine sends reach their listeners as in Chrome 148, trusted, whatever a page has put in place of
+/// `dispatchEvent`, of the event constructors and of `Reflect`, and none of it runs.
+#[test]
+fn the_engines_events_pass_by_what_a_page_replaced() {
+    let (b, _doc) = parent();
+    b.set_location(&Url::parse("https://site.test/").unwrap()).unwrap();
+    ev(
+        &b,
+        "var ran = [], heard = {}, send = EventTarget.prototype.dispatchEvent; \
+         function hear(t, type) { t.addEventListener(type, function (e) { heard[type + ' ' + e.isTrusted + ' ' + Object.prototype.toString.call(e)] = 1; }); } \
+         EventTarget.prototype.dispatchEvent = function (e) { ran.push(e.type); return send.call(this, e); }; \
+         ['PopStateEvent', 'HashChangeEvent', 'StorageEvent', 'ProgressEvent'].forEach(function (n) { window[n] = function () { ran.push(n); }; }); \
+         ['get', 'has', 'getOwnPropertyDescriptor'].forEach(function (n) { Reflect[n] = function () { ran.push(n); }; }); \
+         var d = document.body.appendChild(document.createElement('dialog')), i = document.body.appendChild(document.createElement('input')); \
+         i.required = true; hear(window, 'popstate'); hear(window, 'hashchange'); hear(window, 'storage'); hear(d, 'close'); hear(i, 'invalid'); \
+         history.pushState(1, '', '#a'); history.pushState(2, '', '#b'); history.back(); d.showModal(); d.close(); i.checkValidity(); \
+         var r = new FileReader(); hear(r, 'load'); r.readAsText(new Blob(['a'])); 0",
+    );
+    b.dispatch_storage_event(Some("k"), None, Some("v"), "https://site.test/").unwrap();
+    b.run_timers(100, 100).unwrap();
+    assert_eq!(
+        ev(&b, "Object.keys(heard).sort().join(', ') + ' | ' + ran.join()"),
+        "close true [object Event], hashchange true [object HashChangeEvent], invalid true [object Event], \
+         load true [object ProgressEvent], popstate true [object PopStateEvent], storage true [object StorageEvent] | "
+    );
+}

@@ -201,6 +201,96 @@
     "cops|c 0",
     "cops|c 0"
    ]
+  },
+  {
+   "name": "this window's dispatchEvent: the phases",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } on(m, 'b', false); on(m, 'c', true); on(n, 'B', false); on(n, 'C', true); q = send(m, new Event('x', { bubbles: true })); s += q; q = send(m, new Event('x')); s += q; return s + ' ' + ran; })()",
+   "answers": [
+    "C1c2b2B3trueC1c2b2true 0",
+    "C1c2b2B3trueC1c2b2true 0",
+    "C1c2b2B3trueC1c2b2true 0",
+    "C1c2b2B3trueC1c2b2true 0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: the target and the path",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } n.addEventListener('x', function (e) { s += (e.target === m) + ',' + (e.currentTarget === n) + ',' + e.composedPath().length + ',' + (e.composedPath()[1] === n); }); var e = new Event('x', { bubbles: true }); send(m, e); s += ',' + (e.target === m) + ',' + e.currentTarget + ',' + e.composedPath().length; return s + ' ' + ran; })()",
+   "answers": [
+    "true,true,2,true,true,null,0 0",
+    "true,true,2,true,true,null,0 0",
+    "true,true,2,true,true,null,0 0",
+    "true,true,2,true,true,null,0 0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: on<type> handlers, one cancels and one stops",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } m.onclick = function (e) { s += 'm' + (this === m); e.preventDefault(); }; n.onclick = function (e) { s += 'n'; }; q = send(m, new Event('click', { bubbles: true, cancelable: true })); s += q; m.onclick = function (e) { s += 'm'; e.stopPropagation(); }; q = send(m, new Event('click', { bubbles: true })); s += q; return s + ' ' + ran; })()",
+   "answers": [
+    "mtruenfalsemtrue 0",
+    "mtruenfalsemtrue 0",
+    "mtruenfalsemtrue 0",
+    "mtruenfalsemtrue 0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: not an event, and an event under way",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } try { send(m, {}); } catch (e) { s += e instanceof TypeError; } m.addEventListener('x', function (e) { try { send(m, e); } catch (x) { s += ',' + x.name + ',' + (x instanceof DOMException); } }); send(m, new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "true,InvalidStateError,true 0",
+    "true,InvalidStateError,true 0",
+    "true,InvalidStateError,true 0",
+    "true,InvalidStateError,true 0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: from a shadow tree",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } m = T.createElement('span'); n.appendChild(m); var r = m.attachShadow({ mode: 'open' }), i = T.createElement('i'); r.appendChild(i); m.addEventListener('x', function (e) { s += (e.target === m) + ',' + e.eventPhase + ',' + e.composedPath().length + ' '; }); send(i, new Event('x', { bubbles: true, composed: true })); send(i, new Event('x', { bubbles: true })); return s + ' ' + ran; })()",
+   "answers": [
+    "true,2,4  0",
+    "true,2,4  0",
+    "true,2,4  0",
+    "true,2,4  0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: a check box",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } m = T.createElement('input'); m.type = 'checkbox'; m.addEventListener('click', function () { s += m.checked; }); m.click(); send(m, new MouseEvent('click')); s += ',' + m.checked; send(m, new Event('click')); s += ',' + m.checked; return s + ' ' + ran; })()",
+   "answers": [
+    "truefalse,falsefalse,false 0",
+    "truefalse,falsefalse,false 0",
+    "truefalse,falsefalse,false 0",
+    "truefalse,falsefalse,false 0"
+   ]
+  },
+  {
+   "name": "this window's dispatchEvent: on the document's window",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } var w = T.defaultView; function l(e) { s += [e.eventPhase, this === w, e.target === w] + ' '; } w.addEventListener('x', l); w.addEventListener('x', l, true); send(w, new Event('x')); w.removeEventListener('x', l); w.removeEventListener('x', l, true); send(w, new Event('x')); return s + ' ' + ran; })()",
+   "answers": [
+    "2,true,true 2,true,true  0",
+    "2,true,true 2,true,true  0",
+    "2,true,true 2,true,true  0",
+    "2,true,true 2,true,true  0"
+   ]
+  },
+  {
+   "name": "a frozen event",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } on(n, 'B', false); on(m, 'b', false); m.addEventListener('x', function (e) { e.stopPropagation(); }); q = send(m, Object.freeze(new Event('x', { bubbles: true }))); s += q; return s + ' ' + ran; })()",
+   "answers": [
+    "b2true 0",
+    "b2true 0",
+    "b2true 0",
+    "b2true 0"
+   ]
+  },
+  {
+   "name": "this window's addEventListener: passive where it is left out",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var t = [T.defaultView, T, T.documentElement, T.body, n], i; for (i = 0; i !== t.length; i++) { (function (t) { function l(e) { e.preventDefault(); } EventTarget.prototype.addEventListener.call(t, 'touchmove', l); var e = new Event('touchmove', { cancelable: true }); t.dispatchEvent(e); s += e.defaultPrevented + ' '; t.removeEventListener('touchmove', l); })(t[i]); } return s + ' ' + ran; })()",
+   "answers": [
+    "false false false false true  0",
+    "false false false false true  0",
+    "false false false false true  0",
+    "false false false false true  0"
+   ]
   }
  ],
  "places": [
