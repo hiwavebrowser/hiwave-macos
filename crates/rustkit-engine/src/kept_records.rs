@@ -36,14 +36,16 @@ pub(crate) const MOVED: &str = "animated when the tree was kept";
 pub(crate) const PATCHED: &str = "put in while other things were around";
 
 /// Why the kept box tree cannot take in a build of some elements only, if it cannot: something no write is on record
-/// for changed since it was built (`Surroundings`), a float did (`BuildFacts::floats_moved`), or the sizes of containers
-/// had not settled.
+/// for changed since it was built (`Surroundings`), a float did (`BuildFacts::floats_moved`), the sizes of containers
+/// had not settled, or an svg's paint moves.
 pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surroundings) -> Option<&'static str> {
     let unsettled = lay.script_unlaid_unsettled.get().then_some(UNSETTLED);
     let moved = lay.container_facts.borrow().floats_moved.then_some(FLOATS_MOVED);
     let before = lay.script_unlaid_around.borrow();
     let other = before.as_ref().filter(|before| *before != around).map(|before| before.first_difference(around));
-    [unsettled, other, moved].into_iter().flatten().find(|why| counts(why))
+    // An svg's moving paint is in its raster, not in a box that could be built alone.
+    let svg = (lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get()).then_some(SVG_MOVES);
+    [unsettled, other, moved, svg].into_iter().flatten().find(|why| counts(why))
 }
 
 /// Whether the check that says `why` counts. Always, but for tests that show what goes wrong without it.

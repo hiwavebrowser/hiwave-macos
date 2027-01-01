@@ -724,11 +724,6 @@ impl layout_ctx::LayoutCtx {
         if let Some(why) = kept_records::outdated(lay, around) {
             return miss(why);
         }
-        // An svg's moving paint is in its raster, not in a box that could be built alone.
-        let svg_moves = lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get();
-        if svg_moves && kept_records::counts(kept_records::SVG_MOVES) {
-            return miss(kept_records::SVG_MOVES);
-        }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
         if self.image_generation(lay) != lay.script_unlaid_images.get() {
