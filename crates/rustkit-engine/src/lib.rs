@@ -2877,7 +2877,7 @@ impl ViewState {
             || self.layout.is_none() || self.display_list.is_none()
             || self.pending_dirty.is_some() || !self.relayout_pending.is_empty()
             || self.pointer_restyle || self.lay.forced_tree.borrow().is_some()
-            || incremental_layout::mode() != incremental_layout::Mode::Off || !retained_styles_off()
+            || incremental_layout::mode() != incremental_layout::Mode::Off
             || forced_reuse::animations_refuse(&self.lay).is_some()
         {
             return false;

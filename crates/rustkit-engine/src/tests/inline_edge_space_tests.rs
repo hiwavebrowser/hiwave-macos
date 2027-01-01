@@ -66,7 +66,7 @@ fn a_restyled_inline_has_the_spaces_a_fresh_page_has() {
         "b.textContent=''", "b.textContent=' two '", "c.textContent='three'", "k.style.fontWeight='bold'",
         "k.className='pre'", "j.style.fontSize='20px'", "k.className=''", "k.textContent=' '", "k.textContent='x '",
     ];
-    set_script_splice_for_test(Some(ScriptSplice::Verify));
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
     let differences = splice_mismatches_for_test();
     let (mut engine, view) = engine_with(PAGE);
     // The first write keeps the box tree that the later ones build into.
@@ -85,7 +85,7 @@ fn a_restyled_inline_has_the_spaces_a_fresh_page_has() {
             wrong.push(format!("{write}:\n  restyled {got}\n  fresh    {want}"));
         }
     }
-    set_script_splice_for_test(None);
+    set_retained_styles_for_test(None);
     assert!(wrong.is_empty(), "{} of {} wrong\n{}", wrong.len(), writes.len(), wrong.join("\n"));
     assert_eq!(splice_mismatches_for_test() - differences, 0, "no splice differs from a full build");
 }

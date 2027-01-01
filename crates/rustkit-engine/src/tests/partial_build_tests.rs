@@ -6,8 +6,7 @@
 //! alike after every step.
 //!
 //! `RUSTKIT_PARTIAL_SEEDS=<n>` runs every page with that many seeds, `RUSTKIT_PARTIAL_DIR=<dir>` other pages, `RUSTKIT_PARTIAL_KINDS=<a,b>`
-//! only some kinds of write. With `RUSTKIT_RETAINED_STYLES=boxes` it checks kept box trees, which are off by default: a
-//! kind of write may use them when this finds nothing for it.
+//! only some kinds of write. A kind of write may use the kept box tree when this finds nothing for it.
 
 use super::*;
 use crate::restyle_plan::splices_for_test;

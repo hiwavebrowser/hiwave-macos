@@ -988,7 +988,6 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         // A removal may consume the saved tree without retaining a new one.
         let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
-        let splicing = splice.is_some() && SCRIPT_SPLICE_ACTIVE.with(std::cell::Cell::get);
         let mut spliced_single = false;
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -1013,13 +1012,12 @@ impl layout_ctx::LayoutCtx {
                 let full_build = || {
                     work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
-                    if retained_styles_mode().keeps_boxes() || splicing {
+                    if retained_styles_mode().keeps_boxes() {
                         number_in_document_order(&mut tree);
                     }
                     tree
                 };
-                let verify = retained_styles_mode() == RetainedStyles::BoxesVerify
-                    || (splicing && script_splice_mode() == ScriptSplice::Verify);
+                let verify = retained_styles_mode() == RetainedStyles::BoxesVerify;
                 match spliced {
                     Some(spliced) if verify => {
                         // What the animation state's sweep would drop if the build ended with the

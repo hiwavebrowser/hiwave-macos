@@ -40,7 +40,7 @@ fn differences(mode: Option<RetainedStyles>) -> Vec<String> {
 
 #[test]
 fn transitions_beside_reads_are_chromes() {
-    let wrong = differences(None);
+    let wrong = differences(Some(RetainedStyles::Off));
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 

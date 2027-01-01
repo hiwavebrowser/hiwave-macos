@@ -702,41 +702,37 @@ pub(crate) fn cascades_for_test() -> usize {
     CASCADES.with(std::cell::Cell::get)
 }
 
-/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES` keeps each view's per-element styles from one build to
-/// the next across script writes, and replays an element's style when nothing it depends on was
-/// written: `on`, `verify` (cascade anyway and count the replays that would differ), or `off`
-/// (default) (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1).
+/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES`. Each view keeps its elements' styles and the box tree of its last
+/// build. A build after script's writes makes only the elements the writes reached and puts them into that
+/// tree, and replays the style of every element nothing was written for
+/// (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1, PR 3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RetainedStyles {
+    /// `off`: every build makes the whole page. What the other two are compared with.
     Off,
-    On,
-    Verify,
-    /// `On`, and the view keeps its last build's box tree too: a relayout builds the elements the
-    /// writes reached and splices them into it (TREE-REUSE, `INCREMENTAL_RESTYLE.md` PR 3).
+    /// The default.
     Boxes,
-    /// `Boxes`, checked: every element cascades (as `Verify`), and after each splice a full build
-    /// runs beside it; the two box trees are compared and the first difference is logged and
-    /// counted, and the full build's tree is the one laid out. The gate for turning `Boxes` on.
+    /// `boxes-verify`: `Boxes`, checked. Every element cascades, and replays that would differ are
+    /// counted; after each splice a full build runs beside it, the two box trees are compared, the
+    /// first difference is logged and counted, and the full build's tree is the one laid out.
     BoxesVerify,
 }
 
 impl RetainedStyles {
     pub(crate) fn keeps_boxes(self) -> bool {
-        matches!(self, RetainedStyles::Boxes | RetainedStyles::BoxesVerify)
+        self != RetainedStyles::Off
     }
 
     pub(crate) fn verifies(self) -> bool {
-        matches!(self, RetainedStyles::Verify | RetainedStyles::BoxesVerify)
+        self == RetainedStyles::BoxesVerify
     }
 }
 
 pub(crate) fn retained_styles_from(value: Option<&str>) -> RetainedStyles {
     match value {
-        Some("on") | Some("1") => RetainedStyles::On,
-        Some("verify") => RetainedStyles::Verify,
-        Some("boxes") => RetainedStyles::Boxes,
+        Some("off") | Some("0") => RetainedStyles::Off,
         Some("boxes-verify") => RetainedStyles::BoxesVerify,
-        _ => RetainedStyles::Off,
+        _ => RetainedStyles::Boxes,
     }
 }
 
@@ -746,46 +742,6 @@ thread_local! {
     /// (`Engine::flush_script_dom_writes`), so something can happen between a
     /// task's forced layout and its relayout (FORCED-LAYOUT-REUSE).
     pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// MM-COUNT-CHANGE-FRAMES: `RUSTKIT_SCRIPT_SPLICE`: `on` (default), `verify` (a full build beside
-/// every splice, the two compared, the full build's tree laid out) or `0`/`off`. Reaches only the
-/// writes the script short path takes (`script_restyle_roots`) while `RUSTKIT_RETAINED_STYLES` is off.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ScriptSplice {
-    Off,
-    On,
-    Verify,
-}
-
-pub(crate) fn script_splice_mode() -> ScriptSplice {
-    #[cfg(test)]
-    if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
-        return mode;
-    }
-    env_once!(ScriptSplice, match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
-        Some("0") | Some("off") => ScriptSplice::Off,
-        Some("verify") => ScriptSplice::Verify,
-        _ => ScriptSplice::On,
-    })
-}
-
-thread_local! {
-    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
-    /// read's or a retained-styles mode's: its builds number elements in document order and
-    /// `verify` checks them.
-    pub(crate) static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SCRIPT_SPLICE_TEST: std::cell::Cell<Option<ScriptSplice>> = const { std::cell::Cell::new(None) };
-}
-
-/// Run this thread's relayouts with the script splice `mode`; `None` goes back to the environment's.
-#[cfg(test)]
-pub(crate) fn set_script_splice_for_test(mode: Option<ScriptSplice>) {
-    SCRIPT_SPLICE_TEST.with(|m| m.set(mode));
 }
 
 /// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
