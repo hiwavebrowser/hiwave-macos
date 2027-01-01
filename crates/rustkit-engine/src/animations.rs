@@ -1231,6 +1231,8 @@ pub(crate) struct Animations {
     /// The transitionable values each element with a `transition` cascaded
     /// to at the last build, by raw NodeId and property index.
     base: HashMap<usize, Vec<(usize, AnimValue)>>,
+    /// Where those that may animate were then (`placed`).
+    places: HashMap<usize, u64>,
     transitions: Vec<Transition>,
     events: Vec<AnimationEvent>,
     /// The records that began since the events were last taken, and those of them that were cancelled.
@@ -1503,6 +1505,7 @@ impl Animations {
             self.push_event(&t, "transitioncancel", t.elapsed_at(now));
         }
         self.base.retain(|node, _| seen(*node, &self.seen));
+        self.places.retain(|node, _| seen(*node, &self.seen));
         let mut gone = Vec::new();
         self.css.retain(|a| {
             if seen(a.node, &self.seen) {
@@ -1532,6 +1535,15 @@ impl Animations {
             .copied()
             .filter(|node| self.seen.get(node) != Some(&serial))
             .collect()
+    }
+
+    /// Where `node` is, before its style is handed over (`Node::place_generation`). One that was taken out of the
+    /// document since its last style, if only to be put in elsewhere, has nothing to go on from.
+    pub(crate) fn placed(&mut self, node: usize, place: u64) {
+        if self.places.insert(node, place).is_some_and(|was| was != place) {
+            self.cancel_node(node);
+            self.base.remove(&node);
+        }
     }
 
     /// Whether the build in progress has handed `node` to `on_style`.

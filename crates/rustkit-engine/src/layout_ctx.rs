@@ -229,6 +229,7 @@ impl LayoutCtx {
     /// has running records): its style is then more than its cascade.
     pub(crate) fn animate_style(
         &self,
+        element: &rustkit_dom::Node,
         node: usize,
         style: &mut crate::ComputedStyle,
         stylesheets: &[rustkit_css::Stylesheet],
@@ -301,6 +302,9 @@ impl LayoutCtx {
             };
             if !same {
                 anims.registry = registry;
+            }
+            if may_animate {
+                anims.placed(node, element.place_generation());
             }
             anims.on_style(node, style, &resolve);
         }

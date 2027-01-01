@@ -10,9 +10,9 @@ use sg_vm::{LoadedModule, ScriptOrigin};
 
 const PAGE_LOADED_CAP: usize = 512;
 const PAGE_LOADED_MIN_LEN: usize = 128;
-const MODULES_CAP: usize = 512;
-/// Of module text. The functions of a module that runs hold its text anyway.
-const MODULE_BYTES_CAP: usize = 32 << 20;
+const MODULES_CAP: usize = 4096;
+/// Of the texts that nothing but the cache holds.
+const MODULE_BYTES_CAP: usize = 8 << 20;
 
 #[derive(Default)]
 pub(super) struct ProgramCache {
@@ -74,28 +74,31 @@ fn page_key(source: &str, origin: &ScriptOrigin) -> (u64, usize, Rc<str>, Option
 pub(super) struct ModuleCache {
     /// By the address asked for and the address served from; the code knows its text. A realm has one module for each
     /// address asked for, so two modules of a realm never share code: a tagged template is another object in each.
-    loaded: HashMap<(Box<str>, Box<str>), LoadedModule>,
-    /// The length of the texts in `loaded`.
+    /// With the length of its text if nothing else holds it.
+    loaded: HashMap<(Box<str>, Box<str>), (LoadedModule, usize)>,
+    /// The sum of those lengths.
     bytes: usize,
     pub(super) parses: u64,
 }
 
 impl ModuleCache {
     pub(super) fn get(&self, asked: &str, served: &str, source: &str) -> Option<LoadedModule> {
-        self.loaded.get(&(asked.into(), served.into())).filter(|loaded| loaded.text() == source).cloned()
+        let (loaded, _) = self.loaded.get(&(asked.into(), served.into()))?;
+        (loaded.text() == source).then(|| loaded.clone())
     }
 
+    /// Keeps `loaded` in place of what the same addresses had. When the cache is full it stays as it is: the VM never
+    /// frees loaded code, so dropping an entry gains next to nothing, and a page that loads more modules than there is
+    /// room for, each time in the same order, would find none of them.
     pub(super) fn insert(&mut self, asked: &str, served: &str, loaded: &LoadedModule) {
-        let bytes = loaded.text().len();
-        if self.loaded.len() >= MODULES_CAP || self.bytes + bytes > MODULE_BYTES_CAP {
-            self.loaded.clear();
-            self.bytes = 0;
+        let key = (Box::from(asked), Box::from(served));
+        if let Some((_, bytes)) = self.loaded.remove(&key) {
+            self.bytes -= bytes;
         }
-        if bytes <= MODULE_BYTES_CAP {
+        let bytes = if loaded.alone_holds_text() { loaded.text().len() } else { 0 };
+        if self.loaded.len() < MODULES_CAP && self.bytes + bytes <= MODULE_BYTES_CAP {
             self.bytes += bytes;
-            if let Some(old) = self.loaded.insert((asked.into(), served.into()), loaded.clone()) {
-                self.bytes -= old.text().len();
-            }
+            self.loaded.insert(key, (loaded.clone(), bytes));
         }
     }
 }

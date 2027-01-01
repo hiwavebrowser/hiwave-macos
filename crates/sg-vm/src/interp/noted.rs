@@ -1,6 +1,6 @@
 //! What an instruction of the interpreter does that may run code of the page without being a call: conversions, `...`,
-//! `instanceof`, iterators, proxies. What they call has no [`Trace`](super::Trace) that says who made it, so the
-//! interpreter notes its instruction first. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
+//! `instanceof`, iterators, proxies. The interpreter notes its instruction first, so that a walk over the calls
+//! under way (`origin.rs`) comes by it. Compiled code does not come here: its frames are in [`Vm::jit_frames`].
 //!
 //! Only an operand that can have such code is noted. Numbers, strings and plain fields pay nothing for it.
 
@@ -108,19 +108,24 @@ impl<S: Store> Vm<S> {
         self.noted(at, move || self.iterator_step(iterator, next))
     }
 
-    #[inline]
-    pub(super) fn is_proxy(&self, v: S::V) -> bool {
-        v.is_object() && self.store.class(v) == Class::Proxy
+    /// A member or a field is defined. A constructor may have put a proxy in the place of the new object, or an array,
+    /// whose `length` is a number, or a typed array, which converts all that is put in it.
+    #[inline(never)]
+    pub(super) fn member_op(&self, (at, next): At<'_>, op: &Op, r: &[Cell<S::V>; NEAR]) -> R<()> {
+        if let Op::DefineMember { o, a, .. } = *op {
+            if r[usize::from(a)].get().is_object() && self.converts(r[usize::from(o)].get()) {
+                return self.noted((at, next), move || self.object_op(op, r, at));
+            }
+        }
+        self.origin.aside.set(Some((at.id, (next as u32).wrapping_sub(1))));
+        let done = self.object_op(op, r, at);
+        self.origin.aside.set(None);
+        done
     }
 
-    /// [`Vm::prepare_script_call`] of a constructor for a proxy, which is asked for its `prototype`.
-    #[cold]
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn prepare_construct_noted(
-        &self, at: At<'_>, realm: u16, next: &Loaded, this: Option<S::V>, from: usize, top: usize, argc: usize, depth: usize,
-    ) -> R<(usize, usize, u16)> {
-        self.noted(at, move || self.prepare_script_call(at.0.f.far, realm, next, this, from, top, argc, true, depth))
+    fn converts(&self, target: S::V) -> bool {
+        let class = target.is_object().then(|| self.store.class(target));
+        class.is_some_and(|class| class == Class::Array || class.element_size().is_some())
     }
 
     /// `await` and what an async function ends with. An object is asked for its `then`.
