@@ -222,6 +222,8 @@ struct Native<S: Store> {
 
 pub struct Vm<S: Store> {
     pub store: S,
+    #[cfg(debug_assertions)]
+    pub(crate) owner: u64,
     /// What the program printed.
     output: RefCell<Vec<String>>,
     units: Cell<u64>,
@@ -240,6 +242,8 @@ pub struct Vm<S: Store> {
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
     pub(crate) private_names: Cell<u32>,
+    /// What the hotness of a function starts from.
+    jit_head_start: Cell<u32>,
     jit_helper_calls: Cell<u64>,
     jit_windows: Cell<u64>,
     /// The compiled frames whose helpers run now.
@@ -293,6 +297,8 @@ impl<S: Store> Vm<S> {
     pub fn new(store: S) -> Result<Self, OutOfMemory> {
         let vm = Vm {
             store,
+            #[cfg(debug_assertions)]
+            owner: crate::embed::next_owner(),
             output: RefCell::new(Vec::new()),
             units: Cell::new(0),
             calls: Cell::new(0),
@@ -306,6 +312,7 @@ impl<S: Store> Vm<S> {
             joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
+            jit_head_start: Cell::new(0),
             jit_helper_calls: Cell::new(0),
             jit_windows: Cell::new(0),
             jit_frames: sg_jit::LiveFrames::default(),
@@ -445,7 +452,7 @@ impl<S: Store> Vm<S> {
         self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(0), name, origin: origin.clone(), id: 0 })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(self.jit_head_start.get()), name, origin: origin.clone(), id: 0 })
     }
 
     #[inline(always)]

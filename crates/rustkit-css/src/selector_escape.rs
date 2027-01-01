@@ -55,8 +55,10 @@ pub fn encode_selector_escapes(selector: &str) -> Cow<'_, str> {
             continue;
         }
         let code_point = match chars.peek().copied() {
+            // The text's end, escaped (§4.3.7).
+            None => '\u{FFFD}',
             // Not a valid escape; leave it for the matcher to reject.
-            None | Some('\n') | Some('\r') | Some('\x0c') => {
+            Some('\n') | Some('\r') | Some('\x0c') => {
                 out.push(c);
                 continue;
             }
@@ -74,8 +76,15 @@ pub fn encode_selector_escapes(selector: &str) -> Cow<'_, str> {
                     }
                 }
                 // One whitespace after a hex escape belongs to the escape.
-                if matches!(chars.peek(), Some(' ' | '\t' | '\n')) {
-                    chars.next();
+                match chars.peek() {
+                    Some(' ' | '\t' | '\n' | '\x0c') => {
+                        chars.next();
+                    }
+                    Some('\r') => {
+                        chars.next();
+                        chars.next_if_eq(&'\n');
+                    }
+                    _ => {}
                 }
                 match char::from_u32(value) {
                     Some(ch) if value != 0 => ch,

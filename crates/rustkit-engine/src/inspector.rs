@@ -1716,6 +1716,7 @@ pub fn net_error_stage(error: &rustkit_net::NetError) -> (FailureStage, &'static
             rustkit_net::NetError::Blocked(_) => (FailureStage::Policy, "blocked by the shield"),
             rustkit_net::NetError::Integrity(_) => (FailureStage::Policy, INTEGRITY_REFUSED),
             rustkit_net::NetError::MixedContent => (FailureStage::Policy, "mixed content"),
+            rustkit_net::NetError::FrameSrc => (FailureStage::Policy, "refused by the page's frame-src"),
             rustkit_net::NetError::NoContainer => (FailureStage::Policy, "no container stated"),
             _ => (FailureStage::Policy, "address not allowed"),
         },
@@ -2170,6 +2171,7 @@ pub fn net_error_kind(error: &rustkit_net::NetError) -> &'static str {
         NetError::Blocked(_)
         | NetError::Integrity(_)
         | NetError::MixedContent
+        | NetError::FrameSrc
         | NetError::NoContainer => "policy",
         NetError::Timeout(_) => "timeout",
         NetError::Cancelled => "cancelled",
