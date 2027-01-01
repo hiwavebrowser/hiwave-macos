@@ -1040,6 +1040,9 @@ mod style_string_brace_tests;
 #[path = "tests/canvas_context_tests.rs"]
 mod canvas_context_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_shown_tests.rs"]
+mod canvas_shown_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/canvas_path2d_tests.rs"]
 mod canvas_path2d_tests;
 #[cfg(all(test, feature = "headless"))]
