@@ -945,10 +945,9 @@ pub(crate) fn layout_box_to_json(layout_box: &LayoutBox) -> serde_json::Value {
 /// `None` wherever the mapping is not the one the painter uses: no viewBox
 /// (an svg sized without one puts its shapes in raw user units, which is a
 /// different lane and unverified here), a degenerate viewBox, or a non-default
-/// `object-fit` (which would make the paint dest differ from the content box). Chrome's
-/// default `preserveAspectRatio="xMidYMid"` also CENTERS letterboxed content
-/// and `render_with_color` does not, so a non-square fit is refused rather
-/// than reported from a transform known to differ.
+/// `object-fit` (which would make the paint dest differ from the content box), or a
+/// viewBox of another shape than the content box: `preserveAspectRatio` places it there
+/// (`SvgDocument::view_box_fit`), and this index does not have that attribute.
 pub(crate) fn svg_shape_children_json(
     layout_box: &LayoutBox,
     shapes: &HashMap<String, InlineSvgShapes>,
@@ -980,8 +979,7 @@ pub(crate) fn svg_shape_children_json(
             true => (sx, sy),
             false => {
                 let s = sx.min(sy);
-                // A letterboxed fit is where the painter and Chrome's
-                // xMidYMid centering part company; refuse rather than report.
+                // Placed by `preserveAspectRatio`, which is not known here.
                 if (sx - sy).abs() > 1e-4 {
                     return None;
                 }
