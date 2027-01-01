@@ -152,6 +152,8 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
 }
 
 use crate::mse_decode::{decode_shown, MseDecoder, Undecodable};
+#[cfg(target_os = "macos")]
+use crate::mse_sound_queue::{Queue, SoundQueue};
 
 /// An attached MediaSource's sound: its AAC through an `AVSampleBufferAudioRenderer`
 /// under a render synchronizer (`rustkit_media::audio_sync`), fed ahead of the position.
@@ -162,6 +164,8 @@ struct MseAudio {
     asc: Vec<u8>,
     /// Frames are queued up to here (the end of the last one queued).
     fed_to: f64,
+    /// The buffers it is queued in, and a cut that is under way.
+    queue: SoundQueue,
     /// The position at the last tick: a seek back is a flush.
     last_t: f64,
     /// The element's seek count when it was last fed: any seek since is a flush.
@@ -262,13 +266,12 @@ impl MseAudio {
     }
 
     /// Whether what is queued is not what plays from `t` on: a seek, a jump back, a position past
-    /// all of it, sound that left the buffers (from `cut` on), or a clock that ran on over sound
-    /// that was not there (the data ran out, or a pause, while the page's thread was busy).
-    fn must_refill(&self, t: f64, seeks: u64, cut: Option<f64>) -> bool {
+    /// all of it, or a clock that ran on over sound that was not there (the data ran out, or a pause,
+    /// while the page's thread was busy).
+    fn must_refill(&self, t: f64, seeks: u64) -> bool {
         self.seeks != seeks
             || t + 0.05 < self.last_t
             || t > self.fed_to + 0.05
-            || cut.is_some_and(|at| at < self.fed_to)
             || self.out.time() > t + 0.25
     }
 }
@@ -1064,7 +1067,7 @@ impl MediaElements {
     /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
     /// the codec and the frames starting in [from, to)) and runs the output's clock at its
     /// rate from its position: started on play, stopped (rate 0) while paused, seeking or
-    /// waiting, flushed and fed again from the target after a seek and where the sound was
+    /// waiting, flushed and fed again from the target after a seek, cut where the sound was
     /// removed or replaced (`cut`, [`rustkit_media::mse::SourceBuffer::take_audio_cut`]), and
     /// set to the position again if it drifts more than 0.25 s from it. Muted and volume
     /// follow the element. Returns the outputs made.
@@ -1113,9 +1116,15 @@ impl MediaElements {
             if *audio_failed {
                 continue;
             }
-            // Flushed, fed again from the position.
             let cut = cut(*id, t);
-            let jumped = audio.as_ref().is_some_and(|a| a.must_refill(t, seeks, cut));
+            let queue = audio.as_mut().map(|a| {
+                let plays = a.running && a.starting.is_none() && !a.unheard && a.out.rendering();
+                a.queue.step(&a.out, cut, t, &mut a.fed_to, plays)
+            });
+            if queue == Some(Queue::Lost) {
+                *audio = None;
+            }
+            let jumped = audio.as_ref().is_some_and(|a| queue == Some(Queue::Refill) || a.must_refill(t, seeks));
             let ahead = MSE_AUDIO_AHEAD * f64::from(rate.clamp(1.0, 2.0));
             let mut has_audio = false;
             let from = match audio.as_ref() {
@@ -1145,6 +1154,7 @@ impl MediaElements {
                                 out,
                                 asc: asc.clone(),
                                 fed_to: from,
+                                queue: SoundQueue::default(),
                                 last_t: t,
                                 seeks,
                                 running: false,
@@ -1169,16 +1179,12 @@ impl MediaElements {
                     #[cfg(all(test, feature = "headless"))]
                     AUDIO_FLUSHES.with(|c| c.set(c.get() + 1));
                     a.out.seek(t);
+                    a.queue.emptied();
                     a.fed_to = from;
                     a.running = false;
                 }
-                let fed_to = a.fed_to;
-                let frames = if hold { &[][..] } else { frames };
-                for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
-                    if a.out.enqueue(frame).is_err() {
-                        break;
-                    }
-                    a.fed_to = frame.pts + frame.duration;
+                if !hold {
+                    a.queue.feed(&a.out, frames, &mut a.fed_to);
                 }
                 if a.out.take_stopped() {
                     a.running = false;

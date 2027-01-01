@@ -217,6 +217,30 @@ fn replaced_sound_is_not_heard() {
     run(&mut page, 60);
     let (queued, ..) = queue(&page).expect("an output");
     assert!(before > 4.1 && queued < 4.1, "queued up to {before}, then {queued}");
+    assert_eq!((flushes(), starts()), (0, 1), "(flushed, started): the sound before it played on");
+}
+
+/// Sound taken away well ahead of what is heard, and other sound put there, twice: the output plays on.
+#[test]
+fn sound_ahead_is_taken_back_without_a_break() {
+    let mut page = playing(3);
+    for n in 0..2 {
+        script(&mut page, "window.cut = r.v.currentTime + 5; r.sbs[0].remove(cut, 100)");
+        run(&mut page, 150);
+        let (cut, (queued, runs, _)) = (number(&mut page, "cut"), queue(&page).expect("an output"));
+        assert!(runs && queued < cut + 0.05, "{n}: cut at {cut}, queued up to {queued}");
+        script(
+            &mut page,
+            "window.ready = false; (async () => { for (const at of [4, 8]) { r.sbs[0].timestampOffset = at; \
+             for (let s = 1; s <= 4; s++) await r.append(0, '/a/seg' + s + '.m4s'); } window.ready = true; })()",
+        );
+        until(&mut page, "ready");
+        run(&mut page, 150);
+        let (queued, ..) = queue(&page).expect("an output");
+        assert!(queued > cut + 2.0, "{n}: queued up to {queued} again");
+        assert_eq!((flushes(), starts()), (0, 1), "{n}: (flushed, started)");
+        in_step();
+    }
 }
 
 #[test]
