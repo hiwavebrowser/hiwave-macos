@@ -715,8 +715,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
 /// object itself. `host_object_tests` checks the list against the scripts.
 pub(crate) const SHARED_SLOTS: &[&str] = &[
     "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "handoff",
-    "kind", "legacyType", "made", "origin", "path", "stamped", "stop", "stopNow", "timerQueue", "trustGet", "trusted",
-    "undispatched",
+    "kind", "legacyType", "listeners", "made", "origin", "passive", "path", "stamped", "stop", "stopNow", "timerQueue",
+    "trustGet", "trusted", "undispatched",
 ];
 
 const PAGE_LIFECYCLE_JS: &str = r#"
@@ -4065,9 +4065,6 @@ impl DomBindings {
 
         // HTMLInputElement prototype
         let input_element_js = r#"
-            // Save original createElement for internal use
-            var _origCreateElement = document.createElement.bind(document);
-            
             // Input element factory (does NOT call createElement)
             document._createInputElement = function(type) {
                 var elem = {
