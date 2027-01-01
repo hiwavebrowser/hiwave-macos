@@ -236,6 +236,9 @@ pub(crate) struct Presenter {
     /// however often the frame is drawn).
     #[cfg(test)]
     pub(crate) images_uploaded: usize,
+    /// How many images of display lists were looked at for it.
+    #[cfg(test)]
+    pub(crate) images_looked_at: usize,
 }
 
 /// Image discovery depends on the display list, but texture readiness,
@@ -245,29 +248,56 @@ pub(crate) struct Presenter {
 struct ImageCommands {
     list: std::sync::Weak<DisplayList>,
     indices: Vec<usize>,
+    /// Those of `indices` a frame of the same list has to look at: what changes in place (a video, a GPU
+    /// canvas) and what is not uploaded yet.
+    due: Vec<usize>,
+    /// [`Renderer::evicted_images`] when `due` was worked out.
+    evicted: u64,
 }
 
 impl ImageCommands {
-    fn sources<'a>(&'a mut self, list: &'a Arc<DisplayList>) -> impl Iterator<Item = (&'a String, bool)> {
+    fn source(command: &rustkit_layout::DisplayCommand) -> Option<(&String, bool)> {
         use rustkit_layout::DisplayCommand as Cmd;
-        fn source(cmd: &Cmd) -> Option<(&String, bool)> {
-            match cmd {
-                Cmd::BackgroundImage { url, .. } | Cmd::Image { url, .. } => Some((url, false)),
-                Cmd::MaskedColor { url, .. } => Some((url, true)),
-                _ => None,
-            }
+        match command {
+            Cmd::BackgroundImage { url, .. } | Cmd::Image { url, .. } => Some((url, false)),
+            Cmd::MaskedColor { url, .. } => Some((url, true)),
+            _ => None,
         }
-        if self.list.as_ptr() != Arc::as_ptr(list) {
+    }
+
+    /// Make `due` right for a frame of `list`. Whether that is another list than the last frame's.
+    fn find(&mut self, list: &Arc<DisplayList>, evicted: u64) -> bool {
+        let other = self.list.as_ptr() != Arc::as_ptr(list);
+        if other {
             self.list = Arc::downgrade(list);
             self.indices.clear();
             let mut seen = HashSet::new();
             for (i, cmd) in list.commands.iter().enumerate() {
-                if source(cmd).is_some_and(|key| seen.insert(key)) {
+                if Self::source(cmd).is_some_and(|key| seen.insert(key)) {
                     self.indices.push(i);
                 }
             }
         }
-        self.indices.iter().filter_map(|&i| source(&list.commands[i]))
+        if other || self.evicted != evicted {
+            self.due.clone_from(&self.indices);
+            self.evicted = evicted;
+        }
+        other
+    }
+
+    /// Each image of `due` in `list`, and whether it is a mask.
+    fn due<'a>(&'a self, list: &'a DisplayList) -> impl Iterator<Item = (&'a String, bool)> {
+        self.due.iter().filter_map(|&i| Self::source(&list.commands[i]))
+    }
+
+    /// Leave out of `due` what `renderer` has now and does not change in place.
+    fn settle(&mut self, list: &DisplayList, renderer: &Renderer) {
+        self.due.retain(|&i| {
+            Self::source(&list.commands[i]).is_some_and(|(url, mask)| {
+                let has = if mask { renderer.has_mask_image(url) } else { renderer.has_image(url) };
+                !has || crate::canvas_paint::is_gpu_key(url) || crate::media::is_video_key(url)
+            })
+        });
     }
 }
 
@@ -315,6 +345,8 @@ impl Presenter {
             transparent: HashSet::new(),
             #[cfg(test)]
             images_uploaded: 0,
+            #[cfg(test)]
+            images_looked_at: 0,
         })
     }
 
@@ -337,6 +369,8 @@ impl Presenter {
             background_color: super::EngineConfig::default().background_color,
             transparent: HashSet::new(),
             images_uploaded: 0,
+            #[cfg(test)]
+            images_looked_at: 0,
         }
     }
 
@@ -950,6 +984,7 @@ impl Presenter {
         }
         self.textures_of = Arc::downgrade(images);
         self.textures_page_gen = gen;
+        self.image_commands = ImageCommands::default();
         let gone = std::mem::take(&mut self.image_textures);
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.retain_images(|key| {
@@ -967,6 +1002,7 @@ impl Presenter {
         let had_page = self.textures_of.strong_count() > 0 || !self.image_textures.is_empty();
         self.textures_of = std::sync::Weak::new();
         self.textures_page_gen = 0;
+        self.image_commands = ImageCommands::default();
         let gone = std::mem::take(&mut self.image_textures);
         if let Some(renderer) = self.renderer.as_mut() {
             if had_page || !gone.is_empty() {
@@ -983,7 +1019,8 @@ impl Presenter {
     /// Upload images referenced in display commands to the renderer's texture cache.
     ///
     /// This scans the display list for BackgroundImage and Image commands and ensures
-    /// any cached images are uploaded to the GPU before rendering.
+    /// any cached images are uploaded to the GPU before rendering. Further frames of the same list
+    /// look only at what may have changed since ([`ImageCommands::due`]).
     /// For data: URLs, images are loaded synchronously on-demand.
     ///
     /// Returns the network images the list names that are not in the cache
@@ -1013,7 +1050,12 @@ impl Presenter {
         // Panel edits cannot add image resources. Keep the cached image
         // positions relative to the original buffer.
         let list = list.commands.panel_edit().map_or(list, |(base, _, _)| base);
-        for (url, mask) in self.image_commands.sources(list) {
+        let other_list = self.image_commands.find(list, renderer.evicted_images());
+        for (url, mask) in self.image_commands.due(list) {
+            #[cfg(test)]
+            {
+                self.images_looked_at += 1;
+            }
             if !mask && (crate::canvas_paint::is_bitmap_key(url) || crate::media::is_video_key(url)) {
                 urls_seen.insert(url.as_str());
             }
@@ -1081,10 +1123,12 @@ impl Presenter {
         // A canvas's earlier bitmaps go once a list no longer names them:
         // every new bitmap has a key of its own.
         // So does a video's texture (its element or its player went).
-        renderer.retain_images(|key| {
-            !(crate::canvas_paint::is_bitmap_key(key) || crate::media::is_video_key(key))
-                || urls_seen.contains(key)
-        });
+        if other_list {
+            renderer.retain_images(|key| {
+                !(crate::canvas_paint::is_bitmap_key(key) || crate::media::is_video_key(key))
+                    || urls_seen.contains(key)
+            });
+        }
 
         for key in gpu_canvases {
             let batches = crate::canvas_paint::take_gpu_batches(&key);
@@ -1124,6 +1168,7 @@ impl Presenter {
                 self.image_textures.insert(if mask { rustkit_renderer::mask_texture_key(&url_str) } else { url_str });
             }
         }
+        self.image_commands.settle(list, renderer);
         #[cfg(test)]
         {
             self.images_uploaded += uploaded_count;
@@ -1555,3 +1600,6 @@ mod present_choice_tests {
     }
 }
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/images_once_tests.rs"]
+mod images_once_tests;

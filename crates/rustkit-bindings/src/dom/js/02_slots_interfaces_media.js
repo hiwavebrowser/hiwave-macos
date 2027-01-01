@@ -20,7 +20,7 @@
     // MutationObserver is watching: web_xpath.js's iterators compare it, as Blink compares its DOM tree version.
     var domVersion = 0;
     HOOKS.version = function () { return domVersion; };
-    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.rootOf = HOOKS.isAttr = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = HOOKS.slots = HOOKS.notifyObservers = HOOKS.deliver = undefined;
     HOOKS.promote = HOOKS.parsed = undefined;
     HOOKS.twNext = undefined;
@@ -247,18 +247,39 @@
             var l = mediaLocalOf(el), t = mval(el, 'rs') === 0 ? mval(el, 't') : 0;
             // The load algorithm sets playbackRate back to defaultPlaybackRate at once (Chrome 148, rate_limits).
             l.rate = l.defaultRate;
-            if (mcall(el, 'load') !== 'ok') return;
-            if (!mstate(el).src) { mover(el, { ns: 3 }); return; }   // no resource yet: this is the first load
+            var first = isFirst(el);
+            // In a listener of an earlier load's `abort` or `emptied`, that load's source was never taken: this one
+            // starts from the source script still reads (media_new_source_cft148 another_source_when_it_aborts).
+            var st = mstate(el);
+            if (mcall(el, 'load', mval(el, 'ns') !== 0, st.between ? st.src : undefined) !== 'ok') return;
+            if (first) { mover(el, { ns: 3 }); return; }
             l.owed = l.seq;
             l.over = { rs: 0, ns: 3, duration: null, buffered: [], seekable: [], w: 0, h: 0, t: t, paused: true, ended: false, seeking: false, error: null, mse: null };
             l.pending.splice(0).forEach(function (x) {
                 x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
             });
         }
-        // Script set `src`: a load, whatever the URL. The first one the engine finds by itself, in the document.
-        __rk.mediaSourceWritten = function (el) {
-            if (mstate(el).src) loadOwed(el); else if (el.isConnected) mover(el, { ns: 3 });
+        // No load of it has begun, here or in the engine.
+        function isFirst(el) { return !mstate(el).src && mval(el, 'ns') === 0; }
+        // Script set `src`: a load, whatever the URL. The first one in the page's document the engine finds by
+        // itself, and when it is taken back before that (`removed`), a load of nothing ends it.
+        __rk.mediaSourceWritten = function (el, removed) {
+            var l = mediaLocal.get(el);
+            if (!removed) {
+                if (isFirst(el) && el.isConnected && el.ownerDocument === document) mover(el, { ns: 3 }); else loadOwed(el);
+            } else if (l && l.over && l.over.ns === 3 && !l.owed && !mstate(el).src) mcall(el, 'load', false);
         };
+        // The MediaSource the element is attached to, or null.
+        function sourceOf(el) {
+            var id = mval(el, 'mse');
+            return id === undefined || !__rk.mseRanges ? null : id;
+        }
+        // Null: not known. A MediaSource's is read live: script reads it straight after `endOfStream()` or a
+        // write of `duration` (Chrome 148, media_new_source_cft148).
+        function lengthOf(el) {
+            var id = sourceOf(el), live = id === null ? null : __rk.mseDuration(id, mval(el, 'rs') > 0);
+            return live === null ? mval(el, 'duration') : live;
+        }
         media.load = function load() { loadOwed(this); };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
@@ -267,7 +288,10 @@
         media.play = function play() {
             var el = this, l = mediaLocalOf(el);
             if (mval(el, 'error') === 4) {
-                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+                // That load failed in another document; the page's loads it again, and the engine has yet to come
+                // to that (media_new_source_cft148 a_video_of_a_template_moved_and_played).
+                if (l.away && el.ownerDocument === document) loadOwed(el);
+                else return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }
             var wasPaused = mval(el, 'paused');
             // An element attached to a MediaSource plays on the engine's clock, with no
@@ -294,13 +318,13 @@
         getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
         getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
             v = finite(v, 'currentTime');
-            var none = mval(this, 'rs') === 0, duration = mval(this, 'duration');
-            if (mcall(this, 'seek', v) !== 'ok') return;
+            var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, !none);
+            var end = live ? (live.length ? live[0][1] : 0) : mval(this, 'duration');
+            var to = Math.max(0, !none && end !== null && end < v ? end : v);
+            if (mcall(this, 'seek', none ? v : to, !none) !== 'ok') return;
             // Before metadata it is the default playback start position (Chrome 148:
             // the getter reads it, and the element seeks there once metadata is in).
-            if (none) { mover(this, { t: Math.max(0, v) }); return; }
-            var end = duration === null ? v : Math.min(v, duration);
-            mover(this, { t: Math.max(0, end), seeking: true, ended: false, rs: 1 });
+            mover(this, none ? { t: to } : { t: to, seeking: true, ended: false, rs: 1 });
         });
         getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
             v = finite(v, 'volume');
@@ -364,7 +388,7 @@
         }, function (v) { this.setAttribute('preload', String(v)); });
         // AUDIO-CTOR: the `Audio` named constructor (HTML §4.8.10.1): a new <audio> of the
         // window's document, not inserted, with preload="auto" and, when given, the `src`
-        // attribute. Nothing loads or plays here (the element is an ordinary audio element).
+        // attribute, whose write starts the load. It is an ordinary audio element.
         function Audio() {
             if (!new.target) {
                 throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, " +
@@ -379,7 +403,7 @@
         Object.defineProperty(g, 'Audio', { value: Audio, writable: true, configurable: true, enumerable: false });
         getter(media, 'readyState', function () { return mval(this, 'rs'); });
         getter(media, 'networkState', function () { return mval(this, 'ns'); });
-        getter(media, 'duration', function () { var d = mval(this, 'duration'); return d === null ? NaN : d; });
+        getter(media, 'duration', function () { var d = lengthOf(this); return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
         // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
         // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
@@ -427,11 +451,13 @@
         // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
         // as Chrome 148 does at an append's updateend); any other, the engine's state.
         getter(media, 'buffered', function () {
-            var mse = mval(this, 'mse');
-            var live = mse !== undefined && mse !== null && __rk.mseRanges ? __rk.mseRanges(mse) : null;
+            var id = sourceOf(this), live = id === null ? null : __rk.mseRanges(id);
             return ranges(live || mval(this, 'buffered'));
         });
-        getter(media, 'seekable', function () { return ranges(mval(this, 'seekable')); });
+        getter(media, 'seekable', function () {
+            var id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, mval(this, 'rs') > 0);
+            return ranges(live || mval(this, 'seekable'));
+        });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mval(this, 'w'); });
         getter(video, 'videoHeight', function () { return mval(this, 'h'); });

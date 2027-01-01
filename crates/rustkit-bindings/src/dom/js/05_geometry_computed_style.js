@@ -27,15 +27,17 @@
             ? new g.DOMRect(x, y, w, h)
             : { x: x, y: y, width: w, height: h, top: y, left: x, right: x + w, bottom: y + h };
     }
-    Element.prototype.getBoundingClientRect = function () {
-        var b = geom(this);
-        if (!b) return rect(0, 0, 0, 0);
-        return rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh);
-    };
+    // An element's rect in the window, in one host call; null where it has no box.
+    function windowRect(el) {
+        var raw = info(el, 'rect');
+        if (!raw) return null;
+        var p = raw.split(' ');
+        return rect(+p[0], +p[1], +p[2], +p[3]);
+    }
+    Element.prototype.getBoundingClientRect = function () { return windowRect(this) || rect(0, 0, 0, 0); };
     Element.prototype.getClientRects = function () {
-        var b = geom(this);
-        var out = b ? [rect(b.x - scrollOffset('x'), b.y - scrollOffset('y'), b.rw, b.rh)] : [];
-        return out;
+        var r = windowRect(this);
+        return r ? [r] : [];
     };
     // What an IntersectionObserver reads of a target, in one host call (OBSERVER-ONE-CALL): its rect,
     // or null where it has no box.

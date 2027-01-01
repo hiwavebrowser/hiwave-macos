@@ -45,9 +45,15 @@ pub enum MediaCall {
     Pause,
     /// A load starts here: `load()`, or a `src` that script set. The element's calls after it belong to
     /// the new resource.
-    Load,
-    /// `currentTime = t`.
-    Seek(f64),
+    Load {
+        /// Another load has begun before it, which the engine may not have come to.
+        again: bool,
+        /// Script has not heard of the resource of the load before it: the one it still reads.
+        unheard: Option<String>,
+    },
+    /// `currentTime = t`, and whether script held `t` to the resource's end: not before it has heard of the
+    /// metadata.
+    Seek(f64, bool),
     /// `playbackRate = r`.
     Rate(f64),
     /// `defaultPlaybackRate = r`: what the load algorithm sets `playbackRate` back to.
@@ -424,7 +430,12 @@ pub(crate) fn install(
                         sound.stop_now();
                     }
                     store.loads.push(node);
-                    store.calls.push((node, MediaCall::Load));
+                    let again = matches!(args.get(3), Some(JsValue::Boolean(true)));
+                    let unheard = match args.get(4) {
+                        Some(JsValue::String(src)) => Some(src.to_string()),
+                        _ => None,
+                    };
+                    store.calls.push((node, MediaCall::Load { again, unheard }));
                     JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
@@ -451,7 +462,7 @@ pub(crate) fn install(
                             MediaCall::Play(flag(3))
                         }
                         "pause" => MediaCall::Pause,
-                        "seek" => MediaCall::Seek(num(3)),
+                        "seek" => MediaCall::Seek(num(3), flag(4)),
                         "rate" => MediaCall::Rate(num(3)),
                         "defaultRate" => MediaCall::DefaultRate(num(3)),
                         "volume" => MediaCall::Volume(num(3), flag(4)),
@@ -467,7 +478,7 @@ pub(crate) fn install(
                     };
                     if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
                         match call {
-                            MediaCall::Pause | MediaCall::Seek(_) => sound.stop_now(),
+                            MediaCall::Pause | MediaCall::Seek(..) => sound.stop_now(),
                             MediaCall::Volume(_, true) => sound.mute_now(),
                             _ => {}
                         }

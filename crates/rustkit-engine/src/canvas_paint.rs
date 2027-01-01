@@ -225,6 +225,12 @@ pub(crate) fn is_bitmap_key(url: &str) -> bool {
     url.strip_prefix(KEY_PREFIX).is_some_and(|rest| rest.contains('@'))
 }
 
+#[cfg(test)]
+pub(crate) fn post_bitmap(key: &str, width: u32, height: u32) {
+    let rgba = vec![255; (width * height * 4) as usize];
+    FRAMES.lock().unwrap().insert(key.to_string(), std::sync::Arc::new(CanvasFrame { width, height, rgba }));
+}
+
 /// The bitmap a display list names under `key`, if its paint is alive.
 pub(crate) fn bitmap_frame(key: &str) -> Option<std::sync::Arc<CanvasFrame>> {
     FRAMES.lock().ok()?.get(key).cloned()

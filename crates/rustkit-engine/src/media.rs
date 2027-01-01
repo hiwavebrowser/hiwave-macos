@@ -169,7 +169,7 @@ const DECODE: u16 = 3;
 /// `timeupdate` while playing: every 250 ms of media time (HTML: 15 to 250 ms; Chrome
 /// 148 fires about every 250 ms, docs/diagnostics/2026-12-07/media_play_cft148.json).
 const TIMEUPDATE_EVERY: f64 = 0.25;
-/// How many departed elements' [`Departed`] records are kept.
+/// From this many [`Departed`] records on, those whose node was freed are dropped.
 const DEPARTED_KEEP: usize = 256;
 
 /// What an element that left the document keeps for when it comes back: its resource
@@ -177,7 +177,6 @@ const DEPARTED_KEEP: usize = 256;
 /// did not.
 #[derive(Clone, Copy)]
 struct Departed {
-    order: u64,
     seq: u64,
     position: f64,
     rate: Option<f64>,
@@ -484,11 +483,17 @@ pub(crate) struct MediaElement {
     /// `play()` or `load()`) loads and plays detached, as in Chrome 148 (`detached_play`);
     /// one that leaves the document pauses (HTML §4.8.11.8).
     connected: bool,
+    /// Its last load was in a document that is not the page's, where nothing is loaded.
+    elsewhere: bool,
 }
 
 /// An element's playback bookkeeping (M1.4).
 #[derive(Default)]
 struct Playback {
+    /// Script asked for another load before the engine came to the first.
+    again: bool,
+    /// [`MediaCall::Load::unheard`] of the load to come.
+    unheard: Option<String>,
     /// `play()` asked for data: `preload=none` loads anyway.
     wants_data: bool,
     /// The seek out: its target, and the host's seek count that completes it.
@@ -534,6 +539,7 @@ impl MediaElement {
             state: MediaState::initial(),
             play: Playback::default(),
             connected: false,
+            elsewhere: false,
         }
     }
 
@@ -650,15 +656,13 @@ pub(crate) struct MediaElements {
     clock: Option<Arc<dyn MediaBackend>>,
     /// The engine's own clock, when the host has none.
     epoch: Option<std::time::Instant>,
-    /// Departures from the document so far.
-    departures: u64,
     /// Elements that left the document, for when they come back (#1766 R1: their
     /// `seq` must not restart, or script's overrides never clear).
     departed: HashMap<usize, Departed>,
     /// The MediaSources to detach, in the order their [`MSE_DETACH`] events were queued.
     detaches: std::collections::VecDeque<u32>,
     /// Elements script gave a new resource, with the calls it made after that: they run in the load.
-    after_load: HashMap<usize, Vec<MediaCall>>,
+    after_load: HashMap<usize, (usize, Vec<MediaCall>)>,
     /// An attached MediaSource's init segment sized a video since the engine last took
     /// it ([`MediaElements::take_mse_resized`]): its box is laid out again.
     mse_resized: bool,
@@ -1527,8 +1531,11 @@ impl MediaElements {
             if entry.play.muted.is_none() {
                 entry.play.muted = Some(document.default_muted(node.id));
             }
+            // A `<template>`'s contents and the documents script makes share the page's node table.
+            let elsewhere = node.owner_document_id() != document.root().id.raw();
+            let moved = entry.elsewhere && !elsewhere;
             let same_url = entry.selected.as_ref().map(|s| &s.0) == selected.as_ref().map(|s| &s.0);
-            if same_url && entry.serial != 0 && entry.selected != selected && !reload.contains(&raw)
+            if same_url && entry.serial != 0 && entry.selected != selected && !moved && !reload.contains(&raw)
             {
                 // Only `preload` changed: no new load (Chrome 148, time_before_metadata).
                 // A waiting `preload=none` element that may now load starts its fetch.
@@ -1546,12 +1553,13 @@ impl MediaElements {
             }
             // A resource that goes on without its `src` or <source>: taking them away starts no load.
             let kept = selected.is_none() && entry.selected.is_some();
-            let changed = (entry.selected != selected && !kept) || entry.serial == 0;
+            let changed = (entry.selected != selected && !kept) || entry.serial == 0 || moved;
             if !(changed || reload.contains(&raw)) {
                 continue;
             }
-            if entry.serial == 0 && selected.is_none() {
-                // Never had a resource: nothing to announce.
+            if entry.serial == 0 && selected.is_none() && !entry.play.again {
+                // Never had a resource: nothing to announce. (A load after such a load does: Chrome 148,
+                // media_new_source_cft148 two_loads_of_nothing.)
                 entry.serial = 1;
                 entry.state.network_state = 0;
                 continue;
@@ -1561,7 +1569,7 @@ impl MediaElements {
             // §4.8.11.5 load step 7; Chrome 148, media_mse_cft148 src_object
             // second_element).
             let was_empty = entry.state.network_state == 0;
-            let first = entry.serial == 0 || was_empty;
+            let first = (entry.serial == 0 || was_empty) && !std::mem::take(&mut entry.play.again);
             if first {
                 // HTML §4.8.11.5 load step 4: the element's queued media tasks are
                 // dropped. Script calls run before the load in a turn, so only a
@@ -1588,6 +1596,7 @@ impl MediaElements {
                 _ => None,
             };
             entry.serial += 1;
+            entry.elsewhere = false;
             entry.selected = selected.clone();
             entry.stage = Stage::Idle;
             // A first load keeps what a play() before it did (Chrome 148: `play` and
@@ -1599,6 +1608,9 @@ impl MediaElements {
             );
             // currentSrc is the old resource until the new one is chosen.
             let current_src = std::mem::take(&mut entry.state.current_src);
+            let unheard = entry.play.unheard.take();
+            let heard = unheard.is_none();
+            let current_src = unheard.unwrap_or(current_src);
             entry.state = MediaState { seq, current_src, ..MediaState::initial() };
             if start.is_some() {
                 // It reads that position until the new load seeks there.
@@ -1631,7 +1643,7 @@ impl MediaElements {
                 // A second load in the turn finds the first at NETWORK_NO_SOURCE and drops
                 // its `abort` (media_mse_autoplay_cft148 left_after_a_source_taken_back).
                 let twice = reload.iter().filter(|n| **n == raw).count() > 1;
-                if (had_data || old_source.is_some()) && !twice {
+                if (had_data || old_source.is_some()) && !twice && heard {
                     self.queue(raw, "abort");
                 }
                 if let Some(source) = old_source {
@@ -1646,7 +1658,12 @@ impl MediaElements {
             }
             if self.after_load.contains_key(&raw) {
                 // Not for play() to start: this load does it below.
-                self.elements.get_mut(&raw).expect("there").state.network_state = 3;
+                let entry = self.elements.get_mut(&raw).expect("there");
+                entry.state.network_state = 3;
+                // Their events read the new source already.
+                if let Some((url, _)) = selected.as_ref().filter(|s| !s.0.is_empty()) {
+                    entry.state.current_src = url.clone();
+                }
                 self.apply_calls_after_load(raw, true);
             }
             let entry = self.elements.get_mut(&raw).expect("there");
@@ -1657,6 +1674,14 @@ impl MediaElements {
             };
             if entry.play.wants_data {
                 preload = Preload::Auto;
+            }
+            if elsewhere {
+                // Chrome 148, media_new_source_cft148 a_video_in_a_template: an error, and no request.
+                entry.elsewhere = true;
+                entry.state.network_state = 2;
+                self.queue(raw, "loadstart");
+                self.fail(raw, SRC_NOT_SUPPORTED);
+                continue;
             }
             if !url.is_empty() {
                 entry.state.current_src = url.clone();
@@ -1749,11 +1774,9 @@ impl MediaElements {
                     state: String::new(),
                 });
             }
-            self.departures += 1;
             self.departed.insert(
                 node,
                 Departed {
-                    order: self.departures,
                     seq: e.state.seq,
                     position: e.state.current_time,
                     rate: e.play.rate,
@@ -1764,13 +1787,9 @@ impl MediaElements {
             );
         }
         self.enforce_autoplay();
+        // One that script still has keeps its record: without `seq` it would hear of nothing any more.
         if self.departed.len() > DEPARTED_KEEP {
-            let mut order: Vec<(u64, usize)> =
-                self.departed.iter().map(|(n, d)| (d.order, *n)).collect();
-            order.sort_unstable();
-            for (_, node) in &order[..order.len() - DEPARTED_KEEP] {
-                self.departed.remove(node);
-            }
+            self.departed.retain(|n, _| document.get_node(rustkit_dom::NodeId::new(*n)).is_some());
         }
     }
 
@@ -2092,20 +2111,23 @@ impl MediaElements {
     pub(crate) fn apply_calls(&mut self, calls: Vec<(usize, MediaCall)>, activated: bool) {
         self.activated = activated;
         for (node, call) in calls {
-            if call == MediaCall::Load {
+            if let MediaCall::Load { again, unheard } = call {
                 let e = self.element(node, false);
                 e.state.seq += 1;
                 e.play.dirty = true;
+                e.play.again |= again;
+                e.play.unheard = unheard.or(e.play.unheard.take());
                 // The first load keeps what was called before it (`sync`).
-                if e.serial > 0 {
+                if e.serial > 0 || again {
                     // A load pauses, and drops the events that wait; the volume and the mute stay.
-                    let waiting = self.after_load.entry(node).or_default();
-                    let before = waiting.len();
+                    // All of them are counted here: this load's events are after them.
+                    let (counted, waiting) = self.after_load.entry(node).or_default();
+                    let new = waiting.len() - *counted;
                     waiting.retain(|c| matches!(c, MediaCall::Volume(..) | MediaCall::DefaultRate(_)));
-                    let dropped = before - waiting.len();
-                    self.element(node, false).state.seq += dropped as u64;
+                    *counted = waiting.len();
+                    self.element(node, false).state.seq += new as u64;
                 }
-            } else if let Some(later) = self.after_load.get_mut(&node) {
+            } else if let Some((_, later)) = self.after_load.get_mut(&node) {
                 later.push(call);
             } else {
                 self.apply_call(node, call, true);
@@ -2136,8 +2158,10 @@ impl MediaElements {
 
     /// `may_play`: not for an element that left the document.
     fn apply_calls_after_load(&mut self, node: usize, may_play: bool) {
-        for call in self.after_load.remove(&node).unwrap_or_default() {
+        let (counted, calls) = self.after_load.remove(&node).unwrap_or_default();
+        for (n, call) in calls.into_iter().enumerate() {
             self.apply_call(node, call, may_play);
+            self.element(node, false).state.seq -= u64::from(n < counted);
         }
     }
 
@@ -2145,7 +2169,7 @@ impl MediaElements {
         let e = self.element(node, false);
         e.state.seq += 1;
         match call {
-            MediaCall::Load => {}
+            MediaCall::Load { .. } => {}
             MediaCall::Play(muted) => {
                 e.play.muted.get_or_insert(muted);
                 if may_play && (e.muted() || self.activated) {
@@ -2158,7 +2182,14 @@ impl MediaElements {
                 }
             }
             MediaCall::Pause => self.pause(node),
-            MediaCall::Seek(t) => self.seek(node, t),
+            MediaCall::Seek(t, held) => {
+                // A held time is in the MediaSource as it was then, whose end may not be here yet.
+                if held && matches!(e.stage, Stage::Mse { .. }) {
+                    self.seek_to(node, t);
+                } else {
+                    self.seek(node, t);
+                }
+            }
             MediaCall::Rate(rate) => {
                 e.play.rate = Some(rate);
                 if rate.is_finite() {
@@ -2330,6 +2361,26 @@ impl MediaElements {
     /// `seeking` at HAVE_METADATA (and `waiting` while playing) now, and the rest when
     /// the host's seek completes.
     fn seek(&mut self, node: usize, time: f64) {
+        let Some(e) = self.elements.get(&node) else {
+            return;
+        };
+        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        if e.state.ready_state == 0 {
+            end = f64::INFINITY;
+        } else if matches!(e.stage, Stage::Mse { .. }) && end.is_infinite() {
+            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
+            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
+            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
+            if end == 0.0 {
+                // As for a position set before the metadata: an endless source with no data starts at 0.
+                return;
+            }
+        }
+        self.seek_to(node, time.min(end));
+    }
+
+    /// The same to a time that is known to be in the resource.
+    fn seek_to(&mut self, node: usize, time: f64) {
         let Some(e) = self.elements.get_mut(&node) else {
             return;
         };
@@ -2345,14 +2396,8 @@ impl MediaElements {
             e.play.dirty = true;
             return;
         }
-        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        let time = time.max(0.0);
         let mse = matches!(e.stage, Stage::Mse { .. });
-        if mse && end.is_infinite() {
-            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
-            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
-            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
-        }
-        let time = time.clamp(0.0, end.max(0.0));
         if e.play.seek.is_none() {
             e.play.ready_before_seek = e.state.ready_state;
         }
@@ -2410,6 +2455,12 @@ impl MediaElements {
         let playing = !e.state.paused;
         // Chrome 148: `timeupdate` and `seeked` already read the readyState it returns to.
         e.state.ready_state = back;
+        // At the end of an ended source; while it plays, `play_mse` ends it with its events (Chrome 148,
+        // media_new_source_cft148 the_end_of_the_stream).
+        let at_end = e.state.duration.is_some_and(|d| e.state.current_time >= d - 1e-3);
+        if matches!(e.stage, Stage::Mse { source_ended: true, .. }) && !playing && !e.play.looping && at_end {
+            e.state.ended = true;
+        }
         let now = self.wall();
         self.elements
             .get_mut(&node)

@@ -296,6 +296,17 @@ impl HeapStore {
         self.heap.counters()
     }
 
+    /// Forces no collection until [`HeapStore::begin_stress`], so that a test need not build the library under them.
+    #[cfg(feature = "hold-stress")]
+    pub fn hold_stress(&self) {
+        self.heap.hold_stress();
+    }
+
+    #[cfg(feature = "hold-stress")]
+    pub fn begin_stress(&self) {
+        self.heap.begin_stress();
+    }
+
     /// How many keys and element slots have been walked so far, for tests that bound the work of an operation. It
     /// stays readable after the store has gone into an interpreter.
     pub fn walked(&self) -> Rc<Cell<u64>> {
