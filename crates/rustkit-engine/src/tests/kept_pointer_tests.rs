@@ -10,7 +10,7 @@ enum Step {
     Press(f32, f32),
     Release(f32, f32),
 }
-use Step::*;
+use Step::{Pointer, Press, Release, Script};
 
 const ON: Step = Pointer(10.0, 10.0);
 const OFF: Step = Pointer(300.0, 250.0);
