@@ -17,9 +17,11 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod arrivals;
 mod autofocus;
 mod meta_csp;
 pub mod script_kind;
+mod shared_ids;
 pub mod slot_changes;
 mod svg_track;
 pub mod writing;
@@ -66,6 +68,7 @@ thread_local! {
     static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can affect window named access (`named_generation`).
     static NAMED_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LAST_EVENT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -134,13 +137,15 @@ pub(crate) fn note_mutation() {
 /// The next number for an insertion, a removal or a change of a child list. One sequence for all documents of the
 /// thread (nodes never leave it): a node can go from one to another.
 fn next_event() -> u64 {
-    thread_local! {
-        static LAST: Cell<u64> = const { Cell::new(0) };
-    }
-    LAST.with(|last| {
+    LAST_EVENT.with(|last| {
         last.set(last.get() + 1);
         last.get()
     })
+}
+
+/// The number `next_event` gave last.
+fn last_event() -> u64 {
+    LAST_EVENT.with(Cell::get)
 }
 
 thread_local! {
@@ -722,6 +727,7 @@ impl Node {
         self.note_meta_policies(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
+        arrivals::inserted(&child);
     }
 
     /// `inserted` (now under this node) and what it holds, shadow trees too: each element with `autofocus` becomes its
@@ -892,6 +898,7 @@ impl Node {
             self.note_meta_policies(&new_child);
             slot_changes::note_inserted(self, &new_child);
             self.note_autofocus(&new_child);
+            arrivals::inserted(&new_child);
         } else {
             // Reference not found, append at end
             drop(children);
@@ -1017,8 +1024,12 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
-    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
+    /// Elements with an id that the table above gives to another (`shared_ids`).
+    shared_ids: RefCell<shared_ids::SharedIds>,
+    /// Inserts into the two tables above since their freed entries were last dropped (`by_id_added`).
     by_id_since_prune: Cell<usize>,
+    /// How many entries were left then.
+    by_id_kept: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
     /// The parser made the nodes below this id, in the order of its text (`writing`).
@@ -1302,7 +1313,9 @@ impl Document {
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
+            shared_ids: Default::default(),
             by_id_since_prune: Cell::new(0),
+            by_id_kept: Cell::new(0),
             next_id: Cell::new(1),
             parsed_until: Cell::new(0),
             shadow_roots: Cell::new(0),
@@ -1524,7 +1537,8 @@ impl Document {
         self.get_elements_by_tag_name("body").into_iter().next()
     }
 
-    /// Get element by ID.
+    /// The element the id table names, in the tree or not. For the first in the tree of several
+    /// with one id: `first_element_with_id`.
     pub fn get_element_by_id(&self, id: &str) -> Option<Rc<Node>> {
         self.elements_by_id.borrow().get(id).and_then(Weak::upgrade)
     }
@@ -1533,32 +1547,38 @@ impl Document {
     /// freed.
     fn by_id_first(&self, key: &str, node: &Rc<Node>) {
         let held = self.elements_by_id.borrow().get(key).is_some_and(|held| held.strong_count() > 0);
-        if !held {
+        if held {
+            self.note_shared_id(key, node);
+        } else {
             self.by_id_put(key, node);
         }
     }
 
     /// Put `node` in the id table under `key`, whoever held it. Every insert goes through here
     /// (the tree builder's, fragments included, and a data write's), and every so often the
-    /// entries of freed elements go, amortised as `table_insert` does: a data write no longer
-    /// scans the table, which used to drop them (#1488).
+    /// entries of freed elements go (`by_id_added`), amortised as `table_insert` does: a data
+    /// write no longer scans the table, which used to drop them (#1488).
     fn by_id_put(&self, key: &str, node: &Rc<Node>) {
-        let mut by_id = self.elements_by_id.borrow_mut();
-        by_id.insert(key.to_string(), Rc::downgrade(node));
-        // Against the entries there were before these inserts, not the table's size: after a
-        // prune that keeps live entries the count starts again from 0 while the size does not, so
-        // `since >= len` would never come round again.
+        self.elements_by_id.borrow_mut().insert(key.to_string(), Rc::downgrade(node));
+        self.by_id_added();
+    }
+
+    /// An entry went into the id table or into `shared_ids`. Once there were as many as the last
+    /// prune left, the entries whose element is gone are dropped.
+    fn by_id_added(&self) {
         let since = self.by_id_since_prune.get() + 1;
-        if since >= by_id.len().saturating_sub(since).max(1024) {
-            by_id.retain(|_, w| {
-                #[cfg(test)]
-                BY_ID_VISITS.with(|v| v.set(v.get() + 1));
-                w.strong_count() > 0
-            });
-            self.by_id_since_prune.set(0);
-        } else {
+        if since < self.by_id_kept.get().max(1024) {
             self.by_id_since_prune.set(since);
+            return;
         }
+        let mut by_id = self.elements_by_id.borrow_mut();
+        by_id.retain(|_, w| {
+            #[cfg(test)]
+            BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+            w.strong_count() > 0
+        });
+        self.by_id_kept.set(by_id.len() + self.prune_shared_ids());
+        self.by_id_since_prune.set(0);
     }
 
     /// A `<video>` or `<audio>` made with a `muted` attribute is muted by default.
@@ -1787,6 +1807,10 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
+        // A copy brings its attributes along.
+        if let Some(key) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.by_id_first(key, &node);
+        }
         self.note_default_muted(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
@@ -1892,6 +1916,7 @@ impl Document {
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
         let new_key = new.get_attribute("id").filter(|v| !v.is_empty());
         if old_key != new_key {
+            arrivals::renamed(&new);
             if let Some(key) = old_key {
                 let mut by_id = self.elements_by_id.borrow_mut();
                 if by_id.get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id) {
@@ -1962,9 +1987,6 @@ impl Document {
     /// one as a detached subtree.
     fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
         let copy = self.create_node(node.node_type.clone());
-        if let Some(value) = copy.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &copy);
-        }
         for child in node.children() {
             copy.append_child(self.adopt_subtree(&child));
         }

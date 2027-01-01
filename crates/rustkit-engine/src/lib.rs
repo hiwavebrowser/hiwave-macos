@@ -1424,6 +1424,9 @@ mod paint_style_read_tests;
 #[path = "tests/animation_test_support.rs"]
 mod animation_test_support;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/shared_id_tests.rs"]
+mod shared_id_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/animation_layer_reset_tests.rs"]
 mod animation_layer_reset_tests;
 #[cfg(all(test, feature = "headless"))]

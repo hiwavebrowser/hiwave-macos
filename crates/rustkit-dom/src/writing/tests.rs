@@ -183,6 +183,15 @@ fn nodes_of_the_page_stay_the_same_nodes() {
     }
 }
 
+/// What is written and has an id of its own is not noted as sharing it.
+#[test]
+fn a_written_id_is_noted_once() {
+    let mut page = page("<body>", "<p id=a>b</p>");
+    page.writes(&["<p id=w>"]).ends();
+    assert!(page.doc.get_element_by_id("w").is_some());
+    assert!(page.doc.shared_ids.borrow().is_empty(), "{:?}", page.doc.shared_ids.borrow().keys());
+}
+
 /// What scripts did to nodes behind the script that writes is not undone: moved, removed, given other text and children.
 #[test]
 fn what_a_script_did_to_the_page_stays() {
