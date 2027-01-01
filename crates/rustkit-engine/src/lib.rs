@@ -873,6 +873,9 @@ mod animated_splice_tests;
 #[path = "tests/kept_floats_tests.rs"]
 mod kept_floats_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_resize_tests.rs"]
+mod kept_resize_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/flex_item_paint_order_tests.rs"]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]

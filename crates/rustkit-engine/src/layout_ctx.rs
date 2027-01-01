@@ -824,6 +824,12 @@ pub(crate) struct ViewLayout {
     pub(crate) spare_paint: RefCell<Option<crate::background_patch::Spare>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
+    /// What the kept tree (`script_unlaid`) became when it was laid out, while box trees are kept. The
+    /// next forced read takes it.
+    pub(crate) laid: RefCell<Option<crate::forced_reuse::Laid>>,
+    /// The forced build to come is for the size of one box, and then what it did.
+    pub(crate) resize: RefCell<Option<crate::forced_reuse::Resize>>,
+    pub(crate) resized: Cell<Option<crate::forced_reuse::Resized>>,
     /// A lone inline style measurement does not justify keeping a second tree.
     pub(crate) last_measured_style: Cell<Option<usize>>,
     /// Styles of ordinary elements from a published build, before layout edits them.
@@ -920,6 +926,9 @@ impl ViewLayout {
         self.background_patches.set(0);
         self.block_resizes.set(0);
         self.last_measured_style.set(None);
+        self.laid.borrow_mut().take();
+        self.resize.borrow_mut().take();
+        self.resized.set(None);
         self.script_unlaid_animated.borrow_mut().clear();
         self.script_unlaid_svg_moved.set(false);
         self.forced_tree.borrow_mut().take();
