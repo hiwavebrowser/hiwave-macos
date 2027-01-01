@@ -802,21 +802,34 @@ pub(crate) struct ViewLayout {
     /// new notes of all that is listed. After any other relayout the tree is a new one or none, but for the pointer's
     /// restyle and an animation's frame, which leave it as it is.
     ///
-    /// - Animations and transitions: `script_unlaid_animated`, which (1) adds to (`note_kept_moving`).
-    /// - An svg's moving paint: `script_unlaid_svg_moved`, the same.
-    /// - Hover, active and focus chains, `:focus-visible`, the focused control, what controls hold, the sheets, web fonts,
-    ///   the page's url, the viewport and the zoom, a video's size: `script_unlaid_around`, compared by each build of a
-    ///   part. What (1) puts in while they differ is built again (`kept_records::note_patched`).
+    /// The test behind each is the one that goes red without the check. SWITCHED is
+    /// `kept_pointer_tests::without_any_one_check_a_page_comes_out_wrong`, which turns off one check at a time.
+    ///
+    /// - Animations and transitions: `script_unlaid_animated`, which (1) adds to (`note_kept_moving`). SWITCHED, and
+    ///   `kept_animation_tests::an_ended_animation_does_not_come_back_with_the_next_write` for (1).
+    /// - Hover, active and focus chains, what controls hold, the viewport: `script_unlaid_around`, compared by each build
+    ///   of a part. SWITCHED. What (1) puts in while they differ is built again (`kept_records::note_patched`): SWITCHED
+    ///   and `kept_pointer_tests::a_state_that_came_and_went_leaves_nothing_in_the_kept_tree`.
+    /// - The sheets, web fonts, the page's url, a video's size: `script_unlaid_around` too. No test shows a page that needs
+    ///   these.
+    /// - The zoom: the page is built whole at once, which `kept_records::outdated` asserts.
     /// - Images: `script_unlaid_images`, a count that only grows, so a tree from before an image never passes for a
     ///   present one, with boxes of (1) in it or not.
-    /// - An inline svg's `use`, `url(#…)` and inherited paint: each build of a part compares the markup that was drawn.
-    /// - Form groups (`:default`, `:indeterminate`), sheets in the page, `define()` under a `:defined` rule: the write
-    ///   makes the set of writes `full`, and the page is built whole.
+    ///   `retained_style_tests::an_image_that_arrived_since_the_kept_build_is_not_spliced_stale`.
+    /// - An svg's moving paint: `script_unlaid_svg_moved`. No test shows a page that needs it: each build of a part also
+    ///   compares the markup that was drawn. That is for `use`, `url(#…)` and inherited paint: `kept_elsewhere_tests`, the
+    ///   pages with svgs.
+    /// - Form groups (`:default`, `:indeterminate`): the write makes the set of writes `full`, and the page is built whole.
+    ///   `kept_elsewhere_tests`, the pages with forms and radio buttons. Sheets in the page and `define()` under a `:defined`
+    ///   rule do the same: the pages "a rule in a sheet" and "an adopted sheet", and
+    ///   `script_restyle_tests::a_definition_a_defined_rule_reads_paints_as_the_full_rebuild`.
     /// - Container sizes: they change in a layout only, and another pass follows where that changes an answer. Where the
-    ///   cap stops it, `script_unlaid_unsettled`, and the page is built whole. A float beside a container:
-    ///   `container_facts`. Each build of a part asks both.
-    /// - The root's font size and properties: a write to the root is built whole or by (2).
-    /// - Counters are numbered again over the whole tree, scrollbar marks go on the copy that is laid out.
+    ///   cap stops it, `script_unlaid_unsettled`, and the page is built whole:
+    ///   `kept_floats_tests::a_tree_whose_containers_had_not_settled_is_not_kept`. A float beside a container:
+    ///   `container_facts`, asked before each build of a part and after it. SWITCHED.
+    /// - The root's font size and properties: a write to the root is built whole or by (2). `root_class_paint_tests` for (2).
+    /// - Counters are numbered again over the whole tree: `kept_elsewhere_tests`, the pages with counters. Scrollbar marks go
+    ///   on the copy that is laid out.
     /// - `:target`, `:visited`, `:fullscreen`, `:modal`, `:popover-open`, `:autofill`, `:user-valid`, `:playing` match
     ///   nothing, `:paused` every media element. One that gets a state belongs into `Surroundings`.
     pub(crate) script_unlaid: RefCell<Option<rustkit_layout::LayoutBox>>,

@@ -105,8 +105,6 @@ fn a_state_that_came_and_went_leaves_nothing_in_the_kept_tree() {
 #[test]
 fn without_any_one_check_a_page_comes_out_wrong() {
     const DOWN: Step = Press(10.0, 10.0);
-    const MOVING: &str = "<style>circle{fill:black;transition:fill .2s linear}</style><svg id=a><circle id=c cx=9 cy=9 r=9 /></svg>";
-    const TURNS_RED: Step = Script("c.style.fill = 'rgb(200,0,0)'");
     let cases: Vec<(&'static str, &str, Vec<Step>)> = vec![
         ("miss:hover", "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, W2]),
         ("miss:active", "<style>#a:active{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![ON, W1, DOWN, W2]),
@@ -115,8 +113,6 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         ("miss:viewport", "<style>@media (max-width:350px){#a{background-color:red}}</style><div id=a></div>", vec![W1, Step::Bounds(300, 300), W2]),
         (PATCHED, "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, Script("a.style.outlineColor = 'blue'"), OFF, W2]),
         (MOVED, "<style>#a{transition:background-color .2s}</style><div id=a></div>", vec![Script("a.style.backgroundColor = 'rgb(200,0,0)'"), Wait(320), W2]),
-        (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(96), W2]),
-        (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(320), W2]),
         (
             FLOATS_MOVED,
             "<style>.on i{float:left}.c{container-type:inline-size}@container (min-width:10px){#b{color:red}}</style><div id=a><i>f</i></div><div class=c><b id=b>b</b></div>",
@@ -136,6 +132,25 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// An svg's moving paint has a check too, and no page is known that needs it: each build of a part compares the markup that
+/// was drawn. In the middle of a transition and after it.
+#[test]
+fn an_svg_in_a_transition_is_right_without_its_check_too() {
+    const MOVING: &str = "<style>circle{fill:black;transition:fill .2s linear}</style><svg id=a><circle id=c cx=9 cy=9 r=9 /></svg>";
+    const TURNS_RED: Step = Script("c.style.fill = 'rgb(200,0,0)'");
+    for wait in [96, 320] {
+        let steps = [W1, TURNS_RED, Wait(wait), W2];
+        let whole = end_of(RetainedStyles::Off, MOVING, &steps).0;
+        for ignored in ["", SVG_MOVES] {
+            IGNORED.with(|i| i.set(ignored));
+            let (kept, spliced) = end_of(RetainedStyles::Boxes, MOVING, &steps);
+            IGNORED.with(|i| i.set(""));
+            assert_eq!(kept, whole, "{wait} ms, without {ignored:?}");
+            assert!(ignored.is_empty() || spliced, "the last write was not built alone");
+        }
+    }
 }
 
 /// A frame hears of a zoom before the page around it is laid out, and may write to that page and read it: still at the
