@@ -973,7 +973,7 @@ impl Client {
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.bytes_for(&url, false, access).and_then(|v| HeaderValue::try_from(v).ok()) {
+                if let Some(value) = jar.header_value(&url, access) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
@@ -1182,13 +1182,13 @@ image/avif,image/webp,*/*;q=0.8",
                 written.push(name);
                 continue;
             }
-            let value = headers.get(*name).map(HeaderValue::as_bytes).or_else(|| {
+            let value = headers.get(*name).cloned().or_else(|| {
                 // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
                 let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
-                header_default(name, default, headers).map(str::as_bytes)
+                header_default(name, default, headers).map(HeaderValue::from_static)
             });
             if let Some(v) = value {
-                write_header(&mut request, &canonical(name), v);
+                write_header(&mut request, &canonical(name), &v);
                 written.push(name);
             }
         }
@@ -1202,7 +1202,7 @@ image/avif,image/webp,*/*;q=0.8",
             {
                 continue;
             }
-            write_header(&mut request, &canonical(name.as_str()), value.as_bytes());
+            write_header(&mut request, &canonical(name.as_str()), value);
         }
 
         // Content-Length for body
@@ -1889,9 +1889,10 @@ struct SinkSlot {
     jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
 }
 
-/// A header line of an HTTP/1.1 request, with the value's bytes as they are (a [`HeaderValue`] holds no line end).
-fn write_header(request: &mut Vec<u8>, name: &str, value: &[u8]) {
-    for part in [name.as_bytes(), b": ", value, b"\r\n"] {
+/// A header line of an HTTP/1.1 request, with the value's bytes as they are. That no value ends its line is the type's
+/// doing: a [`HeaderValue`] cannot hold CR, LF, NUL or another control character but the tab.
+fn write_header(request: &mut Vec<u8>, name: &str, value: &HeaderValue) {
+    for part in [name.as_bytes(), b": ", value.as_bytes(), b"\r\n"] {
         request.extend_from_slice(part);
     }
 }

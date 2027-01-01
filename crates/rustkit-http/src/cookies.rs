@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
+use http::HeaderValue;
 use url::Url;
 
 use crate::same_site::SiteAccess;
@@ -246,8 +247,8 @@ impl CookieJar {
     /// PROFILE-PERSISTENCE: put back the persistent cookies kept from an
     /// earlier run, before any page uses the jar. Expired ones are skipped.
     /// Not reported to the observer. Returns the keys of the ones left out,
-    /// for the owner to drop too: past the 3,000 cap (the oldest), or with a
-    /// name whose promise they do not keep.
+    /// for the owner to drop too: past the 3,000 cap (the oldest), with a
+    /// name whose promise they do not keep, or with a control character.
     pub fn restore(&self, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         Self::put_back(&mut guard, cookies)
@@ -258,7 +259,8 @@ impl CookieJar {
         let mut dropped = Vec::new();
         let mut touched_sites = std::collections::HashSet::new();
         for kept in cookies.into_iter().filter(|c| c.expires > now) {
-            if !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
+            let refused = kept.name.iter().chain(&kept.value).any(u8::is_ascii_control);
+            if refused || !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
                 dropped.push(CookieKey { name: kept.name, domain: kept.domain, path: kept.path });
                 continue;
             }
@@ -475,16 +477,20 @@ impl CookieJar {
         notify(observer, changes);
     }
 
-    /// [`Self::bytes_for`] as text, for `document.cookie`: `None` too when one of the cookies is not UTF-8, as Chrome 148
+    /// The `Cookie` header as text, for `document.cookie`: `None` too when one of the cookies is not UTF-8, as Chrome 148
     /// then shows a script none of them.
     pub fn header_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<String> {
         String::from_utf8(self.bytes_for(url, for_script, access)?).ok()
     }
 
-    /// The `Cookie` header for a request to `url`, or `None` with nothing
-    /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`);
-    /// `access` is who asks.
-    pub fn bytes_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<Vec<u8>> {
+    /// The `Cookie` header of a request to `url` by who `access` says, or `None` with nothing to send. It gets into a
+    /// request only as this type, which holds no line end.
+    pub fn header_value(&self, url: &Url, access: SiteAccess) -> Option<HeaderValue> {
+        HeaderValue::try_from(self.bytes_for(url, false, access)?).ok()
+    }
+
+    /// The cookies for `url`, or `None` with none. `for_script` leaves out `HttpOnly` ones.
+    fn bytes_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<Vec<u8>> {
         let host = url.host_str()?.to_ascii_lowercase();
         let site = cookie_site(&host);
         let secure = is_secure(url);
@@ -660,7 +666,15 @@ fn default_path(url: &Url) -> String {
 }
 
 /// RFC 6265 §5.2, for `url`.
+///
+/// An ASCII control character anywhere in the line refuses the cookie, a tab only inside a part (Chrome 148,
+/// docs/diagnostics/2027-01-01/header_bytes/controls148.json).
 fn parse(url: &Url, header: &[u8], source: CookieSource) -> Option<Cookie> {
+    if header.iter().any(|b| b.is_ascii_control() && *b != b'\t')
+        || header.split(|b| *b == b';').flat_map(|part| part.splitn(2, |b| *b == b'=')).any(|half| half.trim_ascii().contains(&b'\t'))
+    {
+        return None;
+    }
     let host = url.host_str()?.to_ascii_lowercase();
     let mut parts = header.split(|b| *b == b';');
     let pair = parts.next()?;
@@ -671,9 +685,6 @@ fn parse(url: &Url, header: &[u8], source: CookieSource) -> Option<Cookie> {
     };
     // Without a name, a `=` in the value would read back as a name (Chrome 148 refuses it).
     if (name.is_empty() && (value.is_empty() || value.contains(&b'='))) || name.len() + value.len() > MAX_COOKIE_BYTES {
-        return None;
-    }
-    if name.iter().chain(value).any(u8::is_ascii_control) {
         return None;
     }
     let mut cookie = Cookie {

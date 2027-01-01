@@ -112,7 +112,7 @@ impl Client {
 
         let key = base64::engine::general_purpose::STANDARD.encode(random::<16>()?);
         let access = ask.site.access(&target, &Method::GET);
-        let cookie = self.cookies.as_ref().and_then(|jar| jar.bytes_for(&target, false, access));
+        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_value(&target, access));
         let head = request_head(&self.config.user_agent, ask, &target, &key, cookie);
         io.write_all(&head).await?;
         io.flush().await?;
@@ -129,7 +129,7 @@ impl Client {
 }
 
 /// Chrome 148's header order and case (no client hints and no Fetch Metadata go with a handshake).
-fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, cookie: Option<Vec<u8>>) -> Vec<u8> {
+fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, cookie: Option<HeaderValue>) -> Vec<u8> {
     let host = match (target.host_str().unwrap_or_default(), target.port()) {
         (host, Some(port)) => format!("{host}:{port}"),
         (host, None) => host.to_string(),
@@ -151,7 +151,7 @@ fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, 
     .map(String::into_bytes)
     .to_vec();
     if let Some(cookie) = cookie {
-        lines.push([&b"Cookie: "[..], &cookie].concat());
+        lines.push([&b"Cookie: "[..], cookie.as_bytes()].concat());
     }
     lines.push(format!("Sec-WebSocket-Key: {key}").into_bytes());
     if !ask.protocols.is_empty() {

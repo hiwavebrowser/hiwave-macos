@@ -235,3 +235,18 @@ fn a_saved_cookie_with_a_control_character_is_left_out() {
         }
     }
 }
+
+/// What keeps a line end out of a request's head is the type of a header's value: both heads, and HTTP/2, take nothing else
+/// from a page, a server or the saved cookies.
+#[test]
+fn a_headers_value_holds_no_control_character_but_the_tab() {
+    for byte in 0..=255u8 {
+        let taken = HeaderValue::from_bytes(&[b'x', byte, b'y']);
+        assert_eq!(taken.is_ok(), byte == b'\t' || !byte.is_ascii_control(), "{byte}");
+        if let Ok(value) = taken {
+            let mut head = Vec::new();
+            write_header(&mut head, "X-A", &value);
+            assert_eq!(head, [&b"X-A: x"[..], &[byte], b"y\r\n"].concat());
+        }
+    }
+}

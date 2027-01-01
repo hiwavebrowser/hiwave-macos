@@ -492,10 +492,10 @@ fn a_cookie_that_is_not_text_comes_back_as_it_was() {
         jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
         flush(&profile);
     };
-    let read = || start(dir.path(), &key()).0.bytes_for(&site(), false, SiteAccess::SameSite);
+    let read = || start(dir.path(), &key()).0.header_value(&site(), SiteAccess::SameSite).unwrap();
     write(b"\xe9=\x80\xff; Max-Age=3600");
     write("\u{e9}=\u{65e5}; Max-Age=3600".as_bytes());
-    assert_eq!(read().unwrap().escape_ascii().to_string(), b"\xe9=\x80\xff; \xc3\xa9=\xe6\x97\xa5".escape_ascii().to_string());
+    assert_eq!(read().as_bytes().escape_ascii().to_string(), b"\xe9=\x80\xff; \xc3\xa9=\xe6\x97\xa5".escape_ascii().to_string());
     write(b"\xe9=; Max-Age=0");
-    assert_eq!(read().unwrap(), "\u{e9}=\u{65e5}".as_bytes());
+    assert_eq!(read().as_bytes(), "\u{e9}=\u{65e5}".as_bytes());
 }
