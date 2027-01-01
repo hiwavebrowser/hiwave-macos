@@ -1305,7 +1305,7 @@ impl Engine {
             return miss("no published kept tree");
         };
         let compare_started = std::time::Instant::now();
-        let differs = declared_restyle_needs_layout(&kept, &fresh);
+        let differs = script_restyle_needs_layout(&kept, &fresh);
         let compare_ms = compare_started.elapsed().as_secs_f64() * 1000.0;
         crate::frame_stages::add_paint_compare(compare_ms);
         {

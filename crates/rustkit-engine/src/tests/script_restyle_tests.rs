@@ -1062,3 +1062,123 @@ fn a_component_built_off_the_document_then_inserted_paints_as_the_full_rebuild()
          if (n == 4) document.body.appendChild(c); requestAnimationFrame(f); });</script>";
     cross_check(page, 8, "");
 }
+
+/// Six frames of the page with the short path on and off: painted alike, the boxes of the same names, and the same
+/// answer to what `read` asks after each frame. How many frames took the short path.
+fn beside_a_full_rebuild(what: &str, html: &str, read: impl Fn(usize) -> String) -> u32 {
+    fn named(b: &LayoutBox, out: &mut Vec<String>) {
+        out.extend(b.identity().map(|i| i.selector.clone()));
+        b.children.iter().for_each(|c| named(c, out));
+    }
+    let run = |on: bool| {
+        set_script_restyle_for_test(on);
+        let (mut engine, view, _server) = load(html);
+        let mut frames = Vec::new();
+        for i in 0..6 {
+            frame(&mut engine, view);
+            let value = engine.execute_script(view, &read(i)).unwrap();
+            let v = &engine.views[&view];
+            let mut names = Vec::new();
+            named(v.layout.as_deref().expect("layout"), &mut names);
+            frames.push((format!("{:?}", v.display_list.as_ref().expect("display list").commands), value, names));
+        }
+        set_script_restyle_for_test(true);
+        (frames, engine.relayout_stats(view).expect("view").script_restyles)
+    };
+    let ((short, took), (full, _)) = (run(true), run(false));
+    for (i, (short, full)) in short.iter().zip(&full).enumerate() {
+        assert!(short.0 == full.0, "{what}, frame {i}: painted otherwise than by a full rebuild");
+        assert_eq!(short.1, full.1, "{what}, frame {i}: what script reads");
+        assert_eq!(short.2, full.2, "{what}, frame {i}: the names of the boxes");
+    }
+    assert!(full.windows(2).any(|w| w[0].0 != w[1].0), "{what}: the page did not change");
+    took
+}
+
+/// One class written on an element in each frame, with rules for it that change only paint: the element alone
+/// is built, whatever is in it, and it is painted, read and named as in a full rebuild.
+#[test]
+fn a_class_of_an_element_that_changes_only_paint_builds_that_element_alone() {
+    let rows = "<p>a row of the page</p>".repeat(40);
+    // (what is in it, the rules, its content, what script reads)
+    let pages = [
+        ("nothing", ".w{height:20px;background-color:#08f}.w.on{background-color:#f80}", "", "getComputedStyle(w).backgroundColor"),
+        (
+            "text, in elements of their own class",
+            ".w{color:#111}.w.on{color:#a00}.w.on .t{background-color:#ffd}",
+            "one <b class=t>two</b> <i>three <u class=t>four</u></i><div>five</div>",
+            "getComputedStyle(w.querySelector('u')).color",
+        ),
+        (
+            "hidden elements",
+            ".w{color:#111}.w.on{color:#a00}.w .gone{display:none}.w.on .gone{background-color:#ffd}",
+            "one <div class=gone>two <b>three</b></div><div class=gone></div>",
+            "getComputedStyle(w.querySelector('.gone')).backgroundColor + getComputedStyle(w.querySelector('.gone b')).color",
+        ),
+        (
+            "icons",
+            ".w{color:#111}.w.on{color:#a00}.w svg{width:10px;height:10px}",
+            "<svg viewBox='0 0 10 10'><path fill=currentColor d='M0 0h5v5z'/></svg> one <svg viewBox='0 0 10 10'><g><path d='M1 1h5v5z'/></g></svg>",
+            "getComputedStyle(w.querySelector('path')).color",
+        ),
+        (
+            "controls, a list and generated content",
+            ".w{color:#111}.w.on{color:#a00}.w li::before{content:'+ '}.w.on li::before{color:#00a}",
+            "<ul><li>one</li><li>two</li></ul><input value=three> <button>four</button>",
+            "getComputedStyle(w.querySelector('li'), '::before').color",
+        ),
+    ];
+    for (what, css, content, read) in pages {
+        let html = format!(
+            "<!doctype html><style>body{{margin:0;font:16px Arial}}{css}</style>{rows}<div class=w>{content}</div>\
+             <script>var w = document.querySelector('.w'); requestAnimationFrame(function f() {{ \
+             w.classList.toggle('on'); requestAnimationFrame(f); }});</script>"
+        );
+        let took = beside_a_full_rebuild(what, &html, |_| read.to_string());
+        assert!(took >= 4, "{what}: {took} of 6 frames took the short path (last miss {:?})", last_restyle_miss_for_test());
+    }
+}
+
+/// The same class on a part with elements that have no box: their styles are kept from one read to the next, and a
+/// build of the part alone forgets or renews them as a full rebuild does.
+#[test]
+fn a_class_restyles_what_has_no_box_as_a_full_rebuild_does() {
+    let many = "<i class='gone m'>m</i>".repeat(40);
+    let page = |css: &str, write: &str| {
+        format!(
+            "<!doctype html><style>body{{margin:0;font:16px Arial}}.gone{{display:none}}.w,.v{{color:#111}}\
+             .w.on,.v.on{{color:#a00}}.w.on .x{{background-color:#ffd}}{css}</style>\
+             <div class=w>one <div class='gone x'>two <b>three</b></div>{many}\
+             <svg width=9 height=9><path fill=currentColor d='M0 0h9v9z'/></svg></div>\
+             <div class='gone y'>four</div><div class='gone z'>five</div><div class=v>six</div>\
+             <div class=gone><div class=i>seven <u>eight</u></div></div>\
+             <script>var $ = function (s) {{ return document.querySelector(s); }}, n = 0, w = $('.w'), x = $('.x'), i = $('.i'), \
+             v = $('.v'); function read(of) {{ return Array.from(document.querySelectorAll(of)).map(function (e) {{ \
+             var s = getComputedStyle(e); return [s.color, s.backgroundColor, s.fill, s.display].join(); }}).join(' '); }} \
+             requestAnimationFrame(function f() {{ n++; {write}; requestAnimationFrame(f); }});</script>"
+        )
+    };
+    let (few, all, none) = ("read('.x, .x b, .y, .z, .i, .i u, path')", "read('*')", "0");
+    let on = "w.classList.toggle('on')";
+    // (what, more rules, what each frame writes, what is read after each frame, frames on the short path at least)
+    let cases = [
+        ("read after every write", "", on, [few; 6], 4),
+        ("read after every other write", "", on, [few, none, few, none, few, none], 4),
+        ("all are read, then none for a while", "", on, [all, all, none, none, all, few], 4),
+        ("one is shown now and then", ".w.up .x{display:block}", "w.classList.toggle(n % 3 ? 'on' : 'up')", [few; 6], 0),
+        ("a hidden one beside it hangs on the class", ".w.on ~ .y{color:#0a0}", on, [few, none, few, all, none, few], 4),
+        ("a hidden one elsewhere hangs on the class", "body:has(.w.on) .z{color:#00a}", on, [few; 6], 0),
+        (
+            "one that is hidden, and one in a hidden one, are written",
+            "",
+            "x.classList.toggle('v'); i.classList.toggle('v'); i.classList.toggle('on'); v.classList.toggle('on')",
+            [few, none, few, all, none, few],
+            // A write on what has no box is a full build's.
+            0,
+        ),
+    ];
+    for (what, css, write, reads, least) in cases {
+        let took = beside_a_full_rebuild(what, &page(css, write), |i| reads[i].to_string());
+        assert!(took >= least, "{what}: {took} of 6 frames took the short path (last miss {:?})", last_restyle_miss_for_test());
+    }
+}
