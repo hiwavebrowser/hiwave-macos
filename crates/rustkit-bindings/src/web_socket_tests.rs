@@ -167,7 +167,7 @@ fn a_sockets_life() {
     let b = page();
     ev(&b, &format!("{HEAR} var ws = hear(new WebSocket('ws://b.example:81/s', ['p', 'q'])); ''"));
     let asked = b.take_socket_commands();
-    assert_eq!(asked, [SocketCommand::Open { id: 1, url: "ws://b.example:81/s".into(), protocols: vec!["p".into(), "q".into()], metas: vec![] }]);
+    assert_eq!(asked, [SocketCommand::Open { id: 1, url: "ws://b.example:81/s".into(), protocols: vec!["p".into(), "q".into()], policies: vec![] }]);
     tell(&b, 1, SocketItem::Open { protocol: "q".into() });
     assert_eq!(ev(&b, "ws.protocol"), "q");
     tell(&b, 1, SocketItem::Text("h\u{e9}\u{20ac}\u{1f600}'\"\\\n".into()));

@@ -2304,6 +2304,8 @@ pub struct FrameRequest {
     /// adopts it ([`DomBindings::take_spare`]) instead of making one
     /// (JETSTREAM-IFRAME-SYNC).
     pub prebuilt: bool,
+    /// The Content Security Policies of the document that asked, as they were then: a blank document has them.
+    pub policies: Vec<String>,
 }
 
 /// The Storage objects over the engine's store (`DomBindings::set_web_storage`).
@@ -2484,7 +2486,7 @@ pub struct DomBindings {
     /// bound to an about:blank document, which the page half attaches to a
     /// frame inside the insertion and the engine then adopts. Built by the
     /// engine at a drain ([`Self::offer_spare`]); one at a time.
-    spare: RefCell<Option<Box<DomBindings>>>,
+    spare: Rc<RefCell<Option<Box<DomBindings>>>>,
     /// An about:blank document's creator's origin ([`Self::inherit_origin_from`]);
     /// cleared when a location is set.
     inherited_origin: RefCell<Option<String>>,
@@ -2675,15 +2677,16 @@ impl DomBindings {
                     // `referrerpolicy` is the parser's and no later one.
                     let from_markup = mode & 8 != 0;
                     let mode = mode & 3;
-                    let (sandbox, referrer_policy) = match url {
+                    let (sandbox, referrer_policy, policies) = match url {
                         Some(_) => {
-                            let now = host.borrow().frame_attributes(node);
+                            let host = host.borrow();
+                            let now = host.frame_attributes(node);
                             let parsed = as_parsed.unwrap_or_default();
-                            (now.sandbox.or(parsed.sandbox), if from_markup { parsed.referrer_policy } else { now.referrer_policy })
+                            (now.sandbox.or(parsed.sandbox), if from_markup { parsed.referrer_policy } else { now.referrer_policy }, host.policies())
                         }
-                        None => (None, None),
+                        None => (None, None, Vec::new()),
                     };
-                    queue.push(FrameRequest { node, url, sandbox, referrer_policy, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
+                    queue.push(FrameRequest { node, url, sandbox, referrer_policy, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt, policies });
                     // Kept: the page half may attach the spare (a refused
                     // request, past the bound, gets none).
                     return JsValue::Boolean(true);
@@ -2695,7 +2698,8 @@ impl DomBindings {
         // page half attached the spare at the first read of its window
         // (SPARE-COST). False once the request has been drained (the engine
         // gave the frame its own window) or when there is none.
-        let queue = self.frame_requests.clone();
+        // Weak: the spare holds the runtime, which holds this function.
+        let (queue, spare) = (self.frame_requests.clone(), Rc::downgrade(&self.spare));
         runtime.register_host_function(
             "__rustkit_frame_prebuild",
             1,
@@ -2707,6 +2711,10 @@ impl DomBindings {
                 match pending {
                     Some(r) if !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank") => {
                         r.prebuilt = true;
+                        // The spare may be older than what its frame is held to.
+                        if let Some(spare) = spare.upgrade().as_ref().and_then(|spare| spare.borrow().as_ref().map(|child| child.dom_host.clone())) {
+                            spare.borrow_mut().came_with = r.policies.clone();
+                        }
                         JsValue::Boolean(true)
                     }
                     _ => JsValue::Boolean(false),
@@ -2834,6 +2842,16 @@ impl DomBindings {
     /// Whether the window's `load` has fired for the bound document.
     pub fn window_loaded(&self) -> bool {
         self.window_loaded.get()
+    }
+
+    /// The Content Security Policies the document came with: its response's headers, or for a blank one its
+    /// creator's ([`FrameRequest::policies`]).
+    pub fn set_policies(&self, policies: Vec<String>) {
+        self.dom_host.borrow_mut().came_with = policies;
+    }
+
+    pub fn policies_it_came_with(&self) -> Vec<String> {
+        self.dom_host.borrow().came_with.clone()
     }
 
     /// Whether the document holds a spare child.
@@ -3119,7 +3137,7 @@ impl DomBindings {
             clock_origin,
             user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
-            spare: RefCell::new(None),
+            spare: Default::default(),
             inherited_origin: RefCell::new(None),
             window_loaded: std::cell::Cell::new(false),
             frame_attributes_parsed: Rc::new(RefCell::new(None)),

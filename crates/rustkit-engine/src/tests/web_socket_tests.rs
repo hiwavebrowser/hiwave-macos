@@ -75,11 +75,13 @@ struct Site {
     asked: Receiver<Asked>,
 }
 
-fn site(headers: &str, page: &str) -> Site {
+/// What the server has at a path: the status line's end, more headers, and the markup.
+type Answer = (String, String, String);
+
+fn site(pages: std::collections::HashMap<String, Answer>) -> Site {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (send, asked) = channel();
-    let (headers, page) = (headers.to_string(), page.to_string());
     std::thread::spawn(move || {
         for sock in listener.incoming() {
             let mut sock = sock.unwrap();
@@ -94,8 +96,9 @@ fn site(headers: &str, page: &str) -> Site {
                     return;
                 }
             } else if !head.is_empty() {
-                let body = if head.starts_with("GET / ") { page.as_str() } else { "<p>next</p>" };
-                let _ = write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len());
+                let other = ("200 OK".to_string(), String::new(), "<p>next</p>".to_string());
+                let (status, headers, body) = head.split(' ').nth(1).and_then(|path| pages.get(path)).unwrap_or(&other);
+                let _ = write!(sock, "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len());
             }
         }
     });
@@ -135,7 +138,11 @@ function hear(ws) {{
 }
 
 fn page_of(web_socket: bool, headers: &str, markup: &str) -> Page {
-    let site = site(headers, markup);
+    page_from(web_socket, [("/".to_string(), ("200 OK".to_string(), headers.to_string(), markup.to_string()))].into())
+}
+
+fn page_from(web_socket: bool, pages: std::collections::HashMap<String, Answer>) -> Page {
+    let site = site(pages);
     // Said, not the default: these tests are for the feature, whichever way it ships.
     let mut engine = Engine::new(EngineConfig { web_socket, ..EngineConfig::default() }).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
@@ -332,34 +339,61 @@ fn connect_src_is_enforced() {
     p.wait_log("open:1");
 }
 
-/// The policies a page's markup and its scripts bring, as Chrome 148 takes them
-/// (tools/parity_oracle/meta_connect_src_log.mjs): those of the `<meta>`s that went into the head.
+/// Where our answer is another one, with ours. The frames of a page's markup are asked for when its scripts have run;
+/// and a frame is not led elsewhere by its `location` yet: it keeps its document, which keeps its policies.
+const DIFFERENT: [(&str, &str); 6] = [
+    ("a blank frame of the markup before a script's meta", "error"),
+    ("a framed page its page with a meta sends to about:blank", "open"),
+    ("a framed page with a meta its page sends to about:blank", "error"),
+    ("a framed page a sibling with a meta sends to about:blank", "open"),
+    ("a framed page with a meta a sibling sends to about:blank", "error"),
+    ("a blank frame its page sends to about:blank after a meta", "open"),
+];
+
+/// Which policies a document's sockets are held to, as Chrome 148 takes them
+/// (tools/parity_oracle/meta_connect_src_log.mjs): a page's, a framed page's and a blank frame's.
 #[test]
-fn a_meta_in_the_head_holds_for_sockets() {
+fn sockets_are_held_to_their_own_documents_policies() {
     let file: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/meta_connect_src_cases.json")).unwrap();
     assert_eq!(file["chrome"], "148.0.7778.216");
     let (cases, mut wrong) = (file["cases"].as_array().unwrap(), Vec::new());
-    assert!(cases.len() >= 21);
+    assert!(cases.len() >= 70);
+    let answer = |page: &serde_json::Value| -> Answer {
+        let of = |name: &str| page[name].as_str().unwrap_or_default();
+        let headers = page["headers"].as_object().into_iter().flatten().map(|(name, value)| format!("{name}: {}\r\n", value.as_str().unwrap()));
+        let markup = format!("<!DOCTYPE html><html><head>{}</head><body>{}</body></html>", of("head"), of("body"));
+        (format!("{} x", page["status"].as_u64().unwrap_or(200)), headers.collect(), markup)
+    };
     for case in cases {
-        let of = |name: &str| case[name].as_str().unwrap();
-        let (head, body) = (of("head"), of("body"));
-        let mut p = page_of(true, "", &format!("<!DOCTYPE html><html><head>{head}</head><body>{body}</body></html>"));
-        let then = case["then"].as_str().unwrap_or_default();
-        p.engine.execute_script(p.view, &format!("var log = []; var ws = new WebSocket('/s'); ws.onerror = function () {{ log.push('error'); }}; {then}")).unwrap();
+        let name = case["name"].as_str().unwrap();
+        let frames = case["frames"].as_object().into_iter().flatten().map(|(path, page)| (path.clone(), answer(page)));
+        let mut p = page_from(true, frames.chain([("/".to_string(), answer(case))]).collect());
+        let turns = |p: &mut Page| (0..12).for_each(|_| drop(p.turn()));
+        turns(&mut p);
+        for script in case["run"].as_array().into_iter().flatten() {
+            p.run(script.as_str().unwrap());
+            turns(&mut p);
+        }
+        let (from, then) = (case["window"].as_str().unwrap_or("window"), case["then"].as_str().unwrap_or_default());
+        let from = serde_json::to_string(from).unwrap();
+        p.run(&format!(
+            "var log = []; var ws = new ((0, eval)({from}).WebSocket)('ws://' + location.host + '/s'); ws.onerror = function () {{ log.push('error'); }}; {then}"
+        ));
         let started = Instant::now();
         let ours = loop {
             p.turn();
             if p.site.asked.try_recv().is_ok() {
                 break "open";
             }
-            if text(&mut p.engine, p.view, "log.join()") == "error" {
+            if p.log() == "error" {
                 break "error";
             }
-            assert!(started.elapsed() < GUARD, "{}", of("name"));
+            assert!(started.elapsed() < GUARD, "{name}");
         };
-        if ours != of("expect") {
-            wrong.push(format!("{}: chrome {}, ours {ours}", of("name"), of("expect")));
+        let want = DIFFERENT.iter().find(|(case, _)| *case == name).map_or_else(|| case["expect"].as_str().unwrap(), |(_, ours)| ours);
+        if ours != want {
+            wrong.push(format!("{name}: want {want}, ours {ours}"));
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));

@@ -11,8 +11,8 @@ const MAX_WAITING: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocketCommand {
-    /// `metas`: the policies of the document's `<meta>`s at the call.
-    Open { id: u64, url: String, protocols: Vec<String>, metas: Vec<String> },
+    /// `policies`: the document's Content Security Policies at the call.
+    Open { id: u64, url: String, protocols: Vec<String>, policies: Vec<String> },
     Text { id: u64, text: String },
     Binary { id: u64, bytes: Vec<u8> },
     Close { id: u64, code: Option<u16>, reason: String },
@@ -84,8 +84,8 @@ fn host_call(queue: &SharedSocketQueue, host: &dom::SharedDomHost, args: &[JsVal
             queue.last_id += 1;
             let (id, protocols) = (queue.last_id, text_of(args, 3));
             let protocols = protocols.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect();
-            let metas = host.borrow().meta_policies();
-            queue.commands.push(SocketCommand::Open { id, url: text_of(args, 2), protocols, metas });
+            let policies = host.borrow().policies();
+            queue.commands.push(SocketCommand::Open { id, url: text_of(args, 2), protocols, policies });
             id as f64
         }
         "text" => {

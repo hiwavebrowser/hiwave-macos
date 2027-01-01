@@ -36,8 +36,8 @@ pub struct WebSocketRequest {
     /// `ws:` or `wss:`, no fragment.
     pub url: Url,
     pub protocols: Vec<String>,
-    /// What the policies of the page's `<meta>`s say when it asks, beside those the page began with.
-    pub metas: ConnectSrc,
+    /// What the Content Security Policies of the document that asks say, as they were then.
+    pub connect_src: ConnectSrc,
 }
 
 /// A page's sockets, as its policy counts them.
@@ -76,16 +76,14 @@ fn places_within(open_files: Option<u64>) -> usize {
     open_files.map_or(MAX_SOCKETS, |n| usize::try_from(n / 4).unwrap_or(MAX_SOCKETS).min(MAX_SOCKETS))
 }
 
-/// The `connect-src` of every policy a page came with (`default-src` where a policy has none).
+/// The `connect-src` of every policy of a document (`default-src` where a policy has none).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ConnectSrc {
     sources: Vec<Vec<String>>,
-    /// The policies of the page's response, whole: [`FetchPolicy::response_policies`].
-    response: Vec<String>,
 }
 
 impl ConnectSrc {
-    /// `policies`: the values of the page's `Content-Security-Policy` headers and `<meta>`s.
+    /// `policies`: the values of the document's `Content-Security-Policy` headers and `<meta>`s.
     pub fn new<'a>(policies: impl IntoIterator<Item = &'a str>) -> Self {
         let lists = policies.into_iter().flat_map(|header| header.split(',')).filter_map(|policy| {
             let find = |name: &str| {
@@ -98,13 +96,7 @@ impl ConnectSrc {
             };
             find("connect-src").or_else(|| find("default-src"))
         });
-        ConnectSrc { sources: lists.collect(), response: Vec::new() }
-    }
-
-    /// Keeps the values of the page's `Content-Security-Policy` headers, for what else asks them.
-    pub fn of_response(mut self, headers: &[String]) -> Self {
-        self.response = headers.to_vec();
-        self
+        ConnectSrc { sources: lists.collect() }
     }
 
     /// Whether each policy has a source that matches `url` (`ws:` or `wss:`), for a page at `page`.
@@ -191,24 +183,13 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 impl FetchPolicy {
-    /// The page's `connect-src`, for its sockets.
-    pub fn with_connect_src(mut self, connect_src: ConnectSrc) -> Self {
-        self.connect_src = connect_src;
-        self
-    }
-
-    /// The values of the page's `Content-Security-Policy` headers.
-    pub fn response_policies(&self) -> &[String] {
-        &self.connect_src.response
-    }
-
     /// What can be told before any of it reaches the network. The http(s) URL the socket goes by.
-    fn check_web_socket(&self, url: &Url) -> Result<Url, Denial> {
+    fn check_web_socket(&self, url: &Url, connect_src: &ConnectSrc) -> Result<Url, Denial> {
         let target = http_url(url).ok_or_else(|| Denial::Scheme(url.scheme().to_string()))?;
         if mixed_content(&self.container, url, RequestDestination::WebSocket, false) != MixedContent::Allowed {
             return Err(Denial::MixedContent);
         }
-        if !self.connect_src.allows(&self.page_url, url) {
+        if !connect_src.allows(&self.page_url, url) {
             return Err(Denial::Csp);
         }
         match target.port_or_known_default() {
@@ -218,10 +199,7 @@ impl FetchPolicy {
     }
 
     async fn open_web_socket(&self, loader: &ResourceLoader, request: &WebSocketRequest) -> Result<Opened, Denial> {
-        let target = self.check_web_socket(&request.url)?;
-        if !request.metas.allows(&self.page_url, &request.url) {
-            return Err(Denial::Csp);
-        }
+        let target = self.check_web_socket(&request.url, &request.connect_src)?;
         if !self.take_request_token() {
             return Err(Denial::BudgetExhausted);
         }

@@ -42,11 +42,11 @@ pub(crate) fn run_commands(
     };
     for command in commands {
         match command {
-            SocketCommand::Open { id, url, protocols, metas } => {
+            SocketCommand::Open { id, url, protocols, policies } => {
                 // The page side made it with `URL`: it parses.
                 let Ok(url) = Url::parse(&url) else { continue };
-                let metas = ConnectSrc::new(metas.iter().map(String::as_str));
-                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols, metas }, policy, loader, inspector) });
+                let connect_src = ConnectSrc::new(policies.iter().map(String::as_str));
+                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols, connect_src }, policy, loader, inspector) });
             }
             SocketCommand::Text { id, text } => tell(sockets, id, Command::Text(text)),
             SocketCommand::Binary { id, bytes } => tell(sockets, id, Command::Binary(bytes)),
@@ -128,11 +128,4 @@ fn item_of(incoming: Incoming) -> SocketItem {
         Incoming::Closing => SocketItem::Closing,
         Incoming::Closed { code, reason, clean, failed } => SocketItem::Closed { code, reason, clean, failed },
     }
-}
-
-/// What this page's document may connect to: its `Content-Security-Policy` headers, then the
-/// `<meta http-equiv>`s in the head of its markup.
-pub(crate) fn connect_src(headers: &[String], document: Option<&rustkit_dom::Document>) -> ConnectSrc {
-    let metas = document.map(rustkit_dom::Document::meta_policies).unwrap_or_default();
-    ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str)).of_response(headers)
 }

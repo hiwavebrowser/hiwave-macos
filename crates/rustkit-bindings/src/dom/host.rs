@@ -28,6 +28,9 @@ impl FrameAttributes {
 #[derive(Default)]
 pub(crate) struct DomHost {
     pub(super) document: Option<Rc<Document>>,
+    /// The Content Security Policies the document came with: its response's headers, or those of the document it
+    /// was made by (`DomBindings::set_policies`). Its `<meta>`s' are its own.
+    pub(crate) came_with: Vec<String>,
     /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
     /// sweep (their wrappers stay strong); looked at again at every sweep.
     pub(super) held_roots: RefCell<Vec<std::rc::Weak<Node>>>,
@@ -523,9 +526,10 @@ impl DomHost {
         node.map(|node| FrameAttributes::of(&node)).unwrap_or_default()
     }
 
-    /// The policies of the bound document's `<meta>`s, as they are now.
-    pub(crate) fn meta_policies(&self) -> Vec<String> {
-        self.document.as_ref().map(|document| document.meta_policies()).unwrap_or_default()
+    /// The Content Security Policies of the bound document as they are now.
+    pub(crate) fn policies(&self) -> Vec<String> {
+        let metas = self.document.as_ref().map(|document| document.meta_policies()).unwrap_or_default();
+        self.came_with.iter().cloned().chain(metas).collect()
     }
 
     /// Those of the bound document's iframes that have any, by NodeId.

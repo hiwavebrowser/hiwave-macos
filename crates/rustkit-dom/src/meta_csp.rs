@@ -36,11 +36,12 @@ pub(super) fn in_contents(node: &Rc<Node>) -> bool {
     PARSER.get() && std::iter::successors(Some(node.clone()), |at| at.parent()).any(|at| holds_contents(&at))
 }
 
-/// The content of a `<meta http-equiv=Content-Security-Policy>`, wherever it is.
+/// The content of an HTML `<meta http-equiv=Content-Security-Policy>`, wherever it is.
 pub(super) fn policy_of(node: &NodeType) -> Option<&str> {
     match node {
-        NodeType::Element { tag_name, attributes, .. }
+        NodeType::Element { tag_name, attributes, namespace }
             if tag_name.eq_ignore_ascii_case("meta")
+                && matches!(namespace.as_str(), "" | "http://www.w3.org/1999/xhtml")
                 && attributes.get("http-equiv").is_some_and(|n| n.eq_ignore_ascii_case("content-security-policy")) =>
         {
             attributes.get("content").map(|content| &**content)

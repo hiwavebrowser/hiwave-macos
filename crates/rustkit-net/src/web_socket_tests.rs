@@ -75,13 +75,13 @@ fn every_policy_must_allow_and_default_src_stands_in() {
 
 #[test]
 fn what_never_reaches_the_network() {
-    let check = |page: &str, socket: &str| FetchPolicy::for_page(u(page), None).check_web_socket(&u(socket)).map(|u| u.to_string());
+    let check = |page: &str, socket: &str| FetchPolicy::for_page(u(page), None).check_web_socket(&u(socket), &ConnectSrc::default()).map(|u| u.to_string());
     assert_eq!(check("https://a.test/", "ws://b.test/"), Err(Denial::MixedContent));
     assert_eq!(check("https://a.test/", "ws://10.0.0.1/"), Err(Denial::MixedContent));
     assert_eq!(check("https://a.test/", "ws://printer.local/"), Err(Denial::MixedContent));
     // A frame with an http URL is held to the https page around it.
     let framed = FetchPolicy::for_page(u("http://b.test/"), None).held_to(Some(u("https://a.test/")));
-    assert_eq!(framed.check_web_socket(&u("ws://b.test/")), Err(Denial::MixedContent));
+    assert_eq!(framed.check_web_socket(&u("ws://b.test/"), &ConnectSrc::default()), Err(Denial::MixedContent));
     assert_eq!(check("https://a.test/", "wss://b.test/x"), Ok("https://b.test/x".into()));
     assert_eq!(check("https://a.test/", "ws://127.0.0.1:81/"), Ok("http://127.0.0.1:81/".into()));
     assert_eq!(check("https://a.test/", "ws://localhost:81/"), Ok("http://localhost:81/".into()));
@@ -90,8 +90,10 @@ fn what_never_reaches_the_network() {
     for port in [1, 22, 25, 6667, 10080] {
         assert!(matches!(check("http://a.test/", &format!("ws://b.test:{port}/")), Err(Denial::Network(_))), "{port}");
     }
-    let csp = FetchPolicy::for_page(u("https://a.test/"), None).with_connect_src(ConnectSrc::new(["connect-src 'self'"]));
-    assert_eq!(csp.check_web_socket(&u("wss://b.test/")), Err(Denial::Csp));
+    let page = FetchPolicy::for_page(u("https://a.test/"), None);
+    for socket in ["wss://b.test/", "wss://b.test:25/"] {
+        assert_eq!(page.check_web_socket(&u(socket), &ConnectSrc::new(["connect-src 'self'"])), Err(Denial::Csp));
+    }
 }
 
 struct Server {
@@ -125,11 +127,15 @@ impl Server {
 type Told = Arc<Mutex<Option<Result<(), Denial>>>>;
 
 fn start(policy: &Arc<FetchPolicy>, loader: &Arc<ResourceLoader>, url: Url) -> (Handle, Told) {
+    start_under(ConnectSrc::default(), policy, loader, url)
+}
+
+fn start_under(connect_src: ConnectSrc, policy: &Arc<FetchPolicy>, loader: &Arc<ResourceLoader>, url: Url) -> (Handle, Told) {
     let told = Told::default();
     let tell = told.clone();
     let (handle, connection) = policy.clone().start_web_socket(
         loader.clone(),
-        WebSocketRequest { url, protocols: Vec::new(), metas: Default::default() },
+        WebSocketRequest { url, protocols: Vec::new(), connect_src },
         Arc::new(|| {}),
         move |how| *tell.lock().unwrap() = Some(how.map_err(Clone::clone)),
     );
@@ -292,8 +298,7 @@ async fn a_replayed_page_and_a_csp_refusal_reach_no_server() {
         assert_eq!(first(&mut handle).await, Incoming::failure());
         assert!(refused_for_the_replay(&told), "{url}: {told:?}");
     }
-    let blocked = FetchPolicy::for_page(u(&own), None).with_connect_src(ConnectSrc::new(["connect-src 'none'"]));
-    let (mut handle, _) = start(&Arc::new(blocked), &loader_with(LoaderConfig::default(), None), s.url());
+    let (mut handle, _) = start_under(ConnectSrc::new(["connect-src 'none'"]), &page, &loader_with(LoaderConfig::default(), None), s.url());
     assert_eq!(first(&mut handle).await, Incoming::Blocked);
     assert!(s.nobody().await);
 }
