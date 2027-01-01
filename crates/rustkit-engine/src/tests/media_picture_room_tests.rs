@@ -75,6 +75,16 @@ fn page(videos: &[Video]) -> MediaElements {
     media
 }
 
+/// Make element 0 element `node`, for a test beside others: the pictures are kept by its number. Their key.
+fn give_key(media: &mut MediaElements, node: usize) -> String {
+    let mut e = media.elements.remove(&0).expect("one video");
+    let Stage::Mse { key, .. } = &mut e.stage else { unreachable!() };
+    *key = mse_video_key(node);
+    let key = key.as_str().to_string();
+    media.elements.insert(node, e);
+    key
+}
+
 /// Show each video's picture at `tenth`; each has to be the right one.
 fn show(media: &mut MediaElements, videos: &[Video], tenth: usize) {
     let now = tenth as f64 / 10.0;
@@ -108,12 +118,7 @@ fn held(media: &MediaElements) -> usize {
 fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
     let video = Video::reversed("b1080", 10);
     let mut media = page(std::slice::from_ref(&video));
-    // Not the element of the other test: the pictures are kept by its number.
-    let mut e = media.elements.remove(&0).expect("one video");
-    let Stage::Mse { key, .. } = &mut e.stage else { unreachable!() };
-    *key = mse_video_key(7);
-    let key = key.as_str().to_string();
-    media.elements.insert(7, e);
+    let key = give_key(&mut media, 7);
     for (codec, shows) in [(Codec::Other(*b"none"), false), (video.codec.clone(), true)] {
         media.show_mse_frames(false, |_, _, wanted, f| {
             if wanted(0.0, 0) {
@@ -121,6 +126,27 @@ fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
             }
         });
         assert_eq!(frame_to_upload(&key, true).is_some(), shows);
+    }
+}
+
+/// The data ran out and the video was paused there, at the end of its last frame. When there is more, the
+/// frame that starts at that position is shown, although the video did not move.
+#[test]
+fn the_frame_after_the_end_of_the_data_is_shown_when_it_comes() {
+    let video = Video::reversed("b1080", 10);
+    let gop: Vec<&CodedFrame> = video.frames.iter().collect();
+    let mut media = page(std::slice::from_ref(&video));
+    let key = give_key(&mut media, 8);
+    // The position, the frame there if there is one, and whether another picture is shown.
+    for (now, pts, shows) in [(0.15, Some(0.1), true), (0.2, None, false), (0.2, None, false), (0.2, Some(0.2), true), (0.2, Some(0.2), false)] {
+        media.elements.values_mut().for_each(|e| e.state.current_time = now);
+        media.show_mse_frames(|_, _, skip, f| {
+            if let Some(pts) = pts.filter(|_| skip != pts) {
+                let at = gop.iter().position(|f| f.pts == pts).expect("a frame");
+                f(&video.codec, &gop, at, pts);
+            }
+        });
+        assert_eq!(frame_to_upload(&key, true).is_some(), shows, "{now} {pts:?}");
     }
 }
 

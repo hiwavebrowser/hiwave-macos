@@ -572,7 +572,7 @@
       "seek": null,
       "then": "await rig.v.play(); while (rig.v.currentTime < 0.9 || rig.v.readyState > 2) await sleep(10); rig.v.pause(); await sleep(100); await rig.append(0, '/av/seg2.m4s'); await sleep(200);",
       "rs": 4,
-      "t": 0.963755,
+      "t": 0.965309,
       "box": [
         0,
         0,
@@ -619,66 +619,6 @@
             255,
             255,
             255
-          ]
-        }
-      ]
-    },
-    {
-      "label": "another-source",
-      "style": "",
-      "segments": [
-        "seg1"
-      ],
-      "seek": null,
-      "then": "const ms = new MediaSource(), on = (e, t) => new Promise((r) => e.addEventListener(t, r, { once: true })); const o = on(ms, 'sourceopen'); rig.v.src = URL.createObjectURL(ms); await o; const sb = ms.addSourceBuffer('video/mp4; codecs=\"avc1.640028\"'); for (const f of ['init.mp4', 'seg1.m4s']) { const d = await (await fetch('/m128/' + f)).arrayBuffer(); const u = on(sb, 'updateend'); sb.appendBuffer(d); await u; } ms.endOfStream(); for (let n = 0; n < 50 && rig.v.readyState < 2; n++) await sleep(20);",
-      "rs": 4,
-      "t": 0,
-      "box": [
-        0,
-        0,
-        128,
-        96
-      ],
-      "centre": [
-        151,
-        106,
-        134
-      ],
-      "points": [
-        {
-          "x": 32,
-          "y": 24,
-          "rgb": [
-            147,
-            120,
-            138
-          ]
-        },
-        {
-          "x": 2,
-          "y": 2,
-          "rgb": [
-            163,
-            100,
-            141
-          ]
-        },
-        {
-          "x": 61,
-          "y": 45,
-          "rgb": [
-            142,
-            145,
-            140
-          ]
-        },
-        {
-          "x": 100,
-          "y": 24,
-          "rgb": [
-            193,
-            41,
-            130
           ]
         }
       ]

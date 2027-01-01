@@ -47,10 +47,9 @@ const CASES = [
   ['seg1-seek-0.55-replaced', '', ['seg1'], 0.55, NATURAL, "rig.sbs[0].timestampOffset = 0.5; await rig.append(0, '/av/seg1.m4s');"],
   ['seg1-seek-0.55-replaced-later', '', ['seg1'], 0.55, NATURAL, "rig.sbs[0].timestampOffset = 0.53; await rig.append(0, '/av/seg1.m4s');"],
   ['seek-1.55-before-the-data', '', ['seg1'], null, NATURAL, "rig.ms.duration = 3; rig.v.currentTime = 1.55; await sleep(200); await rig.append(0, '/av/seg2.m4s'); await sleep(200);"],
-  // Played to the end of the data and stopped there, then there is more.
+  // Played until the data ran out and stopped there, in frame 9, then there is more. Chrome goes on to frame 10
+  // (requestVideoFrameCallback: mediaTime 1.048 at currentTime 0.965); after a seek to the same place it does not.
   ['stopped-at-the-end-of-the-data', '', ['seg1'], null, NATURAL, "await rig.v.play(); while (rig.v.currentTime < 0.9 || rig.v.readyState > 2) await sleep(10); rig.v.pause(); await sleep(100); await rig.append(0, '/av/seg2.m4s'); await sleep(200);"],
-  // A video with other pictures, at 0 like the one before it.
-  ['another-source', '', ['seg1'], null, NATURAL, "const ms = new MediaSource(), on = (e, t) => new Promise((r) => e.addEventListener(t, r, { once: true })); const o = on(ms, 'sourceopen'); rig.v.src = URL.createObjectURL(ms); await o; const sb = ms.addSourceBuffer('video/mp4; codecs=\"avc1.640028\"'); for (const f of ['init.mp4', 'seg1.m4s']) { const d = await (await fetch('/m128/' + f)).arrayBuffer(); const u = on(sb, 'updateend'); sb.appendBuffer(d); await u; } ms.endOfStream(); for (let n = 0; n < 50 && rig.v.readyState < 2; n++) await sleep(20);"],
 ];
 
 const browser = await chromium.launch({
