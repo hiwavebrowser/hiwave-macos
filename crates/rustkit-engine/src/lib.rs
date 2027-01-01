@@ -159,6 +159,8 @@ mod validity_bubble_tests;
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod has_reach;
+mod forced_read_log;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/has_reach_tests.rs"]
 mod has_reach_tests;

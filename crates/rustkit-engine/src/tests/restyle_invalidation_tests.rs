@@ -72,9 +72,11 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
+    let argument = crate::has_reach::PlainArgument::read(".j");
+    assert!(argument.is_some());
     assert_eq!(
         ix.has_subjects,
-        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None }]
+        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None, argument }]
     );
     assert!(!ix.has_anywhere);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);

@@ -4,7 +4,9 @@
 //! left out by mistake shows its old style.
 
 use super::*;
+use crate::has_reach::PlainArgument;
 use crate::restyle_plan::{set_retained_styles_for_test, splice_mismatches_for_test, splices_for_test, RetainedStyles};
+use rustkit_css::encode_selector_escapes;
 
 /// This thread's builds keep box trees in a mode until this is dropped.
 struct Kept;
@@ -83,6 +85,24 @@ fn has_rules_follow_every_turn_of_writes_as_in_chrome() {
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn an_argument_is_plain_when_its_elements_alone_decide_it() {
+    let plain = |argument: &str| PlainArgument::read(&encode_selector_escapes(argument)).is_some();
+    for argument in [
+        ".x", "> .x", "#q", "b", "*", "[data-v=b i]", "[lang|=en]", ".y .x", "> [role=dialog]:not([aria-hidden=true]) .x",
+        ":is(.x, .y)", ":not(.x, [hidden])", ".x:hover", ":focus-visible", "a:link", ".a\\:b", "[title='a b > c']",
+    ] {
+        assert!(plain(argument), "{argument}");
+    }
+    for argument in [
+        "+ .x", "~ .x", ".x + .y", ".x ~ .y", ".x:empty", ":not(:empty)", ".x:first-child", ":nth-child(2n + 1)",
+        ":not(.x .y)", ":not(div b)", ":is(.x > .y, b)", ".x:has(.y)", ":checked", ":disabled", ":defined",
+        ":focus-within", "svg|a", "& .x", ".x::before", ":host", ":unknown", "",
+    ] {
+        assert!(!plain(argument), "{argument}");
+    }
 }
 
 const DIALOG: &str = "<!doctype html><style>:has(> [role=dialog]:not([aria-hidden=true]) .x) [data-d]{z-index:7} \
