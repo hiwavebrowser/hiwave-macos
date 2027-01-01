@@ -32,8 +32,17 @@ impl Document {
     /// The first element of the document's tree with the id `key` (DOM §4.2.4), shadow trees left out. `None`
     /// when no element the document was told of has it there.
     pub fn first_element_with_id(&self, key: &str) -> Option<Rc<Node>> {
+        self.first_in_tree(self.root(), key)
+    }
+
+    /// As [`Document::first_element_with_id`], of the tree `node` is in: the document's or a shadow tree.
+    pub fn first_element_with_id_beside(&self, node: &Rc<Node>, key: &str) -> Option<Rc<Node>> {
+        self.first_in_tree(&tree_root(node), key)
+    }
+
+    fn first_in_tree(&self, root: &Rc<Node>, key: &str) -> Option<Rc<Node>> {
         let held = self.get_element_by_id(key);
-        let here = |n: &Rc<Node>| n.get_attribute("id") == Some(key) && self.holds(n);
+        let here = |n: &Rc<Node>| n.get_attribute("id") == Some(key) && Rc::ptr_eq(&tree_root(n), root);
         let shared = self.shared_ids.borrow();
         let Some(others) = shared.get(key) else {
             return held.filter(here);
@@ -41,20 +50,19 @@ impl Document {
         let others = others.iter().filter_map(|id| self.get_node(*id));
         let mut found: Vec<Rc<Node>> = held.into_iter().chain(others).filter(here).collect();
         if found.len() > FEW {
-            return first_under(self.root(), key);
+            return first_under(root, key);
         }
         let first = found.iter().map(place).enumerate().min_by(|a, b| a.1.cmp(&b.1)).map(|(at, _)| at)?;
         Some(found.swap_remove(first))
     }
+}
 
-    /// Whether `node` is in the document's own tree.
-    fn holds(&self, node: &Rc<Node>) -> bool {
-        let mut at = node.clone();
-        while let Some(parent) = at.parent() {
-            at = parent;
-        }
-        Rc::ptr_eq(&at, self.root())
+fn tree_root(node: &Rc<Node>) -> Rc<Node> {
+    let mut at = node.clone();
+    while let Some(parent) = at.parent() {
+        at = parent;
     }
+    at
 }
 
 /// Where a node stands: its place among its siblings, for each of its ancestors and itself, from the root down. In
@@ -79,4 +87,23 @@ fn first_under(node: &Rc<Node>, key: &str) -> Option<Rc<Node>> {
         stack.extend(at.borrow_children().iter().rev().cloned());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An id is looked for in the tree that asks: the same one may be in the document and in a shadow tree.
+    #[test]
+    fn an_id_in_a_shadow_tree_is_found_from_there_only() {
+        let html = "<body><div><template shadowrootmode=open><b id=x></b><i id=y></i></template></div><p id=x></p></body>";
+        let doc = Document::parse_html(html).expect("html");
+        let host = doc.get_elements_by_tag_name("div").remove(0);
+        let inside = host.shadow_root().expect("a shadow tree").children().remove(1);
+        let tag = |found: Option<Rc<Node>>| found.and_then(|n| n.tag_name().map(str::to_string));
+        assert_eq!(tag(doc.first_element_with_id("x")).as_deref(), Some("p"));
+        assert_eq!(tag(doc.first_element_with_id("y")), None);
+        assert_eq!(tag(doc.first_element_with_id_beside(&inside, "x")).as_deref(), Some("b"));
+        assert_eq!(tag(doc.first_element_with_id_beside(&host, "x")).as_deref(), Some("p"));
+    }
 }

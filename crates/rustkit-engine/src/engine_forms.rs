@@ -459,7 +459,7 @@ impl Engine {
         let owner_of = |node: &Rc<Node>| -> Option<usize> {
             if let Some(named) = node.get_attribute("form") {
                 return document
-                    .first_element_with_id(named)
+                    .first_element_with_id_beside(node, named)
                     .filter(|f| f.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")))
                     .map(|f| f.id.raw());
             }

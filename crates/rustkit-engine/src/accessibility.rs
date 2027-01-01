@@ -358,7 +358,7 @@ impl Builder<'_> {
         if let Some(ids) = attributes.get("aria-labelledby") {
             let name = ids
                 .split_whitespace()
-                .filter_map(|id| self.doc.first_element_with_id(id))
+                .filter_map(|id| self.doc.first_element_with_id_beside(node, id))
                 .map(|el| self.text_of(&el, 0))
                 .collect::<Vec<_>>()
                 .join(" ");
