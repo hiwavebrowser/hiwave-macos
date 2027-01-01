@@ -906,6 +906,12 @@ impl MediaElements {
         })
     }
 
+    /// No sound that the page took away is in an output.
+    #[cfg(all(test, feature = "headless", target_os = "macos"))]
+    pub(crate) fn mse_audio_settled(&self) -> bool {
+        self.elements.values().all(|e| !matches!(&e.stage, Stage::Mse { audio: Some(a), .. } if !a.queue.settled()))
+    }
+
     /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
     /// an audio quality switch is heard).
     #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -1038,7 +1044,7 @@ impl MediaElements {
                     a.running = false;
                 }
                 if !hold {
-                    a.queue.feed(&*a.out, frames, &mut a.fed_to);
+                    a.queue.feed(&*a.out, frames, t, &mut a.fed_to);
                 }
                 if a.out.take_stopped() {
                     a.running = false;

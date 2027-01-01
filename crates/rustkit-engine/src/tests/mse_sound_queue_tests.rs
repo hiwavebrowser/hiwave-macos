@@ -25,11 +25,12 @@ impl Output for Out {
     }
 
     /// Four frames a buffer.
-    fn enqueue(&self, frames: &[&CodedFrame], queued: &mut dyn FnMut(f64, f64)) {
+    fn enqueue(&self, frames: &[&CodedFrame], queued: &mut dyn FnMut(f64, f64)) -> bool {
         for b in frames.chunks(4) {
             let last = b[b.len() - 1];
             queued(b[0].pts, last.pts + last.duration);
         }
+        true
     }
 }
 
@@ -53,7 +54,7 @@ fn queued() -> (Out, SoundQueue, Vec<CodedFrame>, f64) {
 }
 
 fn feed(out: &Out, queue: &mut SoundQueue, frames: &[CodedFrame], fed_to: &mut f64) {
-    queue.feed(out, &frames.iter().collect::<Vec<_>>(), fed_to);
+    queue.feed(out, &frames.iter().collect::<Vec<_>>(), out.time(), fed_to);
 }
 
 #[test]
@@ -84,10 +85,50 @@ fn an_earlier_cut_while_waiting_follows_the_answer() {
     assert_eq!((out.asked.borrow().clone(), to), (vec![6.0, 4.0], 4.0));
 }
 
+/// Sound that went is not left to an output that has not answered when it is about to be heard.
+#[test]
+fn a_cut_that_waits_for_an_answer_is_not_heard() {
+    let (out, mut queue, frames, mut to) = queued();
+    queue.step(&out, Some(6.0), 1.0, &mut to, true);
+    assert_eq!(queue.step(&out, Some(4.0), 1.0, &mut to, true), Queue::Goes);
+    assert_eq!(queue.step(&out, None, 3.5, &mut to, true), Queue::Goes);
+    assert_eq!(queue.step(&out, None, 3.8, &mut to, true), Queue::Refill);
+    queue.emptied();
+    to = 3.8;
+    feed(&out, &mut queue, &frames[..32], &mut to);
+    assert_eq!(queue.step(&out, None, 3.9, &mut to, true), Queue::Goes, "emptied once");
+    out.answer.set(Some(true));
+    assert_eq!(queue.step(&out, None, 3.9, &mut to, true), Queue::Goes);
+    assert_eq!((out.asked.borrow().len(), to), (1, 4.0));
+}
+
+#[test]
+fn a_cut_whose_answer_is_late_is_not_heard() {
+    let (out, mut queue, _, mut to) = queued();
+    queue.step(&out, Some(6.0), 1.0, &mut to, true);
+    assert_eq!(queue.step(&out, None, 5.7, &mut to, true), Queue::Goes);
+    // The output is ahead of the position.
+    out.time.set(5.8);
+    assert_eq!(queue.step(&out, None, 5.7, &mut to, true), Queue::Refill);
+    queue.emptied();
+    assert_eq!(queue.step(&out, None, 5.8, &mut to, true), Queue::Goes, "emptied once");
+}
+
+#[test]
+fn what_starts_before_the_position_is_queued_packet_by_packet() {
+    let (out, _, frames, _) = queued();
+    let (mut queue, mut to) = (SoundQueue::default(), 1.05);
+    out.time.set(1.3);
+    feed(&out, &mut queue, &frames, &mut to);
+    let first: Vec<_> = queue.buffers.iter().copied().take(4).collect();
+    assert_eq!(first, [(1.125, 1.25), (1.25, 1.375), (1.375, 1.875), (1.875, 2.375)]);
+    assert_eq!(to, 10.0);
+}
+
 #[test]
 fn a_refusal_has_all_of_it_queued_again() {
     let (out, mut queue, _, mut to) = queued();
-    queue.step(&out, Some(2.0), 1.0, &mut to, true);
+    queue.step(&out, Some(5.0), 1.0, &mut to, true);
     out.answer.set(Some(false));
     assert_eq!(queue.step(&out, None, 1.0, &mut to, true), Queue::Refill);
     queue.emptied();
