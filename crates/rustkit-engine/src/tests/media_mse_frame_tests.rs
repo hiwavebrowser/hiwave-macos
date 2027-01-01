@@ -108,6 +108,11 @@ impl Page {
              return {{ rs: rig.v.readyState, t: rig.v.currentTime, box: [r.x, r.y, r.width, r.height] }};",
             seek = seek.map_or("null".to_string(), |s| s.to_string()),
         );
+        self.run(&body)
+    }
+
+    /// An async function body taking `AV`, to its result.
+    fn run(&mut self, body: &str) -> serde_json::Value {
         let script = format!(
             "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
@@ -223,6 +228,32 @@ fn a_seek_paints_the_frame_at_the_new_position() {
 #[test]
 fn a_frame_is_contained_in_a_wider_box() {
     check("seg1-contain");
+}
+
+/// Another frame in the place of the one shown, at the same time: a seek to where the video stands shows it.
+#[test]
+fn a_seek_to_the_same_time_paints_the_frame_that_took_the_others_place() {
+    let mut page = Page::open();
+    let body = |then: &str| {
+        format!(
+            "{then} const seeked = rig.until('seeked', 3000); rig.v.currentTime = 0.55; await seeked; \
+             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return rig.v.currentTime;"
+        )
+    };
+    let mut frame = |then: &str| {
+        assert_eq!(page.run(&body(then)), 0.55);
+        let (width, rows) = page.pixels();
+        let at = (24 * width + 32) * 3;
+        [rows[at], rows[at + 1], rows[at + 2]]
+    };
+    let near = |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| i32::from(g.abs_diff(w)) <= 2 * TOLERANCE);
+    let before = frame(
+        "const rig = new Rig(); window.__rig = rig; await rig.open(); rig.add(AV); \
+         await rig.append(0, '/av/init.mp4'); await rig.append(0, '/av/seg1.m4s');",
+    );
+    assert!(near(before, [255, 0, 255]), "frame 5: {before:?}");
+    let after = frame("const rig = window.__rig; rig.sbs[0].timestampOffset = 0.5; await rig.append(0, '/av/seg1.m4s');");
+    assert!(near(after, [255, 0, 0]), "frame 0, moved to 0.5 s: {after:?}");
 }
 
 #[test]

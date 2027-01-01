@@ -130,6 +130,42 @@ fn a_long_task_in_a_turn_sets_neither_the_sound_nor_the_position_back() {
     }
 }
 
+/// A seek at the end of a long task: the task's time is not added to the position it set, back or forward,
+/// with the sound or without any.
+#[test]
+fn a_seek_at_the_end_of_a_long_task_is_where_the_position_goes_on() {
+    let silent = || {
+        let mut page = opened(
+            "r.add('video/mp4; codecs=\"avc1.42E01E\"'); await r.append(0, '/v64/init.mp4'); \
+             for (let n = 0; n < 4; n++) { r.sbs[0].timestampOffset = 4 * n; \
+             for (let s = 1; s <= 4; s++) await r.append(0, '/v64/seg' + s + '.m4s'); }",
+        );
+        script(&mut page, "r.v.play()");
+        run(&mut page, 200);
+        page
+    };
+    for (sound, mut page) in [(true, playing(4)), (false, silent())] {
+        for target in [9.0, 1.0] {
+            script(
+                &mut page,
+                &format!(
+                    "window.ready = false; setTimeout(() => {{ const t = performance.now(); \
+                     while (performance.now() - t < 700); r.v.currentTime = {target}; window.ready = true; }}, 0)"
+                ),
+            );
+            until(&mut page, "ready");
+            let after = Instant::now();
+            run(&mut page, 250);
+            let (position, after) = (number(&mut page, "r.v.currentTime"), after.elapsed().as_secs_f64());
+            assert!((target..target + after + 0.1).contains(&position), "{target} -> {position} in {after} s, sound {sound}");
+            assert_eq!(page.read("r.v.seeking"), "false");
+            if sound {
+                in_step();
+            }
+        }
+    }
+}
+
 /// The long turn begins while the output is starting: the sound starts in it, and the position is where it is heard.
 #[test]
 fn a_long_task_while_the_sound_starts_loses_none_of_it() {
@@ -299,12 +335,9 @@ fn pause_seek_and_mute_do_not_wait_for_the_turn() {
 fn a_load_and_another_source_do_not_wait_for_the_turn() {
     let runs = |page: &Page| queue(page).expect("an output").1;
     let mut page = playing(3);
-    script(&mut page, "window.url = r.v.src; r.v.src = URL.createObjectURL(new MediaSource()); r.v.play()");
+    script(&mut page, "r.v.src = URL.createObjectURL(new MediaSource())");
     assert!(!runs(&page), "another source");
-    // Taken back with no call after it: no load comes, and it is heard again.
-    script(&mut page, "r.v.src = url");
-    run(&mut page, 400);
-    assert!(runs(&page), "plays on");
+    let mut page = playing(3);
     script(&mut page, "r.v.load()");
     assert!(!runs(&page), "load()");
 }

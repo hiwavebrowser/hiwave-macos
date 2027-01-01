@@ -10,6 +10,15 @@
     "set 1 2:51",
     "2 2:19"
    ]
+  },
+  {
+   "name": "a callback of Array.fromAsync, whose iterator catches an error of its own while it is closed",
+   "first": "function say() { throw new Error(\"m\"); }\nvar it = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, return() { try { JSON.parse(\"{\"); } catch (e) {} return {}; } };",
+   "second": "\nArray.fromAsync(it, function cb() { say(); });",
+   "frames": [
+    "say 1 1:24",
+    "cb 2 2:37"
+   ]
   }
  ]
 }

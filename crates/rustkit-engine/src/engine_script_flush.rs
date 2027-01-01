@@ -227,7 +227,11 @@ impl Engine {
             let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) else {
                 break;
             };
-            if bindings.tick_observers() == 0 {
+            let targets = {
+                let _observers = wgate::bucket(wgate::HoldBucket::Observers);
+                bindings.tick_observers()
+            };
+            if targets == 0 {
                 break;
             }
             // Consuming and re-marking here erased the callback's mutation
@@ -725,6 +729,7 @@ impl Engine {
             // painted nothing (reddit: no frame for as long as the loop ran).
             let baseline = AnimationBaseline::save(&lay);
             built_since_publish.set(true);
+            let prepare = wgate::bucket(wgate::HoldBucket::Prepare);
             Engine::apply_control_writes(
                 &mut lay.edit_states.borrow_mut(),
                 &mut lay.checked_states.borrow_mut(),
@@ -742,6 +747,7 @@ impl Engine {
             // FORCED-READ: what this build costs, for its log line. The stage timers the build
             // runs under are read before and after it; nothing is taken from them.
             let prepare_ms = started.elapsed().as_secs_f64() * 1000.0;
+            drop(prepare);
             let stages_before = relayout_cause::stage_ms_so_far();
             let passes_before = lay.layout_builds.get();
             // TREE-REUSE step (1): in `boxes` mode the build keeps its tree for the end-of-task
