@@ -230,6 +230,10 @@ pub struct Vm<S: Store> {
     calls: Cell<u64>,
     ops: Box<[Cell<u64>]>,
     counting: Cell<bool>,
+    /// What is left of a stop's allowance, in refuels, once a run has begun to unwind for a stop: one amount for
+    /// every run of this VM until the stop is withdrawn, so a run started from a `finally` block draws on it too.
+    /// `None` while no stop is being unwound.
+    stop_left: Cell<Option<u32>>,
     natives: RefCell<Vec<Native<S>>>,
     functions: Functions,
     interrupt: Option<(Arc<AtomicU64>, u64)>,
@@ -304,6 +308,7 @@ impl<S: Store> Vm<S> {
             calls: Cell::new(0),
             ops: (0..Op::NAMES.len()).map(|_| Cell::new(0)).collect(),
             counting: Cell::new(false),
+            stop_left: Cell::new(None),
             natives: RefCell::new(Vec::new()),
             functions: Functions::new(),
             interrupt: None,
@@ -1145,6 +1150,12 @@ impl<S: Store> Vm<S> {
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
         let mut stop_grace: Option<u32> = resumed.and_then(|on| on.stop_grace);
+        if stop_grace.is_some() {
+            self.begin_stop();
+        } else if self.stop_spent() {
+            // The stop's allowance is gone: nothing more of the program runs until the stop is withdrawn.
+            return Err(Halt::Interrupted);
+        }
         let jit_regs = if !COUNT && self.jit_enabled.get() { store.value_registers() } else { None };
         let mut try_jit_entry = jit_regs.is_some() && resumed.is_none();
 
@@ -1559,7 +1570,7 @@ impl<S: Store> Vm<S> {
 
             self.origin.aside.set(None);
             let interrupted = halt == Halt::Interrupted;
-            if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
+            if (!interrupted && halt != Halt::Throw) || (interrupted && self.stop_left.get() == Some(0)) {
                 leave!();
                 return Err(halt);
             }
@@ -1606,6 +1617,7 @@ impl<S: Store> Vm<S> {
     fn unwind_value(&self, interrupted: bool, stop_grace: &mut Option<u32>) -> S::V {
         if interrupted {
             stop_grace.get_or_insert(STOP_GRACE);
+            self.begin_stop();
             S::V::hole()
         } else {
             self.store.take_pending()
@@ -1615,14 +1627,42 @@ impl<S: Store> Vm<S> {
     #[cold]
     #[inline(never)]
     fn check_stop(&self, stop_grace: &mut Option<u32>) -> bool {
-        if let Some(left) = stop_grace {
-            if *left == 0 {
-                return true;
-            }
-            *left -= 1;
+        let stopped = stopped(self.interrupt.as_ref());
+        let Some(left) = self.stop_left.get() else {
+            // A run resumed in its allowance keeps the mark; the amount is the VM's.
+            let _ = stop_grace;
+            return stopped;
+        };
+        if !stopped {
+            // The stop was withdrawn (the turn ended): its allowance goes with it.
+            self.stop_left.set(None);
             return false;
         }
-        stopped(self.interrupt.as_ref())
+        // A stop is being unwound: this run, begun before it or from one of its `finally` blocks, draws on the
+        // one allowance, and ends when it is gone.
+        if left == 0 {
+            return true;
+        }
+        self.stop_left.set(Some(left - 1));
+        false
+    }
+
+    /// A run has begun to unwind for a stop: the allowance starts, once.
+    fn begin_stop(&self) {
+        if self.stop_left.get().is_none() {
+            self.stop_left.set(Some(STOP_GRACE));
+        }
+    }
+
+    /// Whether a stop's allowance is spent and the stop still stands.
+    fn stop_spent(&self) -> bool {
+        let Some(left) = self.stop_left.get() else { return false };
+        if !stopped(self.interrupt.as_ref()) {
+            // The stop was withdrawn (the turn ended): its allowance goes with it.
+            self.stop_left.set(None);
+            return false;
+        }
+        left == 0
     }
 
     /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a
