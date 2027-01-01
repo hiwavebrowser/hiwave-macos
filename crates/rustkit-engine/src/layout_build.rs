@@ -799,7 +799,7 @@ impl layout_ctx::LayoutCtx {
         let Some(build) = RESTYLE_BUILD.with(|build| build.borrow_mut().take()) else {
             return miss("no restyle build");
         };
-        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED)) {
+        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED).filter(|why| kept_records::counts(why))) {
             return miss(why);
         }
         let lost = unstyled_since(&lay.animations.borrow(), document, &plan.roots);
