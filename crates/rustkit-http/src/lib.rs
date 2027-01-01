@@ -35,6 +35,8 @@ mod cookies_persist_tests;
 #[cfg(test)]
 mod host_header_tests;
 #[cfg(test)]
+mod network_tests;
+#[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
 mod pool_tests;

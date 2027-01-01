@@ -505,6 +505,9 @@ use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[path = "tests/load_cancel_tests.rs"]
 mod load_cancel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/requests_go_on_tests.rs"]
+mod requests_go_on_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/load_turns_tests.rs"]
 mod load_turns_tests;
 #[cfg(all(test, feature = "headless"))]
