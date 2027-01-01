@@ -555,7 +555,6 @@ impl SgRuntime {
         if drain_jobs {
             if self.deadline.interrupted() {
                 self.deadline.hit.set(true);
-                crate::limits::note_deadline_trip();
                 return Err(JsError::ExecutionError(STOPPED.into()));
             }
         } else if self

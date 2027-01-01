@@ -60,7 +60,6 @@ fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
             if state.deadline.late.get().is_none() {
                 state.deadline.late.set(Some(now.saturating_duration_since(at)));
             }
-            crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
     }
@@ -725,7 +724,6 @@ fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let answer = outside_script(&state.deadline, || handler(&req));
     if state.deadline.interrupted() {
         state.deadline.hit.set(true);
-        crate::limits::note_deadline_trip();
         return Err(Halt::Interrupted);
     }
     check_deadline(state)?;

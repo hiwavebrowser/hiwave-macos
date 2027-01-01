@@ -95,8 +95,6 @@ pub fn regexp_compile_count() -> u64 {
     0
 }
 
-pub fn set_interrupt_diag(_hook: Option<fn(&'static str, &'static str, &'static str)>) {}
-
 pub fn set_host_stack_diag(_hook: Option<fn(usize, &str, &str)>) {}
 
 pub fn set_host_stack_armed(_on: bool) {}

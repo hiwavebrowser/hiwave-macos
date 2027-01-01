@@ -386,26 +386,6 @@ impl Drop for ArmedExecution<'_> {
     }
 }
 
-/// `exec_us` is JavaScript time charged to the open load, including the
-/// execution in progress. `budget_us` is that load's allowance. Both are
-/// zero when no budget is installed.
-pub(crate) fn script_budget_attribution() -> String {
-    SCRIPT_JS.with(|js| {
-        let spent = js.spent_us.get();
-        let started = js.exec_started_us.get();
-        let current = if started == 0 {
-            0
-        } else {
-            rustkit_js::mono_us().saturating_sub(started)
-        };
-        format!(
-            "exec_us={} budget_us={}",
-            spent.saturating_add(current),
-            js.limit_us.get()
-        )
-    })
-}
-
 /// The budget is installed and too little of it is left to resume an async
 /// function. A turn that short is stopped by the watchdog before the
 /// function's body runs, which rejects it with "async function was

@@ -330,7 +330,6 @@ pub(crate) fn inserted_script(url: &str, event: &str) {
 /// the switch is on. Safe to call from every `Engine::new`: the hooks are
 /// one static function, and a disarmed walk does not run.
 pub(crate) fn install_console_diag() {
-    rustkit_js::set_interrupt_diag(Some(on_interrupt));
     rustkit_js::set_host_stack_diag(Some(on_host_stack));
     rustkit_net::set_fetch_diag(Some(on_fetch));
     rustkit_dom::set_removal_hook(Some(on_removal));
@@ -492,23 +491,6 @@ fn on_host_stack(depth: usize, histogram: &str, frames: &str) {
     }
     // The names are the page's own (a property's, a function's).
     emit(format!("host stack depth={depth} histogram=\"{}\" frames=\"{}\"", plain(histogram), plain(frames)));
-}
-
-fn on_interrupt(site: &'static str, message: &'static str, limit: &'static str) {
-    // FLIGHT-RECORDER: a budget stopped a script (which limit, in `detail`, and the units of work
-    // this thread had run), whether or not this log is on.
-    rustkit_flight::fr_event!(BudgetStop, rustkit_js::work_units(), 0u64, limit);
-    if !enabled() {
-        return;
-    }
-    emit(format!(
-        "interrupt site={site} message={message} limit={limit} {} {} turn={} job={} nav={}",
-        rustkit_js::interrupt_attribution(),
-        super::script_budget_attribution(),
-        dash(rustkit_js::diag_turn()),
-        dash(rustkit_js::diag_job()),
-        rustkit_js::diag_nav(),
-    ));
 }
 
 fn on_fetch(method: &str, url: &str, status: &str, disposition: &str) {
@@ -1030,41 +1012,6 @@ mod tests {
         assert!(text.contains("inserted script load https://cdn.example/i.js"), "{text}");
         assert!(text.contains("dynamic import ./m.js -> https://cdn.example/m.js: not found"), "{text}");
         assert!(!text.contains("SECRET"), "{text}");
-    }
-
-    #[test]
-    fn an_interrupt_line_names_the_site_and_turn_only_while_forced_on() {
-        let _reset = Reset;
-        force_for_test(None);
-        let sink = Arc::new(Mutex::new(Vec::new()));
-        install_sink(Some(Arc::clone(&sink)));
-        rustkit_js::set_diag_turn("load");
-        rustkit_js::set_diag_job("microtask");
-        rustkit_js::set_diag_nav(7);
-        on_interrupt("await.resume.fulfill", "async function was interrupted", "LoopIteration");
-        assert!(sink.lock().unwrap().is_empty());
-        force_for_test(Some(true));
-        on_interrupt("await.resume.reject", "async function was interrupted", "LoopIteration");
-        let lines = sink.lock().unwrap().clone();
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        let line = &lines[0];
-        assert!(line.contains("interrupt site=await.resume.reject"), "{line}");
-        assert!(line.contains("message=async function was interrupted"), "{line}");
-        assert!(line.contains("limit=LoopIteration"), "{line}");
-        assert!(line.contains("word="), "{line}");
-        assert!(line.contains("setter="), "{line}");
-        assert!(line.contains("depth="), "{line}");
-        assert!(line.contains("recursion_limit="), "{line}");
-        assert!(line.contains("host_limit="), "{line}");
-        assert!(line.contains("exec_us="), "{line}");
-        assert!(line.contains("wall_us="), "{line}");
-        assert!(line.contains("turn=load"), "{line}");
-        assert!(line.contains("job=microtask"), "{line}");
-        assert!(line.contains("nav=7"), "{line}");
-        assert!(!line.contains('\n'), "{line}");
-        rustkit_js::set_diag_turn("");
-        rustkit_js::set_diag_job("");
-        rustkit_js::set_diag_nav(0);
     }
 
     #[test]

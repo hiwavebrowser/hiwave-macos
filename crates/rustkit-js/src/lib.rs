@@ -26,7 +26,7 @@ pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
 pub use error_names::{standard_name, STANDARD_ERROR_NAMES};
 pub use import_map::ImportMap;
 pub use limits::{
-    diag_job, diag_nav, diag_turn, engine_limit, interrupt_attribution, native_stack_budget_for, outside_script_us,
+    diag_job, diag_nav, diag_turn, engine_limit, native_stack_budget_for, outside_script_us,
     reentry_stack_used, set_diag_job, set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
     EngineLimit,
 };
@@ -50,7 +50,7 @@ mod module_tests;
 mod wasm_tests;
 
 use limits::OUTSIDE_SCRIPT_US;
-use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
+use limits::ExecutionDeadline;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -669,7 +669,6 @@ impl JsRuntime {
         self.deadline.at.set(at);
         self.deadline.hit.set(false);
         self.deadline.late.set(None);
-        clear_deadline_trip();
     }
 
     /// Whether the deadline has stopped a host call since it was last set
@@ -687,7 +686,6 @@ impl JsRuntime {
             Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
             None => self.sg.clear_interrupt(),
         }
-        DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
 
@@ -701,7 +699,6 @@ impl JsRuntime {
         };
         let turn = stamp.begin_turn(&control, budget);
         *self.deadline.stamp.borrow_mut() = Some(stamp.clone());
-        DIAG_STAMP.with(|slot| *slot.borrow_mut() = Some(stamp.clone()));
         self.deadline.graced.set(false);
         self.set_turn(turn);
         turn
@@ -719,7 +716,6 @@ impl JsRuntime {
         let open = stamp.current_turn();
         if open == 0 {
             *self.deadline.stamp.borrow_mut() = None;
-            DIAG_STAMP.with(|slot| *slot.borrow_mut() = None);
         }
         self.set_turn(open);
     }
