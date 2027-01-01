@@ -1,0 +1,67 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "sound_pause": {
+   "before": 0,
+   "paused": 0.7,
+   "later": 0.7
+  },
+  "sound_pause_at_twice_the_rate": {
+   "before": 0,
+   "paused": 1.4,
+   "later": 1.4
+  },
+  "sound_pause_twice": {
+   "before": 0,
+   "paused": 0.7,
+   "again": 0.7,
+   "later": 0.7
+  },
+  "sound_pause_and_play": {
+   "before": 0,
+   "paused": 0.7,
+   "playing": 0.7,
+   "again": 0.7,
+   "later": 0.7
+  },
+  "sound_pause_past_the_data": {
+   "paused": 4,
+   "end": 4
+  },
+  "sound_seek_and_pause": {
+   "paused": 5,
+   "later": 5.2
+  },
+  "picture_pause": {
+   "before": 0,
+   "paused": 0.7,
+   "later": 0.7
+  },
+  "picture_pause_at_twice_the_rate": {
+   "before": 0,
+   "paused": 1.4,
+   "later": 1.4
+  },
+  "picture_pause_twice": {
+   "before": 0,
+   "paused": 0.7,
+   "again": 0.7,
+   "later": 0.7
+  },
+  "picture_pause_and_play": {
+   "before": 0,
+   "paused": 0.7,
+   "playing": 0.7,
+   "again": 0.7,
+   "later": 0.7
+  },
+  "picture_pause_past_the_data": {
+   "paused": 3.9,
+   "end": 4
+  },
+  "picture_seek_and_pause": {
+   "paused": 5,
+   "later": 5.3
+  }
+ }
+}

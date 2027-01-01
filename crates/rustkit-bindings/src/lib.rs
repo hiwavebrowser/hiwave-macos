@@ -3132,6 +3132,14 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// Where the elements that play a MediaSource are, as of this step: a `pause()` before the next one goes
+    /// on from there.
+    pub fn set_media_moving(&self, moving: impl Iterator<Item = (usize, rustkit_media::mse::Moving)>) {
+        let store = &mut self.media.borrow_mut().moving;
+        store.clear();
+        store.extend(moving);
+    }
+
     /// `sound` plays element `node`'s MediaSource from now on: script's `pause()`, a seek and
     /// muting reach it at once.
     pub fn set_media_sound(&self, node: usize, sound: std::rc::Weak<dyn rustkit_media::mse::Sound>) {

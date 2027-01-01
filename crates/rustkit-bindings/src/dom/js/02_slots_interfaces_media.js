@@ -218,7 +218,7 @@
         }
         function mcall(el, op, a, b) {
             var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
-            if (r === 'ok') mediaLocalOf(el).seq++;
+            if (r === 'ok' || typeof r === 'number') mediaLocalOf(el).seq++;
             return r;
         }
         function mover(el, values) {
@@ -287,7 +287,10 @@
             return p;
         };
         media.pause = function pause() {
-            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+            // A number: it played, and this is how far (Chrome 148, media_pause_cft148).
+            var at = mcall(this, 'pause', __rk.mediaNow());
+            if (at === 'ok') mover(this, { paused: true });
+            else if (typeof at === 'number') mover(this, { paused: true, t: at });
         };
         getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
         getter(media, 'ended', function () { return !!mval(this, 'ended'); });

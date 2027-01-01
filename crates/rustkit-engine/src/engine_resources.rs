@@ -1613,6 +1613,7 @@ impl Engine {
             for (node, sound) in sounds {
                 bindings.set_media_sound(node, sound);
             }
+            bindings.set_media_moving(view.doc.media.mse_moving());
             Self::show_mse(&mut view.doc.media, bindings);
         }
         tick.resized |= view.media.take_mse_resized();

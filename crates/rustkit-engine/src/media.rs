@@ -61,7 +61,7 @@ use rustkit_bindings::MediaCall;
 use rustkit_dom::{Document, Node, NodeType};
 use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
-use rustkit_media::mse::CodedFrame;
+use rustkit_media::mse::{CodedFrame, Moving};
 use rustkit_media::page_sound::PageSound;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -2151,7 +2151,7 @@ impl MediaElements {
                     self.refuse_play(node);
                 }
             }
-            MediaCall::Pause => self.pause(node),
+            MediaCall::Pause(at) => self.pause_at(node, at),
             MediaCall::Seek(t) => self.seek(node, t),
             MediaCall::Rate(rate) => {
                 e.play.rate = Some(rate);
@@ -2298,6 +2298,31 @@ impl MediaElements {
             }
             Err(_) => self.fail(node, SRC_NOT_SUPPORTED),
         }
+    }
+
+    /// Script's `pause()`, in a task that may have run long: the element stops where it was then, not where
+    /// the last step left it (Chrome 148, media_pause_cft148).
+    fn pause_at(&mut self, node: usize, at: Option<f64>) {
+        if let Some(MediaElement { stage: Stage::Mse { clock, .. }, state, .. }) = self.elements.get_mut(&node) {
+            // A `play()` in the same task starts anew.
+            *clock = None;
+            if let Some(at) = at.filter(|_| !state.paused && !state.seeking) {
+                state.current_time = at;
+            }
+        }
+        self.pause(node);
+    }
+
+    /// Where the elements that play a MediaSource are after this step.
+    pub(crate) fn mse_moving(&self) -> impl Iterator<Item = (usize, Moving)> + '_ {
+        self.elements.iter().filter_map(|(node, e)| {
+            let Stage::Mse { clock: Some((since, rate)), audio, near, .. } = &e.stage else { return None };
+            let at = e.state.current_time;
+            let data = rustkit_media::mse::range_at(&e.state.buffered, at, *near)?.1;
+            let sound = audio.as_ref().and_then(MseAudio::leads_to);
+            let end = sound.map_or(data, |queued| queued.min(data));
+            Some((*node, Moving { at, since: *since, rate: *rate, end, by_sound: sound.is_some() }))
+        })
     }
 
     /// HTML §4.8.11.8 `pause()`: `timeupdate`, then `pause`.
