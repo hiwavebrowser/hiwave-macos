@@ -115,7 +115,7 @@ impl Document {
             nodes.clear();
             return None;
         };
-        let stays = |id: &NodeId| self.get_node(*id).filter(|n| n.get_attribute("id") == Some(key) && !moved_since(n, *at));
+        let stays = |id: &NodeId| self.get_node(*id).filter(|n| n.get_attribute("id") == Some(key) && !self.moved_since(n, *at));
         if arrived.is_empty() {
             let gone = nodes.iter().take_while(|id| stays(id).is_none()).count();
             nodes.drain(..gone);
@@ -141,18 +141,19 @@ impl Document {
         *at = arrivals::follow();
         known.into_iter().next()
     }
-}
 
-/// Whether `node` or an ancestor of it was inserted or removed after `at`.
-fn moved_since(node: &Rc<Node>, at: u64) -> bool {
-    let mut on = Some(node.clone());
-    while let Some(node) = on {
-        if node.connection_generation.get() > at {
-            return true;
+    /// Whether `node`, which was in the document's tree at `at`, or an ancestor of it was inserted or removed after
+    /// that. A removed ancestor may be freed by now: then the way up ends below the document.
+    fn moved_since(&self, node: &Rc<Node>, at: u64) -> bool {
+        let mut on = node.clone();
+        loop {
+            if on.connection_generation.get() > at {
+                return true;
+            }
+            let Some(above) = on.parent() else { return !Rc::ptr_eq(&on, self.root()) };
+            on = above;
         }
-        on = node.parent();
     }
-    false
 }
 
 fn tree_root(node: &Rc<Node>) -> Rc<Node> {

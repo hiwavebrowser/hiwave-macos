@@ -359,9 +359,6 @@ impl Live {
 
     fn made(&mut self, node_type: NodeType) -> usize {
         let node = self.doc.create_node(node_type);
-        if let Some(id) = node.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.doc.by_id_first(id, &node);
-        }
         self.own.insert(node.id.raw());
         node.id.raw()
     }

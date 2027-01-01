@@ -510,7 +510,9 @@ pub(crate) fn attach_declarative(doc: &Document) {
         let before = std::mem::replace(&mut *doc.elements_by_id.borrow_mut(), by_id);
         // Who is in the shadow tree with one finds it still (`first_element_with_id_beside`).
         for (id, node) in before.iter().filter_map(|(id, node)| Some((id, node.upgrade()?))) {
-            doc.note_shared_id(id, &node);
+            if !doc.get_element_by_id(id).is_some_and(|now| Rc::ptr_eq(&now, &node)) {
+                doc.note_shared_id(id, &node);
+            }
         }
     }
 }
