@@ -948,17 +948,9 @@ impl Engine {
                     Some(roots)
                 });
                 // Writes of one box's size alone: only that box may have to be laid out again.
-                *lay.resize.borrow_mut() = match (roots.as_deref(), &log, laid) {
-                    (Some(&[node]), Some(log), Some(laid))
-                        if boxes
-                            && forced_reuse::Resize::only_sizes(log, &document, node)
-                            && forced_reuse::animations_refuse(&lay).is_none() =>
-                    {
-                        let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
-                        forced_reuse::Resize::from(node, laid, &lay, &now)
-                    }
-                    _ => None,
-                };
+                if let (Some(&[node]), Some(log), Some(laid)) = (roots.as_deref(), &log, laid) {
+                    *lay.resize.borrow_mut() = forced_reuse::Resize::of(node, log, laid, &lctx, &lay, &document, &building, bounds);
+                }
                 *lay.splice_roots.borrow_mut() = roots;
             }
             let build_as = building.for_build();
@@ -973,7 +965,6 @@ impl Engine {
             );
             drop(keep_tree);
             let numbering = lay.forced_numbering.borrow_mut().take();
-            lay.resize.borrow_mut().take();
             let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
@@ -1045,11 +1036,7 @@ impl Engine {
                         stamp: stamp.clone(), spans: numbers.current, layout: Rc::downgrade(&built),
                     });
                 }
-                *lay.laid.borrow_mut() = (boxes && lay.script_unlaid.borrow().is_some()).then(|| forced_reuse::Laid {
-                    stamp: stamp.clone(),
-                    layout: Rc::downgrade(&built),
-                    serial: lay.script_unlaid_serial.get(),
-                });
+                *lay.laid.borrow_mut() = forced_reuse::Laid::of(&lay, &built, || stamp.clone());
                 forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint }
             });
             let stages = relayout_cause::stage_ms_so_far();

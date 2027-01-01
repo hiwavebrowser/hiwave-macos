@@ -609,8 +609,7 @@ impl Engine {
                         && forced_reuse::animations_refuse(lay).is_none()
                 });
                 // The same for a tree kept with its boxes: what it was built from, and what it became.
-                let kept = retaining.as_ref().filter(|_| retained_styles_mode().keeps_boxes());
-                let unsettled = kept.map(|lay| (lay.container_unsettled.get(), lay.scrollbars_unsettled.get()));
+                let unsettled = retaining.as_deref().map(forced_reuse::unsettled);
                 let before = tracking.map(|lay| {
                     *lay.forced_numbering.borrow_mut() = Some(Default::default());
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
@@ -644,16 +643,9 @@ impl Engine {
                         });
                     }
                 }
-                if let Some(lay) = kept.filter(|lay| {
-                    unsettled == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
-                        && lay.script_unlaid.borrow().is_some()
-                        && forced_reuse::animations_refuse(lay).is_none()
-                }) {
-                    *lay.laid.borrow_mut() = Some(forced_reuse::Laid {
-                        stamp: forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds),
-                        layout: Rc::downgrade(&built),
-                        serial: lay.script_unlaid_serial.get(),
-                    });
+                if let Some(lay) = retaining.as_deref().filter(|lay| unsettled == Some(forced_reuse::unsettled(lay))) {
+                    let stamp = || forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds);
+                    *lay.laid.borrow_mut() = forced_reuse::Laid::of(lay, &built, stamp);
                 }
                 drop(retain);
                 // Verify: the tree that would have been painted, against the full build.

@@ -547,6 +547,19 @@ pub(crate) struct Laid {
     pub(crate) serial: u64,
 }
 
+impl Laid {
+    /// `built` was laid out from the tree `lay` keeps now. `None` when it keeps none with its boxes.
+    pub(crate) fn of(lay: &ViewLayout, built: &Rc<LayoutBox>, stamp: impl FnOnce() -> Stamp) -> Option<Self> {
+        let keeps = crate::retained_styles_mode().keeps_boxes() && lay.script_unlaid.borrow().is_some();
+        keeps.then(|| Laid { stamp: stamp(), layout: Rc::downgrade(built), serial: lay.script_unlaid_serial.get() })
+    }
+}
+
+/// How often a build of the view has stopped before it settled: the container queries, the scrollbars.
+pub(crate) fn unsettled(lay: &ViewLayout) -> (u32, u32) {
+    (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
+}
+
 /// A forced build for nothing but the size of one box: only that box may be laid out again.
 pub(crate) struct Resize {
     node: usize,
@@ -563,7 +576,7 @@ pub(crate) struct Resized {
 
 impl Resize {
     /// `log` holds nothing but inline width and height writes of `node`.
-    pub(crate) fn only_sizes(log: &rustkit_bindings::MutationLog, document: &Document, node: usize) -> bool {
+    fn only_sizes(log: &rustkit_bindings::MutationLog, document: &Document, node: usize) -> bool {
         let style = |r: &rustkit_bindings::MutationRecord| {
             r.node == node && r.kind == rustkit_bindings::MutationKind::Style && r.attr.as_deref() == Some("style")
         };
@@ -575,13 +588,28 @@ impl Resize {
             && log.records.first().is_some_and(|r| rustkit_bindings::inline_size_change(r.old.as_deref(), now.as_deref()))
     }
 
-    /// `None` when the tree before this build is gone, or the build reads something it did not.
-    pub(crate) fn from(node: usize, laid: Laid, lay: &ViewLayout, now: &Stamp) -> Option<Self> {
+    /// For a build of `node` after the writes of `log`. `None` when they are not that, the tree before this build is
+    /// gone, or the build reads something it did not.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of(
+        node: usize,
+        log: &rustkit_bindings::MutationLog,
+        laid: Laid,
+        lctx: &LayoutCtx,
+        lay: &ViewLayout,
+        document: &Rc<Document>,
+        building: &BuildView,
+        bounds: (f32, f32),
+    ) -> Option<Self> {
+        if !Self::only_sizes(log, document, node) || animations_refuse(lay).is_some() {
+            return None;
+        }
+        let now = Stamp::take(lctx, lay, document, building, bounds);
         let previous = laid.layout.upgrade()?;
         // The other holders of the tree a forced read laid out: both are replaced after this build.
         lay.forced_laid.borrow_mut().take();
         lay.forced_tree.borrow_mut().take();
-        laid.stamp.same_but_dom(now).then_some(Self { node, previous })
+        laid.stamp.same_but_dom(&now).then_some(Self { node, previous })
     }
 }
 
