@@ -72,8 +72,8 @@ fn a_root_class_that_switches_only_colours_forces_no_layout() {
 }
 
 /// The relayout after the write builds the page for its new styles and keeps the laid-out boxes: a
-/// skipped layout, on the script short path. The first such write in a document lays out and keeps
-/// its build to compare the next one with (#1825 R2 note: no tree is kept from the load on).
+/// skipped layout, on the script short path. So does the first such write in a document: the load
+/// kept its tree.
 #[test]
 fn the_relayout_after_it_paints_without_a_layout() {
     let (mut engine, view) = engine_with(COLOUR);
@@ -82,8 +82,8 @@ fn the_relayout_after_it_paints_without_a_layout() {
         .execute_script(view, "document.documentElement.classList.add('alt'); window.__h = document.getElementById('a').offsetWidth;")
         .unwrap();
     let before = stats(&engine, view);
-    assert_eq!(before.layouts_skipped - first.layouts_skipped, 0, "the first write lays out");
-    assert_eq!(before.forced_layouts - first.forced_layouts, 0, "and its read still does not");
+    assert_eq!(before.layouts_skipped - first.layouts_skipped, 1, "the first write lays nothing out");
+    assert_eq!(before.forced_layouts - first.forced_layouts, 0, "and neither does its read");
     engine
         .execute_script(view, "document.documentElement.classList.remove('alt'); window.__h = document.getElementById('a').offsetWidth;")
         .unwrap();
@@ -125,7 +125,7 @@ fn the_short_path_paints_what_the_full_rebuild_paints() {
 #[test]
 fn a_body_class_that_switches_only_a_colour_forces_no_layout() {
     let (mut engine, view) = engine_with("body{margin:0} .z1{color:rgb(10,20,30)} .dark .z1{color:rgb(0,128,0)}");
-    // The first write lays out and keeps its build; the next ones paint without a layout.
+    // Each write paints without a layout.
     for (round, colour) in ["rgb(0, 128, 0)", "rgb(10, 20, 30)", "rgb(0, 128, 0)"].into_iter().enumerate() {
         let before = stats(&engine, view);
         engine
@@ -136,7 +136,7 @@ fn a_body_class_that_switches_only_a_colour_forces_no_layout() {
         assert_eq!(after.forced_layouts - before.forced_layouts, 0, "round {round}");
         assert_eq!(
             after.layouts_skipped - before.layouts_skipped,
-            u32::from(round > 0),
+            1,
             "round {round}, last miss {:?}",
             last_restyle_miss_for_test()
         );

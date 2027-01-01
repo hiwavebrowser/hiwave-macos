@@ -1035,6 +1035,50 @@
     "events ",
     "0,0,800,20 [] 0"
    ]
+  },
+  {
+   "name": "a transition in a shadow tree, and writes elsewhere",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "ev.push=function(){};var r=$('p').attachShadow({mode:'open'});r.innerHTML='<style>#s{width:100px;height:10px;transition:width 1000s linear -500s}#s.on{width:200px}#s.go{transition:none;animation:g 1000s linear -500s}@keyframes g{from{width:100px}to{width:300px}}</style><div id=s>x</div>';window.S=r.getElementById('s');window.now=function(){return one(getComputedStyle(S).width)+' '+S.getAnimations().length};rect('o')",
+    "S.className='on';rect('o')+' '+now()",
+    "frame",
+    "window.before=S.getAnimations()[0];cls('o','big');rect('o')+' '+now()+' '+(S.getAnimations()[0]===before)",
+    "frame",
+    "cls('o','big');rect('o')+' '+now()+' '+(S.getAnimations()[0]===before)",
+    "S.remove();rect('o')+' '+S.getAnimations().length"
+   ],
+   "chrome": [
+    "0,10,800,7",
+    "0,10,800,7 150px 1",
+    "events ",
+    "0,10,800,20 150px 1 true",
+    "events ",
+    "0,10,800,7 150px 1 true",
+    "0,0,800,7 0"
+   ]
+  },
+  {
+   "name": "an animation in a shadow tree, and writes elsewhere",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "ev.push=function(){};var r=$('p').attachShadow({mode:'open'});r.innerHTML='<style>#s{width:100px;height:10px;transition:width 1000s linear -500s}#s.on{width:200px}#s.go{transition:none;animation:g 1000s linear -500s}@keyframes g{from{width:100px}to{width:300px}}</style><div id=s>x</div>';window.S=r.getElementById('s');window.now=function(){return one(getComputedStyle(S).width)+' '+S.getAnimations().length};rect('o')",
+    "S.className='go';rect('o')+' '+now()",
+    "frame",
+    "window.before=S.getAnimations()[0];cls('o','big');rect('o')+' '+now()+' '+(S.getAnimations()[0]===before)",
+    "frame",
+    "cls('o','big');rect('o')+' '+now()+' '+(S.getAnimations()[0]===before)",
+    "S.remove();rect('o')+' '+S.getAnimations().length"
+   ],
+   "chrome": [
+    "0,10,800,7",
+    "0,10,800,7 200px 1",
+    "events ",
+    "0,10,800,20 200px 1 true",
+    "events ",
+    "0,10,800,7 200px 1 true",
+    "0,0,800,7 0"
+   ]
   }
  ]
 }

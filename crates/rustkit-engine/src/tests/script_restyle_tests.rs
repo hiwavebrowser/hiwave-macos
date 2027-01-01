@@ -84,10 +84,11 @@ fn background_patches_handle_multiple_nodes_and_refuse_inherited_text_changes() 
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 600, height: 400 }).unwrap();
     engine.load_html(view, "<style>div{height:30px;background:green}</style><div id=a></div><div id=b></div><div id=c>text</div>").unwrap();
     engine.execute_script(view, "var a=document.getElementById('a'),b=document.getElementById('b'),c=document.getElementById('c'); a.style.backgroundColor='red'; b.style.backgroundColor='red'").unwrap();
+    // The tree the load kept serves the first write already.
     for (script, count) in [
-        ("a.style.backgroundColor='blue'; b.style.backgroundColor='lime'", 1),
-        ("a.style.backgroundColor='pink'; b.style.backgroundColor='purple'", 2),
-        ("a.style.backgroundColor='red'; c.style.color='blue'", 2),
+        ("a.style.backgroundColor='blue'; b.style.backgroundColor='lime'", 2),
+        ("a.style.backgroundColor='pink'; b.style.backgroundColor='purple'", 3),
+        ("a.style.backgroundColor='red'; c.style.color='blue'", 3),
     ] {
         engine.execute_script(view, script).unwrap();
         let doc = &engine.views[&view];

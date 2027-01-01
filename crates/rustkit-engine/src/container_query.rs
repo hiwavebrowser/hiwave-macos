@@ -320,6 +320,19 @@ impl BuildFacts {
         Kept { trusted: self.trusted.clone(), floats_out: self.floats_out.clone() }
     }
 
+    /// How many elements these facts name.
+    pub(crate) fn len(&self) -> usize {
+        self.trusted.len() + self.floats_out.len() + self.fragile.len() + self.cq_nodes.len() + self.asked.len()
+    }
+
+    /// Only the facts of the elements `keep` names.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        for nodes in [&mut self.trusted, &mut self.floats_out, &mut self.fragile, &mut self.cq_nodes] {
+            nodes.retain(|node| keep(*node));
+        }
+        self.asked.retain(|node, _| keep(*node));
+    }
+
     /// The build these facts came from replayed memoized styles.
     pub(crate) fn replayed(&self) -> bool {
         self.replayed
@@ -329,8 +342,9 @@ impl BuildFacts {
     /// styles depend on: its record replaces the old one. A build that
     /// replayed memoized styles asked only where the memo missed (often
     /// nothing): what the recording build asked still describes the styles
-    /// it replayed, so the two records are merged; so too after a build of some elements only. A record that is too
-    /// large can only cost a re-pass, never skip a needed one.
+    /// it replayed, so the two records are merged; so too after a build of some
+    /// elements only. A record that is too large can only cost a re-pass, never
+    /// skip a needed one.
     pub(crate) fn absorb(&mut self, later: BuildFacts) {
         if !later.replayed && !later.partial {
             *self = later;

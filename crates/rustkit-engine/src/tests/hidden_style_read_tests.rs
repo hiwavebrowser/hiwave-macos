@@ -26,10 +26,11 @@ fn cases() -> Vec<serde_json::Value> {
     file["cases"].as_array().unwrap().clone()
 }
 
-/// The styles the view holds of hidden elements, as script reads them.
+/// The styles the view holds of the document's hidden elements, as script reads them.
 fn notes(engine: &Engine, view: EngineViewId) -> BTreeMap<usize, String> {
     let notes = engine.views[&view].lay.boxless_styles.borrow();
-    let hidden = notes.iter().filter(|(_, note)| note.hidden && !note.svg);
+    let document = engine.views[&view].document.clone().expect("document");
+    let hidden = notes.iter().filter(|(node, note)| note.hidden && !note.svg && Engine::node_connected(&document, **node));
     hidden
         .map(|(node, note)| {
             let own = if note.own_vars { custom_property_lines(&note.box_.style.custom_properties) } else { String::new() };

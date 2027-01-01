@@ -451,6 +451,9 @@ impl Engine {
         };
         memo.in_build = None;
         if let Some(view) = self.views.get_mut(&id) {
+            if let Some(document) = view.document.as_deref() {
+                kept_records::drop_if_doubled(&view.lay, &mut memo, document);
+            }
             view.retained_styles = Some(memo);
         }
     }
@@ -1852,17 +1855,9 @@ impl Engine {
         Ok(true)
     }
 
-    /// Whether the node of raw id `raw` is in `document`'s tree.
+    /// Whether the node of raw id `raw` is in `document`'s tree, or in a shadow tree in it.
     pub(crate) fn node_connected(document: &Document, raw: usize) -> bool {
-        let Some(mut node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
-            return false;
-        };
-        loop {
-            match node.parent() {
-                Some(parent) => node = parent,
-                None => return matches!(node.node_type, NodeType::Document),
-            }
-        }
+        document.get_node(rustkit_dom::NodeId::new(raw)).is_some_and(|node| restyle_invalidation::is_connected(document, &node))
     }
 
     pub(crate) fn build_view(&self, id: EngineViewId) -> layout_ctx::BuildView {

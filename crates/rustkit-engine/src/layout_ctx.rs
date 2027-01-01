@@ -830,6 +830,8 @@ pub(crate) struct ViewLayout {
     /// The forced build to come is for the size of one box, and then what it did.
     pub(crate) resize: RefCell<Option<crate::forced_reuse::Resize>>,
     pub(crate) resized: Cell<Option<crate::forced_reuse::Resized>>,
+    /// How much was on record of elements when what had left the document was last dropped (`kept_records`).
+    pub(crate) records_kept: Cell<usize>,
     /// A lone inline style measurement does not justify keeping a second tree.
     pub(crate) last_measured_style: Cell<Option<usize>>,
     /// Styles of ordinary elements from a published build, before layout edits them.
@@ -929,6 +931,7 @@ impl ViewLayout {
         self.laid.borrow_mut().take();
         self.resize.borrow_mut().take();
         self.resized.set(None);
+        self.records_kept.set(0);
         self.script_unlaid_animated.borrow_mut().clear();
         self.script_unlaid_svg_moved.set(false);
         self.forced_tree.borrow_mut().take();

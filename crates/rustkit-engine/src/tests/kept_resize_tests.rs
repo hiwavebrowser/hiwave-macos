@@ -13,7 +13,7 @@ impl Page {
         set_retained_styles_for_test(Some(mode));
         let html = format!(
             "<!doctype html><style>body{{margin:0;font:10px/10px monospace}}#t{{height:25px}}{css}</style><body>\
-             <div id=w><div id=t><b>t</b></div></div><p id=n>next</p><main>{}</main></body>",
+             <div id=w><div id=t>t</div></div><p id=n>next</p><main>{}</main></body>",
             "<span>rest </span>".repeat(1100)
         );
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
