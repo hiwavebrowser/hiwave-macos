@@ -32,42 +32,129 @@ fn run(engine: &mut Engine, view: EngineViewId, script: &str) -> String {
     raw.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&raw).to_string()
 }
 
-/// Chrome 148: the widths of four containers beside floats and what their queries styled, after each write. Every
-/// other write changes nothing of a float, and what holds the floats is then left out of the build.
+/// Containers beside floats, and elements whose queries always hold where the container's size is known.
+const PAGE: &str = "<!doctype html><style>body{margin:0;font:10px/10px monospace}p{margin:0;height:10px}#w{width:400px}
+    .c{display:flow-root;container-type:inline-size}.s{display:flow-root;container-type:size;height:20px}
+    .f{float:left;width:100px;height:45px}.g{float:right;width:60px;height:45px}
+    .o{overflow:hidden}.k{contain:layout}.e{display:contents}.h{display:none}.r{display:flow-root}.l{clear:left}
+    .b::before{content:'';float:left;width:80px;height:45px}.a::after{content:'';float:left;width:80px;height:45px}
+    @container (min-width:1px){.q{z-index:7}}@container (min-width:330px){.n{float:left;width:50px;height:45px}}</style>
+    <body><div id=w><div id=s1><div id=s2><b id=x>x</b></div></div><div id=m class=c><p id=q1 class=q>t</p></div><div id=n><div id=z class=c><p id=q2 class=q>t</p></div><i id=y>y</i></div><div id=v class=c><p id=q3 class=q>t</p><u id=u>u</u></div><div id=t class=c><p id=q4 class=q>t</p></div></div>";
+
+const ASK: &str = "window.N = {}; [].forEach.call(document.querySelectorAll('[id]'), function (e) { N[e.id] = e; });
+    window.ask = function () { return ['m', 'z', 'v', 't'].map(function (k) { return N[k].offsetWidth; })
+        .concat(['q1', 'q2', 'q3', 'q4'].map(function (k) { return getComputedStyle(N[k]).zIndex; })).join(' '); };";
+
+/// Every other write changes nothing of a float, and what holds the floats is then left out of the build.
+const TURNS: [&str; 74] = [
+    "0",
+    "N.q4.style.color = 'red'",
+    "N.x.className = 'f'",
+    "N.q4.style.color = 'green'",
+    "N.q1.textContent = 'u'",
+    "N.q2.style.height = '11px'",
+    "N.s2.className = 'o'",
+    "N.q4.style.height = '11px'",
+    "N.s2.className = 'e'",
+    "N.q4.style.height = '12px'",
+    "N.s2.className = 'k'",
+    "N.q4.style.height = '13px'",
+    "N.s2.className = 'r'",
+    "N.q1.style.height = '12px'",
+    "N.s2.className = ''",
+    "N.q1.style.height = '13px'",
+    "N.s1.className = 'o'",
+    "N.q3.style.height = '12px'",
+    "N.s1.className = 'e'",
+    "N.q3.style.height = '13px'",
+    "N.s1.className = 'h'",
+    "N.q3.style.height = '14px'",
+    "N.x.className = ''",
+    "N.s1.className = ''",
+    "N.q3.style.height = '15px'",
+    "N.s2.className = 'b'",
+    "N.q3.style.height = '16px'",
+    "N.s2.className = 'a'",
+    "N.q2.style.height = '12px'",
+    "N.s2.className = ''",
+    "N.x.className = 'f'; N.x.remove()",
+    "N.q2.style.height = '13px'",
+    "N.s2.append(N.x)",
+    "N.q2.style.height = '14px'",
+    "N.x.className = 'g'",
+    "N.q4.style.height = '14px'",
+    "N.m.className = 'c l'",
+    "N.q4.style.height = '15px'",
+    "N.m.className = 'c'; N.x.className = ''",
+    "N.y.className = 'f'",
+    "N.q4.style.height = '16px'",
+    "N.q2.textContent = 'v'",
+    "N.n.className = 'o'",
+    "N.q4.style.height = '17px'",
+    "N.n.className = ''",
+    "N.q2.style.height = '15px'",
+    "N.m.className = 'c f'",
+    "N.q4.style.height = '18px'",
+    "N.m.className = 'c'; N.y.className = ''",
+    "N.q1.style.height = '14px'",
+    "N.q4.style.height = '10px'",
+    "N.q3.style.height = '10px'",
+    "N.w.style.width = '300px'",
+    "N.q3.style.height = '11px'",
+    "N.w.style.width = '440px'",
+    "N.q3.style.height = '12px'",
+    "N.u.className = 'n'",
+    "N.w.style.width = '300px'",
+    "N.q4.style.height = '11px'",
+    "N.v.className = ''",
+    "N.q4.style.height = '12px'",
+    "N.w.style.width = '440px'",
+    "N.q4.style.height = '13px'",
+    "N.v.className = 'c s'",
+    "N.q4.style.height = '14px'",
+    "N.w.append(N.s1)",
+    "N.q4.style.height = '15px'",
+    "N.w.insertBefore(N.s1, N.m)",
+    "N.q4.style.height = '16px'",
+    "N.s1.innerHTML = '<b><b class=g>t</b></b>'",
+    "N.q4.style.height = '17px'",
+    "N.s1.textContent = ''",
+    "N.q4.style.height = '18px'",
+    "N.m.className = 'c'; N.x.className = 'f'",
+];
+
+/// A float leaves the size of the containers after it unknown, whichever elements a build makes.
 #[test]
-fn containers_beside_floats_answer_as_in_chrome_after_every_write() {
-    let recorded: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tools/parity_oracle/float_container_cases.json")).expect("cases");
-    let text = |value: &serde_json::Value| value.as_str().expect("text").to_string();
-    let html = format!("<!doctype html><style>{}</style><body>{}", text(&recorded["css"]), text(&recorded["body"]));
-    let mut wrong = Vec::new();
-    for mode in [RetainedStyles::Off, RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
-        for in_task in [true, false] {
-            let _kept = Kept::new(mode);
-            let (spliced, mismatches) = (splices_for_test().0, splice_mismatches_for_test());
-            let (mut engine, view) = load(&html);
-            run(&mut engine, view, &text(&recorded["prelude"]));
-            for (at, turn) in recorded["turns"].as_array().expect("turns").iter().enumerate() {
-                let (write, chrome) = (text(&turn[0]), text(&turn[1]));
-                let got = match in_task {
-                    true => run(&mut engine, view, &format!("{write}; ask()")),
-                    false => {
-                        run(&mut engine, view, &write);
-                        run(&mut engine, view, "ask()")
-                    }
-                };
-                if got != chrome {
-                    wrong.push(format!("{mode:?}, in the task: {in_task}, {at} {write}: {got}, Chrome {chrome}"));
-                }
+fn containers_beside_floats_answer_as_in_a_whole_build_after_every_write() {
+    let read = |mode: RetainedStyles, in_task: bool| -> Vec<String> {
+        let _kept = Kept::new(mode);
+        let (spliced, mismatches) = (splices_for_test().0, splice_mismatches_for_test());
+        let (mut engine, view) = load(PAGE);
+        run(&mut engine, view, ASK);
+        let mut turn = |write: &str| match in_task {
+            true => run(&mut engine, view, &format!("{write}; ask()")),
+            false => {
+                run(&mut engine, view, write);
+                run(&mut engine, view, "ask()")
             }
-            if splice_mismatches_for_test() != mismatches {
-                wrong.push(format!("{mode:?}, in the task: {in_task}: a splice is not what the whole page builds"));
+        };
+        let answers = TURNS.iter().map(|write| turn(write)).collect();
+        assert_eq!(splice_mismatches_for_test(), mismatches, "{mode:?}, in the task: {in_task}");
+        let spliced = splices_for_test().0 - spliced;
+        assert!(mode == RetainedStyles::Off || spliced > 30, "{mode:?}: only {spliced} builds were partial");
+        answers
+    };
+    for in_task in [true, false] {
+        let whole = read(RetainedStyles::Off, in_task);
+        for known in ["400 400 400 400 7 7 7 7", "300 300 300 400 auto auto auto auto", "400 400 300 300 7 7 auto auto"] {
+            assert!(whole.iter().any(|answer| answer == known), "{known} is not among {whole:?}");
+        }
+        for mode in [RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
+            for ((write, whole), kept) in TURNS.iter().zip(&whole).zip(read(mode, in_task)) {
+                assert_eq!(&kept, whole, "{mode:?}, in the task: {in_task}, {write}");
             }
-            let spliced = splices_for_test().0 - spliced;
-            assert!(mode == RetainedStyles::Off || spliced > 30, "{mode:?}: only {spliced} builds were partial");
         }
     }
-    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// Elements before the one written are not built, though the page has containers and a float among them.

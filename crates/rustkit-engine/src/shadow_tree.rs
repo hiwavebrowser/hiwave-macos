@@ -196,7 +196,7 @@ impl crate::restyle_invalidation::TreeIndexes for ViewTreeStyles {
     }
 
     fn unmet(&self, root: &Rc<Node>) -> bool {
-        !self.lost && !self.by_root.contains_key(&root.id.raw())
+        !self.lost && !VIEW_CACHE_OFF.with(Cell::get) && !self.by_root.contains_key(&root.id.raw())
     }
 }
 

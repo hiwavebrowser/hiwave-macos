@@ -297,13 +297,16 @@ fn indexed_selectors_page() -> String {
     page
 }
 
+/// The whole page built after a write (with kept boxes only what was written would be).
 fn built_dump(page: &str) -> (String, u32) {
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
     let (mut engine, view, _server) = load(page);
     engine
         .execute_script(view, "document.getElementById('t').firstChild.data = 'changed';")
         .unwrap();
     let lay = &engine.views[&view].lay;
     let unindexed = lay.last_unindexed_cascades.get();
+    set_retained_styles_for_test(None);
     (format!("{:?}", engine.views[&view].layout.as_ref().expect("laid out")), unindexed)
 }
 
@@ -382,6 +385,7 @@ fn roots_with_differing_sheets_of_one_shape_match_their_own() {
 /// none.
 #[test]
 fn a_later_build_reads_no_shadow_sheet_text() {
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
     let (mut engine, view, _server) = load(&component_page(40, 50, "<div id=a></div><p id=t>text</p>"));
     for i in 0..2 {
         engine
@@ -389,6 +393,7 @@ fn a_later_build_reads_no_shadow_sheet_text() {
             .unwrap();
     }
     let shadow = engine.views[&view].lay.last_shadow_build.get();
+    set_retained_styles_for_test(None);
     assert_eq!(shadow.roots, 40, "{shadow:?}");
     assert_eq!((shadow.texts_read, shadow.parsed), (0, 0), "{shadow:?}");
 }

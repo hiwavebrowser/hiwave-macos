@@ -205,13 +205,8 @@ fn assert_same_as_a_full_build(name: &str, page: &str, splices: Option<bool>) {
         checked.splices.0,
         checked.splices.1
     );
-    // Not vacuous: the kept-boxes run replayed styles, and spliced.
-    assert!(
-        boxes.cascades < full.cascades,
-        "{name}: kept boxes ran {} cascades, a full cascade {}",
-        boxes.cascades,
-        full.cascades
-    );
+    // Not vacuous: the kept-boxes run spliced. (On these small pages a splice may build every element;
+    // `a_frame_that_shows_and_hides_tiles_cascades_those_tiles_alone` counts what it saves.)
     assert!(
         splices.is_none_or(|splices| (boxes.splices.0 > 0) == splices),
         "{name}: the kept-boxes run spliced {} builds, expected {} (built {} elements; last miss {:?})",

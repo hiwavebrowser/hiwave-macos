@@ -109,6 +109,7 @@ mod accessibility;
 pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
+mod kept_records;
 mod load_schedule;
 mod svg_computed;
 mod media;
