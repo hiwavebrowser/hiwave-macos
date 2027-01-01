@@ -7,6 +7,12 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SelectorMatcher;
 
+/// A compound as it is matched: `*|p` is a `p` of any namespace, which is what `p` is here too.
+fn compound_of(text: &str) -> String {
+    let text = selector_syntax::trim(text);
+    text.strip_prefix("*|").filter(|rest| !rest.is_empty()).unwrap_or(text).to_string()
+}
+
 impl SelectorMatcher {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn node_matches_prepared_inner(
@@ -492,7 +498,7 @@ impl SelectorMatcher {
             // Check for combinators
             if c == '>' || c == '+' || c == '~' {
                 if !selector_syntax::trim(&current).is_empty() {
-                    tokens.push((selector_syntax::trim(&current).to_string(), c.to_string()));
+                    tokens.push((compound_of(&current), c.to_string()));
                     current = String::new();
                 }
                 continue;
@@ -512,7 +518,7 @@ impl SelectorMatcher {
                             // when we process it. Keep current intact for the combinator handler.
                         } else {
                             // Descendant combinator (space between selectors)
-                            tokens.push((selector_syntax::trim(&current).to_string(), " ".to_string()));
+                            tokens.push((compound_of(&current), " ".to_string()));
                             current = String::new();
                         }
                     }
@@ -525,7 +531,7 @@ impl SelectorMatcher {
 
         // Add the last token with empty combinator
         if !selector_syntax::trim(&current).is_empty() {
-            tokens.push((selector_syntax::trim(&current).to_string(), String::new()));
+            tokens.push((compound_of(&current), String::new()));
         }
 
         tokens
