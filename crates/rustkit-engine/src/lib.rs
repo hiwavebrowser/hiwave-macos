@@ -1537,7 +1537,7 @@ mod ancestor_attribute_tests;
 #[cfg(test)]
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/query_escape_tests.rs"]
 mod query_escape_tests;
 #[cfg(test)]
@@ -1564,7 +1564,7 @@ mod cq_units_tests;
 #[cfg(test)]
 #[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/defined_empty_tests.rs"]
 mod defined_empty_tests;
 #[cfg(all(test, feature = "headless"))]
