@@ -150,7 +150,8 @@ impl layout_ctx::LayoutCtx {
                     }
 
                     self.resolve_computed_values_layout(&mut style, parent_style);
-                    (style, share_id, may_animate)
+                    // The id names the cascade's style. Under another one the children share with no look-alike's.
+                    (style, share_id.filter(|_| laid_over == 0), may_animate)
                 };
 
                 // Check for display: none. The element generates no box,
