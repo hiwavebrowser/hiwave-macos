@@ -841,7 +841,7 @@ fn a_load_a_play_and_a_removal_in_one_task_leave_it_paused() {
     }
 }
 
-/// The new source is taken back in that task: no load comes, and the play() still does not reach the player.
+/// The new source is taken back in that task: the source is loaded again, and the play() does not reach the player.
 #[test]
 fn a_source_taken_back_and_a_removal_leave_it_paused() {
     let mut page = playing();
@@ -851,14 +851,22 @@ fn a_source_taken_back_and_a_removal_leave_it_paused() {
     assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
     assert_eq!(page.promises(), ["resolved", "AbortError"]);
     let commands = page.host().commands()[before..].to_vec();
-    assert_eq!(commands.first().map(String::as_str), Some("pause"), "{commands:?}");
-    assert_eq!(commands.last().map(String::as_str), Some("destroy"), "{commands:?}");
-    assert!(!commands.iter().any(|c| c == "play"), "{commands:?}");
+    assert_eq!(commands, ["destroy"]);
     // Put back, it is loaded and stays paused.
     page.run("document.body.appendChild(v)");
     page.until("v.readyState === 4");
     page.settle();
     assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
+}
+
+/// The same with a seek after the play(): the seek reads as made, and the element still says it is paused.
+#[test]
+fn a_seek_before_the_source_is_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.currentTime = 1; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.seeking, v.ended]"), "true,false,false");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
 }
 
 /// The same with an element whose node was freed: its calls go with it and make no new record of it.

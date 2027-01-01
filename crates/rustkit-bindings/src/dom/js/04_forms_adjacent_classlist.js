@@ -187,6 +187,12 @@
             __rk.imageWritten(el);
         }
     }
+    // A write to a media element's `src` starts a load; that it is removed does nothing.
+    function sourceWritten(el, name) {
+        if (name.length !== 3 || name.toLowerCase() !== 'src') return;
+        var tag = el.tagName;
+        if (tag === 'VIDEO' || tag === 'AUDIO') __rk.mediaSourceWritten(el);
+    }
     Element.prototype.setAttribute = function (name, value) {
         if (arguments.length < 2) {
             throw new TypeError("Failed to execute 'setAttribute' on 'Element': 2 arguments required.");
@@ -197,6 +203,7 @@
         if (c0 === 'o' || c0 === 's' || c0 === 'a' || c0 === 'O' || c0 === 'S' || c0 === 'A') {
             setData(this, 'setAttr', n, String(value), 'setAttribute');
             imageWritten(this, n);
+            sourceWritten(this, n);
         } else {
             putAttr(this, 'setAttr', n, String(value), 'setAttribute');
         }

@@ -1,0 +1,137 @@
+// What script reads of a media element straight after it sets `src` or calls `load()`, and a position it
+// sets before the metadata. media_new_source_log.mjs runs these in the pinned Chrome and rustkit-engine's
+// media_new_source_tests in the engine, after media_mse_rig.js.
+window.NEW_SOURCE_CASES = (() => {
+  const AV = 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"';
+  const FILE = '/color-steps.mp4';
+  const names = new Map();
+  const blob = (name, ms) => { const url = URL.createObjectURL(ms || new MediaSource()); names.set(url, name); return url; };
+  const read = (v) => ({
+    at: Math.round(v.currentTime * 10) / 10, rs: v.readyState, ns: v.networkState, duration: String(v.duration === Infinity ? Infinity : +v.duration.toFixed(1)),
+    buffered: v.buffered.length, seekable: v.seekable.length, size: [v.videoWidth, v.videoHeight],
+    paused: v.paused, ended: v.ended, seeking: v.seeking, rate: v.playbackRate, error: v.error && v.error.code,
+    source: names.get(v.currentSrc) || v.currentSrc.replace(location.origin, ''),
+  });
+  const fill = async (r) => {
+    await r.append(0, '/av/init.mp4');
+    for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`);
+  };
+  // Stopped at 1 s, with a rate of its own.
+  const settle = async (v) => {
+    v.playbackRate = 1.5;
+    v.currentTime = 1;
+    for (let i = 0; i < 100 && (v.seeking || v.readyState < 4); i++) await sleep(50);
+  };
+  const attached = async () => {
+    const r = new Rig();
+    window.__rig = r;
+    await r.open();
+    names.set(r.v.src, 'first');
+    r.add(AV);
+    await fill(r);
+    await settle(r.v);
+    return r.v;
+  };
+  // The engine's test player (SilentHost) never ends a file's seek: the engine's test does not compare
+  // `before` for the cases that start with this. What a file reads after a seek is not tested there.
+  const file = async () => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.preload = 'auto';
+    v.src = FILE;
+    document.body.appendChild(v);
+    await settle(v);
+    return v;
+  };
+  // `steps` are done in one task; what the element says after each, and later.
+  const after = async (v, steps) => {
+    const out = { before: read(v) };
+    for (const [name, step] of Object.entries(steps)) {
+      step(v);
+      out[name] = read(v);
+    }
+    await sleep(300);
+    out.later = read(v);
+    return out;
+  };
+  const another = (v) => { v.src = blob('second'); };
+  const remove = (v) => v.removeAttribute('src');
+  const load = (v) => v.load();
+  // A position set before the metadata: where the element starts, and in what order it says so.
+  // `length`: the MediaSource's duration, set when it opens; without it, it is endless.
+  const start = async (set, length = 3, end = false) => {
+    const r = new Rig();
+    window.__rig = r;
+    const v = r.v, open = new Promise((done) => r.ms.addEventListener('sourceopen', done, { once: true }));
+    const url = blob('data', r.ms);
+    document.body.appendChild(v);
+    await set(v, url, open);
+    await open;
+    r.add(AV);
+    if (length) r.ms.duration = length;
+    await fill(r);
+    if (end) r.ms.endOfStream();
+    await sleep(300);
+    const order = r.log.filter((l) => /^v:(emptied|loadstart|loadedmetadata|seeking|seeked|loadeddata|canplay|playing):/.test(l)).map((l) => l.split(':')[1]);
+    return { order, at: v.paused ? +v.currentTime.toFixed(2) : v.currentTime > 1.2, seeking: v.seeking, rs: v.readyState, paused: v.paused };
+  };
+  return {
+    another_source: async () => after(await attached(), { another }),
+    the_same_source: async () => after(await file(), { again: (v) => { v.src = v.src; } }),
+    a_source_by_attribute: async () => after(await attached(), { set: (v) => v.setAttribute('src', blob('second')) }),
+    an_empty_source: async () => after(await attached(), { empty: (v) => { v.src = ''; } }),
+    the_source_removed: async () => after(await attached(), { remove }),
+    the_source_removed_and_a_load: async () => after(await attached(), { remove, load }),
+    a_load: async () => after(await file(), { load }),
+    a_file_and_a_source: async () => after(await file(), { another }),
+    a_source_while_it_seeks: async () => after(await attached(), { seek: (v) => { v.currentTime = 1.5; }, another }),
+    a_source_while_it_plays: async () => { const v = await attached(); await v.play(); return after(v, { stop: (x) => { x.currentTime = 1; }, another }); },
+    a_source_at_the_end: async () => {
+      const v = await attached();
+      window.__rig.ms.endOfStream();
+      await sleep(100);
+      v.currentTime = v.duration;
+      await v.play().catch(() => 0);
+      for (let i = 0; i < 100 && !v.ended; i++) await sleep(20);
+      return after(v, { another });
+    },
+    a_source_after_an_error: async () => {
+      const v = document.createElement('video');
+      document.body.appendChild(v);
+      v.src = '/none.mp4';
+      for (let i = 0; i < 100 && !v.error; i++) await sleep(50);
+      return after(v, { another });
+    },
+    the_first_source: async () => {
+      const v = document.createElement('video');
+      document.body.appendChild(v);
+      await sleep(100);
+      return after(v, { another });
+    },
+    a_load_of_nothing: async () => {
+      const v = document.createElement('video');
+      document.body.appendChild(v);
+      await sleep(100);
+      return after(v, { load });
+    },
+    a_position_after_the_source: async () => after(await attached(), { another, seek: (v) => { v.currentTime = 1.5; } }),
+    start_set_with_the_source: () => start((v, url) => { v.src = url; v.currentTime = 1.5; }),
+    start_set_when_open: () => start(async (v, url, open) => { v.src = url; await open; v.currentTime = 1.5; }),
+    start_set_with_the_source_and_play: () => start((v, url) => { v.src = url; v.currentTime = 1.5; v.play(); }),
+    start_set_with_another_source: () => start(async (v, url) => { v.src = blob('empty'); await sleep(100); v.src = url; v.currentTime = 1.5; v.play(); }),
+    start_set_before_another_source: () => start(async (v, url) => { v.src = blob('empty'); await sleep(100); v.currentTime = 1.5; v.src = url; }),
+    start_set_past_the_end: () => start((v, url) => { v.src = url; v.currentTime = 60; }, 3, true),
+    start_set_with_an_endless_source: () => start((v, url) => { v.src = url; v.currentTime = 1.5; }, 0),
+    play_after_the_source_was_removed: () => start(async (v, url) => {
+      v.src = blob('empty');
+      await sleep(100);
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+      await sleep(100);
+      v.src = url;
+      v.currentTime = 1.5;
+      v.play();
+    }),
+  };
+})();

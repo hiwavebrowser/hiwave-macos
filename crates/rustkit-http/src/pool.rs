@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
+use tokio::sync::futures::OwnedNotified;
 use tokio::sync::Notify;
 use tokio_rustls::client::TlsStream;
 
 use crate::addr::{is_local_name, AddressPolicy, Resolve};
 use crate::exchange::{self, Connection};
 use crate::{
-    add_header, answered, body_cap, decode_content_encoding_capped, h2_client_builder,
+    network, add_header, answered, body_cap, decode_content_encoding_capped, h2_client_builder,
     h2_request_headers, h2_response_error, Client, HttpError, NegotiatedProtocol, RawResponse,
 };
 use http::{HeaderMap, Method, Version};
@@ -194,14 +195,15 @@ impl DnsCache {
                     state.entries.remove(&key);
                 }
                 if let Some(notify) = state.in_flight.get(&key) {
-                    Some(Arc::clone(notify))
+                    // Made under the lock: a lookup that ends before it is waited for still wakes it.
+                    Some(Arc::clone(notify).notified_owned())
                 } else {
                     state.in_flight.insert(key.clone(), Arc::new(Notify::new()));
                     None
                 }
             };
-            if let Some(notify) = wait {
-                notify.notified().await;
+            if let Some(ended) = wait {
+                ended.await;
                 continue;
             }
             // Guard ensures `in_flight` is always cleared even if this future is cancelled.
@@ -309,9 +311,16 @@ impl Drop for H2ConnectGuard {
     }
 }
 
+/// A connection just opened, and what it speaks.
+enum Dialed {
+    H2(h2::client::SendRequest<Bytes>),
+    Http1(BufReader<H1Stream>),
+}
+
 pub(crate) enum H2Lookup {
     Ready(h2::client::SendRequest<Bytes>),
-    Wait(Arc<Notify>),
+    /// Made under the pool's lock: a handshake that ends before it is waited for still wakes it.
+    Wait(OwnedNotified),
     Connect(H2ConnectGuard),
     /// Origin recently negotiated HTTP/1.1: connect directly without H2 singleflight.
     KnownHttp1,
@@ -414,7 +423,7 @@ impl ConnectionPool {
             state.h1_known.remove(key);
         }
         if let Some(notify) = state.connecting.get(key) {
-            return H2Lookup::Wait(Arc::clone(notify));
+            return H2Lookup::Wait(Arc::clone(notify).notified_owned());
         }
         state.connecting.insert(key.clone(), Arc::new(Notify::new()));
         H2Lookup::Connect(H2ConnectGuard {
@@ -530,38 +539,17 @@ impl Client {
                         }
                     }
                 }
-                H2Lookup::Wait(notify) => {
-                    notify.notified().await;
+                H2Lookup::Wait(ended) => {
+                    ended.await;
                     continue;
                 }
                 H2Lookup::Connect(guard) => Some(guard),
                 H2Lookup::KnownHttp1 => None,
             };
 
-            let addr = format!("{}:{}", host, port);
-            let stream = self.connect(host, port).await?;
-            let (tls_stream, negotiated) = self.connect_tls(host, &addr, stream).await?;
-
-            match negotiated {
-                NegotiatedProtocol::H2 => {
-                    let (send_request, connection) = h2_client_builder()
-                        .handshake(tls_stream)
-                        .await
-                        .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
-                    let pool_bg = Arc::clone(&self.pool);
-                    let key_bg = key.clone();
-                    tokio::spawn(async move {
-                        let _ = connection.await;
-                        pool_bg.remove_h2(&key_bg);
-                    });
-                    self.pool.put_h2(key.clone(), send_request.clone());
-                    drop(guard);
-                    return self.send_request_h2_on(send_request, method, url, headers, body).await;
-                }
-                NegotiatedProtocol::Http1 => {
-                    self.pool.note_https_h1(key.clone());
-                    drop(guard);
-                    let mut reader = BufReader::new(H1Stream::Tls(Box::new(tls_stream)));
+            match self.dial(&key, host, guard).await? {
+                Dialed::H2(sender) => return self.send_request_h2_on(sender, method, url, headers, body).await,
+                Dialed::Http1(mut reader) => {
                     let (raw, reusable) = self
                         .send_request_buffered(&mut reader, host, method, url, headers, body)
                         .await?;
@@ -572,6 +560,43 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Opens a connection for `key` on the network runtime, which it then belongs to. An HTTP/2 one is in
+    /// the pool before `guard` lets those go on that wait for it.
+    async fn dial(&self, key: &PoolKey, host: &str, guard: Option<H2ConnectGuard>) -> Result<Dialed, HttpError> {
+        let (client, key, host) = (self.clone(), key.clone(), host.to_string());
+        network::run(async move {
+            let stream = client.connect(&host, key.port).await?;
+            if key.scheme != "https" {
+                return Ok(Dialed::Http1(BufReader::new(H1Stream::Plain(stream))));
+            }
+            let addr = format!("{host}:{}", key.port);
+            let (tls_stream, negotiated) = client.connect_tls(&host, &addr, stream).await?;
+            let dialed = match negotiated {
+                NegotiatedProtocol::H2 => {
+                    let (sender, connection) = h2_client_builder()
+                        .handshake(tls_stream)
+                        .await
+                        .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
+                    let pool = Arc::clone(&client.pool);
+                    let ended = key.clone();
+                    tokio::spawn(async move {
+                        let _ = connection.await;
+                        pool.remove_h2(&ended);
+                    });
+                    client.pool.put_h2(key, sender.clone());
+                    Dialed::H2(sender)
+                }
+                NegotiatedProtocol::Http1 => {
+                    client.pool.note_https_h1(key);
+                    Dialed::Http1(BufReader::new(H1Stream::Tls(Box::new(tls_stream))))
+                }
+            };
+            drop(guard);
+            Ok(dialed)
+        })
+        .await
     }
 
     /// Handshake a single HTTP/2 stream and send one request over it (used by streaming downloads
@@ -725,8 +750,9 @@ impl Client {
                 Err(e) => return Err(e),
             }
         }
-        let stream = self.connect(host, port).await?;
-        let mut reader = BufReader::new(H1Stream::Plain(stream));
+        let Dialed::Http1(mut reader) = self.dial(&key, host, None).await? else {
+            return Err(HttpError::ConnectionFailed("HTTP/2 without TLS".into()));
+        };
         let (raw, reusable) = self
             .send_request_buffered(&mut reader, host, method, url, headers, body)
             .await?;
@@ -748,46 +774,21 @@ impl Client {
         };
         let port = url.port_or_known_default().unwrap_or(if scheme == "https" { 443 } else { 80 });
         let key = PoolKey::new(scheme, host, port, self.policy_tag);
-        if scheme == "https" {
-            let guard = match self.pool.lookup_or_connect_h2(&key) {
+        let guard = if scheme == "https" {
+            match self.pool.lookup_or_connect_h2(&key) {
                 H2Lookup::Ready(_) | H2Lookup::Wait(_) => return,
                 H2Lookup::Connect(guard) => Some(guard),
                 H2Lookup::KnownHttp1 => None,
-            };
-            let Ok(stream) = self.connect(host, port).await else {
-                return;
-            };
-            let addr = format!("{host}:{port}");
-            let Ok((tls_stream, negotiated)) = self.connect_tls(host, &addr, stream).await else {
-                return;
-            };
-            match negotiated {
-                NegotiatedProtocol::H2 => {
-                    if let Ok((send_request, connection)) = h2_client_builder().handshake(tls_stream).await {
-                        let pool_bg = Arc::clone(&self.pool);
-                        let key_bg = key.clone();
-                        tokio::spawn(async move {
-                            let _ = connection.await;
-                            pool_bg.remove_h2(&key_bg);
-                        });
-                        self.pool.put_h2(key, send_request);
-                    }
-                    drop(guard);
-                }
-                NegotiatedProtocol::Http1 => {
-                    self.pool.note_https_h1(key.clone());
-                    drop(guard);
-                    self.pool.put_h1(key, BufReader::new(H1Stream::Tls(Box::new(tls_stream))));
-                }
             }
         } else {
             if let Some(existing) = self.pool.take_h1(&key) {
                 self.pool.put_h1(key, existing);
                 return;
             }
-            if let Ok(stream) = self.connect(host, port).await {
-                self.pool.put_h1(key, BufReader::new(H1Stream::Plain(stream)));
-            }
+            None
+        };
+        if let Ok(Dialed::Http1(reader)) = self.dial(&key, host, guard).await {
+            self.pool.put_h1(key, reader);
         }
     }
 }
