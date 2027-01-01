@@ -1,0 +1,1164 @@
+==== sg-case 2fa5671160a49a10
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+11
+# ok
+==== sg-case 8a708ea51d722518
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+24
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+0
+# ok
+==== sg-case 19323e2dfa62e4ff
+# throw TypeError
+==== sg-case b63047cbaf3b9203
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+24
+# ok
+==== sg-case 3b1b1a952e78c488
+# throw TypeError
+==== sg-case ae51de44728e749d
+split SyntaxError: Invalid flags supplied to RegExp constructor 'function get flags() { [native code] }y' 0 ["yzx","z","z","y","x","z","",""]
+limited SyntaxError: Invalid flags supplied to RegExp constructor 'function get flags() { [native code] }y' 0 ["yzx","z","z","y","x","z","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+# ok
+==== sg-case 7d429aeccdf85fa0
+hasIndices
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+global
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+ignoreCase
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+multiline
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+dotAll
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+unicode
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+unicodeSets
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+sticky
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+flags
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+# ok
+==== sg-case c1d7858a41eeaa9f
+hasIndices
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+global
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+unicode
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+sticky
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+flags
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+5
+constructor
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+2
+Symbol(Symbol.match)
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: 'true' returned for property 'Symbol(Symbol.match)' of object '[object RegExp]' is not a function 0 ["yzx","z","z","y","x","z","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+3
+# ok
+==== sg-case f1697a2bc43a051d
+split "[\"ab\",\"b\"]" 0 ["abcb","c","","ab","b","","",""]
+limited "[\"ab\",\"b\"]" 0 ["abcb","c","","ab","b","","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+species,y,species,y
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+# ok
+==== sg-case 7c3ac63019bdf3cc
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+split TypeError: The .constructor property is not an object 0 ["yzx","z","z","y","x","z","",""]
+limited TypeError: The .constructor property is not an object 0 ["yzx","z","z","y","x","z","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+made y
+split "[\"ab\",\"b\"]" 0 ["abcb","c","","ab","b","","",""]
+made y
+limited "[\"ab\",\"b\"]" 0 ["abcb","c","","ab","b","","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+# ok
+==== sg-case cef6881be5d9b5e6
+["a","b","c","b",""] "a-c-"
+# ok
+==== sg-case 5b62a8f01e7dc2f3
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b!\",\"b!\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b!|b][b!|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a24\",[[\"b!\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b!\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" 0 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+g,flags,gy,g,flags,gy,g,flags,g,flags,g,flags,g,g
+# ok
+==== sg-case 0f666d3f87cb01bc
+match "[\"b\",\"b\"]"
+replace "\"a-cb\""
+search "1"
+split SyntaxError: Invalid flags supplied to RegExp constructor 'undefinedy'
+match "[\"b\",\"b\"]"
+replace "\"a-c-\""
+search "1"
+split "[]"
+match "[\"b\",\"b\"]"
+replace "\"a-cb\""
+search "1"
+split "[]"
+# ok
+==== sg-case 937c2abd634b34a9
+ 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search "1" 0 ["abcb","b","b","a","cb","b","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+ 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"xyz\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"xyz\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search "-1" 0 ["yzx","z","z","y","x","z","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+ 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match "[\"b\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+replace "\"[b|b]ab\"" 0 ["bab","b","b","","ab","b","",""]
+called "[\"2ab\",[[\"b\",\"b\",0,\"bab\"],\"[\\\"bab\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"ab\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bab","b","b","","ab","b","",""]
+search "0" 0 ["bab","b","b","","ab","b","",""]
+test "true" 0 ["bab","b","b","","ab","b","",""]
+ 1 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 1 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 1 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["abcb","b","b","a","cb","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test "true" 1 ["abcb","b","b","a","cb","b","",""]
+ 1 xyz
+split "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+match "null" 1 ["yzx","z","z","y","x","z","",""]
+replace "\"xyz\"" 1 ["yzx","z","z","y","x","z","",""]
+called "[\"xyz\",[]]" 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test "false" 1 ["yzx","z","z","y","x","z","",""]
+ 1 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 1 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+match "[\"b\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+replace "\"[b|b]ab\"" 1 ["bab","b","b","","ab","b","",""]
+called "[\"2ab\",[[\"b\",\"b\",0,\"bab\"],\"[\\\"bab\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"ab\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bab","b","b","","ab","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test "true" 1 ["bab","b","b","","ab","b","",""]
+ 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 0 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","a","cb","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test "true" 0 ["abcb","b","b","a","cb","b","",""]
+ 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"xyz\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"xyz\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+ 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match "[\"b\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+replace "\"[b|b]ab\"" 0 ["bab","b","b","","ab","b","",""]
+called "[\"2ab\",[[\"b\",\"b\",0,\"bab\"],\"[\\\"bab\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"ab\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bab","b","b","","ab","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test "true" 0 ["bab","b","b","","ab","b","",""]
+g 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+g 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+g 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+g 1 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 1 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+g 1 xyz
+split "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+g 1 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 1 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["bab","b","b","ba","","b","",""]
+g 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+g 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+g 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+y 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+y 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+y 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+y 1 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 1 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+y 1 xyz
+split "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+y 1 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 1 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+y 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+y 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+y 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+gy 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gy 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gy 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+gy 1 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 1 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+gy 1 xyz
+split "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+gy 1 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 1 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+gy 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gy 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gy 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+gu 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+gu 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gu 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+gu 1 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 1 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 1 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["abcb","b","b","a","cb","b","",""]
+gu 1 xyz
+split "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 1 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+gu 1 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 1 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 1 ["bab","b","b","ba","","b","",""]
+gu 0 abcb
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" 0 ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" 0 ["abcb","b","b","a","cb","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["abcb","b","b","a","cb","b","",""]
+gu 0 xyz
+split "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+limited "[\"xyz\"]" 0 ["yzx","z","z","y","x","z","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+gu 0 bab
+split "[\"\",\"b\",\"a\",\"b\",\"\"]" 0 ["bab","b","b","ba","","b","",""]
+limited "[\"\",\"b\"]" 0 ["bab","b","b","","ab","b","",""]
+match TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+replace TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+called TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+search TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["yzx","z","z","y","x","z","",""]
+test TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]' 0 ["bab","b","b","","ab","b","",""]
+# ok
+==== sg-case db1d86b29966e19e
+ 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+ -1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" -1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" -1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" -1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" -1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" -1 ["bbcb","b","b","","bcb","b","",""]
+search "0" -1 ["bbcb","b","b","","bcb","b","",""]
+test "true" -1 ["bbcb","b","b","","bcb","b","",""]
+ 2.9
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 2.9 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 2.9 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+search "0" 2.9 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2.9 ["bbcb","b","b","","bcb","b","",""]
+ NaN
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" NaN ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" NaN ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" NaN ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" NaN ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" NaN ["bbcb","b","b","","bcb","b","",""]
+search "0" NaN ["bbcb","b","b","","bcb","b","",""]
+test "true" NaN ["bbcb","b","b","","bcb","b","",""]
+ 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+ 99
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 99 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 99 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 99 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 99 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 99 ["bbcb","b","b","","bcb","b","",""]
+search "0" 99 ["bbcb","b","b","","bcb","b","",""]
+test "true" 99 ["bbcb","b","b","","bcb","b","",""]
+ Infinity
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" Infinity ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" Infinity ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" Infinity ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" Infinity ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" Infinity ["bbcb","b","b","","bcb","b","",""]
+search "0" Infinity ["bbcb","b","b","","bcb","b","",""]
+test "true" Infinity ["bbcb","b","b","","bcb","b","",""]
+ 4294967297
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 4294967297 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+search "0" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+test "true" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+ true
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" true ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" true ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" true ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" true ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" true ["bbcb","b","b","","bcb","b","",""]
+search "0" true ["bbcb","b","b","","bcb","b","",""]
+test "true" true ["bbcb","b","b","","bcb","b","",""]
+ null
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" null ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" null ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" null ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" null ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" null ["bbcb","b","b","","bcb","b","",""]
+search "0" null ["bbcb","b","b","","bcb","b","",""]
+test "true" null ["bbcb","b","b","","bcb","b","",""]
+g 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+g -1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" -1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" -1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" -1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+g 2.9
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 2.9 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" 2.9 ["bbcb","b","b","","bcb","b","",""]
+test "true" 4 ["bbcb","b","b","bbc","","b","",""]
+g NaN
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" NaN ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" NaN ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" NaN ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+g 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+g 99
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 99 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 99 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" 99 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+g Infinity
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" Infinity ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" Infinity ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" Infinity ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+g 4294967297
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 4294967297 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+g true
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" true ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" true ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" true ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+g null
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" null ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" null ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\",\"b\"]" 0 ["bbcb","b","b","bbc","","b","",""]
+replace "\"[b|b][b|b]c[b|b]\"" 0 ["bbcb","b","b","bbc","","b","",""]
+called "[\"24c6\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"bbc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","bbc","","b","",""]
+search "0" null ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+y 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 2 ["bbcb","b","b","b","cb","b","",""]
+replace "\"b[b|b]cb\"" 2 ["bbcb","b","b","b","cb","b","",""]
+called "[\"b2cb\",[[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 2 ["bbcb","b","b","b","cb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+y -1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" -1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" -1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" -1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+y 2.9
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 2.9 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"bbcb\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"bbcb\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search "0" 2.9 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+y NaN
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" NaN ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" NaN ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" NaN ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+y 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 2 ["bbcb","b","b","b","cb","b","",""]
+replace "\"b[b|b]cb\"" 2 ["bbcb","b","b","b","cb","b","",""]
+called "[\"b2cb\",[[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 2 ["bbcb","b","b","b","cb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+y 99
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 99 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 99 ["bbcb","b","b","","bcb","b","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"bbcb\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"bbcb\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search "0" 99 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+y Infinity
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" Infinity ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" Infinity ["bbcb","b","b","","bcb","b","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"bbcb\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"bbcb\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search "0" Infinity ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+y 4294967297
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 4294967297 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+match "null" 0 ["yzx","z","z","y","x","z","",""]
+replace "\"bbcb\"" 0 ["yzx","z","z","y","x","z","",""]
+called "[\"bbcb\",[]]" 0 ["yzx","z","z","y","x","z","",""]
+search "0" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+y true
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" true ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" true ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 2 ["bbcb","b","b","b","cb","b","",""]
+replace "\"b[b|b]cb\"" 2 ["bbcb","b","b","b","cb","b","",""]
+called "[\"b2cb\",[[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 2 ["bbcb","b","b","b","cb","b","",""]
+search "0" true ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+y null
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" null ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" null ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+replace "\"[b|b]bcb\"" 1 ["bbcb","b","b","","bcb","b","",""]
+called "[\"2bcb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"\\\",\\\"bcb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 1 ["bbcb","b","b","","bcb","b","",""]
+search "0" null ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+gy 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+gy -1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" -1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" -1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" -1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+gy 2.9
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 2.9 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 2.9 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" 2.9 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+gy NaN
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" NaN ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" NaN ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" NaN ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+gy 1
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 1 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 1 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" 1 ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+gy 99
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 99 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 99 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" 99 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+gy Infinity
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" Infinity ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" Infinity ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" Infinity ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+gy 4294967297
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" 4294967297 ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" 4294967297 ["bbcb","b","b","","bcb","b","",""]
+test "false" 0 ["yzx","z","z","y","x","z","",""]
+gy true
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" true ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" true ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" true ["bbcb","b","b","","bcb","b","",""]
+test "true" 2 ["bbcb","b","b","b","cb","b","",""]
+gy null
+split "[\"\",\"b\",\"\",\"b\",\"c\",\"b\",\"\"]" null ["bbcb","b","b","bbc","","b","",""]
+limited "[\"\",\"b\"]" null ["bbcb","b","b","","bcb","b","",""]
+match "[\"b\",\"b\"]" 0 ["bbcb","b","b","b","cb","b","",""]
+replace "\"[b|b][b|b]cb\"" 0 ["bbcb","b","b","b","cb","b","",""]
+called "[\"24cb\",[[\"b\",\"b\",0,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",1,\"bbcb\"],\"[\\\"bbcb\\\",\\\"b\\\",\\\"b\\\",\\\"b\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["bbcb","b","b","b","cb","b","",""]
+search "0" null ["bbcb","b","b","","bcb","b","",""]
+test "true" 1 ["bbcb","b","b","","bcb","b","",""]
+# ok
+==== sg-case da695ce1f3175d6c
+
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" [object Object] ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" [object Object] ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" [object Object] ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" [object Object] ["abcb","b","b","a","cb","b","",""]
+search "1" [object Object] ["abcb","b","b","a","cb","b","",""]
+test "true" [object Object] ["abcb","b","b","a","cb","b","",""]
+last,last,last,last
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match "[\"c\",\"c\"]" 3 ["abcbc","c","c","ab","bc","c","",""]
+replace "\"ab[c|c]bc\"" 3 ["abcbc","c","c","ab","bc","c","",""]
+called "[\"ab2bc\",[[\"c\",\"c\",2,\"abcbc\"],\"[\\\"abcbc\\\",\\\"c\\\",\\\"c\\\",\\\"ab\\\",\\\"bc\\\",\\\"c\\\",\\\"\\\",\\\"\\\"]\"]]" 3 ["abcbc","c","c","ab","bc","c","",""]
+search "1" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+test "true" 3 ["abcbc","c","c","ab","bc","c","",""]
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+replace TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+called TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+search "1" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+test TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+g
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" [object Object] ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcb","b","b","abc","","b","",""]
+replace "\"a[b|b]c[b|b]\"" 0 ["abcb","b","b","abc","","b","",""]
+called "[\"a2c4\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcb","b","b","abc","","b","",""]
+search "1" [object Object] ["abcb","b","b","a","cb","b","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+last
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcbc","b","b","abc","c","b","",""]
+replace "\"a[b|b]c[b|b]c\"" 0 ["abcbc","b","b","abc","c","b","",""]
+called "[\"a2c4c\",[[\"b\",\"b\",1,\"abcbc\"],\"[\\\"abcbc\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"c\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcbc\"],\"[\\\"abcbc\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"c\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcbc","b","b","abc","c","b","",""]
+search "1" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+test "true" 3 ["abcbc","c","c","ab","bc","c","",""]
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match "[\"b\",\"b\"]" 0 ["abcbc","b","b","abc","c","b","",""]
+replace "\"a[b|b]c[b|b]c\"" 0 ["abcbc","b","b","abc","c","b","",""]
+called "[\"a2c4c\",[[\"b\",\"b\",1,\"abcbc\"],\"[\\\"abcbc\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"c\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\",[\"b\",\"b\",3,\"abcbc\"],\"[\\\"abcbc\\\",\\\"b\\\",\\\"b\\\",\\\"abc\\\",\\\"c\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 0 ["abcbc","b","b","abc","c","b","",""]
+search "1" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+test TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+y
+split "[\"a\",\"b\",\"c\",\"b\",\"\"]" [object Object] ["abcb","b","b","abc","","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcb","b","b","a","cb","b","",""]
+match "[\"b\",\"b\"]" 2 ["abcb","b","b","a","cb","b","",""]
+replace "\"a[b|b]cb\"" 2 ["abcb","b","b","a","cb","b","",""]
+called "[\"a2cb\",[[\"b\",\"b\",1,\"abcb\"],\"[\\\"abcb\\\",\\\"b\\\",\\\"b\\\",\\\"a\\\",\\\"cb\\\",\\\"b\\\",\\\"\\\",\\\"\\\"]\"]]" 2 ["abcb","b","b","a","cb","b","",""]
+search "-1" [object Object] ["yzx","z","z","y","x","z","",""]
+test "true" 2 ["abcb","b","b","a","cb","b","",""]
+last,last,last,last
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match "[\"c\",\"c\"]" 3 ["abcbc","c","c","ab","bc","c","",""]
+replace "\"ab[c|c]bc\"" 3 ["abcbc","c","c","ab","bc","c","",""]
+called "[\"ab2bc\",[[\"c\",\"c\",2,\"abcbc\"],\"[\\\"abcbc\\\",\\\"c\\\",\\\"c\\\",\\\"ab\\\",\\\"bc\\\",\\\"c\\\",\\\"\\\",\\\"\\\"]\"]]" 3 ["abcbc","c","c","ab","bc","c","",""]
+search "-1" [object Object] ["yzx","z","z","y","x","z","",""]
+test "true" 3 ["abcbc","c","c","ab","bc","c","",""]
+split "[\"a\",\"b\",\"c\",\"b\",\"c\"]" [object Object] ["abcbc","b","b","abc","c","b","",""]
+limited "[\"a\",\"b\"]" [object Object] ["abcbc","b","b","a","cbc","b","",""]
+match TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+replace TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+called TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+search "-1" [object Object] ["yzx","z","z","y","x","z","",""]
+test TypeError: last [object Object] ["yzx","z","z","y","x","z","",""]
+# ok
+==== sg-case eae7bfcf54dd3c78
+match "[\"c\",\"c\"]" 0
+match "[\"b\",\"b\"]" 0
+match "null" 0
+match "[\"b\"]" 2
+replace "\"ab-b-\"" 0
+replace "\"a-c-c\"" 0
+replace "\"abcbc\"" 0
+replace "\"a-cbc\"" 2
+search "2" 0
+search "1" 3
+search "-1" 0
+search "1" 0
+split "[]" 0
+split "[]" 3
+split "[]" 0
+split "[]" 0
+ab+b+ 0
+# ok
+==== sg-case 1c1be0d10cf14da3
+0 "[\"a\",\"b\",\"c\"]"
+1 "[]"
+2 "[]"
+3 "[\"a\"]"
+4 "[\"a\",\"b\"]"
+5 "[\"a\",\"b\",\"c\"]"
+6 "[\"a\",\"b\",\"c\"]"
+7 "[\"a\",\"b\",\"c\"]"
+8 "[]"
+9 "[\"a\"]"
+10 "[\"a\"]"
+11 "[]"
+12 "[\"a\",\"b\"]"
+13 "[]"
+14 "[\"a\"]"
+15 "[\"a\",\"b\"]"
+16 TypeError: Cannot convert a Symbol value to a number
+17 TypeError: Cannot convert a BigInt value to a number
+0 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+1 "[]"
+2 "[]"
+3 "[\"a\"]"
+4 "[\"a\",\"-\"]"
+5 "[\"a\",\"-\",\"b\"]"
+6 "[\"a\",\"-\",\"b\",\"-\"]"
+7 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+8 "[]"
+9 "[\"a\"]"
+10 "[\"a\"]"
+11 "[]"
+12 "[\"a\",\"-\"]"
+13 "[]"
+14 "[\"a\"]"
+15 "[\"a\",\"-\"]"
+16 TypeError: Cannot convert a Symbol value to a number
+17 TypeError: Cannot convert a BigInt value to a number
+0 "[\"a\",\"-\",\"undefined\",\"b\",\"-\",\"undefined\",\"c\"]"
+1 "[]"
+2 "[]"
+3 "[\"a\"]"
+4 "[\"a\",\"-\"]"
+5 "[\"a\",\"-\",\"undefined\"]"
+6 "[\"a\",\"-\",\"undefined\",\"b\"]"
+7 "[\"a\",\"-\",\"undefined\",\"b\",\"-\",\"undefined\",\"c\"]"
+8 "[]"
+9 "[\"a\"]"
+10 "[\"a\"]"
+11 "[]"
+12 "[\"a\",\"-\"]"
+13 "[]"
+14 "[\"a\"]"
+15 "[\"a\",\"-\"]"
+16 TypeError: Cannot convert a Symbol value to a number
+17 TypeError: Cannot convert a BigInt value to a number
+0 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+1 "[]"
+2 "[]"
+3 "[\"a\"]"
+4 "[\"a\",\"-\"]"
+5 "[\"a\",\"-\",\"b\"]"
+6 "[\"a\",\"-\",\"b\",\"-\"]"
+7 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+8 "[]"
+9 "[\"a\"]"
+10 "[\"a\"]"
+11 "[]"
+12 "[\"a\",\"-\"]"
+13 "[]"
+14 "[\"a\"]"
+15 "[\"a\",\"-\"]"
+16 TypeError: Cannot convert a Symbol value to a number
+17 TypeError: Cannot convert a BigInt value to a number
+0 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+1 "[]"
+2 "[]"
+3 "[\"a\"]"
+4 "[\"a\",\"-\"]"
+5 "[\"a\",\"-\",\"b\"]"
+6 "[\"a\",\"-\",\"b\",\"-\"]"
+7 "[\"a\",\"-\",\"b\",\"-\",\"c\"]"
+8 "[]"
+9 "[\"a\"]"
+10 "[\"a\"]"
+11 "[]"
+12 "[\"a\",\"-\"]"
+13 "[]"
+14 "[\"a\"]"
+15 "[\"a\",\"-\"]"
+16 TypeError: Cannot convert a Symbol value to a number
+17 TypeError: Cannot convert a BigInt value to a number
+["a","-","b","-","c"] /b/ ["a-b-c","-","-","a-b","c","-","",""]
+RangeError: limit
+# ok
+==== sg-case 012b1079066a278c
+["a","b","c"] true
+# ok
+==== sg-case f2fe897e89913f6a
+["a-b-c"]
+["a","b"] [] ["a","b","c"] TypeError: Cannot convert a Symbol value to a number TypeError: Cannot convert a BigInt value to a number
+# ok

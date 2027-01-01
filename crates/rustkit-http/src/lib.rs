@@ -23,6 +23,7 @@ use url::Url;
 
 mod addr;
 mod exchange;
+pub mod network;
 mod pool;
 pub mod cookies;
 pub mod same_site;
@@ -34,6 +35,8 @@ mod body_sink_tests;
 mod cookies_persist_tests;
 #[cfg(test)]
 mod host_header_tests;
+#[cfg(test)]
+mod network_tests;
 #[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
@@ -468,7 +471,7 @@ pub fn default_user_agent() -> String {
 async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
     static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
     #[cfg(any(test, feature = "test-hooks"))]
-    if let Some((cell, load)) = ROOTS_OVERRIDE.with(|o| o.borrow().as_ref().map(|(c, l, _)| (c.clone(), l.clone()))) {
+    if let Some((cell, load, _)) = roots_override() {
         return cell.get(load, ROOT_LOAD_FAILURE_HOLD).await;
     }
     ROOTS.get(Arc::new(load_platform_roots), ROOT_LOAD_FAILURE_HOLD).await
@@ -591,6 +594,12 @@ thread_local! {
     static ROOTS_OVERRIDE: std::cell::RefCell<RootsOverride> = const { std::cell::RefCell::new(None) };
 }
 
+/// The override of the thread a connection is made for.
+#[cfg(any(test, feature = "test-hooks"))]
+fn roots_override() -> RootsOverride {
+    network::roots_or(|| ROOTS_OVERRIDE.with(|o| o.borrow().clone()))
+}
+
 /// The attempts to load the platform roots on this thread since
 /// [`fail_platform_roots_on_this_thread`]; the override ends when this is dropped.
 #[cfg(any(test, feature = "test-hooks"))]
@@ -617,10 +626,9 @@ impl Drop for PlatformRootsProbe {
 /// Test seam (NET-LAZY-TLS; the `test-hooks` feature, never in a shipped build): until the
 /// returned probe is dropped, every load of the platform roots for a connection made ON THIS
 /// THREAD finds none and fails with `reason` (the keychain read that flakes under load), and is
-/// counted. Its own store and failure hold, outside the process cache. The override is read on
-/// the connecting thread: a connection made on another thread (a multi-thread runtime's worker)
-/// does not see it, and `loads() == 0` would then hold for the wrong reason, so use it with a
-/// current-thread runtime.
+/// counted. Its own store and failure hold, outside the process cache. The override goes with a
+/// request to the network runtime ([`network::run`]); a request made on another thread does not see
+/// it, and `loads() == 0` would then hold for the wrong reason.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn fail_platform_roots_on_this_thread(reason: &str) -> PlatformRootsProbe {
@@ -1032,6 +1040,27 @@ impl Client {
     /// timeout, however long it takes as a whole. The status is there as soon as the headers came, also if
     /// the body then failed.
     async fn send_once(
+        &self,
+        host: &str,
+        port: u16,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
+        // A sink may wait for the user or a disk, which a network thread must not: its exchange stays here.
+        if self.sink.is_some() {
+            return self.exchange(host, port, method, url, headers, body).await;
+        }
+        let (client, host, method, url) = (self.clone(), host.to_string(), method.clone(), url.clone());
+        let (headers, body) = (headers.clone(), body.clone());
+        network::run(async move { Ok(client.exchange(&host, port, &method, &url, &headers, &body).await) })
+            .await
+            .unwrap_or_else(|e| (None, Err(e)))
+    }
+
+    /// One request and its answer, within the limit on silence.
+    async fn exchange(
         &self,
         host: &str,
         port: u16,

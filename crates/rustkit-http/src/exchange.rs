@@ -70,6 +70,17 @@ pub(crate) fn current_status() -> Option<StatusCode> {
     CURRENT.try_with(|progress| progress.status()).ok().flatten()
 }
 
+/// `work` as a part of this task's exchange, on whichever task it runs.
+pub(crate) fn go_on<T>(work: impl Future<Output = T>) -> impl Future<Output = T> {
+    let current = CURRENT.try_with(Arc::clone).ok();
+    async move {
+        match current {
+            Some(progress) => CURRENT.scope(progress, work).await,
+            None => work.await,
+        }
+    }
+}
+
 /// The exchange goes on.
 pub(crate) fn moved() {
     let _ = CURRENT.try_with(|progress| progress.moved());
