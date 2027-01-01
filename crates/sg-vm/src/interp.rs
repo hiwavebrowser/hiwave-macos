@@ -222,6 +222,8 @@ struct Native<S: Store> {
 
 pub struct Vm<S: Store> {
     pub store: S,
+    #[cfg(debug_assertions)]
+    pub(crate) owner: u64,
     /// What the program printed.
     output: RefCell<Vec<String>>,
     units: Cell<u64>,
@@ -295,6 +297,8 @@ impl<S: Store> Vm<S> {
     pub fn new(store: S) -> Result<Self, OutOfMemory> {
         let vm = Vm {
             store,
+            #[cfg(debug_assertions)]
+            owner: crate::embed::next_owner(),
             output: RefCell::new(Vec::new()),
             units: Cell::new(0),
             calls: Cell::new(0),

@@ -2210,7 +2210,8 @@ pub(crate) struct InRealm<'a> {
 
 impl PageRuntime {
     fn main(runtime: JsRuntime) -> Self {
-        Self { shared: Rc::new(RefCell::new(runtime)), realm: rustkit_js::RealmId::MAIN }
+        let realm = runtime.main_realm();
+        Self { shared: Rc::new(RefCell::new(runtime)), realm }
     }
 
     pub(crate) fn borrow_mut(&self) -> InRealm<'_> {

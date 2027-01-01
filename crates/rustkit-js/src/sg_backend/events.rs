@@ -647,7 +647,7 @@ pub(crate) fn notify_rejections(
     if !diag.rejection_events.get() || diag.announcing_rejections.get() || deadline.hit.get() {
         return;
     }
-    if matches!(realms.get(current_realm), Some(None)) {
+    if !matches!(realms.get(current_realm), Some(Some(_))) {
         return;
     }
     let _ = sg_builtins::end_of_turn(vm);
