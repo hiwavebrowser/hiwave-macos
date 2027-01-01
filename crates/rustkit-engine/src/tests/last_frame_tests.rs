@@ -69,17 +69,17 @@ fn a_pseudo_element_of_the_same_colour_by_itself_keeps_it() {
         let page = format!(
             "<!doctype html><style>#a{{color:black;transition:color .2s linear}}#a::before{{content:'b';{own}}}#a::after{{content:'c'}}</style><div id=a>menu</div>"
         );
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
-        engine.load_html(view, &page).expect("load");
-        engine.execute_script(view, "a.style.color = 'rgb(200,0,0)'").expect("script");
-        engine.flush_script_dom_writes(view, None).expect("flush");
         let shows = |engine: &mut Engine| {
             let ask = "[null, '::before', '::after'].map(function (p) { return getComputedStyle(a, p).color; }).join('|')";
             let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
             format!("{}\n{}", engine.execute_script(view, ask).expect("read"), painted.join("\n"))
         };
         for (when, ms) in [("half-way", 96), ("after it", 320)] {
+            let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+            let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+            engine.load_html(view, &page).expect("load");
+            engine.execute_script(view, "a.style.color = 'rgb(200,0,0)'").expect("script");
+            engine.flush_script_dom_writes(view, None).expect("flush");
             let builds = engine.views[&view].lay.layout_builds.get();
             animation_test_support::pump(&mut engine, view, ms, 16);
             let built = engine.views[&view].lay.layout_builds.get() - builds;
@@ -89,9 +89,7 @@ fn a_pseudo_element_of_the_same_colour_by_itself_keeps_it() {
             if frames != whole {
                 wrong.push(format!("{own:?} {when}, {built} builds:\n{frames}\nwhole {whole}"));
             }
-            if when == "after it" {
-                own_colours.push(format!("{own}: {}", whole.lines().next().unwrap_or_default()));
-            }
+            own_colours.push(format!("{own:?} {when}, {built} builds: {}", whole.lines().next().unwrap_or_default()));
         }
     }
     set_retained_styles_for_test(None);
