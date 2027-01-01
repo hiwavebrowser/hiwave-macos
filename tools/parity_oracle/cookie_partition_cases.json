@@ -1,0 +1,429 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "places": {
+  "page b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "page b, from a link on a": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "image in page b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "image in page sub.b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "frame b in page b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "frame b in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "frame b in page sub.a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "frame b in page c": [
+   "frame b in page c"
+  ],
+  "frame b in the http page a": [
+   "frame b in the http page a"
+  ],
+  "frame b in page a, through a redirect by c": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "image in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "fetch in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "WebSocket in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "image in frame b in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "image in frame c in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "frame b in frame c in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "frame b in frame a in page b": [
+   "frame b in frame a in page b",
+   "image in a sandboxed srcdoc frame of page b",
+   "image in frame a in page b",
+   "image in frame b in frame a in page b"
+  ],
+  "image in frame a in page b": [
+   "frame b in frame a in page b",
+   "image in a sandboxed srcdoc frame of page b",
+   "image in frame a in page b",
+   "image in frame b in frame a in page b"
+  ],
+  "image in frame b in frame a in page b": [
+   "frame b in frame a in page b",
+   "image in a sandboxed srcdoc frame of page b",
+   "image in frame a in page b",
+   "image in frame b in frame a in page b"
+  ],
+  "image in a srcdoc frame of page b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "image in a sandboxed srcdoc frame of page b": [
+   "frame b in frame a in page b",
+   "image in a sandboxed srcdoc frame of page b",
+   "image in frame a in page b",
+   "image in frame b in frame a in page b"
+  ],
+  "page b, from a form POST on a": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "frame a in page b goes to b by itself": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "page b sends its frame a to b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ],
+  "sandboxed frame b in page a": [
+   "fetch in page a",
+   "frame b in frame c in page a",
+   "frame b in page a",
+   "frame b in page a, through a redirect by c",
+   "frame b in page sub.a",
+   "image in frame b in page a",
+   "image in frame c in page a",
+   "image in page a",
+   "sandboxed frame b in page a"
+  ],
+  "sandboxed frame b in page b": [
+   "frame a in page b goes to b by itself",
+   "frame b in page b",
+   "image in a srcdoc frame of page b",
+   "image in page b",
+   "image in page sub.b",
+   "page b",
+   "page b sends its frame a to b",
+   "page b, from a form POST on a",
+   "page b, from a link on a",
+   "sandboxed frame b in page b"
+  ]
+ },
+ "scripts": {
+  "page b": [
+   "frame b in page b",
+   "page b"
+  ],
+  "frame b in page a": [
+   "frame b in page a"
+  ],
+  "frame b in page b": [
+   "frame b in page b",
+   "page b"
+  ],
+  "frame b in frame a in page b": [
+   "frame b in frame a in page b"
+  ]
+ },
+ "attributes": {
+  "; Secure; SameSite=None; Partitioned": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; SameSite=None; Partitioned": {
+   "set by frame b in page a": [],
+   "set by page b": []
+  },
+  "; Secure; Partitioned": {
+   "set by frame b in page a": [],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Partitioned": {
+   "set by frame b in page a": [],
+   "set by page b": []
+  },
+  "; Secure; SameSite=Lax; Partitioned": {
+   "set by frame b in page a": [],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=Strict; Partitioned": {
+   "set by frame b in page a": [],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None; partitioned": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None; Partitioned=no": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None; Partitioned; Partitioned": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None; Partitioned; Domain=b.test": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None; Partitioned; HttpOnly": {
+   "set by frame b in page a": [
+    "frame b in page a"
+   ],
+   "set by page b": [
+    "page b"
+   ]
+  },
+  "; Secure; SameSite=None": {
+   "set by frame b in page a": [
+    "page b",
+    "frame b in page a",
+    "frame b in page c",
+    "frame b in frame a in page b"
+   ],
+   "set by page b": [
+    "page b",
+    "frame b in page a",
+    "frame b in page c",
+    "frame b in frame a in page b"
+   ]
+  }
+ },
+ "one_name": {
+  "one with and one without the attribute": "x=plain; x=part",
+  "after the one without was deleted": "x=part",
+  "after the other was deleted": "x=again",
+  "order of both kinds": "x=again; y=1; z=1; w=1"
+ },
+ "limits": {
+  "170 small cookies in one partition": {
+   "count": 170,
+   "first": 0,
+   "last": 169
+  },
+  "180 small cookies in one partition": {
+   "count": 180,
+   "first": 0,
+   "last": 179
+  },
+  "190 small cookies in one partition": {
+   "count": 180,
+   "first": 10,
+   "last": 189
+  },
+  "200 small cookies in one partition": {
+   "count": 180,
+   "first": 20,
+   "last": 199
+  },
+  "another partition of the same site, 20": {
+   "count": 20,
+   "first": 0,
+   "last": 19
+  },
+  "the first one after that": {
+   "count": 180,
+   "first": 20,
+   "last": 199
+  },
+  "8 cookies of about 1 KiB in one partition": {
+   "count": 8,
+   "first": 0,
+   "last": 7
+  },
+  "10 cookies of about 1 KiB in one partition": {
+   "count": 10,
+   "first": 0,
+   "last": 9
+  },
+  "12 cookies of about 1 KiB in one partition": {
+   "count": 10,
+   "first": 2,
+   "last": 11
+  },
+  "20 cookies of about 1 KiB in one partition": {
+   "count": 10,
+   "first": 10,
+   "last": 19
+  }
+ }
+}

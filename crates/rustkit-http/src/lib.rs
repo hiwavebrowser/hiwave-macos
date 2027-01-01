@@ -47,7 +47,7 @@ mod redirect_method_tests;
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
 pub use pool::ConnectionPool;
-pub use same_site::{CookieSite, SiteAccess};
+pub use same_site::{CookieScope, CookieSite, SiteAccess};
 use exchange::{answered, Connection, Progress};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
@@ -962,18 +962,18 @@ impl Client {
 
         // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
         let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
-        let access = hooks.site.access(&url, &method);
+        let scope = hooks.site.scope(&url, &method);
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_for(&url, false, scope.clone()).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
         }
 
         if let Some(slot) = &self.sink {
-            *slot.jar() = jar.cloned().map(|jar| (jar, access));
+            *slot.jar() = jar.cloned().map(|jar| (jar, scope.clone()));
         }
         let (status, response) = self.send_once(host, port, &method, &url, &headers, &body).await;
         debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, status, response.is_ok()));
@@ -983,10 +983,10 @@ impl Client {
         // With a sink they may be kept already ([`SinkSlot::takes`]).
         let jar = match &self.sink {
             Some(slot) => slot.jar().take(),
-            None => jar.cloned().map(|jar| (jar, access)),
+            None => jar.cloned().map(|jar| (jar, scope)),
         };
-        if let Some((jar, access)) = jar {
-            keep_cookies(&jar, &url, &response.headers, access);
+        if let Some((jar, scope)) = jar {
+            keep_cookies(&jar, &url, &response.headers, &scope);
         }
 
         // Handle redirects
@@ -1880,13 +1880,13 @@ pub trait BodySink: Send + Sync {
 struct SinkSlot {
     sink: Arc<dyn BodySink>,
     /// Where this hop's cookies go, until they are kept, and which it may set.
-    jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
+    jar: std::sync::Mutex<Option<(Arc<CookieJar>, CookieScope)>>,
 }
 
-fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, scope: &CookieScope) {
     for value in headers.get_all(http::header::SET_COOKIE) {
         if let Ok(value) = value.to_str() {
-            jar.set(url, value, CookieSource::Http, access);
+            jar.set(url, value, CookieSource::Http, scope.clone());
         }
     }
 }
@@ -1897,8 +1897,8 @@ impl SinkSlot {
             return false;
         }
         // Kept now and not after the body, which may be long, or never read to its end.
-        if let Some((jar, access)) = self.jar().take() {
-            keep_cookies(&jar, url, headers, access);
+        if let Some((jar, scope)) = self.jar().take() {
+            keep_cookies(&jar, url, headers, &scope);
         }
         let takes = self.sink.begin(url, status, headers);
         if takes {
@@ -1908,7 +1908,7 @@ impl SinkSlot {
         takes
     }
 
-    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, SiteAccess)>> {
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, CookieScope)>> {
         self.jar.lock().unwrap_or_else(|e| e.into_inner())
     }
 

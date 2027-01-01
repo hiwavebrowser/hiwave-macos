@@ -118,6 +118,8 @@ pub struct CacheKey {
     pub site: String,
     /// Which cookies went out, by their `SameSite`; `None` for a request that sends none.
     pub cookies: Option<rustkit_http::SiteAccess>,
+    /// Only partitioned ones did ([`rustkit_http::CookieScope::apart`]).
+    pub apart: bool,
     /// The request's `Origin` header for CORS requests (`None` for no-cors / non-CORS requests),
     /// keeping CORS and no-cors responses strictly partitioned.
     pub origin: Option<String>,
@@ -139,6 +141,7 @@ impl CacheKey {
             method: "GET".to_string(),
             site: site.to_string(),
             cookies,
+            apart: false,
             origin,
         }
     }
