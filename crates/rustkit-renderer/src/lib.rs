@@ -10701,6 +10701,7 @@ mod outer_shadow_tests {
         for radius in [rustkit_layout::BorderRadius::uniform(8.0), rustkit_layout::BorderRadius::uniform(40.0), uneven] {
             for (x, y) in [(0.0, 0.0), (0.3, 0.75)] {
                 let rect = Rect::new(x, y, 90.0, 60.0);
+                let fitted = radius.fitted(rect.width, rect.height);
                 for step in [1.0f32, 2.5, 7.0] {
                     for n in 0..(100.0 / step) as i32 * (70.0 / step) as i32 {
                         let across = (100.0 / step) as i32;
@@ -10713,7 +10714,7 @@ mod outer_shadow_tests {
                                 if px < cell.x || px >= cell.right() || py < cell.y || py >= cell.bottom() {
                                     continue;
                                 }
-                                let (got, want) = (alpha_at(&pieces, px, py), 1.0 - rounded_rect_coverage(rect, radius, px, py));
+                                let (got, want) = (alpha_at(&pieces, px, py), 1.0 - rounded_rect_coverage(rect, fitted, px, py));
                                 assert!((got - want).abs() <= 0.011, "{cell:?} at ({px}, {py}): {got}, not {want}");
                                 partial += usize::from(want > 0.0 && want < 1.0);
                             }
