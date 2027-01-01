@@ -25,14 +25,13 @@ impl layout_ctx::LayoutCtx {
 
 impl Engine {
 
-    /// `:empty` input: any element or text child (whitespace included —
+    /// `:empty` input: any element child, or a text child that holds text (whitespace included —
     /// Selectors 4 §14.5 counts it); comments do not count.
     pub(crate) fn node_has_children(node: &Rc<Node>) -> bool {
-        node.borrow_children().iter().any(|c| {
-            matches!(
-                c.node_type,
-                NodeType::Element { .. } | NodeType::Text(_)
-            )
+        node.borrow_children().iter().any(|c| match &c.node_type {
+            NodeType::Element { .. } => true,
+            NodeType::Text(text) => !text.is_empty(),
+            _ => false,
         })
     }
 
