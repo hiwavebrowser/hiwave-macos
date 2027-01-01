@@ -176,7 +176,8 @@ fn rgb(value: &serde_json::Value) -> [u8; 3] {
     [v[0], v[1], v[2]]
 }
 
-fn check(label: &str) {
+/// Play `label` of the receipt: the case, what the page says and the page.
+fn play_case(label: &str) -> (serde_json::Value, serde_json::Value, Page) {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
     assert_eq!(receipt["chrome"], "148.0.7778.216");
     let case = receipt["cases"]
@@ -194,11 +195,14 @@ fn check(label: &str) {
         case["seek"].as_f64(),
         case["then"].as_str().unwrap_or(""),
     );
+    (case, ours, page)
+}
+
+fn check(label: &str) {
+    let (case, ours, mut page) = play_case(label);
     let mut failures = Vec::new();
-    // Where a play stops is not the same twice.
-    let played = case["then"].as_str().is_some_and(|then| then.contains("play()"));
     for key in ["t", "box"] {
-        if ours[key] != case[key] && !(played && key == "t") {
+        if ours[key] != case[key] {
             failures.push(format!("{key}: ours {}, Chrome {}", ours[key], case[key]));
         }
     }
@@ -243,6 +247,24 @@ fn other_data_at_the_position_leaves_the_picture_shown() {
 #[test]
 fn data_that_comes_later_is_shown_at_the_position() {
     check("seek-1.55-before-the-data");
+}
+
+/// A known difference: the data ran out in frame 9 and the video was paused there. With more data Chrome 148
+/// shows frame 10 (red), which is ahead of its position; we keep frame 9, the one at the position. Fails when
+/// either changes.
+#[test]
+fn more_data_after_a_stop_at_its_end_keeps_the_frame_at_the_position() {
+    let (case, ours, mut page) = play_case("stopped-at-the-end-of-the-data");
+    let near = |got: [u8; 3], want: [u8; 3]| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) as i32 <= TOLERANCE);
+    assert!(ours["t"].as_f64().is_some_and(|t| (0.95..1.048).contains(&t)), "not in frame 9: {ours}");
+    let (width, rows) = page.pixels();
+    for point in &case["points"].as_array().unwrap()[..3] {
+        let (x, y) = (point["x"].as_u64().unwrap() as usize, point["y"].as_u64().unwrap() as usize);
+        let at = (y * width + x) * 3;
+        let got = [rows[at], rows[at + 1], rows[at + 2]];
+        assert!(near(got, [128, 0, 255]), "({x},{y}): ours {got:?}, no longer frame 9");
+        assert!(near(rgb(&point["rgb"]), [255, 0, 0]), "({x},{y}): Chrome no longer shows frame 10");
+    }
 }
 
 /// A source of another size (fixture v128, red at first too), at 0 as the one before it.

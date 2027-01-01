@@ -562,6 +562,66 @@
           ]
         }
       ]
+    },
+    {
+      "label": "stopped-at-the-end-of-the-data",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": null,
+      "then": "await rig.v.play(); while (rig.v.currentTime < 0.9 || rig.v.readyState > 2) await sleep(10); rig.v.pause(); await sleep(100); await rig.append(0, '/av/seg2.m4s'); await sleep(200);",
+      "rs": 4,
+      "t": 0.965309,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        1,
+        0
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
     }
   ]
 }
