@@ -331,7 +331,7 @@ impl SubjectCompound {
         // `*:focus`, `*:hover`, `*.a`: the universal selector names no tag;
         // kept as the tag `*`, it matched no element (CH2.E22, an R1 hold
         // on #954).
-        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").unwrap_or("").to_string();
+        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").map(css_ident).unwrap_or_default().into_owned();
         let mut remaining = &selector[tag_end..];
         let mut parts = Vec::new();
         while !remaining.is_empty() {
@@ -1733,7 +1733,7 @@ impl AncestorCompound {
                 // `*` names no tag (`*:hover`: the pointer index filed it
                 // under the tag `*`, which no element is; CH2.E22).
                 if i > current_start && current_start == 0 && chars[0] != '.' && chars[0] != '#' {
-                    out.tag = Some(text(0, i)).filter(|t| t != "*");
+                    out.tag = Some(text(0, i)).filter(|t| t != "*").map(|t| css_ident(&t).into_owned());
                 }
 
                 if !at_end {
