@@ -111,7 +111,7 @@ fn a_video_of_another_document_is_loaded_in_the_page() {
         }
         assert_eq!(ours["in_the_page"], want["adopted"], "{case}: {ours}");
     }
-    same_as_chrome(&["a_video_of_a_template_moved_and_played"]);
+    same_as_chrome(&["a_video_of_a_template_moved_and_played", "a_video_of_a_template_played_later"]);
     for case in ["a_video_of_a_template_moved", "a_video_of_createHTMLDocument_moved"] {
         let (ours, want) = (ours(case), &receipt["cases"][case]);
         assert_eq!((&ours["rs"], &ours["requests"]), (&want["rs"], &want["requests"]), "{case}: {ours}");

@@ -141,6 +141,20 @@ window.NEW_SOURCE_CASES = (() => {
     await sleep(300);
     return { order, rs: v.readyState, requests: (await (await fetch('/requests')).json()).length };
   };
+  // A card made from a template, whose video gets its source before it is put in the page, and is played
+  // `wait` ms after that.
+  const card = async (wait) => {
+    const t = document.createElement('template');
+    t.innerHTML = '<div><video muted></video></div>';
+    const made = t.content.cloneNode(true), v = made.querySelector('video');
+    v.src = filled('first');
+    await sleep(200);
+    const { order, play } = told(v), there = v.error && v.error.code;
+    document.body.append(made);
+    if (wait) await sleep(wait);
+    play('p');
+    return { there, ...await settled(v, order, (l) => l.startsWith('p ')) };
+  };
   return {
     a_video_in_a_template: () => elsewhere(() => template(MARKUP).querySelector('video')),
     a_video_made_for_a_template: () => elsewhere(() => written(template('').ownerDocument)),
@@ -149,18 +163,8 @@ window.NEW_SOURCE_CASES = (() => {
     a_video_of_DOMParser: () => elsewhere(() => new DOMParser().parseFromString(MARKUP, 'text/html').querySelector('video')),
     a_video_of_a_template_moved: () => moved(template(MARKUP).querySelector('video')),
     a_video_of_createHTMLDocument_moved: () => moved(written(document.implementation.createHTMLDocument(''))),
-    // A card made from a template, whose video gets its source before it is put in the page and played.
-    a_video_of_a_template_moved_and_played: async () => {
-      const t = document.createElement('template');
-      t.innerHTML = '<div><video muted></video></div>';
-      const card = t.content.cloneNode(true), v = card.querySelector('video');
-      v.src = filled('first');
-      await sleep(200);
-      const { order, play } = told(v), there = v.error && v.error.code;
-      document.body.append(card);
-      play('p');
-      return { there, ...await settled(v, order, (l) => l.startsWith('p ')) };
-    },
+    a_video_of_a_template_moved_and_played: () => card(0),
+    a_video_of_a_template_played_later: () => card(300),
     a_source_taken_back_then_another: async () => {
       const v = document.createElement('video');
       v.muted = true;

@@ -291,6 +291,22 @@
    "source": "first",
    "paused": false
   },
+  "a_video_of_a_template_played_later": {
+   "there": 4,
+   "order": [
+    "emptied of none",
+    "loadstart of first",
+    "loadedmetadata of first",
+    "loadeddata of first",
+    "canplay of first",
+    "canplaythrough of first",
+    "play of first",
+    "playing of first",
+    "p plays first"
+   ],
+   "source": "first",
+   "paused": false
+  },
   "a_source_taken_back_then_another": {
    "at_once": {
     "at": 0,

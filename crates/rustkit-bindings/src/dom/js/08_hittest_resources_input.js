@@ -216,6 +216,7 @@
         // engine fires `ratechange` when that changed it); of a load script asked for, it was at once.
         var reset = mediaLocal.get(target);
         if (type === 'emptied' && reset && !reset.owed) reset.rate = reset.defaultRate;
+        if (reset && type === 'loadstart') reset.away = target.ownerDocument !== document;
         // The plays this event settles: those made before it, not those its listeners make. The load that
         // calls waited for does not end the plays made after it: `loadOwed` ended the earlier ones.
         var due = reset ? reset.pending.slice() : [];
