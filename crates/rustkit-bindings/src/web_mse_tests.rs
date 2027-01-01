@@ -32,7 +32,7 @@ fn bindings() -> DomBindings {
     b
 }
 
-fn ev(bindings: &DomBindings, script: &str) -> String {
+pub(super) fn ev(bindings: &DomBindings, script: &str) -> String {
     match bindings.evaluate(script).unwrap() {
         JsValue::String(s) => s,
         JsValue::Boolean(b) => b.to_string(),
@@ -248,7 +248,7 @@ fn decoding_info_answers_from_the_same_table() {
 // oracle's Rig lines with the element's (`v:`) and the step marks (`<…>`) left out.
 
 /// A fixture's bytes (`fixtures/media/mse`).
-fn fixture(path: &str) -> Vec<u8> {
+pub(super) fn fixture(path: &str) -> Vec<u8> {
     std::fs::read(format!(
         "{}/../../fixtures/media/mse/{path}",
         env!("CARGO_MANIFEST_DIR")
@@ -261,7 +261,7 @@ fn host(b: &DomBindings, script: &str) {
 }
 
 /// Puts `bytes` in the page as `__bytes[name]`, a Uint8Array.
-fn give(b: &DomBindings, name: &str, bytes: Vec<u8>) {
+pub(super) fn give(b: &DomBindings, name: &str, bytes: Vec<u8>) {
     const KEY: u64 = 0x5e_9e47;
     b.runtime.borrow_mut().stash_bytes(KEY, bytes);
     host(b, &format!("(globalThis.__bytes = globalThis.__bytes || {{}})['{name}'] = new Uint8Array(__rk.takeBytes({KEY}));"));
@@ -269,6 +269,11 @@ fn give(b: &DomBindings, name: &str, bytes: Vec<u8>) {
 
 /// The oracle's Rig without the element: an open MediaSource with every event logged.
 fn rig(types: &[&str]) -> DomBindings {
+    rig_opened(types, |b| host(b, "__rk.mseOpen(ms);"))
+}
+
+/// [`rig`], the MediaSource opened by `open`.
+pub(super) fn rig_opened(types: &[&str], open: impl FnOnce(&DomBindings)) -> DomBindings {
     let b = bindings();
     b.evaluate(
         "var log = [];
@@ -291,7 +296,7 @@ fn rig(types: &[&str]) -> DomBindings {
          function append(i, name) { sbs[i].appendBuffer(__bytes[name]); log.push('sync:updating=' + (+sbs[i].updating)); }",
     )
     .unwrap();
-    host(&b, "__rk.mseOpen(ms);");
+    open(&b);
     b.run_timers(0, 1_000).unwrap();
     for t in types {
         b.evaluate(&format!("add('{t}')")).unwrap();
@@ -300,10 +305,10 @@ fn rig(types: &[&str]) -> DomBindings {
     b
 }
 
-const AV: &str = "video/mp4; codecs=\"avc1.42C00A, mp4a.40.2\"";
+pub(super) const AV: &str = "video/mp4; codecs=\"avc1.42C00A, mp4a.40.2\"";
 
 /// Appends the fixture `path` to buffer `i` and runs the tasks it queued.
-fn append(b: &DomBindings, i: usize, path: &str) {
+pub(super) fn append(b: &DomBindings, i: usize, path: &str) {
     give(b, path, fixture(path));
     b.evaluate(&format!("append({i}, '{path}')")).unwrap();
     b.run_timers(0, 1_000).unwrap();

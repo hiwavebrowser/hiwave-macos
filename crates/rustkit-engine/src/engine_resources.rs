@@ -1424,8 +1424,12 @@ impl Engine {
             if bindings.media_load_pending(node) {
                 continue;
             }
-            let status = bindings.mse_status(source, now, held).ok().flatten();
-            resized |= media.mse_status(node, status.as_deref());
+            // Asked only when it may have changed: a playing element comes here at every step.
+            let told = bindings.mse_at(source, now).map(|revision| (revision, held));
+            if !media.mse_knows(node, told) {
+                media.mse_told(node, told, bindings.mse_status(source, held).ok().flatten().as_deref());
+            }
+            resized |= media.mse_status(node);
         }
         resized
     }
