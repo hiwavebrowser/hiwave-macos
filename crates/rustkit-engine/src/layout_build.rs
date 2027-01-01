@@ -632,10 +632,12 @@ impl layout_ctx::LayoutCtx {
                 // CQ3: only a size that changes an answer the build gave
                 // is worth another build and layout. The new sizes are
                 // stored either way; the next build answers with them.
+                let gained = lay.container_facts.borrow_mut().take_gained();
                 let moved = lay
                     .container_facts
                     .borrow()
                     .answers_change(&lay.container_sizes.borrow(), &sizes)
+                    || gained
                     || unwalked_cq;
                 *lay.container_sizes.borrow_mut() = sizes;
                 if !moved {
@@ -717,6 +719,10 @@ impl layout_ctx::LayoutCtx {
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
             return miss("no kept tree");
         };
+        const FLOATS_MOVED: &str = "a float came or went beside containers";
+        if lay.container_facts.borrow().floats_moved {
+            return miss(FLOATS_MOVED);
+        }
         // An svg's moving paint is in its raster, not in a box that could be built alone.
         if lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get() {
             return miss("an svg's paint moves");
@@ -793,6 +799,9 @@ impl layout_ctx::LayoutCtx {
         let Some(build) = RESTYLE_BUILD.with(|build| build.borrow_mut().take()) else {
             return miss("no restyle build");
         };
+        if container_query::floats_moved() {
+            return miss(FLOATS_MOVED);
+        }
         if let Some(why) = build.refused {
             return miss(why);
         }
@@ -1036,7 +1045,9 @@ impl layout_ctx::LayoutCtx {
                                 eprintln!("SPLICE-DIFF {difference}");
                             }
                         };
-                        if let Some(difference) = first_box_difference(&spliced, &full, &mut Vec::new()) {
+                        let difference = first_box_difference(&spliced, &full, &mut Vec::new());
+                        tracing::info!(same = difference.is_none(), "Kept box tree: a splice checked against a full build");
+                        if let Some(difference) = difference {
                             note_difference(difference);
                         }
                         // Before-change values the splice's sweep drops of elements that are

@@ -6,7 +6,7 @@ use super::*;
 use crate::restyle_plan::{set_retained_styles_for_test, splice_mismatches_for_test, splices_for_test, RetainedStyles};
 
 /// Name, style sheet, body, a write, and a second one.
-const PAGES: [[&str; 5]; 115] = [
+const PAGES: [[&str; 5]; 118] = [
     [r#"cellpadding"#, r#"td{}"#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('cellpadding',9)"#, r#"a.removeAttribute('cellpadding')"#],
     [r#"table border"#, r#""#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('border',3)"#, r#"a.removeAttribute('border')"#],
     [r#"table rules"#, r#""#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('rules','all')"#, r#"a.removeAttribute('rules')"#],
@@ -111,6 +111,9 @@ const PAGES: [[&str; 5]; 115] = [
     [r#"a float beside"#, r#""#, r#"<div><b id=a>b</b><p>long text beside</p></div><p>n</p>"#, r#"a.style.float='left'"#, r#"a.style.float=''"#],
     [r#"margins that meet"#, r#""#, r#"<div id=a><p>p</p></div><p>n</p>"#, r#"a.style.padding='1px'"#, r#"a.style.padding=''"#],
     [r#"a style query"#, r#"@container style(--t:1){b{color:red}}@container n (min-width:10px){i{color:blue}}"#, r#"<div id=a><b>b</b><i>i</i></div>"#, r#"a.style.setProperty('--t','1')"#, r#"a.style.container='n / inline-size'"#],
+    [r#"a float that no longer comes out"#, r#".f{float:left;width:50px;height:30px}.c{container-type:inline-size}@container (min-width:10px){b{color:red}}"#, r#"<div id=a><i class=f>f</i></div><div class=c><b>b</b></div>"#, r#"a.style.display='flow-root'"#, r#"a.style.display=''"#],
+    [r#"a float before a container"#, r#".f{float:left;width:50px;height:30px}.c{container-type:inline-size}@container (min-width:10px){b{color:red}}"#, r#"<div><i class=f id=a>f</i><div class=c><b>b</b></div></div><div class=c><b>b</b></div>"#, r#"a.style.cssFloat='none'"#, r#"a.style.cssFloat='left'"#],
+    [r#"a container shut off from a float"#, r#".f{float:left;width:50px;height:30px}.c{container-type:inline-size}@container (min-width:10px){b{color:red}}"#, r#"<i class=f>f</i><div id=a><div><div class=c><b>b</b></div></div></div>"#, r#"a.style.clear='both'"#, r#"a.style.display='flow-root'"#],
     [r#"a scrolled element"#, r#"#a{height:20px;overflow:auto}"#, r#"<div id=a><p>p</p><p id=b>q</p><p>r</p></div>"#, r#"a.scrollTop=15"#, r#"b.style.height='90px'"#],
     [r#"focus"#, r#"input:focus{width:33px}div:focus-within{color:red}"#, r#"<div><input id=a></div><p>p</p>"#, r#"a.focus()"#, r#"a.blur()"#],
     [r#"the target of a hash"#, r#":target{color:red;width:33px;display:block}"#, r#"<b id=a>a</b><b id=b>b</b>"#, r#"location.hash='a'"#, r#"location.hash='b'"#],

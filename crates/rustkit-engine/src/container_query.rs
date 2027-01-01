@@ -162,9 +162,13 @@ struct State {
     /// The elements a float comes out of: one that floats, and one that holds such an element or a
     /// floated pseudo-element and starts no formatting context.
     floats_out: HashSet<usize>,
-    /// The build makes only some elements (a `RestyleBuild`): `trusted` and `floats_out` start as
+    /// The size containers met in a frame that is not trusted.
+    untrusted: HashSet<usize>,
+    /// The build makes only some elements (a `RestyleBuild`): `trusted`, `untrusted` and `floats_out` start as
     /// the kept tree's.
     partial: bool,
+    /// The elements such a build made, and whether a float came out of them before.
+    made_again: Vec<(usize, bool)>,
 }
 
 thread_local! {
@@ -190,13 +194,15 @@ impl DocumentScope {
         kept: Option<Kept>,
     ) -> Self {
         let partial = kept.is_some();
-        let Kept { trusted, floats_out } = kept.unwrap_or_default();
+        let Kept { trusted, untrusted, floats_out } = kept.unwrap_or_default();
         let state = viewport.filter(|_| any_container_rule).map(|(w, h)| State {
             viewport: (w, h),
             measured,
             trusted,
+            untrusted,
             floats_out,
             partial,
+            made_again: Vec::new(),
             asked: HashMap::new(),
             fragile: HashSet::new(),
             cq_nodes: HashSet::new(),
@@ -232,9 +238,13 @@ impl Drop for DocumentScope {
         let previous = self.previous.take();
         let finished = STATE.with(|s| std::mem::replace(&mut *s.borrow_mut(), previous));
         if let Some(state) = finished {
+            let changed = |(node, before): &(usize, bool)| state.floats_out.contains(node) != *before;
             LAST_TRUSTED.with(|t| {
                 *t.borrow_mut() = Some(BuildFacts {
+                    floats_moved: state.made_again.iter().any(changed) && !(state.trusted.is_empty() && state.untrusted.is_empty()),
+                    gained: false,
                     trusted: state.trusted,
+                    untrusted: state.untrusted,
                     asked: state.asked,
                     fragile: state.fragile,
                     cq_nodes: state.cq_nodes,
@@ -264,6 +274,11 @@ pub(crate) fn note_replaying(replaying: bool) {
             state.replaying = replaying;
         }
     });
+}
+
+/// Whether the last build on this thread, of some elements only, changed out of which a float comes (`BuildFacts`).
+pub(crate) fn floats_moved() -> bool {
+    LAST_TRUSTED.with(|t| t.borrow().as_ref().is_some_and(|facts| facts.floats_moved))
 }
 
 /// What the last build's walk on this thread left (`BuildFacts`), or `None`
@@ -303,31 +318,39 @@ pub(crate) struct BuildFacts {
     /// missed, so its record is partial.
     replayed: bool,
     /// As in `State`.
+    untrusted: HashSet<usize>,
     floats_out: HashSet<usize>,
     partial: bool,
+    /// Builds of some elements only changed out of which elements a float comes, and a container they left out may
+    /// stand after one: the page is to be built whole.
+    pub(crate) floats_moved: bool,
+    /// A container became a trusted one in a build that replayed styles. What is under it had its queries answered
+    /// without it, and nothing was asked again.
+    gained: bool,
 }
 
 /// What a build of some elements only takes over for the others.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
     trusted: HashSet<usize>,
+    untrusted: HashSet<usize>,
     floats_out: HashSet<usize>,
 }
 
 impl BuildFacts {
     /// For a build of some elements only that follows.
     pub(crate) fn kept(&self) -> Kept {
-        Kept { trusted: self.trusted.clone(), floats_out: self.floats_out.clone() }
+        Kept { trusted: self.trusted.clone(), untrusted: self.untrusted.clone(), floats_out: self.floats_out.clone() }
     }
 
     /// How many elements these facts name.
     pub(crate) fn len(&self) -> usize {
-        self.trusted.len() + self.floats_out.len() + self.fragile.len() + self.cq_nodes.len() + self.asked.len()
+        self.trusted.len() + self.untrusted.len() + self.floats_out.len() + self.fragile.len() + self.cq_nodes.len() + self.asked.len()
     }
 
     /// Only the facts of the elements `keep` names.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
-        for nodes in [&mut self.trusted, &mut self.floats_out, &mut self.fragile, &mut self.cq_nodes] {
+        for nodes in [&mut self.trusted, &mut self.untrusted, &mut self.floats_out, &mut self.fragile, &mut self.cq_nodes] {
             nodes.retain(|node| keep(*node));
         }
         self.asked.retain(|node, _| keep(*node));
@@ -350,7 +373,10 @@ impl BuildFacts {
             *self = later;
             return;
         }
+        self.gained |= later.trusted.iter().any(|node| self.untrusted.contains(node));
+        self.floats_moved = later.partial && (self.floats_moved || later.floats_moved);
         self.trusted = later.trusted;
+        self.untrusted = later.untrusted;
         self.floats_out = later.floats_out;
         self.fragile.extend(later.fragile);
         self.cq_nodes.extend(later.cq_nodes);
@@ -368,6 +394,11 @@ impl BuildFacts {
     /// size containers and those a `cq*` unit was resolved against.
     pub(crate) fn measured_nodes(&self) -> HashSet<usize> {
         self.trusted.union(&self.cq_nodes).copied().collect()
+    }
+
+    /// Whether a container became a trusted one since this was last asked (`gained`).
+    pub(crate) fn take_gained(&mut self) -> bool {
+        std::mem::take(&mut self.gained)
     }
 
     /// Whether the build would answer some query differently with `sizes`
@@ -447,9 +478,13 @@ impl ElementScope {
             // laid-out content box, as Chrome answers (css-contain-3 §6.1),
             // wherever it sits: a flex or grid item, a float, a box after a
             // float. Its descendants' estimates start from it too.
-            if let (Some(n), true) = (node, frame.trusted && style.has_inline_size_containment()) {
-                state.trusted.insert(n);
-                frame.measurable = Some(n);
+            if let (Some(n), true) = (node, style.has_inline_size_containment()) {
+                if frame.trusted {
+                    state.trusted.insert(n);
+                    frame.measurable = Some(n);
+                } else {
+                    state.untrusted.insert(n);
+                }
             }
             if let Some(&(inline, block)) = node.and_then(|n| state.measured.get(&n)) {
                 if frame.trusted && style.has_inline_size_containment() {
@@ -512,7 +547,9 @@ pub(crate) fn built_again(child: usize) {
     STATE.with(|s| {
         if let Some(state) = s.borrow_mut().as_mut() {
             state.trusted.remove(&child);
-            state.floats_out.remove(&child);
+            state.untrusted.remove(&child);
+            let before = state.floats_out.remove(&child);
+            state.made_again.push((child, before));
         }
     });
 }
@@ -1022,8 +1059,11 @@ mod build_facts_tests {
             rem: 16.0,
             viewport: (800.0, 600.0),
             replayed,
+            untrusted: HashSet::new(),
             floats_out: HashSet::new(),
             partial: false,
+            floats_moved: false,
+            gained: false,
         }
     }
 
