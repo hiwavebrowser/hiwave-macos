@@ -918,7 +918,7 @@ fn a_removed_video_is_played_again_after_many_others() {
     page.settle();
     page.run("others.forEach(function (o) { o.remove(); });");
     page.settle();
-    page.run("v.src = '/color-steps.mp4?2'; document.body.appendChild(v); log.play();");
+    page.run("v.src = '/color-steps.mp4#2'; document.body.appendChild(v); log.play();");
     page.until("v.readyState === 4");
     page.settle();
     assert_eq!(page.read("v.paused"), "false");

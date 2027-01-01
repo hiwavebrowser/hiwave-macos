@@ -149,6 +149,18 @@ window.NEW_SOURCE_CASES = (() => {
     a_video_of_DOMParser: () => elsewhere(() => new DOMParser().parseFromString(MARKUP, 'text/html').querySelector('video')),
     a_video_of_a_template_moved: () => moved(template(MARKUP).querySelector('video')),
     a_video_of_createHTMLDocument_moved: () => moved(written(document.implementation.createHTMLDocument(''))),
+    // A card made from a template, whose video gets its source before it is put in the page and played.
+    a_video_of_a_template_moved_and_played: async () => {
+      const t = document.createElement('template');
+      t.innerHTML = '<div><video muted></video></div>';
+      const card = t.content.cloneNode(true), v = card.querySelector('video');
+      v.src = filled('first');
+      await sleep(200);
+      const { order, play } = told(v), there = v.error && v.error.code;
+      document.body.append(card);
+      play('p');
+      return { there, ...await settled(v, order, (l) => l.startsWith('p ')) };
+    },
     a_source_taken_back_then_another: async () => {
       const v = document.createElement('video');
       v.muted = true;

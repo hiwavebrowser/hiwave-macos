@@ -93,7 +93,7 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
                     // What was asked for of the file (media_new_source_log.mjs answers the same).
                     let log = logged.lock().unwrap();
                     let asked: std::collections::BTreeSet<&str> = log.iter().map(|s| s.path.as_str()).filter(|p| p.starts_with("/color-steps.mp4")).collect();
-                    let body = format!("{asked:?}");
+                    let body = serde_json::to_string(&asked).unwrap();
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                     return;
                 }

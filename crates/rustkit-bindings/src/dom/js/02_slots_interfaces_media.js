@@ -247,6 +247,7 @@
             var l = mediaLocalOf(el), t = mval(el, 'rs') === 0 ? mval(el, 't') : 0;
             // The load algorithm sets playbackRate back to defaultPlaybackRate at once (Chrome 148, rate_limits).
             l.rate = l.defaultRate;
+            l.away = el.ownerDocument !== document;
             var first = isFirst(el);
             // In a listener of an earlier load's `abort` or `emptied`, that load's source was never taken: this one
             // starts from the source script still reads (media_new_source_cft148 another_source_when_it_aborts).
@@ -287,6 +288,9 @@
         };
         media.play = function play() {
             var el = this, l = mediaLocalOf(el);
+            // Its load was in another document, where it failed; the page's loads it again, and the engine has
+            // yet to come to that (media_new_source_cft148 a_video_of_a_template_moved_and_played).
+            if (l.away && el.ownerDocument === document) loadOwed(el);
             if (mval(el, 'error') === 4) {
                 return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }

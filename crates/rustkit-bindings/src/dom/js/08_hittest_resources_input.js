@@ -181,7 +181,7 @@
     function mediaLocalOf(el) {
         var l = mediaLocal.get(el);
         if (!l) {
-            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0 };
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0, away: false };
             mediaLocal.set(el, l);
         }
         return l;

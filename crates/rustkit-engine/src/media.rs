@@ -1665,8 +1665,11 @@ impl MediaElements {
             if entry.play.muted.is_none() {
                 entry.play.muted = Some(document.default_muted(node.id));
             }
+            // A `<template>`'s contents and the documents script makes share the page's node table.
+            let elsewhere = node.owner_document_id() != document.root().id.raw();
+            let moved = entry.elsewhere && !elsewhere;
             let same_url = entry.selected.as_ref().map(|s| &s.0) == selected.as_ref().map(|s| &s.0);
-            if same_url && entry.serial != 0 && entry.selected != selected && !reload.contains(&raw)
+            if same_url && entry.serial != 0 && entry.selected != selected && !moved && !reload.contains(&raw)
             {
                 // Only `preload` changed: no new load (Chrome 148, time_before_metadata).
                 // A waiting `preload=none` element that may now load starts its fetch.
@@ -1684,9 +1687,7 @@ impl MediaElements {
             }
             // A resource that goes on without its `src` or <source>: taking them away starts no load.
             let kept = selected.is_none() && entry.selected.is_some();
-            // A `<template>`'s contents and the documents script makes share the page's node table.
-            let elsewhere = node.owner_document_id() != document.root().id.raw();
-            let changed = (entry.selected != selected && !kept) || entry.serial == 0 || entry.elsewhere && !elsewhere;
+            let changed = (entry.selected != selected && !kept) || entry.serial == 0 || moved;
             if !(changed || reload.contains(&raw)) {
                 continue;
             }
@@ -1808,9 +1809,6 @@ impl MediaElements {
             if entry.play.wants_data {
                 preload = Preload::Auto;
             }
-            if !url.is_empty() {
-                entry.state.current_src = url.clone();
-            }
             if elsewhere {
                 // Chrome 148, media_new_source_cft148 a_video_in_a_template: an error, and no request.
                 entry.elsewhere = true;
@@ -1818,6 +1816,9 @@ impl MediaElements {
                 self.queue(raw, "loadstart");
                 self.fail(raw, SRC_NOT_SUPPORTED);
                 continue;
+            }
+            if !url.is_empty() {
+                entry.state.current_src = url.clone();
             }
             if preload == Preload::None {
                 // Chrome 148: `loadstart` already at NETWORK_IDLE, then `suspend`.
