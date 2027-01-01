@@ -358,7 +358,7 @@ impl Source {
                     return false;
                 };
                 let Some(port) = port.or_else(|| default_port(scheme)) else {
-                    return ancestor.same_origin(own);
+                    return origin.same_origin(own);
                 };
                 host.eq_ignore_ascii_case(a_host)
                     && covers_together(
