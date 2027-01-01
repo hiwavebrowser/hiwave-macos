@@ -6,7 +6,7 @@ use super::*;
 use crate::restyle_plan::{set_retained_styles_for_test, splice_mismatches_for_test, splices_for_test, RetainedStyles};
 
 /// Name, style sheet, body, a write, and a second one.
-const PAGES: [[&str; 5]; 118] = [
+const PAGES: [[&str; 5]; 126] = [
     [r#"cellpadding"#, r#"td{}"#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('cellpadding',9)"#, r#"a.removeAttribute('cellpadding')"#],
     [r#"table border"#, r#""#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('border',3)"#, r#"a.removeAttribute('border')"#],
     [r#"table rules"#, r#""#, r#"<table id=a cellpadding=2><colgroup id=g><col id=c><col></colgroup><tr id=r><td id=d>1<td>2<tr><td>3<td>4</table>"#, r#"a.setAttribute('rules','all')"#, r#"a.removeAttribute('rules')"#],
@@ -63,6 +63,14 @@ const PAGES: [[&str; 5]; 118] = [
     [r#"type of an input"#, r#""#, r#"<input id=a value=v><p>p</p>"#, r#"a.type='checkbox'"#, r#"a.type='text'"#],
     [r#"a radio button of the group"#, r#":checked{width:33px}:checked+p{color:red}"#, r#"<input id=a type=radio name=n checked><p>p</p><input id=b type=radio name=n><p>q</p>"#, r#"b.checked=true"#, r#"a.checked=true"#],
     [r#"a radio button changes group"#, r#":checked{width:33px}:indeterminate{width:44px}"#, r#"<input id=a type=radio name=n checked><input id=b type=radio name=n><input id=c type=radio name=m>"#, r#"b.name='m'"#, r#"c.checked=true"#],
+    [r#"a radio button of a list with checkboxes"#, r#":is([type=radio],[type=checkbox]):indeterminate{width:44px}"#, r#"<input id=a type=radio name=n><input id=b type=radio name=n>"#, r#"a.checked=true"#, r#"a.checked=false"#],
+    [r#"a radio button that is no checkbox"#, r#"input:not([type=checkbox]):indeterminate{width:44px}"#, r#"<input id=a type=radio name=n><input id=b type=radio name=n>"#, r#"a.checked=true"#, r#"a.checked=false"#],
+    [r#"a radio button of the class checkbox"#, r#".checkbox:indeterminate{width:44px}"#, r#"<input id=a type=radio name=n><input id=b class=checkbox type=radio name=n>"#, r#"a.checked=true"#, r#"a.checked=false"#],
+    [r#"a default button with checkbox in its id"#, r#"#checkbox-group:default{width:77px}"#, r#"<form id=f><p id=q>q</p><button id=checkbox-group>b</button></form>"#, r#"var n=document.createElement('button');n.id='n';q.append(n)"#, r#"document.getElementById('n').remove()"#],
+    [r#"a form gets the id a button names"#, r#":default{width:77px}"#, r#"<form id=g></form><button id=b form=f>b</button>"#, r#"g.id='f'"#, r#"document.getElementById('f').id='g'"#],
+    [r#"a form gets the id a radio button names"#, r#":indeterminate{width:44px}"#, r#"<form id=g></form><input id=a type=radio name=n form=f checked><input id=b type=radio name=n>"#, r#"g.id='f'"#, r#"document.getElementById('f').id='g'"#],
+    [r#"a form comes and goes"#, r#":default{width:77px}:indeterminate{width:44px}"#, r#"<p id=q>q</p><button id=c form=f>b</button><input id=a type=radio name=n form=f checked><input id=b type=radio name=n>"#, r#"var n=document.createElement('form');n.id='f';q.append(n)"#, r#"document.getElementById('f').remove()"#],
+    [r#"another element takes the id of a form"#, r#":default{width:77px}"#, r#"<p id=q>q</p><form id=f></form><button id=b form=f>b</button>"#, r#"q.id='f'"#, r#"document.querySelector('p[id=f]').id='q'"#],
     [r#"a checkbox by its label"#, r#":checked+p{color:red}"#, r#"<label id=l for=a>l</label><input id=a type=checkbox><p>p</p>"#, r#"l.click()"#, r#"l.click()"#],
     [r#"an option"#, r#""#, r#"<select id=s><optgroup id=g label=g><option id=a>a<option id=b>b</optgroup></select><select id=m multiple><option>x<option id=c>y</select>"#, r#"a.textContent='a long one'"#, r#"b.selected=true"#],
     [r#"options come and go"#, r#""#, r#"<select id=s><option id=a>a<option id=b>b</select><p>p</p>"#, r#"var n=document.createElement('option');n.id='n';n.textContent='a much longer one';s.append(n)"#, r#"document.getElementById('n').remove()"#],
