@@ -8,7 +8,8 @@ use crate::script_net_tests::serve_routes;
 const DIFFERENT: &[(&str, &str)] = &[
     // A sandboxed frame shows no document here, so nothing in it can ask.
     ("a sandboxed frame has none", ""),
-    // A frame a script makes hears what is written after that script: it has its view from then on.
+    // A frame a script makes hears what is written after that script: it has its view from then on. In Chrome it hears
+    // all that script wrote, before it was made too ("I:q,,2|I:k,,0|I:k,0,1|I:k,1,3"; "I:k,,1"; "J:k,,1").
     ("a frame made, listened in and written past in one script", "I:k,1,3"),
     ("the same with a listener added after the write", ""),
     ("two frames made in one script, one writes", ""),
