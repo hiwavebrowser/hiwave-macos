@@ -34,3 +34,19 @@ caught 5
 none
 {"y":2} 1
 # ok
+==== sg-case 6358ae72ec8782f5
+a,b,c 2 3
+a,c undefined 3
+a,c undefined 3
+a,b,c 2 3
+a,c,Symbol(s) 2 3
+a,c undefined 3
+a,c undefined 3
+a,c,Symbol(s) 2 3
+a,c undefined 3
+7,a,c 2 3
+a,c undefined 3
+7,a,c 2 3
+a,g,c 2
+a,c
+# ok

@@ -3,7 +3,7 @@
 
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
-use sg_vm::{Store, Vm, Word};
+use sg_vm::{Listed, Store, Vm, Word};
 use std::rc::Rc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
@@ -287,5 +287,43 @@ fn a_shape_number_used_again_is_not_taken_for_the_old_shape() {
             assert_eq!(eval_text(&vm, "loop.next(); loop.next(); loop.next(); seen.join()"), "first,second");
         }
         assert!(used_again > 0, "no number was used again: the test shows nothing");
+    });
+}
+
+/// `Object.assign` copies from the shape only where no code it runs can add to what there is to copy, and for the
+/// sources that programs mostly have.
+#[test]
+fn what_object_assign_copies_from_the_shape() {
+    on_big_stack(|| {
+        let vm = make_vm();
+        let places = |source: &str, what| {
+            let id = vm.load(&compile_ok(source)).expect("load");
+            let mut out = Vec::new();
+            vm.store.listing(vm.run(id).expect("run"), what, &mut out).map(|_| out.len())
+        };
+        for (source, count) in [
+            ("({})", 0),
+            ("({a: 1, b: 2})", 2),
+            ("[]", 0),
+            ("Object.assign([], {a: 1})", 1),
+            ("Object.assign(Object.create(null), {a: 1})", 1),
+            ("JSON.parse('{\"a\": 1, \"b\": [2]}')", 2),
+            ("new (class { a = 1; b = 2; #c = 3; get d() { return 4; } })()", 2),
+            ("new (function F() { this.a = 1; })()", 1),
+            ("(function () { var o = {a: 1, b: 2}; delete o.a; return o; })()", 1),
+        ] {
+            assert_eq!(places(source, Listed::Copy), Some(count), "{source}");
+        }
+        for source in [
+            "Object.defineProperty({a: 1}, 'b', {value: 2, configurable: true})",
+            "Object.defineProperty({a: 1}, Symbol(), {value: 2, configurable: true})",
+            "({a: 1, [Symbol.iterator]: 2})",
+            "({a: 1, get b() { return 2; }})",
+            "[1]",
+            "({a: 1, 0: 2})",
+        ] {
+            assert_eq!(places(source, Listed::Copy), None, "{source}");
+        }
+        assert_eq!(places("Object.defineProperty({a: 1}, 'b', {value: 2})", Listed::Values), Some(1));
     });
 }
