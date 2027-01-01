@@ -93,7 +93,7 @@ pub(crate) struct Check {
 
 impl Default for Check {
     fn default() -> Self {
-        Self { after: Duration::from_secs(10), within: Duration::from_secs(5) }
+        Self { after: Duration::from_secs(10), within: Duration::from_secs(10) }
     }
 }
 
