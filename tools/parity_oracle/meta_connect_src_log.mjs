@@ -1,5 +1,6 @@
 // Which `<meta http-equiv=Content-Security-Policy>`s a page's WebSockets are held to, in the oracle's Chrome. One case
 // is the markup of a page's head and body; a socket is opened when all of it is parsed and its scripts have run.
+// `then`: a script that runs right after `new WebSocket()`, in the same task.
 // usage: node tools/parity_oracle/meta_connect_src_log.mjs <cases.json> [--write]
 import { chromium } from 'playwright';
 import { createServer } from 'http';
@@ -23,11 +24,12 @@ for (const c of cases.cases) {
   markup = `<!DOCTYPE html><html><head>${c.head}</head><body>${c.body}</body></html>`;
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  c.expect = await page.evaluate(() => new Promise((done) => {
+  c.expect = await page.evaluate((then) => new Promise((done) => {
     const socket = new WebSocket('/s');
+    (0, eval)(then);
     socket.onopen = () => done('open');
     socket.onerror = () => done('error');
-  }));
+  }), c.then || '');
   console.log(c.name, '=>', c.expect);
   await page.close();
 }

@@ -340,12 +340,13 @@ fn a_meta_in_the_head_holds_for_sockets() {
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/meta_connect_src_cases.json")).unwrap();
     assert_eq!(file["chrome"], "148.0.7778.216");
     let (cases, mut wrong) = (file["cases"].as_array().unwrap(), Vec::new());
-    assert!(cases.len() >= 19);
+    assert!(cases.len() >= 21);
     for case in cases {
         let of = |name: &str| case[name].as_str().unwrap();
         let (head, body) = (of("head"), of("body"));
         let mut p = page_of(true, "", &format!("<!DOCTYPE html><html><head>{head}</head><body>{body}</body></html>"));
-        p.engine.execute_script(p.view, "var log = []; var ws = new WebSocket('/s'); ws.onerror = function () { log.push('error'); };").unwrap();
+        let then = case["then"].as_str().unwrap_or_default();
+        p.engine.execute_script(p.view, &format!("var log = []; var ws = new WebSocket('/s'); ws.onerror = function () {{ log.push('error'); }}; {then}")).unwrap();
         let started = Instant::now();
         let ours = loop {
             p.turn();

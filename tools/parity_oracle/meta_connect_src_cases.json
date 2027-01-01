@@ -114,6 +114,20 @@
    "head": "<meta name=Content-Security-Policy content=\"connect-src 'none'\">",
    "body": "",
    "expect": "open"
+  },
+  {
+   "name": "a script puts one in the head right after the socket",
+   "head": "",
+   "body": "",
+   "then": "var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m);",
+   "expect": "open"
+  },
+  {
+   "name": "a script puts one in the head a microtask after the socket",
+   "head": "",
+   "body": "",
+   "then": "Promise.resolve().then(function () { var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); });",
+   "expect": "open"
   }
  ]
 }
