@@ -393,9 +393,9 @@
             var n = typeof id === 'number' ? wrap(id) : null, probe = { type: 'wheel' };
             // The legacy type is looked for only when something could hear
             // it: each handler lookup reads the node's attributes.
-            var legacy = mousewheelListeners > 0 || mousewheelHandler || N.wheelAttribute();
+            var legacy = WHEEL.legacy > 0 || mousewheelHandler || N.wheelAttribute();
             while (n) {
-                var all = LISTENERS.get(n);
+                var all = mapGet(LISTENERS, n);
                 if (all && (blocks(all.wheel) || (legacy && blocks(all.mousewheel)))) return true;
                 if (typeof handlerOf(n, 'wheel') === 'function' || (legacy && typeof handlerOf(n, 'mousewheel') === 'function')) return true;
                 n = eventParent(n, probe);
@@ -427,7 +427,7 @@
             // A target with no `wheel` listener or handler hears the legacy
             // `mousewheel` instead (Chrome for Testing 148; the user's
             // wheel only). Kept in a private map, read by `invoke`.
-            if (mousewheelListeners > 0 || mousewheelHandler || N.wheelAttribute()) mapSet(LEGACY_TYPE, ev, 'mousewheel');
+            if (WHEEL.legacy > 0 || mousewheelHandler || N.wheelAttribute()) mapSet(LEGACY_TYPE, ev, 'mousewheel');
             var at = bare({
                 pageX: init.clientX + (g.scrollX || 0), pageY: init.clientY + (g.scrollY || 0),
                 offsetX: init.offsetX, offsetY: init.offsetY

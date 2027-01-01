@@ -139,7 +139,7 @@
             throw new TypeError("Failed to construct 'EventTarget': Please use the 'new' operator, " +
                 "this DOM object constructor cannot be called as a function.");
         }
-        PLAIN.add(this);
+        setAdd(PLAIN, this);
     };
     Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, { value: 'EventTarget', configurable: true });
     g.EventTarget = EventTarget;
