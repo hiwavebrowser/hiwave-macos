@@ -22,6 +22,7 @@ mod buffer;
 mod builtins;
 mod classes;
 mod console;
+mod constants;
 mod dataview;
 mod date;
 mod destructuring;
