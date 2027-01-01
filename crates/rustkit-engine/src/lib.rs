@@ -2720,12 +2720,6 @@ struct ViewState {
     /// A listener cancelled the `pointerdown` of the press in progress:
     /// its `mousedown` and `mouseup` are not fired (Pointer Events §11.3).
     compat_mouse_suppressed: bool,
-    /// CH2.E22: the last focus the user moved was moved by the pointer
-    /// (Chromium's last focus type): script's focus then matches
-    /// `:focus-visible` only on a control that takes typed text. False
-    /// until the first, and after a focus moved from the keyboard. Kept
-    /// across documents, as Chromium keeps it per page.
-    focus_by_pointer: bool,
     /// CH2.E22: the focused button a Space keydown went to; its keyup
     /// clicks it.
     space_armed: Option<usize>,
@@ -4791,7 +4785,6 @@ impl Engine {
             scrollbar_drag: None,
             scrollbar_hover: None,
             scrollbar_pressed: None,
-            focus_by_pointer: false,
             space_armed: None,
             keys_held: Vec::new(),
             dead_keys_held: Vec::new(),

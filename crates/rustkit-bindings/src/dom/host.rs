@@ -48,6 +48,10 @@ pub(crate) struct DomHost {
     pub(crate) layout_epoch: u64,
     /// Lays out the document the engine last published a layout of.
     pub(crate) forced_layout: Option<ForcedLayout>,
+    /// Hears where the focus went ([`super::FocusMoves`]), once the page is laid out.
+    pub(crate) focus_moves: Option<super::FocusMoves>,
+    /// The focused element (a raw NodeId), as last told.
+    pub(crate) focus_at: Option<usize>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
     /// FORCED-SUBTREE-BUILD: the page's `MutationLog` (shared with `DomBindings`). A forced build
@@ -345,6 +349,8 @@ impl DomHost {
         self.generation += 1;
         // The engine installs one for the new document with its first layout.
         self.forced_layout = None;
+        self.focus_moves = None;
+        self.focus_at = None;
         self.values.clear();
         self.value_writes.clear();
         self.checked_writes.clear();

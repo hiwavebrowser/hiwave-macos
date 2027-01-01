@@ -27,8 +27,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return false;
         };
-        let chain = target.map(|raw| Self::focus_chain_of(view, raw)).unwrap_or_default();
-        let visible = target.is_some_and(|raw| !view.focus_by_pointer || Self::takes_typed_text(view, raw));
+        let (chain, visible) = Self::focus_at(&view.lay, view.document.as_deref(), target);
         let before = view.lay.focus_chain.borrow().clone();
         let was_visible = view.lay.focus_visible.get();
         if before == chain && was_visible == visible {
@@ -44,6 +43,47 @@ impl Engine {
         restyles
     }
 
+    /// The chain and the flag of [`Self::note_page_focus`] for `target`.
+    fn focus_at(lay: &layout_ctx::ViewLayout, document: Option<&Document>, target: Option<usize>) -> (Vec<usize>, bool) {
+        let node = target.and_then(|raw| document?.get_node(rustkit_dom::NodeId::new(raw)));
+        let visible = target.is_some() && (!lay.focus_by_pointer.get() || node.as_ref().is_some_and(Self::takes_typed_text));
+        (node.map(Self::focus_chain_of).unwrap_or_default(), visible)
+    }
+
+    /// What script's own moves of the focus are told to, in the task they are made in: the next build, a read's too,
+    /// has the focus where it is, and the answer names what the move can restyle, which goes on record as a write.
+    pub(crate) fn focus_moves_for(&self, id: EngineViewId) -> Option<rustkit_bindings::FocusMoves> {
+        use rustkit_bindings::FocusChange;
+        let view = self.views.get(&id)?;
+        let (document, lay) = (view.document.clone()?, view.lay.clone());
+        let nothing = || FocusChange::Of { rules: Vec::new(), outline: Vec::new() };
+        Some(Rc::new(move |target| {
+            // The sheets of shadow trees are not in the index asked here: the restyle after the task covers them.
+            if document.has_shadow_roots() {
+                return nothing();
+            }
+            let (chain, visible) = Self::focus_at(&lay, Some(&document), target);
+            let before = (lay.focus_chain.replace(chain.clone()), lay.focus_visible.replace(visible));
+            if before == (chain.clone(), visible) {
+                return nothing();
+            }
+            let index = lay.rule_reads.borrow();
+            let Some(reads) = index.as_ref().map(|index| &index.reads) else {
+                return FocusChange::Anything;
+            };
+            if reads.focus.anywhere || reads.focus_within.anywhere || reads.focus_visible.anywhere {
+                return FocusChange::Anything;
+            }
+            let rules = Self::focus_rule_changes(&document, reads, (&before.0, before.1), (&chain, visible));
+            let outline = Self::outline_changes((&before.0, before.1), (&chain, visible));
+            // What the kept boxes were built with is as it is now, but for what goes on record.
+            if let Some(around) = lay.script_unlaid_around.borrow_mut().as_mut() {
+                around.focus_moved((&before.0, before.1), (&chain, visible));
+            }
+            FocusChange::Of { rules: with_later_siblings(&document, rules), outline }
+        }))
+    }
+
     /// Whether some rule of the view's sheets can match differently after
     /// the focus went from `before` to `now` (chain, `:focus-visible`).
     fn focus_change_restyles(view: &ViewState, before: (&[usize], bool), now: (&[usize], bool)) -> bool {
@@ -54,7 +94,7 @@ impl Engine {
         if reads.focus.anywhere || reads.focus_within.anywhere || reads.focus_visible.anywhere {
             return true;
         }
-        !Self::focus_changes(view, reads, before, now).is_empty()
+        !Self::focus_changes(view.document.as_deref(), reads, before, now).is_empty()
     }
 
     /// The elements a rule can restyle from a focus change, each with how
@@ -64,38 +104,53 @@ impl Engine {
     /// and the ones that gained or lost `:focus-visible` (whatever the
     /// sheets say: the UA's outline reads it).
     pub(crate) fn focus_changes(
-        view: &ViewState,
+        document: Option<&Document>,
+        reads: &SelectorReads,
+        before: (&[usize], bool),
+        now: (&[usize], bool),
+    ) -> Vec<(usize, usize)> {
+        let mut changes = document.map(|d| Self::focus_rule_changes(d, reads, before, now)).unwrap_or_default();
+        changes.extend(Self::outline_changes(before, now).into_iter().map(|raw| (raw, 0)));
+        changes
+    }
+
+    /// The UA's `:focus-visible` outline styles every element: one that gains or loses it is always restyled.
+    fn outline_changes(before: (&[usize], bool), now: (&[usize], bool)) -> Vec<usize> {
+        let (was, is) = (before.0.first().filter(|_| before.1), now.0.first().filter(|_| now.1));
+        if was == is {
+            return Vec::new();
+        }
+        [was, is].into_iter().flatten().copied().collect()
+    }
+
+    /// [`Self::focus_changes`] by the page's own rules.
+    fn focus_rule_changes(
+        document: &Document,
         reads: &SelectorReads,
         before: (&[usize], bool),
         now: (&[usize], bool),
     ) -> Vec<(usize, usize)> {
         let mut changes = Vec::new();
         for raw in Self::in_one_chain(before.0, now.0) {
-            changes.extend(Self::pointer_changes(view, &reads.focus_within, raw));
+            changes.extend(Self::pointer_changes(document, &reads.focus_within, raw));
         }
         let (was, is) = (before.0.first().copied(), now.0.first().copied());
         if was != is {
             for raw in [was, is].into_iter().flatten() {
-                changes.extend(Self::pointer_changes(view, &reads.focus, raw));
+                changes.extend(Self::pointer_changes(document, &reads.focus, raw));
             }
         }
-        // The UA's `:focus-visible` outline styles every element: one
-        // that gains or loses it is always restyled.
-        let (was, is) = (was.filter(|_| before.1), is.filter(|_| now.1));
-        if was != is {
-            for raw in [was, is].into_iter().flatten() {
-                changes.push((raw, 0));
-                changes.extend(Self::pointer_changes(view, &reads.focus_visible, raw));
-            }
+        for raw in Self::outline_changes(before, now) {
+            changes.extend(Self::pointer_changes(document, &reads.focus_visible, raw));
         }
         changes
     }
 
     /// An element and the elements above it, innermost first, crossing
     /// from a shadow root to its host.
-    fn focus_chain_of(view: &ViewState, raw: usize) -> Vec<usize> {
+    fn focus_chain_of(node: Rc<Node>) -> Vec<usize> {
         let mut chain = Vec::new();
-        let mut node = view.document.as_ref().and_then(|d| d.get_node(rustkit_dom::NodeId::new(raw)));
+        let mut node = Some(node);
         while let Some(n) = node {
             if n.is_element() {
                 chain.push(n.id.raw());
@@ -108,10 +163,7 @@ impl Engine {
     /// Whether the element takes typed text (Chromium's
     /// `MayTriggerVirtualKeyboard`): a text-like `<input>`, a `<textarea>`,
     /// an editing host. A pointer focus on one matches `:focus-visible`.
-    fn takes_typed_text(view: &ViewState, raw: usize) -> bool {
-        let Some(node) = view.document.as_ref().and_then(|d| d.get_node(rustkit_dom::NodeId::new(raw))) else {
-            return false;
-        };
+    fn takes_typed_text(node: &Rc<Node>) -> bool {
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return false;
         };
@@ -124,7 +176,7 @@ impl Engine {
                     "checkbox" | "radio" | "button" | "submit" | "reset" | "image" | "file" | "color" | "range" | "hidden"
                 )
             }
-            _ => Self::editing_host_of(&node).is_some_and(|(host, _)| host == raw),
+            _ => Self::editing_host_of(node).is_some_and(|(host, _)| host == node.id.raw()),
         }
     }
 
@@ -356,7 +408,7 @@ impl Engine {
         }
         .copied();
         if let Some(view) = self.views.get_mut(&id) {
-            view.focus_by_pointer = false;
+            view.lay.focus_by_pointer.set(false);
         }
         self.move_focus(id, next);
     }
@@ -410,4 +462,24 @@ impl Engine {
         }
         self.settle_pointer_restyle(id);
     }
+}
+
+/// The elements of `changes`, each with as many of its later siblings as the rule reaches.
+fn with_later_siblings(document: &Document, changes: Vec<(usize, usize)>) -> Vec<usize> {
+    let mut all = Vec::new();
+    for (raw, reach) in changes {
+        all.push(raw);
+        let mut next = document.get_node(rustkit_dom::NodeId::new(raw)).and_then(|n| n.next_sibling());
+        let mut left = reach;
+        while let Some(node) = next.filter(|_| left > 0) {
+            if node.is_element() {
+                all.push(node.id.raw());
+                left -= 1;
+            }
+            next = node.next_sibling();
+        }
+    }
+    all.sort_unstable();
+    all.dedup();
+    all
 }

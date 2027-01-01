@@ -785,6 +785,7 @@ impl Engine {
         view.inspector.laid_out();
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
+            bindings.set_focus_moves(self.focus_moves_for(id));
         }
 
         // Render
@@ -1412,7 +1413,7 @@ impl Engine {
             visible: view.lay.focus_visible.get(),
         };
         let index = view.lay.rule_reads.borrow();
-        let Some(reads) = index.as_ref().map(|index| &index.reads) else {
+        let (Some(reads), Some(document)) = (index.as_ref().map(|index| &index.reads), view.document.as_deref()) else {
             return miss("no rule index");
         };
         if reads.hover.anywhere || reads.active.anywhere {
@@ -1432,16 +1433,16 @@ impl Engine {
         // can style from it: no rule sees the others change.
         let mut changed: Vec<(usize, usize)> = Self::in_one_chain(&before.0, &now.0)
             .into_iter()
-            .flat_map(|raw| Self::pointer_changes(view, &reads.hover, raw))
+            .flat_map(|raw| Self::pointer_changes(document, &reads.hover, raw))
             .collect();
         changed.extend(
             Self::in_one_chain(&before.1, &now.1)
                 .into_iter()
-                .flat_map(|raw| Self::pointer_changes(view, &reads.active, raw)),
+                .flat_map(|raw| Self::pointer_changes(document, &reads.active, raw)),
         );
         if focus_moved {
             changed.extend(Self::focus_changes(
-                view,
+                Some(document),
                 reads,
                 (&focus_before.chain, focus_before.visible),
                 (&focus_now.chain, focus_now.visible),

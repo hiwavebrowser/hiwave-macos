@@ -24,6 +24,7 @@
 
 mod controls;
 mod dirty_reach;
+mod focus_move;
 pub(crate) mod editing;
 mod host;
 mod host_fns;
@@ -38,6 +39,7 @@ mod typed_email;
 mod types;
 
 pub use dirty_reach::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads};
+pub use focus_move::{FocusChange, FocusMoves, FOCUS_OUTLINE, FOCUS_RULES};
 pub use host::INDETERMINATE_KEY_BIT;
 pub use types::{
     AnimatedStyles, BoxGeometry, ComputedLines, ControlWrites, CssAnimationControl,

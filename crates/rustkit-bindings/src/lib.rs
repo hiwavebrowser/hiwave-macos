@@ -272,6 +272,7 @@ mod svg_geometry;
 mod web_url;
 
 pub use dom::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
+pub use dom::{FocusChange, FocusMoves, FOCUS_OUTLINE, FOCUS_RULES};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -2015,7 +2016,7 @@ pub enum MutationKind {
     Text,
     /// The `style` attribute (`element.style.x = ...` writes through it).
     Style,
-    /// A form control's value or checkedness.
+    /// A form control's value or checkedness; for any element, that the focus moved to or from it ([`FOCUS_RULES`]).
     FormValue,
     /// The host's shadow tree was attached, or its tree's `adoptedStyleSheets` set (#2950): the
     /// host and everything under it in the flat tree style and build again. `node` is the host.
@@ -4416,6 +4417,12 @@ impl DomBindings {
     /// read answers from the last layout.
     pub fn set_forced_layout(&self, forced: Option<ForcedLayout>) {
         self.dom_host.borrow_mut().forced_layout = forced;
+    }
+
+    /// Who hears at once where script moved the focus. Installed with each layout the engine publishes; a new
+    /// document drops it.
+    pub fn set_focus_moves(&self, moves: Option<FocusMoves>) {
+        self.dom_host.borrow_mut().focus_moves = moves;
     }
 
     /// Forced layouts since the last call, which resets the count and the

@@ -228,6 +228,13 @@ impl Surroundings {
         }
     }
 
+    /// Script moved the focus from `before` to `now`, and what that can restyle is on record.
+    pub(crate) fn focus_moved(&mut self, before: (&[usize], bool), now: (&[usize], bool)) {
+        if (&self.focus_chain[..], self.focus_visible) == before {
+            (self.focus_chain, self.focus_visible) = (now.0.to_vec(), now.1);
+        }
+    }
+
     /// The first field that differs from `other`, or `hit`.
     pub(crate) fn first_difference(&self, other: &Surroundings) -> &'static str {
         first_different!(

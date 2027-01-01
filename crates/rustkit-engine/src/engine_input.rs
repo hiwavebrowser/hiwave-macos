@@ -647,7 +647,7 @@ impl Engine {
         // only on a control that takes typed text (CH2.E22).
         if target.is_some() {
             if let Some(view) = self.views.get_mut(&id) {
-                view.focus_by_pointer = true;
+                view.lay.focus_by_pointer.set(true);
             }
         }
         // The page's focus follows, and has the last word: it refuses a
@@ -1209,7 +1209,10 @@ impl Engine {
         if reads.anywhere {
             return !changed.is_empty();
         }
-        changed.iter().any(|raw| !Self::pointer_changes(view, reads, *raw).is_empty())
+        let Some(document) = view.document.as_deref() else {
+            return false;
+        };
+        changed.iter().any(|raw| !Self::pointer_changes(document, reads, *raw).is_empty())
     }
 
     /// The elements a rule can restyle from `raw` (raw NodeId) gaining or
@@ -1219,13 +1222,13 @@ impl Engine {
     /// on a compound the element matches, every ancestor its subject
     /// compound matches (with the element itself, for a subject between it
     /// and the argument's subject: `:has(.a:hover .b)`).
-    pub(crate) fn pointer_changes(view: &ViewState, reads: &PointerReads, raw: usize) -> Vec<(usize, usize)> {
+    pub(crate) fn pointer_changes(document: &Document, reads: &PointerReads, raw: usize) -> Vec<(usize, usize)> {
         let mut changes: Vec<(usize, usize)> =
-            Self::change_reach(view, reads, raw).map(|reach| (raw, reach)).into_iter().collect();
+            Self::change_reach(document, reads, raw).map(|reach| (raw, reach)).into_iter().collect();
         if reads.has.is_empty() {
             return changes;
         }
-        let Some(node) = view.document.as_ref().and_then(|d| d.get_node(rustkit_dom::NodeId::new(raw))) else {
+        let Some(node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
             return changes;
         };
         let carried = |node: &Rc<Node>, compound: &AncestorCompound| {
@@ -1256,11 +1259,10 @@ impl Engine {
     /// compound with it matches the element by tag, classes and id, else
     /// the most later siblings a matching rule reaches (0: the element and
     /// what is under it only).
-    pub(crate) fn change_reach(view: &ViewState, reads: &PointerReads, raw: usize) -> Option<usize> {
+    pub(crate) fn change_reach(document: &Document, reads: &PointerReads, raw: usize) -> Option<usize> {
         if reads.compounds.is_empty() {
             return None;
         }
-        let document = view.document.as_ref()?;
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
             return Some(0);
         };

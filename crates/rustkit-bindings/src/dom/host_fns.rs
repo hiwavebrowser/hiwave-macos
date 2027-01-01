@@ -972,6 +972,7 @@ pub(crate) fn install(
         }
     })?;
 
+    reg.with_all("__rustkit_dom_focus", 3, |h, d, m, l, args| super::focus_move::moved(h, d, m, l, args))?;
     reg.control_writer("__rustkit_dom_value", None, control_value)?;
     reg.control_writer("__rustkit_dom_indeterminate", Some("indeterminate"), |host, args| {
         (JsValue::Null, control_indeterminate(host, args))

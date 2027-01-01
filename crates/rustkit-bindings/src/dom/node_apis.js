@@ -2,9 +2,10 @@
 // and Attr, document.activeElement with focus()/blur(), createElementNS and
 // the *AttributeNS methods, and document.createEvent.
 (function (g) {
-    var I = g.__rkNodeInternals, NS = __rustkit_dom_ns;
+    var I = g.__rkNodeInternals, NS = __rustkit_dom_ns, TELL = __rustkit_dom_focus;
     delete g.__rkNodeInternals;
     delete g.__rustkit_dom_ns;
+    delete g.__rustkit_dom_focus;
     var Document = g.Document, Element = g.Element, DOMException = g.DOMException;
     var HTML_NS = 'http://www.w3.org/1999/xhtml', SVG_NS = 'http://www.w3.org/2000/svg';
     // The namespaces a stored "prefix:local" attribute name can stand for;
@@ -422,25 +423,34 @@
     // The focus update steps: change, then blur/focusout on the old
     // element (with nothing focused), then focus/focusin on the new one.
     function focus() {
-        if (current() !== this && isFocusable(this)) take(this);
+        if (current() !== this && isFocusable(this)) take(this, false);
     }
-    function take(el) {
-        var old = current();
-        focused = null;
-        moved = true;
-        if (old) { finishComposing(old); commit(old); fire(old, 'blur', el); fire(old, 'focusout', el); }
+    // Every move goes through here. The engine hears of it at once, so a read in the same task sees the style it
+    // brings; of a move of its own it restyles after its turn.
+    function hold(el, ofEngine) {
         focused = el;
+        moved = true;
+        var s = el && I.slotOf(el);
+        if (s) TELL(s.gen, s.id, ofEngine);
+        else TELL(null, null, ofEngine);
+    }
+    function take(el, ofEngine) {
+        var old = current();
+        hold(null, ofEngine);
+        if (old) { finishComposing(old); commit(old); fire(old, 'blur', el); fire(old, 'focusout', el); }
+        hold(el, ofEngine);
         fire(el, 'focus', old);
         fire(el, 'focusin', old);
     }
     function blur() {
-        if (current() !== this) return;
-        focused = null;
-        moved = true;
-        finishComposing(this);
-        commit(this);
-        fire(this, 'blur', null);
-        fire(this, 'focusout', null);
+        if (current() === this) drop(this, false);
+    }
+    function drop(el, ofEngine) {
+        hold(null, ofEngine);
+        finishComposing(el);
+        commit(el);
+        fire(el, 'blur', null);
+        fire(el, 'focusout', null);
     }
     // The page's tab was hidden (false) or shown again (true): the focused
     // element hears blur/focusout or focus/focusin and keeps the focus, as
@@ -457,8 +467,8 @@
     __rk.setFocus = function (id) {
         var el = typeof id === 'number' ? I.wrap(id) : null;
         var old = current();
-        if (el && old !== el && mayFocus(el)) take(el);
-        if (old && current() === old && old !== el) blur.call(old);
+        if (el && old !== el && mayFocus(el)) take(el, true);
+        if (old && current() === old && old !== el) drop(old, true);
         // The engine always asks afterwards: the page may have refused.
         moved = true;
     };
@@ -470,12 +480,14 @@
         autofocused = !!current() || !!(__rk.fragmentTarget && __rk.fragmentTarget());
         for (var i = 0; !autofocused && i < ids.length; i++) {
             var el = I.wrap(ids[i]);
-            if (el && isFocusable(el)) { autofocused = true; take(el); }
+            if (el && isFocusable(el)) { autofocused = true; take(el, true); }
         }
     };
     // Where the focus is, when it moved since the engine last asked: the
     // node id, -1 for nothing; undefined when it has not moved.
     __rk.takeFocus = function () {
+        // An element that left the document has lost the focus for good, with no event.
+        if (focused && !inDocument(focused)) hold(null, false);
         if (!moved) return undefined;
         moved = false;
         var el = current(), s = el && I.slotOf(el);

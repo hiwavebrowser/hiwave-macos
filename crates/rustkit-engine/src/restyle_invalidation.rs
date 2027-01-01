@@ -1145,6 +1145,14 @@ impl DirtySet {
                         Some("checked") => STYLE,
                         _ => STYLE | BOX | LAYOUT,
                     };
+                    // Where the focus went: what it can restyle was looked up at the move.
+                    if let Some(what @ (rustkit_bindings::FOCUS_RULES | rustkit_bindings::FOCUS_OUTLINE)) = record.attr.as_deref() {
+                        set.mark(&node, STYLE | PAINT);
+                        if what == rustkit_bindings::FOCUS_RULES && node.children().iter().any(|c| c.is_element()) {
+                            set.mark(&node, SUBTREE_STYLE);
+                        }
+                        continue;
+                    }
                     set.mark(&node, bits);
                     set.apply(index, &node, index.attribute_state_flags(None));
                     let radio = || node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio"));

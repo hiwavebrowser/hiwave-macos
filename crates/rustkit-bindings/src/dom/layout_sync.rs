@@ -309,6 +309,7 @@ impl DomHost {
     /// maximum).
     pub(crate) fn force_layout_if_written(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str) {
         dirty.check_parser_sheets();
+        Self::follow_lost_focus(host, dirty);
         if !dirty.needs_layout_for(read) {
             return;
         }
@@ -426,6 +427,7 @@ impl DomHost {
     /// could reach it makes the read lay out (`DomHost::container_reach`).
     pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
         dirty.check_parser_sheets();
+        Self::follow_lost_focus(host, dirty);
         if dirty.style_fresh() {
             // A style-only build has every write, but it answered container queries with the
             // last layout's sizes: under a query container this read needs the layout.

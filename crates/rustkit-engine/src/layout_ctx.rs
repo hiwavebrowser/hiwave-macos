@@ -597,6 +597,12 @@ pub(crate) struct ViewLayout {
     pub(crate) focus_chain: RefCell<Vec<usize>>,
     /// CH2.E22: whether the focused element matches `:focus-visible`.
     pub(crate) focus_visible: Cell<bool>,
+    /// CH2.E22: the last focus the user moved was moved by the pointer
+    /// (Chromium's last focus type): script's focus then matches
+    /// `:focus-visible` only on a control that takes typed text. False
+    /// until the first, and after a focus moved from the keyboard. Kept
+    /// across documents, as Chromium keeps it per page.
+    pub(crate) focus_by_pointer: Cell<bool>,
     /// Live text-editing state for this view's form controls, keyed by raw
     /// `NodeId`.
     ///
