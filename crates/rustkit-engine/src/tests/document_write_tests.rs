@@ -236,6 +236,21 @@ fn the_pages_text_is_let_go_after_its_last_parser_script() {
     }
 }
 
+/// What is over the limit is not written, nor what comes after it, and the console says so once.
+#[test]
+fn a_document_writes_no_more_than_the_limit() {
+    let mut page = load(
+        r"<body><script>document.write('<i id=a></i>'); document.write('<b id=b>' + 'x'.repeat(24 << 20)); document.write('<i id=c></i>');
+          log(['a', 'b', 'c'].map((id) => !!document.getElementById(id)))</script><p id=d>",
+        &[],
+    );
+    assert_eq!(page.log(), "true,false,false");
+    assert_eq!(page.json("!!document.getElementById('d')"), Value::from(true));
+    let errors = super::script_sizes_tests::console_errors(&page.engine, page.view, 0);
+    assert_eq!(errors, ["Not written: a document may write 24 MiB and 5000 scripts, and this one has."]);
+    assert_eq!(crate::script_sizes::ScriptSizeLimits::default().script, rustkit_bindings::MAX_WRITTEN_BYTES);
+}
+
 /// A script that was written and throws, or is stopped at the budget, leaves the rest of the page.
 #[test]
 fn the_page_goes_on_after_a_written_script_that_is_stopped() {

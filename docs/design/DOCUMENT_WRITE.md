@@ -57,8 +57,9 @@ already, and is read at once: a script that stands before it runs first.
 ## Limits
 
 They count work, not time, for one document: `MAX_WRITTEN_BYTES`, `MAX_WRITTEN_SCRIPTS` (`rustkit-bindings/src/dom/written.rs`),
-and 21 writes inside each other as in Chrome (`MAX_DEPTH`, `rustkit-dom/src/writing.rs`). A page that reaches the first two gets an
-`unsupported` event, `write (too much written)`. A script that is stopped at its budget, or a panic, in the middle of a
+and 21 writes inside each other as in Chrome (`MAX_DEPTH`, `rustkit-dom/src/writing.rs`). A page that reaches the first two gets one
+error on its console and an `unsupported` event, `write (too much written)`. The bytes are 24 MiB because one script may have as many
+(`script_sizes.rs`): a written script is then never over that limit, and needs no check of its own. A script that is stopped at its budget, or a panic, in the middle of a
 write ends the parser: what was read and the rest of the page stay.
 
 A text node that is written ends at 65,536 UTF-16 units and the next one begins, as in Chrome (not in a `<style>`): so the work

@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 /// What one document may write, whatever the time it takes: a script that writes without an end is stopped by the work.
-pub const MAX_WRITTEN_BYTES: usize = 32 << 20;
+/// The bytes are those one script may have (`script_sizes` in rustkit-engine), so no written script is larger than that.
+pub const MAX_WRITTEN_BYTES: usize = 24 << 20;
 pub const MAX_WRITTEN_SCRIPTS: usize = 5_000;
 /// How much of the text that waits for a script is looked through for others to fetch.
 const MAX_LOOKED_AHEAD: usize = 64 << 10;
