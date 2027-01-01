@@ -162,6 +162,9 @@ struct MseAudio {
     asc: Vec<u8>,
     /// Frames are queued up to here (the end of the last one queued).
     fed_to: f64,
+    /// `(start_pts, end_pts)` of each enqueued `CMSampleBuffer` batch so future cuts can
+    /// call `flushFromSourceTime` on an exact sample-buffer boundary without overlap.
+    batches: std::collections::VecDeque<(f64, f64)>,
     /// The position at the last tick: a seek back is a flush.
     last_t: f64,
     /// The element's seek count when it was last fed: any seek since is a flush.
@@ -241,16 +244,72 @@ impl MseAudio {
         AudioStart::Waiting
     }
 
-    /// Whether what is queued is not what plays from `t` on: a seek, a jump back, a position past
-    /// all of it, sound that left the buffers (from `cut` on), or a clock that ran on over sound
-    /// that was not there (the data ran out, or a pause, while the page's thread was busy).
-    fn must_refill(&self, t: f64, seeks: u64, cut: Option<f64>) -> bool {
-        self.seeks != seeks
+    /// How to reconcile the renderer's queued audio against playback position `t` and any
+    /// `cut` from `remove()` or an overlapping append.
+    fn refill_kind(&mut self, t: f64, seeks: u64, cut: Option<f64>) -> AudioRefill {
+        while self.batches.front().is_some_and(|&(_, end)| end <= t - 0.5) {
+            self.batches.pop_front();
+        }
+        if self.seeks != seeks
             || t + 0.05 < self.last_t
             || t > self.fed_to + 0.05
-            || cut.is_some_and(|at| at < self.fed_to)
             || self.out.time() > t + 0.25
+        {
+            return AudioRefill::Full;
+        }
+        let Some(at) = cut.filter(|at| *at < self.fed_to) else {
+            return AudioRefill::None;
+        };
+        let flush_at = self
+            .batches
+            .iter()
+            .find(|&&(_, end)| end > at + 1e-6)
+            .map(|&(start, _)| start)
+            .unwrap_or(at);
+        if self.running && flush_at >= t + 0.25 {
+            AudioRefill::From(flush_at)
+        } else {
+            AudioRefill::Full
+        }
     }
+
+    /// Tries a seamless partial flush from `flush_at` (keeping playback running uninterrupted),
+    /// returning `true` on success or `false` if the caller must fall back to a full `seek(t)`.
+    fn try_flush_from(&mut self, flush_at: f64) -> bool {
+        if !self.out.flush_from(flush_at) {
+            return false;
+        }
+        #[cfg(all(test, feature = "headless"))]
+        AUDIO_FLUSHES.with(|c| c.set(c.get() + 1));
+        while self.batches.back().is_some_and(|&(start, _)| start >= flush_at - 1e-6) {
+            self.batches.pop_back();
+        }
+        self.fed_to = flush_at;
+        true
+    }
+
+    fn enqueue_new(&mut self, frames: &[&CodedFrame]) {
+        let fed_to = self.fed_to;
+        let fresh: Vec<&CodedFrame> = frames
+            .iter()
+            .copied()
+            .filter(|f| f.pts >= fed_to - 1e-6)
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        let _ = self.out.enqueue_batches(&fresh, |start, end| {
+            self.batches.push_back((start, end));
+            self.fed_to = end;
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+enum AudioRefill {
+    None,
+    Full,
+    From(f64),
 }
 
 #[cfg(target_os = "macos")]
@@ -540,8 +599,8 @@ enum Stage {
         changed: bool,
         /// The display-list key its frames are posted under.
         key: MseFrameKey,
-        /// The presentation time of the frame shown, once one is.
-        shown: Option<f64>,
+        /// The unique frame number (`CodedFrame::nr`) of the frame shown, once one is.
+        shown: Option<u64>,
         /// A decoded frame was posted (the stream has decoded once).
         presented: bool,
         /// The video decoder, once a frame was decoded.
@@ -1070,9 +1129,15 @@ impl MediaElements {
             if *audio_failed {
                 continue;
             }
-            // Flushed, fed again from the position.
+            // Reconcile queued audio against seeks, clock drift, and removed/replaced ranges.
             let cut = cut(*id, t);
-            let jumped = audio.as_ref().is_some_and(|a| a.must_refill(t, seeks, cut));
+            let jumped = match audio.as_mut().map(|a| a.refill_kind(t, seeks, cut)) {
+                Some(AudioRefill::Full) => true,
+                Some(AudioRefill::From(flush_at)) => {
+                    !audio.as_mut().is_some_and(|a| a.try_flush_from(flush_at))
+                }
+                _ => false,
+            };
             let ahead = MSE_AUDIO_AHEAD * f64::from(rate.clamp(1.0, 2.0));
             let mut has_audio = false;
             let from = match audio.as_ref() {
@@ -1102,6 +1167,7 @@ impl MediaElements {
                                 out,
                                 asc: asc.clone(),
                                 fed_to: from,
+                                batches: std::collections::VecDeque::new(),
                                 last_t: t,
                                 seeks,
                                 running: false,
@@ -1125,16 +1191,12 @@ impl MediaElements {
                     #[cfg(all(test, feature = "headless"))]
                     AUDIO_FLUSHES.with(|c| c.set(c.get() + 1));
                     a.out.seek(t);
+                    a.batches.clear();
                     a.fed_to = from;
                     a.running = false;
                 }
-                let fed_to = a.fed_to;
-                let frames = if hold { &[][..] } else { frames };
-                for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
-                    if a.out.enqueue(frame).is_err() {
-                        break;
-                    }
-                    a.fed_to = frame.pts + frame.duration;
+                if !hold {
+                    a.enqueue_new(frames);
                 }
                 if a.out.take_stopped() {
                     a.running = false;
@@ -1268,7 +1330,7 @@ impl MediaElements {
     /// decode error ([`MediaElements::mse_decode_error`]).
     pub(crate) fn show_mse_frames(
         &mut self,
-        with_video: impl Fn(u32, f64, Option<f64>, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
+        with_video: impl Fn(u32, f64, Option<u64>, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
@@ -1288,10 +1350,11 @@ impl MediaElements {
                 continue;
             }
             with_video(*id, e.state.current_time, *shown, &mut |codec, gop, shown_idx, pts| {
-                if *shown == Some(pts) {
+                let nr = gop.get(shown_idx).map(|f| f.nr);
+                if nr.is_some() && *shown == nr {
                     return;
                 }
-                *shown = Some(pts);
+                *shown = nr;
                 match decode_shown(decoder, codec, gop, shown_idx, pts) {
                     Ok(Some(picture)) => {
                         post_frame(key.as_str(), picture);

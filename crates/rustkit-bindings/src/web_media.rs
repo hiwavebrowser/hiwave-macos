@@ -147,12 +147,12 @@ impl MediaStore {
     }
 
     /// Like [`Self::with_mse_video`], returning `None` without allocating a GOP slice when
-    /// the frame at `t` has the same presentation time as `skip_pts`.
+    /// the frame at `t` has the same unique frame number as `skip_nr`.
     pub(crate) fn with_mse_video_if_changed<R>(
         &self,
         id: u32,
         t: f64,
-        skip_pts: Option<f64>,
+        skip_nr: Option<u64>,
         f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         let buffer = self
@@ -161,7 +161,7 @@ impl MediaStore {
             .iter()
             .flatten()
             .find(|b| b.codec(true).is_some())?;
-        if skip_pts.is_some() && buffer.video_pts_at(t) == skip_pts {
+        if skip_nr.is_some() && buffer.video_nr_at(t) == skip_nr {
             return None;
         }
         let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;

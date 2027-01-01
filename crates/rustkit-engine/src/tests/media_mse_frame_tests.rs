@@ -256,6 +256,47 @@ fn a_seek_to_the_same_time_paints_the_frame_that_took_the_others_place() {
     assert!(near(after, [255, 0, 0]), "frame 0, moved to 0.5 s: {after:?}");
 }
 
+/// Replacing the frame at the current playback position paints the new frame immediately,
+/// even without a seek (tracked by `CodedFrame::nr` rather than `pts`).
+#[test]
+fn replacing_the_shown_frame_without_seeking_paints_the_new_frame() {
+    let mut page = Page::open();
+    let near = |got: [u8; 3], want: [u8; 3]| {
+        got.iter()
+            .zip(want)
+            .all(|(g, w)| i32::from(g.abs_diff(w)) <= 2 * TOLERANCE)
+    };
+    let sample_center = |page: &mut Page| {
+        let (width, rows) = page.pixels();
+        let at = (24 * width + 32) * 3;
+        [rows[at], rows[at + 1], rows[at + 2]]
+    };
+    assert_eq!(
+        page.run(
+            "const rig = new Rig(); window.__rig = rig; await rig.open(); rig.add(AV); \
+             await rig.append(0, '/av/init.mp4'); await rig.append(0, '/av/seg1.m4s'); \
+             const seeked = rig.until('seeked', 3000); rig.v.currentTime = 0.55; await seeked; \
+             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); \
+             return rig.v.currentTime;"
+        ),
+        0.55
+    );
+    let before = sample_center(&mut page);
+    assert!(near(before, [255, 0, 255]), "frame 5 before replace: {before:?}");
+    // Overwrite [0.5, 1.5) with frame 0 (red) without touching currentTime.
+    assert_eq!(
+        page.run(
+            "const rig = window.__rig; rig.sbs[0].timestampOffset = 0.5; \
+             await rig.append(0, '/av/seg1.m4s'); \
+             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); \
+             return rig.v.currentTime;"
+        ),
+        0.55
+    );
+    let after = sample_center(&mut page);
+    assert!(near(after, [255, 0, 0]), "replacement frame 0 without seek: {after:?}");
+}
+
 #[test]
 fn a_frame_covers_a_wider_box() {
     check("seg1-2-seek-1.55-cover");

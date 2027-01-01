@@ -1434,8 +1434,8 @@ impl Engine {
     /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
     /// video failed to decode is told, so it takes no more appends.
     pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
-        media.show_mse_frames(|source, t, skip_pts, f| {
-            bindings.with_mse_video_if_changed(source, t, skip_pts, |codec, gop, shown_idx, pts| {
+        media.show_mse_frames(|source, t, skip_nr, f| {
+            bindings.with_mse_video_if_changed(source, t, skip_nr, |codec, gop, shown_idx, pts| {
                 f(codec, gop, shown_idx, pts)
             });
         });

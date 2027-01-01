@@ -165,3 +165,54 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let decoded = decoder.as_ref().unwrap().decoded;
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }
+
+/// Replacing an earlier frame in the fed prefix (not just `gop[fed - 1]`) still restarts the run.
+#[test]
+fn a_mid_gop_frame_replacement_restarts_the_run() {
+    let buffer = stream("b1080");
+    let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
+    let mut frames: Vec<CodedFrame> = gop.into_iter().cloned().collect();
+    let mut decoder = None;
+    {
+        let refs: Vec<&CodedFrame> = frames.iter().collect();
+        let at5 = refs.iter().position(|f| (f.pts * 10.0).round() as usize == 5).unwrap();
+        assert_eq!(shown(decode_shown(&mut decoder, codec, &refs, at5, refs[at5].pts).unwrap()), Some(5));
+    }
+    let fed_before = decoder.as_ref().unwrap().fed;
+    let decoded_before = decoder.as_ref().unwrap().decoded;
+    assert!(fed_before >= 3, "need at least 3 fed frames, got {fed_before}");
+    // Replace an interior frame (index 1), leaving sync (index 0) and last fed (fed_before - 1) intact.
+    frames[1].nr = frames[1].nr.wrapping_add(1_000_000);
+    let refs: Vec<&CodedFrame> = frames.iter().collect();
+    let at6 = refs.iter().position(|f| (f.pts * 10.0).round() as usize == 6).unwrap();
+    assert_eq!(shown(decode_shown(&mut decoder, codec, &refs, at6, refs[at6].pts).unwrap()), Some(6));
+    assert!(
+        decoder.as_ref().unwrap().decoded >= decoded_before + at6 + 1,
+        "mid-GOP replacement must restart from sync (decoded {} -> {})",
+        decoded_before,
+        decoder.as_ref().unwrap().decoded
+    );
+}
+
+/// Switching GOPs mid-reorder flushes VideoToolbox's internal DPB so no stale frame from the
+/// first GOP leaks into the second GOP's decode output.
+#[test]
+fn switching_gop_mid_reorder_flushes_stale_dpb_frames() {
+    let buffer = stream("b1080");
+    let (codec, gop1, _, _) = buffer.video_gop(0.05).expect("GOP 1");
+    let (_, gop2, _, _) = buffer.video_gop(1.05).expect("GOP 2");
+    let mut decoder = None;
+    // Decode just past the sync frame of GOP 1 so B-frame references sit in VideoToolbox's DPB.
+    let _ = decode_shown(&mut decoder, codec, &gop1, 1, gop1[1].pts).expect("gop1 frame 1");
+    // Jump abruptly into GOP 2: restart() must flush_discard() GOP 1's delayed pictures.
+    let at0 = gop2.iter().position(|f| (f.pts * 10.0).round() as usize == 10).unwrap();
+    assert_eq!(
+        shown(decode_shown(&mut decoder, codec, &gop2, at0, gop2[at0].pts).expect("gop2 frame 0")),
+        Some(0)
+    );
+    // No pictures from GOP 1 (pts < 1.0) may remain buffered inside the decoder.
+    assert!(
+        decoder.as_ref().unwrap().pictures.iter().all(|(pts, _)| *pts >= 0.99),
+        "stale GOP 1 picture leaked into GOP 2"
+    );
+}

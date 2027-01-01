@@ -120,6 +120,21 @@ fn removed_sound_is_not_heard() {
 }
 
 #[test]
+fn future_remove_beyond_ring_buffer_flushes_without_restarting() {
+    let mut page = playing(3);
+    script(&mut page, "window.cut = r.v.currentTime + 3.5; r.sbs[0].remove(cut, 100)");
+    run(&mut page, 300);
+    let (cut, (queued, runs, _)) = (number(&mut page, "cut"), queue(&page).expect("an output"));
+    assert!(runs, "playback stays running continuously");
+    assert!(queued < cut + 0.05, "cut at {cut}, queued up to {queued}");
+    assert_eq!(
+        (flushes(), starts()),
+        (1, 1),
+        "future remove beyond ring buffer must flush seamlessly without restarting"
+    );
+}
+
+#[test]
 fn replaced_sound_is_not_heard() {
     let mut page = playing(3);
     let (before, ..) = queue(&page).expect("an output");
@@ -130,9 +145,15 @@ fn replaced_sound_is_not_heard() {
          for (let s = 1; s <= 4; s++) await r.append(0, '/a22s/seg' + s + '.m4s'); window.ready = true; })()",
     );
     until(&mut page, "ready");
-    run(&mut page, 60);
-    let (queued, ..) = queue(&page).expect("an output");
+    run(&mut page, 300);
+    let (queued, runs, _) = queue(&page).expect("an output");
+    assert!(runs, "playback stays running through future rendition switch");
     assert!(before > 4.1 && queued < 4.1, "queued up to {before}, then {queued}");
+    assert_eq!(
+        (flushes(), starts()),
+        (1, 1),
+        "future rendition switch must flush seamlessly without restarting"
+    );
 }
 
 #[test]

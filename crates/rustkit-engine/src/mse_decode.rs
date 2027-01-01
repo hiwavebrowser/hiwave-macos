@@ -11,9 +11,10 @@ use rustkit_media::mse::CodedFrame;
 pub(crate) struct MseDecoder {
     config: Codec,
     vt: rustkit_media::vt::VideoDecoder,
-    /// The number of the sync frame the frames fed so far start at, and of the last one fed.
+    /// The number of the sync frame the frames fed so far start at, and the frame numbers
+    /// of every frame fed in this GOP so any mid-GOP replacement triggers a clean restart.
     sync: u64,
-    last: u64,
+    fed_nrs: Vec<u64>,
     /// How many frames of that GOP were fed.
     fed: usize,
     /// The last time asked for in this GOP, shown or not: what is before it is gone.
@@ -30,9 +31,12 @@ pub(crate) struct MseDecoder {
 
 #[cfg(target_os = "macos")]
 impl MseDecoder {
-    /// Decode the GOP from its sync frame again.
+    /// Decode the GOP from its sync frame again, flushing VideoToolbox's internal
+    /// B-frame reorder DPB so stale reference pictures cannot leak into subsequent decodes.
     fn restart(&mut self) {
+        self.vt.flush_discard();
         self.fed = 0;
+        self.fed_nrs.clear();
         self.dropped.clear();
         for (_, old) in self.pictures.drain(..) {
             rustkit_media::host::recycle_frame_buffer(old.rgba);
@@ -114,7 +118,7 @@ pub(crate) fn decode_shown(
             config: codec.clone(),
             vt,
             sync,
-            last: sync,
+            fed_nrs: Vec::new(),
             fed: 0,
             last_pts: f64::NEG_INFINITY,
             pictures: Vec::new(),
@@ -127,8 +131,13 @@ pub(crate) fn decode_shown(
         return Ok(None);
     };
     let near = |t: f64| (t - pts).abs() < 1e-3;
-    // Another GOP, or this one with other frames in the place of those fed (an append over them, a removal).
-    if d.sync != sync || (d.fed > 0 && gop.get(d.fed - 1).is_none_or(|f| f.nr != d.last)) {
+    // Another GOP, or this one with any fed frame replaced/removed (including mid-GOP).
+    let prefix_changed = d.fed > gop.len()
+        || gop[..d.fed]
+            .iter()
+            .zip(&d.fed_nrs)
+            .any(|(f, nr)| f.nr != *nr);
+    if d.sync != sync || prefix_changed {
         d.sync = sync;
         d.last_pts = f64::NEG_INFINITY;
         d.restart();
@@ -147,7 +156,7 @@ pub(crate) fn decode_shown(
         while d.fed < need {
             let batch = &gop[d.fed..need.min(d.fed + MSE_PICTURES_KEPT)];
             d.fed += batch.len();
-            d.last = gop[d.fed - 1].nr;
+            d.fed_nrs.extend(batch.iter().map(|f| f.nr));
             #[cfg(test)]
             {
                 d.decoded += batch.len();
@@ -169,7 +178,7 @@ pub(crate) fn decode_shown(
         while d.fed < limit && !d.pictures.iter().any(|(t, _)| near(*t)) {
             let frame = gop[d.fed];
             d.fed += 1;
-            d.last = frame.nr;
+            d.fed_nrs.push(frame.nr);
             #[cfg(test)]
             {
                 d.decoded += 1;

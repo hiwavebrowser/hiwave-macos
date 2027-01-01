@@ -213,22 +213,36 @@ impl VideoFrames {
 }
 
 /// Bounded recycled pixel-buffer pool so 30-60 fps video decode does not repeatedly
-/// `mmap`/`munmap` 8-33 MiB RGBA/BGRA buffers on every frame. Holds at most 4 buffers
-/// of the active frame byte length and is cleared when all video elements detach.
+/// `mmap`/`munmap` 8-33 MiB RGBA/BGRA buffers on every frame. Holds up to 12 buffers
+/// (capped at 128 MiB total) of the active frame byte length and is cleared when all
+/// video elements detach.
 static FRAME_BUFFER_POOL: std::sync::LazyLock<Mutex<Vec<Vec<u8>>>> =
     std::sync::LazyLock::new(Default::default);
-const MAX_POOLED_FRAME_BUFFERS: usize = 4;
+const MAX_POOLED_FRAME_BUFFERS: usize = 12;
+const MAX_POOLED_FRAME_BYTES: usize = 128 * 1024 * 1024;
 
-/// Acquire a recycled `Vec<u8>` of exact length `len` (or allocate one if the pool has none).
-pub fn take_frame_buffer(len: usize) -> Vec<u8> {
+/// Acquire a recycled, empty `Vec<u8>` with capacity at least `cap` (or allocate one
+/// without zero-filling it). Used by pixel-copy paths that overwrite every byte,
+/// eliminating an 8–33 MiB `memset(0)` on every video frame.
+pub fn take_frame_buffer_empty(cap: usize) -> Vec<u8> {
     if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
-        if let Some(pos) = pool.iter().position(|b| b.capacity() >= len && b.capacity() <= len.saturating_mul(2)) {
+        if let Some(pos) = pool
+            .iter()
+            .position(|b| b.capacity() >= cap && b.capacity() <= cap.saturating_mul(2))
+        {
             let mut buf = pool.swap_remove(pos);
-            buf.resize(len, 0);
+            buf.clear();
             return buf;
         }
     }
-    vec![0u8; len]
+    Vec::with_capacity(cap)
+}
+
+/// Acquire a recycled `Vec<u8>` of exact length `len` (or allocate one if the pool has none).
+pub fn take_frame_buffer(len: usize) -> Vec<u8> {
+    let mut buf = take_frame_buffer_empty(len);
+    buf.resize(len, 0);
+    buf
 }
 
 /// Return a finished video pixel buffer to the pool for reuse on the next decoded frame.
@@ -240,7 +254,10 @@ pub fn recycle_frame_buffer(mut buf: Vec<u8>) {
         // Keep only buffers matching the active frame size so resolution switches don't retain stale slabs.
         let cap = buf.capacity();
         pool.retain(|b| b.capacity() == cap);
-        if pool.len() < MAX_POOLED_FRAME_BUFFERS {
+        let pooled_bytes: usize = pool.iter().map(Vec::capacity).sum();
+        if pool.len() < MAX_POOLED_FRAME_BUFFERS
+            && pooled_bytes.saturating_add(cap) <= MAX_POOLED_FRAME_BYTES
+        {
             buf.clear();
             pool.push(buf);
         }
@@ -260,14 +277,16 @@ pub fn clear_frame_buffer_pool() {
 pub fn copy_bgra_tight(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
     let row_bytes = width * 4;
     let total = row_bytes * height;
-    let mut out = take_frame_buffer(total);
+    if total == 0 {
+        return Vec::new();
+    }
+    let mut out = take_frame_buffer_empty(total);
     if stride == row_bytes {
-        out.copy_from_slice(&bgra[..total]);
+        out.extend_from_slice(&bgra[..total]);
         return out;
     }
-    for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
-        let src_row = &bgra[y * stride..y * stride + row_bytes];
-        dst_row.copy_from_slice(src_row);
+    for row in bgra.chunks(stride).take(height) {
+        out.extend_from_slice(&row[..row_bytes]);
     }
     out
 }
@@ -303,6 +322,36 @@ mod tests {
         assert_eq!(reused.len(), len);
         assert_eq!(reused.as_ptr(), ptr, "pooled video frame buffer should reuse allocation");
         recycle_frame_buffer(reused);
+        clear_frame_buffer_pool();
+    }
+
+    #[test]
+    fn frame_buffer_pool_reuses_without_zeroing_and_caps_bytes() {
+        clear_frame_buffer_pool();
+        let width = 128;
+        let height = 128;
+        let total = width * height * 4;
+        let src = vec![0x5a_u8; total];
+        let first = copy_bgra_tight(&src, width, height, width * 4);
+        let ptr = first.as_ptr();
+        assert_eq!(first, src);
+        recycle_frame_buffer(first);
+        let second = copy_bgra_tight(&src, width, height, width * 4);
+        assert_eq!(second.as_ptr(), ptr);
+        assert_eq!(second, src);
+        recycle_frame_buffer(second);
+
+        // Byte cap prevents unbounded retention of huge 4K-sized slabs.
+        clear_frame_buffer_pool();
+        let big = 32 * 1024 * 1024;
+        let mut ptrs = Vec::new();
+        for _ in 0..6 {
+            let b = Vec::with_capacity(big);
+            ptrs.push(b.as_ptr());
+            recycle_frame_buffer(b);
+        }
+        let pooled = FRAME_BUFFER_POOL.lock().unwrap().len();
+        assert!(pooled <= MAX_POOLED_FRAME_BYTES / big && pooled > 0, "pooled={pooled}");
         clear_frame_buffer_pool();
     }
 

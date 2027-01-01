@@ -24,13 +24,20 @@ use objc2_core_audio_types::{
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    kCMTimeInvalid, CMAudioFormatDescriptionCreate,
-    CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMFormatDescription, CMSampleBuffer,
+    kCMBlockBufferAssureMemoryNowFlag, kCMTimeInvalid, CMAudioFormatDescriptionCreate,
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMBlockBuffer, CMFormatDescription,
+    CMSampleBuffer,
 };
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// Maximum contiguous AAC packets packed into one `CMSampleBuffer` (~170–185 ms at
+/// 44.1/48 kHz). Cuts CoreMedia/ObjC allocation and enqueue calls by ~8x while keeping
+/// future `flushFromSourceTime` boundaries granular.
+const MAX_BATCH_PACKETS: usize = 8;
 
 /// The sampling frequencies an AudioSpecificConfig indexes (ISO 14496-3 1.6.3.4).
 const RATES: [u32; 13] = [
@@ -326,6 +333,127 @@ impl AacOutput {
         objc2::rc::autoreleasepool(|_| self.enqueue_inner(frame))
     }
 
+    /// Queues `frames` packed into contiguous multi-packet `CMSampleBuffer`s (up to 8
+    /// packets per buffer, breaking on timestamp gaps > 5 ms). Calls `on_batch(start, end)`
+    /// for each `CMSampleBuffer` enqueued so callers can target exact sample-buffer
+    /// boundaries with [`Self::flush_from`].
+    pub fn enqueue_batches(
+        &self,
+        frames: &[&CodedFrame],
+        mut on_batch: impl FnMut(f64, f64),
+    ) -> Result<(), VtError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
+        objc2::rc::autoreleasepool(|_| {
+            let mut i = 0;
+            while i < frames.len() {
+                let first = frames[i];
+                let mut end = i + 1;
+                let mut total_bytes = first.data.len();
+                let mut prev_end = first.pts + first.duration;
+                while end < frames.len() && end - i < MAX_BATCH_PACKETS {
+                    let next = frames[end];
+                    if (next.pts - prev_end).abs() > 0.005 {
+                        break;
+                    }
+                    total_bytes += next.data.len();
+                    prev_end = next.pts + next.duration;
+                    end += 1;
+                }
+                let batch = &frames[i..end];
+                if batch.len() == 1 {
+                    self.enqueue_inner(batch[0])?;
+                } else {
+                    self.enqueue_packed(batch, total_bytes)?;
+                }
+                on_batch(first.pts, prev_end);
+                i = end;
+            }
+            Ok(())
+        })
+    }
+
+    fn enqueue_packed(&self, batch: &[&CodedFrame], total_bytes: usize) -> Result<(), VtError> {
+        if total_bytes == 0 || batch.is_empty() {
+            return Err(VtError::Os("CMBlockBufferCreateWithMemoryBlock", 0));
+        }
+        let mut block: *mut CMBlockBuffer = ptr::null_mut();
+        // SAFETY: CoreMedia allocates `total_bytes` contiguously; `block` is a local out-ptr.
+        let status = unsafe {
+            CMBlockBuffer::create_with_memory_block(
+                None,
+                ptr::null_mut(),
+                total_bytes,
+                None,
+                ptr::null(),
+                0,
+                total_bytes,
+                kCMBlockBufferAssureMemoryNowFlag,
+                NonNull::from(&mut block),
+            )
+        };
+        // SAFETY: own the Create result immediately so it releases even if status != 0.
+        let block = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
+        let block = block
+            .filter(|_| status == 0)
+            .ok_or(VtError::Os("CMBlockBufferCreateWithMemoryBlock", status))?;
+        let mut descs = [AudioStreamPacketDescription {
+            mStartOffset: 0,
+            mVariableFramesInPacket: 0,
+            mDataByteSize: 0,
+        }; MAX_BATCH_PACKETS];
+        let mut offset = 0usize;
+        for (slot, frame) in descs.iter_mut().zip(batch.iter()) {
+            let len = frame.data.len();
+            if len > 0 {
+                // SAFETY: `offset + len <= total_bytes` by construction and `frame.data` is valid.
+                let status = unsafe {
+                    CMBlockBuffer::replace_data_bytes(
+                        NonNull::new_unchecked(frame.data.as_ptr() as *mut c_void),
+                        &block,
+                        offset,
+                        len,
+                    )
+                };
+                if status != 0 {
+                    return Err(VtError::Os("CMBlockBufferReplaceDataBytes", status));
+                }
+            }
+            *slot = AudioStreamPacketDescription {
+                mStartOffset: offset as i64,
+                mVariableFramesInPacket: 0,
+                mDataByteSize: len as u32,
+            };
+            offset += len;
+        }
+        let mut sample: *mut CMSampleBuffer = ptr::null_mut();
+        // SAFETY: `descs` holds `batch.len()` entries alive for the call.
+        let status = unsafe {
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                None,
+                &block,
+                &self.format,
+                batch.len() as isize,
+                cm_time(batch[0].pts),
+                descs.as_ptr(),
+                NonNull::from(&mut sample),
+            )
+        };
+        let sample = NonNull::new(sample)
+            .filter(|_| status == 0)
+            .ok_or(VtError::Os(
+                "CMAudioSampleBufferCreateReadyWithPacketDescriptions",
+                status,
+            ))?;
+        // SAFETY: `sample` is ours to release; the renderer retains what it queues.
+        unsafe {
+            let sample = CFRetained::from_raw(sample);
+            self.renderer.enqueueSampleBuffer(&sample);
+        }
+        Ok(())
+    }
+
     fn enqueue_inner(&self, frame: &CodedFrame) -> Result<(), VtError> {
         let block = block_buffer(&frame.data)?;
         let packet = AudioStreamPacketDescription {
@@ -404,6 +532,37 @@ impl AacOutput {
         self.clock.run(0.0, time);
         // SAFETY: plain call.
         unsafe { self.renderer.flush() };
+    }
+
+    /// Flushes enqueued sample buffers with presentation timestamps at or after `time`
+    /// without pausing or interrupting playback of audio already buffered before `time`.
+    /// Returns `true` when AVFoundation confirmed the partial flush, or `false` when the
+    /// target was too close to the playhead (or timed out) so the caller should fall back
+    /// to [`Self::seek`].
+    pub fn flush_from(&self, time: f64) -> bool {
+        objc2::rc::autoreleasepool(|_| {
+            let done = Arc::new((Mutex::new(None::<bool>), Condvar::new()));
+            let signal = Arc::clone(&done);
+            let block = block2::RcBlock::new(move |succeeded: objc2::runtime::Bool| {
+                let (lock, cvar) = &*signal;
+                if let Ok(mut guard) = lock.lock() {
+                    *guard = Some(succeeded.as_bool());
+                    cvar.notify_one();
+                }
+            });
+            // SAFETY: `block` captures only `Arc<(Mutex<_>, Condvar)>` (`Send + Sync`),
+            // satisfying AVFoundation's sendable completion-handler contract.
+            unsafe {
+                self.renderer
+                    .flushFromSourceTime_completionHandler(cm_time(time), &block);
+            }
+            let (lock, cvar) = &*done;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let (guard, _) = cvar
+                .wait_timeout_while(guard, Duration::from_millis(250), |res| res.is_none())
+                .unwrap_or_else(|e| e.into_inner());
+            guard.unwrap_or(false)
+        })
     }
 
     /// The renderer is decoding what it was given (not failed, not idle).
@@ -674,6 +833,65 @@ mod tests {
         );
         out.pause();
         assert!(!out.failed());
+    }
+
+    #[test]
+    fn batched_enqueue_and_seamless_flush_from_keep_playing() {
+        let sb = audio();
+        let Some(Codec::Aac(asc)) = sb.codec(false) else {
+            panic!("no AAC track")
+        };
+        let out = AacOutput::new(asc).unwrap();
+        out.set_muted(true);
+        // Build 12 seconds (3x the 4s fixture) so the renderer has a realistic 10s+ reserve.
+        let base = sb.frames(false);
+        let mut long_frames = Vec::with_capacity(base.len() * 3);
+        for k in 0..3 {
+            let off = 4.0 * k as f64;
+            for f in base {
+                let mut c = f.clone();
+                c.pts += off;
+                c.dts += off;
+                long_frames.push(c);
+            }
+        }
+        let frames: Vec<&CodedFrame> = long_frames.iter().collect();
+        let mut batches = Vec::new();
+        out.enqueue_batches(&frames, |start, end| batches.push((start, end)))
+            .unwrap();
+        assert!(
+            batches.len() < frames.len() / 4,
+            "expected batched buffers, got {} for {} frames",
+            batches.len(),
+            frames.len()
+        );
+        assert!(until(|| out.rendering()));
+        assert!(out.set_rate_at(1.0, 0.0));
+        assert!(until(|| out.time() > 0.1));
+        // Target beyond CoreAudio's ~2 s pre-decoded hardware ring buffer so
+        // `flushFromSourceTime` trims the future queue without interrupting playback.
+        let cut_batch = batches
+            .iter()
+            .find(|&&(start, _)| start >= 3.0)
+            .expect("batch at >= 3.0s")
+            .0;
+        let before = out.time();
+        assert!(
+            out.flush_from(cut_batch),
+            "future flushFromSourceTime at {cut_batch:.3}s (now {:.3}s) should succeed",
+            before
+        );
+        // Clock stays running continuously without pause or jump back.
+        assert_eq!(out.rate(), 1.0);
+        let tail: Vec<&CodedFrame> = frames
+            .iter()
+            .copied()
+            .filter(|f| f.pts >= cut_batch - 1e-6)
+            .collect();
+        out.enqueue_batches(&tail, |_, _| {}).unwrap();
+        assert!(until(|| out.time() > before + 0.15));
+        assert!(!out.failed());
+        out.pause();
     }
 
     /// The window's thread stops the output while the page's is busy, or just starting it.

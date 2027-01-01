@@ -697,6 +697,15 @@ impl SourceBuffer {
         Some(track.frames[idx].pts)
     }
 
+    /// Unique frame number of the video frame shown at `t`, with zero allocations.
+    /// Returns `None` when no buffered range covers `t`. Unlike [`Self::video_pts_at`],
+    /// this changes when script replaces a frame at the same presentation time.
+    pub fn video_nr_at(&self, t: f64) -> Option<u64> {
+        let track = self.tracks.iter().find(|t| t.video)?;
+        let idx = find_video_frame_idx(track, t)?;
+        Some(track.frames[idx].nr)
+    }
+
     /// Full GOP slice containing the video frame at `t`: the decoder configuration, all
     /// frames from the sync frame through the end of that GOP (before the next sync frame)
     /// in decode order, the decode-order index of the shown frame within the slice, and

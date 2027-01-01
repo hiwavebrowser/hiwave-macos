@@ -10,7 +10,9 @@ use crate::mse::CodedFrame;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFRetained, CFString};
+use objc2_core_foundation::{
+    kCFBooleanTrue, CFDictionary, CFMutableDictionary, CFRetained, CFString,
+};
 use objc2_core_media::{
     kCMBlockBufferAssureMemoryNowFlag, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime,
@@ -22,13 +24,17 @@ use objc2_core_video::{
     kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
     kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
     kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA, CVImageBuffer,
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
     CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
-use objc2_video_toolbox::{VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession};
+use objc2_video_toolbox::{
+    kVTDecompressionPropertyKey_RealTime, VTDecodeFrameFlags, VTDecodeInfoFlags,
+    VTDecompressionSession, VTSessionSetProperty,
+};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -194,6 +200,19 @@ impl VideoDecoder {
             .ok_or(VtError::Os("VTDecompressionSessionCreate", status))?;
         // SAFETY: as above.
         let session = unsafe { CFRetained::from_raw(session) };
+        // Hint Apple Silicon's Media Engine that this session serves live playback rather
+        // than offline transcoding. Best-effort: unsupported environments ignore it.
+        // SAFETY: `session` is a live `VTDecompressionSession` (`VTSession` = `CFType`) and
+        // `kCFBooleanTrue` is a static `CFBoolean`.
+        unsafe {
+            if let Some(cf_true) = kCFBooleanTrue {
+                let _ = VTSessionSetProperty(
+                    session.as_ref(),
+                    kVTDecompressionPropertyKey_RealTime,
+                    Some(cf_true.as_ref()),
+                );
+            }
+        }
         Ok(VideoDecoder {
             format,
             session,
@@ -399,6 +418,27 @@ impl VideoDecoder {
         Ok(frames)
     }
 
+    /// Flushes and discards any delayed frames held in VideoToolbox's internal B-frame
+    /// reorder DPB without converting or copying pixels. Used before restarting a GOP on
+    /// seek, GOP switch, or frame replacement so stale pictures cannot leak out later.
+    pub fn flush_discard(&mut self) {
+        objc2::rc::autoreleasepool(|_| {
+            self.min_pts_bits
+                .store(f64::INFINITY.to_bits(), Ordering::Relaxed);
+            // SAFETY: `self.session` is live; setting `min_pts_bits` to `+inf` ensures
+            // retained output handlers discard flushed buffers without locking or copying.
+            unsafe {
+                let _ = self.session.finish_delayed_frames();
+                let _ = self.session.wait_for_asynchronous_frames();
+            }
+            self.failed.store(0, Ordering::Relaxed);
+            let mut queued = self.out.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, old) in queued.drain(..) {
+                crate::host::recycle_frame_buffer(old.rgba);
+            }
+        });
+    }
+
     fn sample(&self, frame: &CodedFrame) -> Result<CFRetained<CMSampleBuffer>, VtError> {
         let len = frame.data.len();
         let block = block_buffer(&frame.data)?;
@@ -535,12 +575,24 @@ fn with_default_colour(
     }
 }
 
-/// Pixel buffers in BGRA, the format the frame path reads (§3.3).
+/// Pixel buffers in IOSurface-backed, Metal-compatible BGRA, matching `avf_host` (§3.3).
 fn bgra_attributes() -> Retained<NSDictionary<NSString, AnyObject>> {
-    // SAFETY: CFString and NSString are toll-free bridged; the key is static.
-    let key = unsafe { &*(kCVPixelBufferPixelFormatTypeKey as *const CFString as *const NSString) };
-    let format = NSNumber::new_u32(kCVPixelFormatType_32BGRA);
-    NSDictionary::from_slices(&[key], &[&*format as &AnyObject])
+    // SAFETY: CFString and NSString are toll-free bridged; the keys are static.
+    let key = |k: &'static CFString| -> &'static NSString {
+        unsafe { &*(k as *const CFString as *const NSString) }
+    };
+    let (format, metal, surface) = unsafe {
+        (
+            key(kCVPixelBufferPixelFormatTypeKey),
+            key(kCVPixelBufferMetalCompatibilityKey),
+            key(kCVPixelBufferIOSurfacePropertiesKey),
+        )
+    };
+    let format_value = NSNumber::new_u32(kCVPixelFormatType_32BGRA);
+    let metal_value = NSNumber::new_bool(true);
+    let surface_value: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
+    let values: [&AnyObject; 3] = [&format_value, &metal_value, &surface_value];
+    NSDictionary::from_slices(&[format, metal, surface], &values)
 }
 
 /// A BGRA pixel buffer's pixels as RGBA.
