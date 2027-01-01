@@ -399,7 +399,7 @@ impl Engine {
             } else {
                 view.doc.pending_dirty = Some(set);
                 // Both sets describe this flush's log and must travel together.
-                view.doc.pending_identity = identity_roots(&log);
+                view.doc.pending_identity = splice_lists::IdentityWrites::of(&log);
                 // Only the relayout consuming these writes needs this flag.
                 view.doc.lay.scrolled_in_task.set(scrolled || element_scrolled);
             }
@@ -933,25 +933,24 @@ impl Engine {
                     }
                     if set.nodes.is_empty() {
                         // An empty set splices no root: the kept tree as it is, laid out again.
-                        return empty.then(Vec::new);
+                        return empty.then(splice_lists::Written::default);
                     }
                     if let Some(child) = append {
-                        return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
+                        return forced_reuse::append_is_local(&document, child, &set).then(|| splice_lists::Written { nodes: vec![child], ..Default::default() });
                     }
                     if let Some(node) = resize {
                         if set.nodes.len() != 1 || !set.nodes.contains_key(&node) {
                             return None;
                         }
                     }
-                    let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
+                    Some(set.written(boxes))
                 });
                 // Writes of one box's size alone: only that box may have to be laid out again.
-                if let (Some(&[node]), Some(log), Some(laid)) = (roots.as_deref(), &log, laid) {
+                if let (Some(&[node]), Some(log), Some(laid)) = (roots.as_ref().map(|w| w.nodes.as_slice()), &log, laid) {
                     *lay.resize.borrow_mut() = forced_reuse::Resize::of(node, log, laid, &lctx, &lay, &document, &building, bounds);
                 }
                 *lay.splice_roots.borrow_mut() = roots;
+                *lay.splice_identity.borrow_mut() = log.as_ref().map(splice_lists::IdentityWrites::of).unwrap_or_default();
             }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
@@ -968,6 +967,7 @@ impl Engine {
             lay.resize.borrow_mut().take();
             let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
+            lay.splice_identity.borrow_mut().clear();
             drop(memo_aside);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
@@ -1129,7 +1129,7 @@ impl Engine {
                     view.dirty_set(&log)
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
-                view.pending_identity = identity_roots(&log);
+                view.pending_identity = splice_lists::IdentityWrites::of(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();

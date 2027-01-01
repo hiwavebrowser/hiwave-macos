@@ -766,6 +766,8 @@ pub(crate) struct DirtySet {
     root_at: Option<(usize, &'static str, Option<&'static str>)>,
     /// The child-list path `child_list` is placing marks for.
     path: Option<&'static str>,
+    /// The nodes marked for nothing but children that came or went, and which (`Written::lists`).
+    lists: HashMap<usize, Vec<usize>>,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -783,6 +785,28 @@ impl DirtySet {
             at: 0,
             root_at: None,
             path: None,
+            lists: HashMap::new(),
+        }
+    }
+
+    /// What a build over the kept box tree builds again for this set. `lists`: children may come into their parents' boxes
+    /// one by one and leave them so (not where a tree keeps the numbers of a full build).
+    pub(crate) fn written(&self, lists: bool) -> crate::splice_lists::Written {
+        let mut nodes: Vec<usize> = self.nodes.keys().copied().collect();
+        nodes.sort_unstable();
+        crate::splice_lists::Written { nodes, lists: if lists { self.lists.clone() } else { HashMap::new() } }
+    }
+
+    /// Marks `parent` for the element `child` that came or went (`None`: anything else under it).
+    fn mark_list(&mut self, parent: &Rc<Node>, child: Option<&Rc<Node>>) {
+        let raw = parent.id.raw();
+        let list = self.lists.remove(&raw).or_else(|| (!self.nodes.contains_key(&raw)).then(Vec::new));
+        self.mark(parent, BOX | LAYOUT);
+        if let (Some(mut list), Some(child)) = (list, child.filter(|c| c.is_element())) {
+            if !list.contains(&child.id.raw()) {
+                list.push(child.id.raw());
+            }
+            self.lists.insert(raw, list);
         }
     }
 
@@ -837,6 +861,7 @@ impl DirtySet {
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits;
         self.undeclared.insert(node.id.raw());
+        self.lists.remove(&node.id.raw());
     }
 
     /// C2X-ROOT-CLASS-PAINT: [`DirtySet::mark`] for a change the sheets say is paint only, the
@@ -850,6 +875,7 @@ impl DirtySet {
             return;
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits | STYLE | PAINT | PAINT_DECLARED;
+        self.lists.remove(&node.id.raw());
     }
 
     /// [`DirtySet::apply`] for a paint-only class (`flags` without `ANYWHERE` or `IN_HAS`).
@@ -1206,7 +1232,7 @@ impl DirtySet {
             self.set_full("sheet");
             return;
         }
-        self.mark(parent, BOX | LAYOUT);
+        self.mark_list(parent, child.as_ref());
         self.path = replaced.then_some("c");
         if replaced && matches!(parent.tag_name(), Some("body")) {
             // Every child is new, so each is restyled on its own: a SUBTREE_STYLE mark on body is

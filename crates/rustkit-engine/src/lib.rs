@@ -873,6 +873,9 @@ mod animated_splice_tests;
 #[path = "tests/kept_floats_tests.rs"]
 mod kept_floats_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_lists_tests.rs"]
+mod kept_lists_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/kept_resize_tests.rs"]
 mod kept_resize_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1447,6 +1450,7 @@ mod ua_defaults;
 use ua_defaults::{apply_ua_control_defaults, replaced_aspect_ratio_hints};
 use style_share::*;
 mod restyle_plan;
+mod splice_lists;
 use restyle_plan::*;
 pub use restyle_plan::splice_differences;
 mod style_memo;
@@ -2383,8 +2387,8 @@ struct DocState {
     pending_dirty: Option<restyle_invalidation::DirtySet>,
     /// RETAINED-STYLES-SPLICE cluster B: the elements whose class or id the flushed writes changed,
     /// and the parents whose children changed: the identity selectors under them may have changed
-    /// with no restyle (`identity_roots`). Taken by `relayout` with `pending_dirty`.
-    pending_identity: Vec<usize>,
+    /// with no restyle. Taken by `relayout` with `pending_dirty`.
+    pending_identity: splice_lists::IdentityWrites,
     /// TREE-REUSE (a): the per-element styles of this view's last build, kept for the next one
     /// while `RUSTKIT_RETAINED_STYLES` is on (`RetainedStylesScope`).
     retained_styles: Option<StyleMemo>,
@@ -4690,7 +4694,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
-                pending_identity: Vec::new(),
+                pending_identity: Default::default(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,

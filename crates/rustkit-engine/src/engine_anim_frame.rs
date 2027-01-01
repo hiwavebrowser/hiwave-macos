@@ -205,11 +205,7 @@ impl Engine {
             }
             let trusted = retained && STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.key.is_some()));
             *view.lay.splice_roots.borrow_mut() = match (boxes && trusted, dirty.as_ref()) {
-                (true, Some(dirty)) if !dirty.nodes.is_empty() => {
-                    let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
-                }
+                (true, Some(dirty)) if !dirty.nodes.is_empty() => Some(dirty.written(true)),
                 _ => None,
             };
             *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);

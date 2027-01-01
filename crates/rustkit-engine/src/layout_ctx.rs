@@ -794,10 +794,10 @@ pub(crate) struct ViewLayout {
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
     /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
     /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
-    pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
-    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
-    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
-    pub(crate) splice_identity: RefCell<Vec<usize>>,
+    pub(crate) splice_roots: RefCell<Option<crate::splice_lists::Written>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the writes for which this build's splice sets kept
+    /// boxes' identity selectors again (set beside `splice_roots`).
+    pub(crate) splice_identity: RefCell<crate::splice_lists::IdentityWrites>,
     /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
     /// a value of that time. A splice builds them again, and those that animate at its own time.
     pub(crate) script_unlaid_animated: RefCell<Vec<usize>>,
