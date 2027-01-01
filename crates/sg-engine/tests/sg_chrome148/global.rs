@@ -1,6 +1,7 @@
 //! The functions of the global object: `parseInt`, `parseFloat`, `isNaN`, `isFinite` and the URI functions.
 use super::number::with_help;
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// `parseInt`, `parseFloat`, `isNaN` and `isFinite`.
 const GLOBAL: &[&str] = &[
@@ -27,6 +28,28 @@ const GLOBAL: &[&str] = &[
 #[test]
 fn numbers_are_read_from_text_as_chrome_reads_them() {
     as_chrome("GLOBAL", with_help(GLOBAL));
+}
+
+/// The one list whose engines build the library with a collection at every allocation, on both stores. The others begin
+/// to collect with the program, so this test fails if an engine here did not, or if a program was left out.
+#[test]
+fn the_library_is_built_while_the_heap_moves() {
+    static BUILT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    let equal = |want: &str, got: &str| want == got;
+    against_recorded_at("GLOBAL", "GLOBAL", with_help(GLOBAL), equal, &[1], |stress| {
+        let engine = SgEngine::with_stress(stress);
+        BUILT[0].fetch_add(usize::from(engine.store().collections() > 1000), Ordering::Relaxed);
+        engine
+    });
+    against_recorded_at("GLOBAL", "GLOBAL", with_help(GLOBAL), equal, &[1], |stress| {
+        let engine = SgEngine::over(HeapStore::with_seed(REGISTERS, stress, 1));
+        BUILT[1].fetch_add(usize::from(collections_of_browsers(engine.store()) > 1000), Ordering::Relaxed);
+        engine
+    });
+    if std::env::var("SG_CORPUS_DIR").is_err() {
+        assert!(!GLOBAL.is_empty());
+        assert_eq!(BUILT.each_ref().map(|built| built.load(Ordering::Relaxed)), [GLOBAL.len(); 2], "libraries built under collections");
+    }
 }
 
 /// The URI functions, `escape` and `unescape`.

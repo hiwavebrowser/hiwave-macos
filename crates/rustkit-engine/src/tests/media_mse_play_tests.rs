@@ -365,3 +365,23 @@ fn a_seek_completes_once_its_target_is_buffered() {
         assert_eq!(ours[key], theirs[key], "set_duration {key}: {got:#}");
     }
 }
+
+/// An element that plays on does not ask its MediaSource what it has at every step, and one that is given
+/// more asks.
+#[test]
+fn the_media_source_is_asked_only_after_a_change() {
+    let mut page = Page::open();
+    page.case(
+        "const r = window.r = new Rig(); await r.open(); r.add(AV); \
+         for (const p of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s']) await r.append(0, '/av/' + p); await r.v.play(); return 1;",
+    );
+    let answers = || crate::mse_told::ANSWERS.with(|n| n.get());
+    let (before, at) = (answers(), page.case("return r.v.currentTime;").as_f64().unwrap());
+    let moved = page.case("await new Promise((d) => setTimeout(d, 1000)); return r.v.currentTime;").as_f64().unwrap() - at;
+    assert!(moved > 0.8, "played {moved} s");
+    assert!(answers() - before <= 2, "asked {} times while nothing changed", answers() - before);
+    let before = answers();
+    page.case("await r.append(0, '/av/seg4.m4s'); return 1;");
+    assert!(answers() > before);
+    assert!(page.case("return r.v.buffered.end(0);").as_f64().unwrap() > 3.5);
+}

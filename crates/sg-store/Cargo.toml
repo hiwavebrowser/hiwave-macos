@@ -6,6 +6,9 @@ description = "sg engine: the interpreter's store on the real heap and object mo
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
+[features]
+hold-stress = ["sg-heap/hold-stress"]
+
 [dependencies]
 sg-heap = { path = "../sg-heap" }
 sg-object = { path = "../sg-object" }

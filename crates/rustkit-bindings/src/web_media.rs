@@ -45,9 +45,15 @@ pub enum MediaCall {
     Pause,
     /// A load starts here: `load()`, or a `src` that script set. The element's calls after it belong to
     /// the new resource.
-    Load,
-    /// `currentTime = t`.
-    Seek(f64),
+    Load {
+        /// Another load has begun before it, which the engine may not have come to.
+        again: bool,
+        /// Script has not heard of the resource of the load before it: the one it still reads.
+        unheard: Option<String>,
+    },
+    /// `currentTime = t`, and whether script held `t` to the resource's end: not before it has heard of the
+    /// metadata.
+    Seek(f64, bool),
     /// `playbackRate = r`.
     Rate(f64),
     /// `defaultPlaybackRate = r`: what the load algorithm sets `playbackRate` back to.
@@ -59,14 +65,30 @@ pub enum MediaCall {
     Event(&'static str),
 }
 
+/// A live MediaSource.
+#[derive(Default)]
+pub(crate) struct Source {
+    /// A removed buffer leaves `None` so the others keep their index.
+    buffers: Vec<Option<mse::SourceBuffer>>,
+    /// Another number whenever what `__rk.mseStatus` says may have changed.
+    revision: u64,
+    /// Its element's position: coded frame eviction keeps the data there.
+    now: f64,
+}
+
+impl Source {
+    fn live(&self) -> impl Iterator<Item = &mse::SourceBuffer> {
+        self.buffers.iter().flatten()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MediaStore {
     /// Elements (raw NodeIds) whose `load()` script called, in call order.
     pub(crate) loads: Vec<usize>,
     pub(crate) can_play: Option<MediaCanPlay>,
-    /// Each live MediaSource's SourceBuffers, by the id `mseNew` gave it; a removed buffer
-    /// leaves `None` so the others keep their index.
-    sources: HashMap<u32, Vec<Option<mse::SourceBuffer>>>,
+    /// By the id `mseNew` gave it.
+    sources: HashMap<u32, Source>,
     next_source: u32,
     /// The outputs that play the elements' MediaSources.
     pub(crate) sounds: HashMap<usize, std::rc::Weak<dyn mse::Sound>>,
@@ -88,8 +110,7 @@ impl MediaStore {
         let bytes = self
             .sources
             .values()
-            .flatten()
-            .flatten()
+            .flat_map(Source::live)
             .map(mse::SourceBuffer::held_bytes)
             .sum();
         (bytes, self.sources.len())
@@ -100,7 +121,7 @@ impl MediaStore {
     pub(crate) fn take_mse_audio_cut(&mut self, id: u32, t: f64) -> Option<f64> {
         let lost = self.lost_audio.contains(&id);
         self.lost_audio.retain(|of| *of != id);
-        let buffers = self.sources.get_mut(&id).into_iter().flatten().flatten();
+        let buffers = self.sources.get_mut(&id).into_iter().flat_map(|s| &mut s.buffers).flatten();
         let cut = buffers.filter_map(|b| b.take_audio_cut(t)).reduce(f64::min);
         if lost { Some(t) } else { cut }
     }
@@ -118,8 +139,7 @@ impl MediaStore {
         let buffer = self
             .sources
             .get(&id)?
-            .iter()
-            .flatten()
+            .live()
             .find(|b| b.codec(false).is_some())?;
         let (codec, frames) = buffer.audio_run(from, to)?;
         Some(f(codec, &frames))
@@ -137,8 +157,7 @@ impl MediaStore {
         let buffer = self
             .sources
             .get(&id)?
-            .iter()
-            .flatten()
+            .live()
             .find(|b| b.codec(true).is_some())?;
         // The shown frame's own configuration, not the latest init segment's (a frame
         // buffered before a quality switch decodes with the configuration it was coded with).
@@ -158,8 +177,7 @@ impl MediaStore {
         let buffer = self
             .sources
             .get(&id)?
-            .iter()
-            .flatten()
+            .live()
             .find(|b| b.codec(true).is_some())?;
         if skip_pts.is_some() && buffer.video_pts_at(t) == skip_pts {
             return None;
@@ -168,10 +186,23 @@ impl MediaStore {
         Some(f(codec, &gop, shown_idx, shown))
     }
 
+    /// The element at MediaSource `id` is at `now`. The source's revision: the same one means the same
+    /// `__rk.mseStatus`. `None` once script let go of it.
+    pub(crate) fn mse_at(&mut self, id: u32, now: f64) -> Option<u64> {
+        let source = self.sources.get_mut(&id)?;
+        if now.is_finite() {
+            source.now = now;
+        }
+        Some(source.revision)
+    }
+
+    fn source(&mut self, args: &[JsValue]) -> Option<&mut Source> {
+        self.sources.get_mut(&(num(args, 3)? as u32))
+    }
+
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
-        let id = num(args, 3)? as u32;
         let i = num(args, 4)? as usize;
-        self.sources.get_mut(&id)?.get_mut(i)?.as_mut()
+        self.source(args)?.buffers.get_mut(i)?.as_mut()
     }
 }
 
@@ -224,18 +255,33 @@ fn take_append_bytes(store: &MediaStore, arg: Option<&JsValue>) -> Vec<u8> {
     }
 }
 
+/// The MediaSource ops that leave what `__rk.mseStatus` says as it is. Any other is taken for a change, so one
+/// that is new is never missed.
+const MSE_READS: [&str; 4] = ["mseBuffered", "mseNear", "mseHighestPts", "mseDropBytes"];
+
 /// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
 fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
+    if let Some(source) = store.source(args).filter(|_| !MSE_READS.contains(&op)) {
+        source.revision += 1;
+    }
+    // `(id)`: web_mse.js changed something it holds itself (`tell`).
+    if op == "mseChanged" {
+        return JsValue::Undefined;
+    }
+    mse_op(store, op, args)
+}
+
+fn mse_op(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
     match op {
         "mseNew" => {
             store.next_source += 1;
             let id = store.next_source;
-            store.sources.insert(id, Vec::new());
+            store.sources.insert(id, Source::default());
             JsValue::Number(id as f64)
         }
         // `(id)`: the new buffer's index.
         "mseAdd" => {
-            let Some(list) = num(args, 3).and_then(|id| store.sources.get_mut(&(id as u32))) else {
+            let Some(list) = store.source(args).map(|s| &mut s.buffers) else {
                 return JsValue::Undefined;
             };
             list.push(Some(mse::SourceBuffer::new()));
@@ -247,7 +293,7 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                 if let Some(slot) = store
                     .sources
                     .get_mut(&(id as u32))
-                    .and_then(|l| l.get_mut(i as usize))
+                    .and_then(|s| s.buffers.get_mut(i as usize))
                 {
                     let had = slot.take();
                     if had.is_some_and(|b| b.codec(false).is_some()) && !store.lost_audio.contains(&(id as u32)) {
@@ -327,10 +373,11 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             }
             JsValue::Undefined
         }
-        // `(id, index, now, bytes)`: coded frame eviction before an append of `bytes`
-        // bytes with the element at `now`; false when there is no room.
+        // `(id, index, bytes)`: coded frame eviction before an append of `bytes` bytes, at the
+        // element's position ([`MediaStore::mse_at`], 0 until one is attached); false when there
+        // is no room.
         "mseEvict" => {
-            let (now, bytes) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
+            let (now, bytes) = (store.source(args).map_or(0.0, |s| s.now), num(args, 5).unwrap_or(0.0));
             match store.buffer(args) {
                 Some(sb) => JsValue::Boolean(sb.evict(now, bytes as usize)),
                 None => JsValue::Boolean(true),
@@ -356,35 +403,31 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         // last element's end when `ended`.
         // `(id)`: the highest presentation timestamp held across its buffers.
         "mseHighestPts" => {
-            let Some(list) = num(args, 3).and_then(|id| store.sources.get(&(id as u32))) else {
+            let Some(source) = store.source(args) else {
                 return JsValue::Number(0.0);
             };
             JsValue::Number(
-                list.iter()
-                    .flatten()
+                source
+                    .live()
                     .map(|sb| sb.highest_pts())
                     .fold(0.0, f64::max),
             )
         }
         "mseNear" => {
-            let list = num(args, 3).and_then(|id| store.sources.get(&(id as u32)));
-            let all: Vec<&mse::SourceBuffer> = list.into_iter().flatten().flatten().collect();
+            let all: Vec<&mse::SourceBuffer> = store.source(args).map(|s| &*s).into_iter().flat_map(Source::live).collect();
             JsValue::Number(mse::near(&all))
         }
         "mseBuffered" => {
             let ended = matches!(args.get(5), Some(JsValue::Boolean(true)));
-            let Some(id) = num(args, 3) else {
-                return JsValue::Undefined;
-            };
-            let Some(list) = store.sources.get(&(id as u32)) else {
+            let Some(source) = store.source(args) else {
                 return JsValue::Undefined;
             };
             let i = num(args, 4).unwrap_or(-1.0);
             let spans = if i < 0.0 {
-                let all: Vec<&mse::SourceBuffer> = list.iter().flatten().collect();
+                let all: Vec<&mse::SourceBuffer> = source.live().collect();
                 mse::buffered(&all, ended)
             } else {
-                match list.get(i as usize) {
+                match source.buffers.get(i as usize) {
                     Some(Some(sb)) => sb.buffered(ended),
                     _ => Vec::new(),
                 }
@@ -424,7 +467,12 @@ pub(crate) fn install(
                         sound.stop_now();
                     }
                     store.loads.push(node);
-                    store.calls.push((node, MediaCall::Load));
+                    let again = matches!(args.get(3), Some(JsValue::Boolean(true)));
+                    let unheard = match args.get(4) {
+                        Some(JsValue::String(src)) => Some(src.to_string()),
+                        _ => None,
+                    };
+                    store.calls.push((node, MediaCall::Load { again, unheard }));
                     JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
@@ -451,7 +499,7 @@ pub(crate) fn install(
                             MediaCall::Play(flag(3))
                         }
                         "pause" => MediaCall::Pause,
-                        "seek" => MediaCall::Seek(num(3)),
+                        "seek" => MediaCall::Seek(num(3), flag(4)),
                         "rate" => MediaCall::Rate(num(3)),
                         "defaultRate" => MediaCall::DefaultRate(num(3)),
                         "volume" => MediaCall::Volume(num(3), flag(4)),
@@ -467,7 +515,7 @@ pub(crate) fn install(
                     };
                     if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
                         match call {
-                            MediaCall::Pause | MediaCall::Seek(_) => sound.stop_now(),
+                            MediaCall::Pause | MediaCall::Seek(..) => sound.stop_now(),
                             MediaCall::Volume(_, true) => sound.mute_now(),
                             _ => {}
                         }

@@ -55,7 +55,7 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
     let routes = Arc::new(routes);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let log = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(Mutex::new(Vec::<Served>::new()));
     let logged = log.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -88,6 +88,14 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
                     .collect();
                 if path.starts_with("/slow") {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
+                }
+                if path == "/requests" {
+                    // What was asked for of the file (media_new_source_log.mjs answers the same).
+                    let log = logged.lock().unwrap();
+                    let asked: std::collections::BTreeSet<&str> = log.iter().map(|s| s.path.as_str()).filter(|p| p.starts_with("/color-steps.mp4")).collect();
+                    let body = serde_json::to_string(&asked).unwrap();
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    return;
                 }
                 let Some((_, content_type, body)) = routes.iter().find(|(p, _, _)| *p == path)
                 else {

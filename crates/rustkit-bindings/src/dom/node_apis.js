@@ -531,6 +531,4 @@
         return dispatch.apply(this, arguments);
     }
     g.EventTarget.prototype.dispatchEvent = dispatchEvent;
-    // The global took its own copy of the method (dom.rs).
-    if (g.dispatchEvent === dispatch) g.dispatchEvent = dispatchEvent;
 })(globalThis);

@@ -155,8 +155,8 @@ impl Engine {
     }
 
     /// WEB-STORAGE-ORIGIN: fire the `storage` events queued for view `id`'s
-    /// tab (another tab of its origin changed `localStorage`), then apply
-    /// what their listeners wrote.
+    /// document (another one of its origin changed an area both have), then
+    /// apply what their listeners wrote.
     pub(crate) fn deliver_storage_events(&mut self, id: EngineViewId) {
         let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) else {
             return;
@@ -168,8 +168,14 @@ impl Engine {
         let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) else {
             return;
         };
+        let place = bindings.place();
         for event in events {
+            // Taken out by script, a listener of an earlier event included.
+            if place.left() {
+                break;
+            }
             if let Err(e) = bindings.dispatch_storage_event(
+                event.area == web_storage::Area::Session,
                 event.key.as_deref(),
                 event.old_value.as_deref(),
                 event.new_value.as_deref(),
@@ -382,10 +388,9 @@ impl Engine {
         let mut needs_relayout = dirty != DomDirty::Clean;
         if needs_relayout {
             // A mark with no log record behind it: the set from the log is not the whole.
-            let set = if unlogged {
-                restyle_invalidation::DirtySet::full("unlogged_mark")
-            } else {
-                view.dirty_set(&log)
+            let set = match unlogged {
+                Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                None => view.dirty_set(&log),
             };
             if set.full.is_none() && set.nodes.is_empty() && view.only_unread_metadata(&log) {
                 bindings.take_script_mutations();
@@ -789,7 +794,8 @@ impl Engine {
                 }
                 let index = lay.rule_reads.borrow();
                 let rules = &index.as_ref()?.reads.invalidation;
-                if rules.has || rules.attributes.contains_key("style")
+                // A `:has()` answers a style write only through a `[style]` test, which counts here too.
+                if rules.attributes.contains_key("style")
                     || lay.attr_reads.borrow().as_ref().as_ref()?.iter().any(|a| a == "style")
                 {
                     return None;
@@ -843,17 +849,23 @@ impl Engine {
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
+            let log = writes.log_since.take().filter(|log| !log.full);
+            let logged = restyle_plan::forced_read_is_logged();
+            let set = log.as_ref().filter(|_| boxes || splice || logged).map(|log| {
+                let index = lay.rule_reads.borrow();
+                let trees = lay.tree_styles.borrow();
+                restyle_invalidation::DirtySet::compute_in_trees(
+                    log,
+                    &document,
+                    index.as_deref().map(|ix| &ix.reads.invalidation),
+                    Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                )
+            });
+            let after = match logged {
+                true => forced_read_log::after(log.as_ref(), set.as_ref(), writes.probe.unlogged, &document),
+                false => String::new(),
+            };
             if boxes || splice {
-                let set = writes.log_since.take().filter(|log| !log.full).map(|log| {
-                    let index = lay.rule_reads.borrow();
-                    let trees = lay.tree_styles.borrow();
-                    restyle_invalidation::DirtySet::compute_in_trees(
-                        &log,
-                        &document,
-                        index.as_deref().map(|ix| &ix.reads.invalidation),
-                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
-                    )
-                });
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the
                 // splice's path was empty and its walk built every child of body: a full build
@@ -902,7 +914,7 @@ impl Engine {
                             elements: 0,
                             passes: 0,
                         };
-                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &cost);
+                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &after, &cost);
                         let snapshot_of = built.clone();
                         let styled = lay.clone();
                         let styles_of = built.clone();
@@ -1056,7 +1068,7 @@ impl Engine {
                 elements + element_boxes(&built).saturating_sub(elements) / 8
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
-            forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
+            forced_read_probe(id, &lay, &document, &writes.probe, &why, &after, &cost);
             debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
@@ -1114,10 +1126,9 @@ impl Engine {
             if dirty != DomDirty::Clean {
                 view.relayout_pending.note_script(None, writes);
                 // A mark with no log record behind it: the set from the log is not the whole.
-                view.pending_dirty = Some(if unlogged {
-                    restyle_invalidation::DirtySet::full("unlogged_mark")
-                } else {
-                    view.dirty_set(&log)
+                view.pending_dirty = Some(match unlogged {
+                    Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                    None => view.dirty_set(&log),
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
                 view.pending_identity = identity_roots(&log);
@@ -1155,7 +1166,7 @@ impl Engine {
 
 /// One Storage operation from a document's script (`DomBindings::set_web_storage`).
 pub(crate) fn storage_call(
-    tab: u64,
+    caller: impl Into<web_storage::Caller>,
     origin: &rustkit_storage::Partition,
     url: &str,
     area: &str,
@@ -1169,7 +1180,7 @@ pub(crate) fn storage_call(
         "session" => web_storage::Area::Session,
         _ => return JsValue::Undefined,
     };
-    match web_storage::call(area, tab, origin, url, op, key.as_deref(), value.as_deref()) {
+    match web_storage::call(area, caller, origin, url, op, key.as_deref(), value.as_deref()) {
         Err(()) => JsValue::Boolean(false),
         Ok(web_storage::Answer::Value(v)) => v.map_or(JsValue::Null, JsValue::String),
         Ok(web_storage::Answer::Length(n)) => JsValue::Number(n as f64),

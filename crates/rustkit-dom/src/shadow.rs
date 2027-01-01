@@ -443,6 +443,21 @@ pub(crate) fn move_link(old: &Rc<Node>, new: &Rc<Node>) {
     *new.shadow.borrow_mut() = link;
 }
 
+/// The mode of the shadow root that `node` asks for, if it is a template that asks for one.
+pub(crate) fn declarative_mode(node: &Node) -> Option<ShadowRootMode> {
+    let mode = node.get_attribute("shadowrootmode").filter(|_| node.tag_name() == Some("template"))?;
+    match mode.to_ascii_lowercase().as_str() {
+        "open" => Some(ShadowRootMode::Open),
+        "closed" => Some(ShadowRootMode::Closed),
+        _ => None,
+    }
+}
+
+/// The shadow root of `host` that a template of the page became, until `attachShadow` takes it over.
+pub(crate) fn declarative_root(host: &Node) -> Option<Rc<Node>> {
+    host.shadow_root().filter(|root| matches!(&*root.shadow.borrow(), Some(ShadowLink::Host(_, _, true))))
+}
+
 /// HTML §13.2.6.4.4 (the "in head"/"in body" template start tag with
 /// `shadowrootmode`), applied after the parse: each such template whose
 /// parent can host a shadow root and has none yet becomes that parent's
@@ -465,14 +480,7 @@ pub(crate) fn attach_declarative(doc: &Document) {
     post_order(&doc.root, &mut templates);
     let mut attached = false;
     for template in templates {
-        let mode = match template
-            .get_attribute("shadowrootmode")
-            .map(str::to_ascii_lowercase)
-        {
-            Some(m) if m == "open" => ShadowRootMode::Open,
-            Some(m) if m == "closed" => ShadowRootMode::Closed,
-            _ => continue,
-        };
+        let Some(mode) = declarative_mode(&template) else { continue };
         let Some(host) = template.parent() else {
             continue;
         };
