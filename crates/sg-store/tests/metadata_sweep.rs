@@ -257,3 +257,35 @@ fn turn_end_auto_sweep_bounds_churn_without_explicit_collect() {
         );
     });
 }
+
+/// A `for-in` loop can stay open over many turns, and `Object.assign` over a setter that runs for long. The number of
+/// a shape that was swept in between is given to another shape, here to a later one of the same object.
+#[test]
+fn a_shape_number_used_again_is_not_taken_for_the_old_shape() {
+    on_big_stack(|| {
+        let mut used_again = 0;
+        for between in 0..60 {
+            let vm = make_vm();
+            eval_text(
+                &vm,
+                "var kept = []; for (var i = 0; i < 40; i++) kept.push({['other' + i]: 1}); \
+                 var o = {first: 1, second: 2, third: 3}, seen = []; \
+                 var loop = (function* () { for (var k in o) { seen.push(k); yield; } })(); loop.next(); ''",
+            );
+            let object = || {
+                let id = vm.load(&compile_ok("o")).expect("load");
+                vm.store.shape_now(vm.run(id).expect("run")).expect("an ordinary object")
+            };
+            let before = object();
+            eval_text(&vm, "delete o.third; ''");
+            vm.end_of_turn().unwrap();
+            vm.collect();
+            eval_text(&vm, &format!("for (var i = 0; i < {between}; i++) kept.push({{['new' + i]: 1}}); o.fourth = 4; ''"));
+            let after = object();
+            assert_ne!(before, after);
+            used_again += usize::from(before.shape == after.shape);
+            assert_eq!(eval_text(&vm, "loop.next(); loop.next(); loop.next(); seen.join()"), "first,second");
+        }
+        assert!(used_again > 0, "no number was used again: the test shows nothing");
+    });
+}
