@@ -53,7 +53,8 @@ fn css_escape_finds_every_id() {
         if matches!(id.as_str(), Some("" | "\0")) {
             continue;
         }
-        let find = format!("(A[1].id = {id}, document.querySelector('#' + CSS.escape({id})) === document.getElementById({id}))");
+        // The first element of the page that can have it.
+        let find = format!("(A[1].id = {id}, document.querySelector('#' + CSS.escape({id})) === A[1])");
         assert_eq!(read(&mut engine, view, &find), "true", "{id}");
     }
 }
