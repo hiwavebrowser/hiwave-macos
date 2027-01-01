@@ -155,13 +155,14 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
                 .commands
         ));
     }
-    let before = cascades_for_test();
+    // Hidden elements are styled for the read (`hidden_styles`); the page is not built for it.
+    let builds = |engine: &Engine| {
+        let stats = engine.relayout_stats(view).expect("view");
+        (stats.forced_layouts, stats.forced_styles, stats.relayouts)
+    };
+    let before = builds(&engine);
     let html = engine.execute_script(view, &DUMP.replace("SVG", "false")).expect("dump");
-    assert_eq!(
-        cascades_for_test(),
-        before,
-        "the read of a clean document built nothing"
-    );
+    assert_eq!(builds(&engine), before, "the read of a clean document built it");
     let svg = engine.execute_script(view, &DUMP.replace("SVG", "true")).expect("dump svg content");
     let styles = format!("{html:?}\n{svg:?}");
     set_retained_styles_for_test(None);
@@ -1301,7 +1302,7 @@ fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read(
     );
 }
 
-/// #1840 R2: svg content styled for a read, then more than `HIDDEN_WALK_GRACE_BUILDS` restyle
+/// #1840 R2: svg content styled for a read, then more than `SVG_WALK_GRACE_BUILDS` restyle
 /// builds with no read of it (its svg leaves `svg_walked`), then a paint-only theme write on the
 /// svg (`style.color`). The restyle builds the svg again but neither styled its content nor dropped
 /// the old notes: the path read the old black. Chrome 148.0.7778.216 reads `rgb(0, 0, 0)` then
@@ -1331,14 +1332,14 @@ fn svg_content_read_after_a_quiet_spell_follows_a_restyle() {
         frame(engine, view);
         (1..20).contains(&(built_elements_for_test() - built))
     };
-    let partial = (0..(HIDDEN_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
+    let partial = (0..(SVG_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
     engine
         .execute_script(view, "document.querySelector('svg').style.color = 'rgb(255, 0, 0)'")
         .expect("svg colour");
     let restyled = restyle(&mut engine);
     let after = read(&mut engine);
     set_retained_styles_for_test(None);
-    assert!(partial > HIDDEN_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
+    assert!(partial > SVG_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
     assert_eq!(
         (before.as_str(), after.as_str()),
         ("String(\"rgb(0, 0, 0)\")", "String(\"rgb(255, 0, 0)\")"),

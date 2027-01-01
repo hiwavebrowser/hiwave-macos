@@ -669,19 +669,15 @@ pub(crate) struct ViewLayout {
     /// build replaces the map; a restyle keeps the entries it does not
     /// walk.
     pub(crate) boxless_styles: RefCell<HashMap<usize, BoxlessStyle>>,
-    /// YAHOO-Y1: whether script wants the hidden subtrees (under
-    /// `display: none`, `<head>`) styled, and whether the last build styled
-    /// them. Shared with the bindings (`DomBindings::set_hidden_styles`).
+    /// YAHOO-Y1: the elements in hidden parts of the page (under `display: none`, `<head>`) that
+    /// script read and no build styled. Shared with the bindings (`DomBindings::set_hidden_styles`).
     pub(crate) hidden_styles: std::rc::Rc<rustkit_bindings::HiddenStyles>,
-    /// Reads answered from a hidden subtree's style since the last build:
-    /// the page reads them, so the next build styles them again.
-    pub(crate) hidden_style_reads: std::cell::Cell<u32>,
-    /// RO-TICK-FORCED-LAYOUT: builds in a row that walked the hidden
-    /// subtrees with no read of them since the one before. A page that
-    /// reads them on some turns and not others (a ResizeObserver poll that
-    /// waits a frame) keeps the walk for a grace of builds instead of
-    /// forcing one on the next read.
-    pub(crate) hidden_quiet_builds: std::cell::Cell<u32>,
+    /// Which hidden elements the build that runs styles.
+    pub(crate) hidden_scope: RefCell<Rc<crate::hidden_styles::HiddenScope>>,
+    /// The build that runs adds styles to the ones there are, which are current (`restyle_styles`).
+    pub(crate) styles_in_place: Cell<bool>,
+    /// How script reads the elements in hidden parts.
+    pub(crate) hidden_reads: crate::hidden_styles::HiddenReads,
     /// The cascaded `::before`/`::after` styles of this view's elements, by
     /// raw NodeId and pseudo name, for `getComputedStyle(el, pseudo)`. Kept
     /// like `boxless_styles`.
@@ -696,7 +692,7 @@ pub(crate) struct ViewLayout {
     pub(crate) svg_inline_display: RefCell<std::collections::HashSet<usize>>,
     /// SVG-CHILD-COMPUTED-STYLE: the inline svgs whose content each build styles for script
     /// (`HiddenStyles::svg_wanted` taken), kept while the page reads that content
-    /// (`svg_style_reads`) and dropped after `HIDDEN_WALK_GRACE_BUILDS` builds with no read.
+    /// (`svg_style_reads`) and dropped after `SVG_WALK_GRACE_BUILDS` builds with no read.
     pub(crate) svg_walked: RefCell<std::collections::HashSet<usize>>,
     /// Reads of svg content's notes since the last build.
     pub(crate) svg_style_reads: std::cell::Cell<u32>,
@@ -1042,8 +1038,7 @@ pub(crate) struct BoxlessStyle {
     /// Whether the element's custom-property set is its own rather than
     /// its parent's (`Arc`), so the read publishes the set with it.
     pub(crate) own_vars: bool,
-    /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
-    /// a read of it counts toward `ViewLayout::hidden_style_reads`.
+    /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor), for a read.
     pub(crate) hidden: bool,
     /// Styled as an inline svg's content (SVG-CHILD-COMPUTED-STYLE): a read of it counts toward
     /// `ViewLayout::svg_style_reads` instead.

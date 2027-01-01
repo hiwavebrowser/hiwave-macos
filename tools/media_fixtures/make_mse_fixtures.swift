@@ -16,12 +16,17 @@
 //                               1920x1080 and 3840x2160 H.264 with B-frames, video only, a
 //                               sync frame only where a segment starts; the first two
 //                               segments are committed
+//   fixtures/media/mse/m128/    128x96 H.264 with B-frames, a sync frame only where a segment
+//                               starts, video only: a pattern that moves instead of the
+//                               colours, so that a frame decoded without the one it refers
+//                               to is not the picture that was drawn; the first three segments
+//                               are committed
 //   fixtures/media/mse/a/       AAC, audio only (YouTube's split: one buffer each)
 //   fixtures/media/mse/a22s/    AAC, audio only, 22.05 kHz stereo (an audio quality switch:
 //                               another sample rate and channel count than a/)
 //
 // usage: swift tools/media_fixtures/make_mse_fixtures.swift fixtures/media/mse [dir]
-// With [dir] (av, v64, v128, b1080, b2160, a, a22s) only that rendition is written.
+// With [dir] (av, v64, v128, b1080, b2160, m128, a, a22s) only that rendition is written.
 // The files are committed; rerun only to change them (bytes differ run to run, the
 // decoded frames, sizes and segment times do not).
 import AVFoundation
@@ -37,7 +42,13 @@ let COLOURS: [(UInt8, UInt8, UInt8)] = [
 let SECONDS = 4
 let FPS: Int32 = 10
 
-func pixelBuffer(_ w: Int, _ h: Int, _ c: (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
+/// The m128 rendition's frame `n`: a pattern that moves 3 pixels right and 1 down a frame.
+func pattern(_ x: Int, _ y: Int, _ n: Int) -> (UInt8, UInt8, UInt8) {
+    let v = 128 + 100 * sin(Double(x - 3 * n) / 5) * cos(Double(y - n) / 4)
+    return (UInt8(v), UInt8(255 - v), 128)
+}
+
+func pixelBuffer(_ w: Int, _ h: Int, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
     var pb: CVPixelBuffer?
     let attrs = [kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
     CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, attrs, &pb)
@@ -48,6 +59,7 @@ func pixelBuffer(_ w: Int, _ h: Int, _ c: (UInt8, UInt8, UInt8)) -> CVPixelBuffe
     for y in 0..<h {
         for x in 0..<w {
             let p = base + y * stride + x * 4
+            let c = colour(x, y)
             p[0] = c.2; p[1] = c.1; p[2] = c.0; p[3] = 255
         }
     }
@@ -99,7 +111,7 @@ final class Segments: NSObject, AVAssetWriterDelegate {
     }
 }
 
-func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44100, channels: Int = 1, reordered: Bool = false) {
+func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44100, channels: Int = 1, reordered: Bool = false, moving: Bool = false) {
     let writer = AVAssetWriter(contentType: UTType(AVFileType.mp4.rawValue)!)
     // CMAF allows one track; the muxed rendition uses Apple's HLS fMP4 profile (the
     // same moof/mdat boxes, both tracks in each fragment).
@@ -144,7 +156,9 @@ func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44
         var progressed = false
         if let v = videoInput, !videoDone && v.isReadyForMoreMediaData {
             let (w, h) = size!
-            adaptor!.append(pixelBuffer(w, h, COLOURS[n % COLOURS.count]), withPresentationTime: CMTime(value: CMTimeValue(n), timescale: FPS))
+            let at = n
+            let picture = pixelBuffer(w, h) { x, y in moving ? pattern(x, y, at) : COLOURS[at % COLOURS.count] }
+            adaptor!.append(picture, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: FPS))
             n += 1
             progressed = true
             if n == frames { v.markAsFinished(); videoDone = true }
@@ -180,6 +194,7 @@ let all: [(String, () -> Void)] = [
     ("v128", { write(out.appendingPathComponent("v128"), video: (128, 96), audio: false) }),
     ("b1080", { write(out.appendingPathComponent("b1080"), video: (1920, 1080), audio: false, reordered: true) }),
     ("b2160", { write(out.appendingPathComponent("b2160"), video: (3840, 2160), audio: false, reordered: true) }),
+    ("m128", { write(out.appendingPathComponent("m128"), video: (128, 96), audio: false, reordered: true, moving: true) }),
     ("a", { write(out.appendingPathComponent("a"), video: nil, audio: true) }),
     ("a22s", { write(out.appendingPathComponent("a22s"), video: nil, audio: true, audioRate: 22050, channels: 2) }),
 ]

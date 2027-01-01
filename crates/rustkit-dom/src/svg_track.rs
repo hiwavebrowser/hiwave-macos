@@ -5,8 +5,9 @@
 //! engine's inline SVG pre-pass and `<style>`/`<link>` tag lookups stay O(1) cache hits.
 
 use super::{Node, NodeType};
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
 
 /// Node is `<svg>`/`<symbol>`/`<defs>` (or in the SVG namespace) or a descendant of one.
 pub(crate) const IN_SVG: u8 = 1 << 0;
@@ -28,6 +29,144 @@ impl Node {
 thread_local! {
     static SVG_GENERATION: Cell<u64> = const { Cell::new(0) };
     static STYLE_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// The writes `note_named` counted.
+    static NAMED_WRITES: Cell<u64> = const { Cell::new(0) };
+    static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
+}
+
+/// The names somebody asks about ([`follow_names`]), each with the mutation generation of the last write that changed it.
+#[derive(Default)]
+struct Followed {
+    attributes: HashMap<String, u64>,
+    classes: HashMap<String, u64>,
+    sets: Vec<Weak<HashSet<String>>>,
+}
+
+/// How many names are followed at a time.
+const NAMES: usize = 4096;
+
+/// From how many sets of names on the ones that are gone are looked for.
+const SETS: usize = 64;
+
+impl Followed {
+    /// The place of `name` (`written_since` says how it is spelt), and the name there.
+    fn place<'a>(&mut self, name: &'a str) -> (&mut HashMap<String, u64>, &'a str) {
+        match name.strip_prefix('.') {
+            Some(class) => (&mut self.classes, class),
+            None => (&mut self.attributes, name),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.attributes.len() + self.classes.len()
+    }
+
+    fn add(&mut self, names: &HashSet<String>) {
+        for name in names {
+            let (place, name) = self.place(name);
+            place.entry(name.to_string()).or_insert(0);
+        }
+    }
+
+    /// Let go of what no set names any more.
+    fn sweep(&mut self) {
+        self.sets.retain(|set| set.strong_count() > 0);
+        let sets: Vec<_> = self.sets.iter().filter_map(Weak::upgrade).collect();
+        self.attributes.retain(|name, _| sets.iter().any(|set| set.contains(name)));
+        self.classes.retain(|name, _| sets.iter().any(|set| set.contains(&format!(".{name}"))));
+    }
+
+    /// `name`, as written, was changed by the write of `generation`.
+    fn wrote(place: &mut HashMap<String, u64>, name: &str, generation: u64) {
+        let known = match name.bytes().any(|b| b.is_ascii_uppercase()) {
+            true => place.get_mut(&name.to_ascii_lowercase()),
+            false => place.get_mut(name),
+        };
+        if let Some(at) = known {
+            *at = generation;
+        }
+    }
+}
+
+/// From now on [`written_since`] can be asked about these names, for as long as `names` lives. `false`: there are too
+/// many of them.
+pub fn follow_names(names: &Rc<HashSet<String>>) -> bool {
+    FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let followed = followed.get_or_insert_with(Followed::default);
+        if followed.sets.len() >= SETS || followed.len() + names.len() > NAMES {
+            followed.sweep();
+        }
+        if followed.len() + names.len() > NAMES {
+            return false;
+        }
+        followed.add(names);
+        followed.sets.push(Rc::downgrade(names));
+        true
+    })
+}
+
+/// Bumps at every write but those [`written_since`] can be asked about: a change to an element's
+/// attributes, or of one text to another, with no svg and no `<style>`/`<link>` in the element or around it.
+pub fn unnamed_generation() -> u64 {
+    super::mutation_generation().wrapping_sub(NAMED_WRITES.with(Cell::get))
+}
+
+/// Whether such a write has changed `name` since the mutation generation was `since`: an attribute's name in
+/// lower case, or `.token` for a class that came or went. `true` for a name nobody follows.
+pub fn written_since(name: &str, since: u64) -> bool {
+    FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let Some(followed) = followed.as_mut() else { return true };
+        let (place, name) = followed.place(name);
+        place.get(name).is_none_or(|at| *at > since)
+    })
+}
+
+/// Count the write that turned `old` into `new`, for which the mutation generation has moved, if it can be
+/// told by names. While nobody follows any, every write is unnamed, and costs nothing here.
+fn note_named(old: &NodeType, new: &NodeType) {
+    FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let Some(followed) = followed.as_mut() else { return };
+        let at = super::mutation_generation();
+        match (old, new) {
+            (
+                NodeType::Element { tag_name, namespace, attributes: was, .. },
+                NodeType::Element { tag_name: tag, namespace: ns, attributes: now, .. },
+            ) if tag_name == tag && namespace == ns => {
+                let mut changed = |name: &str| {
+                    Followed::wrote(&mut followed.attributes, name, at);
+                    if name.eq_ignore_ascii_case("class") && !followed.classes.is_empty() {
+                        let classes = |map: &crate::AttrMap| map.get(name).cloned().unwrap_or_default();
+                        let (was, now) = (classes(was), classes(now));
+                        // Compared as written: outside quirks mode a class is another in another case.
+                        let lost = |these: &str, those: &str, followed: &mut HashMap<String, u64>| {
+                            for token in these.split_ascii_whitespace() {
+                                if !those.split_ascii_whitespace().any(|t| t == token) {
+                                    Followed::wrote(followed, token, at);
+                                }
+                            }
+                        };
+                        lost(&was, &now, &mut followed.classes);
+                        lost(&now, &was, &mut followed.classes);
+                    }
+                };
+                for (name, value) in was.iter() {
+                    if now.get(name) != Some(value) {
+                        changed(name);
+                    }
+                }
+                for name in now.keys().filter(|name| !was.contains_key(name)) {
+                    changed(name);
+                }
+            }
+            // An empty text is none to `:empty`.
+            (NodeType::Text(was), NodeType::Text(now)) if was.is_empty() == now.is_empty() => {}
+            _ => return,
+        }
+        NAMED_WRITES.with(|n| n.set(n.get().wrapping_add(1)));
+    });
 }
 
 /// Bumps whenever an `<svg>` (or descendant/ancestor of one), a `<style>`/`<link>`, or
@@ -144,6 +283,7 @@ pub(crate) fn on_replace(old: &Node, new: &Rc<Node>) {
     new.svg_bits.set(merged);
     let parent_is_style = old.parent().is_some_and(|p| p.svg_bits.get() & IS_STYLE != 0);
     if (ob | nb) == 0 && !parent_is_style {
+        note_named(&old.node_type, &new.node_type);
         return;
     }
     let gained = (merged & !ob) & (HAS_SVG | HAS_STYLE);

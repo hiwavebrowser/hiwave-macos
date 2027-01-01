@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
+use crate::pool::{H2Lookup, PolicyTag, PoolKey};
 use crate::{AddressPolicy, Client, ConnectionPool, Resolve, ResolveFuture};
 
 async fn read_one_http_request<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> Option<String> {
@@ -239,4 +240,14 @@ async fn public_or_origin_and_loopback_port_policies_reuse_pooled_connections() 
     assert!(matches!(denied, Err(crate::HttpError::AddressDenied(_))));
 
     server.abort();
+}
+
+#[tokio::test]
+async fn a_handshake_that_ends_before_it_is_waited_for_still_wakes() {
+    let pool = Arc::new(ConnectionPool::new());
+    let key = PoolKey::new("https", "one.test", 443, PolicyTag::Any);
+    let H2Lookup::Connect(guard) = pool.lookup_or_connect_h2(&key) else { panic!("the first connects") };
+    let H2Lookup::Wait(ended) = pool.lookup_or_connect_h2(&key) else { panic!("the second waits") };
+    drop(guard);
+    tokio::time::timeout(Duration::from_secs(5), ended).await.expect("woken");
 }

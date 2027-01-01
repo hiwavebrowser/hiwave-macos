@@ -1,0 +1,5 @@
+==== sg-case a71c4404cb9f276d
+RangeError: Invalid string length RangeError: Invalid string length RangeError: Invalid string length 32768
+RangeError: Invalid string length 0 a 32767
+32768 65537 32768 0 16384
+# ok
