@@ -48,6 +48,18 @@ fn opened(fill: &str) -> Page {
     page
 }
 
+/// A video with no sound track, 16 s, playing.
+fn silent() -> Page {
+    let mut page = opened(
+        "r.add('video/mp4; codecs=\"avc1.42E01E\"'); await r.append(0, '/v64/init.mp4'); \
+         for (let n = 0; n < 4; n++) { r.sbs[0].timestampOffset = 4 * n; \
+         for (let s = 1; s <= 4; s++) await r.append(0, '/v64/seg' + s + '.m4s'); }",
+    );
+    script(&mut page, "r.v.play()");
+    run(&mut page, 200);
+    page
+}
+
 fn script(page: &mut Page, js: &str) {
     page.engine.execute_script(page.view, &format!("{js}; 0")).expect("script");
 }
@@ -134,16 +146,6 @@ fn a_long_task_in_a_turn_sets_neither_the_sound_nor_the_position_back() {
 /// with the sound or without any.
 #[test]
 fn a_seek_at_the_end_of_a_long_task_is_where_the_position_goes_on() {
-    let silent = || {
-        let mut page = opened(
-            "r.add('video/mp4; codecs=\"avc1.42E01E\"'); await r.append(0, '/v64/init.mp4'); \
-             for (let n = 0; n < 4; n++) { r.sbs[0].timestampOffset = 4 * n; \
-             for (let s = 1; s <= 4; s++) await r.append(0, '/v64/seg' + s + '.m4s'); }",
-        );
-        script(&mut page, "r.v.play()");
-        run(&mut page, 200);
-        page
-    };
     for (sound, mut page) in [(true, playing(4)), (false, silent())] {
         for target in [9.0, 1.0] {
             script(
@@ -164,6 +166,52 @@ fn a_seek_at_the_end_of_a_long_task_is_where_the_position_goes_on() {
             }
         }
     }
+}
+
+/// A rate set at the end of a long task counts from then on; the task itself ran at the rate before.
+#[test]
+fn a_rate_set_at_the_end_of_a_long_task_does_not_count_for_the_task() {
+    for (sound, mut page) in [(true, playing(4)), (false, silent())] {
+        for (old, new) in [(0.0, 1.0), (1.0, 2.0), (2.0, 0.0)] {
+            script(&mut page, &format!("r.v.playbackRate = {old}"));
+            run(&mut page, 300);
+            let (before, held) = (number(&mut page, "r.v.currentTime"), Instant::now());
+            script(
+                &mut page,
+                &format!(
+                    "window.ready = false; setTimeout(() => {{ const t = performance.now(); \
+                     while (performance.now() - t < 700); r.v.playbackRate = {new}; window.ready = true; }}, 0)"
+                ),
+            );
+            until(&mut page, "ready");
+            let (held, after) = (held.elapsed().as_secs_f64(), Instant::now());
+            run(&mut page, 250);
+            let (moved, after) = (number(&mut page, "r.v.currentTime") - before, after.elapsed().as_secs_f64());
+            // The output takes a moment to start at the new rate.
+            let (least, most) = (held * old - 0.15, held * old + after * new + 0.15);
+            assert!((least..most).contains(&moved), "{old} -> {new}: moved {moved}, held {held} s, then {after} s, sound {sound}");
+        }
+    }
+}
+
+/// The data runs out, and the next turn brings more and holds the page: all of it is heard.
+#[test]
+fn a_long_task_that_follows_a_stall_is_not_played_over() {
+    let mut page = playing(1);
+    script(&mut page, "(async () => { window.more = []; for (let s = 1; s <= 4; s++) more.push(...await r.bytes('/a/seg' + s + '.m4s')); more = new Uint8Array(more); })()");
+    until(&mut page, "more instanceof Uint8Array");
+    script(
+        &mut page,
+        "window.ready = false; r.v.addEventListener('waiting', () => { r.sbs[0].timestampOffset = 4; r.sbs[0].appendBuffer(more); \
+         setTimeout(() => { const t = performance.now(); while (performance.now() - t < 700); window.ready = true; }, 0); }, { once: true })",
+    );
+    until(&mut page, "ready");
+    let after = Instant::now();
+    until(&mut page, "r.v.buffered.end(0) > 7 && r.v.readyState >= 3");
+    run(&mut page, 250);
+    let (position, after) = (number(&mut page, "r.v.currentTime"), after.elapsed().as_secs_f64());
+    assert!((3.9..4.1 + after).contains(&position), "at {position}, {after} s after the task");
+    in_step();
 }
 
 /// The long turn begins while the output is starting: the sound starts in it, and the position is where it is heard.
