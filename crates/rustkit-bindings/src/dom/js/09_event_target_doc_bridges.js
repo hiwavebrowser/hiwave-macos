@@ -3,7 +3,34 @@
     // bubble phases along the wrapper tree (then document, then window).
     // Engine input events still dispatch Rust-side (events.rs, pin §4);
     // this is what page script registers and fires itself.
-    var LISTENERS = new WeakMap();
+    // One for the frame tree: a window's functions may be called on another's window or nodes.
+    var LISTENERS = SHARED.listeners || (SHARED.listeners = new WeakMap());
+    // Its lists and entries, and the path of an event, inherit from nothing: an array of a frame would hold that frame
+    // in a list of another window's listeners, and any array would run what a page put on `Array.prototype`.
+    function addEntry(list, entry) { list[list.length] = entry; list.length++; }
+    function entryList(from) {
+        var list = objCreate(null);
+        list.length = 0;
+        list.heard = 0;
+        for (var i = 0; from && i < from.length; i++) addEntry(list, from[i]);
+        return list;
+    }
+    // As the array a page is given.
+    var arrayOf = uncurry(Array.prototype.slice);
+    // The list of `all[type]` to change. One a dispatch goes through (`heard`) stays as it is, and a copy takes its place.
+    function changing(all, type) {
+        return all[type].heard === 0 ? all[type] : (all[type] = entryList(all[type]));
+    }
+    function listenerEntry(cb, capture, once, passive) {
+        var l = objCreate(null);
+        l.cb = cb; l.capture = capture; l.once = once; l.passive = passive; l.removed = false; l.wheel = null;
+        return l;
+    }
+    function removeEntry(list, at) {
+        for (var i = at; i + 1 < list.length; i++) list[i] = list[i + 1];
+        list.length--;
+        delete list[list.length];
+    }
     function thisTarget(o) { return o == null ? g : o; }
     function flag(opts, key) {
         return typeof opts === 'boolean' ? key === 'capture' && opts : !!(opts && opts[key]);
@@ -11,23 +38,34 @@
     var PASSIVE_BY_DEFAULT = { wheel: true, mousewheel: true, touchstart: true, touchmove: true };
     // The event a passive listener is hearing now, if one is: it cannot
     // cancel that event. Held here, not on the event, where a page could
-    // clear it.
-    var passiveNow = null;
+    // clear it. The frame tree's: the window that dispatches an event may not be the one whose `preventDefault` is called.
+    var PASSIVE = SHARED.passive || (SHARED.passive = objCreate(null));
     // The engine dispatches `wheel` only once something can hear it, so a
     // page with no wheel listener scrolls without running any script.
     // How many wheel and mousewheel listeners there are, and how many of
     // them are not passive, plus whether a handler was ever set; the
     // engine is told when either answer changes (`noteWheel`).
-    var wheelListeners = 0, wheelBlocking = 0, wheelHandler = false, wheelSaid = '';
+    // An entry keeps the counts it was added to (numbers alone, no window):
+    // another window of the tree may remove it. The window that added it
+    // tells its engine at its own next change, and until then only says
+    // that somebody may listen.
+    var WHEEL = objCreate(null), wheelHandler = false, wheelSaid = '';
+    WHEEL.all = WHEEL.blocking = WHEEL.legacy = 0;
+    function countWheel(l, type, by) {
+        l.wheel.all += by;
+        if (!l.passive) l.wheel.blocking += by;
+        if (type === 'mousewheel') l.wheel.legacy += by;
+        noteWheel();
+    }
     // Whether anything could hear the legacy `mousewheel`: only then does a
     // wheel carry the legacy type, so a page without one pays nothing for
     // it at each node of the path.
-    var mousewheelListeners = 0, mousewheelHandler = false;
+    var mousewheelHandler = false;
     function noteWheel() {
-        var now = (wheelListeners > 0 || wheelHandler) + ':' + (wheelBlocking > 0 || wheelHandler);
+        var any = WHEEL.all > 0 || wheelHandler, blocking = WHEEL.blocking > 0 || wheelHandler, now = any + ':' + blocking;
         if (now === wheelSaid) return;
         wheelSaid = now;
-        N.noteWheel(wheelListeners > 0 || wheelHandler, wheelBlocking > 0 || wheelHandler);
+        N.noteWheel(any, blocking);
     }
     function wheelType(type) { return type === 'wheel' || type === 'mousewheel'; }
     // The frame tree's, as the type map is: the window that dispatches an
@@ -35,48 +73,55 @@
     var LEGACY_TYPE = SHARED.legacyType || (SHARED.legacyType = new WeakMap());
     EventTarget.prototype.addEventListener = function (type, cb, opts) {
         if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
-        var t = thisTarget(this), all = LISTENERS.get(t);
-        if (!all) { all = objCreate(null); LISTENERS.set(t, all); }
+        var t = thisTarget(this);
         type = String(type);
-        var list = all[type] || (all[type] = []), capture = flag(opts, 'capture');
+        // The options first, in Web IDL's order: one may be a getter that adds or removes listeners itself.
+        var given = opts && typeof opts === 'object' ? opts : null;
+        var capture = flag(opts, 'capture'), once = flag(opts, 'once');
+        var passive = given ? given.passive : undefined, signal = given ? given.signal : undefined;
         // The `signal` option: an aborted signal adds nothing, and a later
         // abort removes the listener.
-        var signal = opts && typeof opts === 'object' ? opts.signal : undefined;
         if (signal != null && signal.aborted) return;
+        var all = mapGet(LISTENERS, t);
+        if (!all) { all = objCreate(null); mapSet(LISTENERS, t, all); }
+        var list = all[type] || (all[type] = entryList(null));
         for (var i = 0; i < list.length; i++) {
             if (list[i].cb === cb && list[i].capture === capture) return;
         }
         // `passive` (DOM §2.7): such a listener cannot cancel the event.
         // Left out, it is on for `wheel`, `mousewheel` and the touch moves
         // on the window, the document, its root and its body, as in Chrome.
-        var passive = opts && typeof opts === 'object' && opts.passive !== undefined ? !!opts.passive
+        passive = passive !== undefined ? !!passive
             : PASSIVE_BY_DEFAULT[type] === true && (t === g || t === doc || t === doc.documentElement || t === doc.body);
-        list.push({ cb: cb, capture: capture, once: flag(opts, 'once'), passive: passive, removed: false });
-        if (wheelType(type)) { wheelListeners++; if (!passive) wheelBlocking++; if (type === 'mousewheel') mousewheelListeners++; noteWheel(); }
+        var l = listenerEntry(cb, capture, once, passive);
+        addEntry(changing(all, type), l);
+        if (wheelType(type)) { l.wheel = WHEEL; countWheel(l, type, 1); }
         if (signal != null && typeof signal.addEventListener === 'function') {
-            signal.addEventListener('abort', function () { t.removeEventListener(type, cb, capture); }, { once: true });
+            signal.addEventListener('abort', function () { removeFrom(t, type, cb, capture); }, { once: true });
         }
     };
     // Does `target` have a listener for `type` right now? For the installs
     // that keep a target alive only while something can hear it
     // (web_match_media.js prunes its document list of media query lists).
     HOOKS.hasListener = function (target, type) {
-        var all = LISTENERS.get(thisTarget(target)), list = all && all[String(type)];
+        var all = mapGet(LISTENERS, thisTarget(target)), list = all && all[String(type)];
         return !!(list && list.length > 0);
     };
     EventTarget.prototype.removeEventListener = function (type, cb, opts) {
-        var all = LISTENERS.get(thisTarget(this)), list = all && all[String(type)];
+        type = String(type);
+        var capture = flag(opts, 'capture'), all = mapGet(LISTENERS, thisTarget(this)), list = all && all[type];
         if (!list) return;
-        var capture = flag(opts, 'capture');
         for (var i = 0; i < list.length; i++) {
             if (list[i].cb === cb && list[i].capture === capture) {
                 list[i].removed = true;
-                if (wheelType(String(type))) { wheelListeners--; if (!list[i].passive) wheelBlocking--; if (String(type) === 'mousewheel') mousewheelListeners--; noteWheel(); }
-                list.splice(i, 1);
+                if (wheelType(type)) countWheel(list[i], type, -1);
+                removeEntry(changing(all, type), i);
                 return;
             }
         }
     };
+    // For the engine's own removals, which a page's wrapper does not see.
+    var removeFrom = uncurry(EventTarget.prototype.removeEventListener);
     // A listener's exception goes to the engine's error log, not to the
     // dispatcher (as in a browser, where it reaches window.onerror).
     var callNow = uncurry(Function.prototype.call);
@@ -136,8 +181,8 @@
     }
     // The handler `src` is as `t`'s `on<type>` attribute, compiled once.
     function inlineFrom(t, type, src) {
-        var all = INLINE.get(t);
-        if (!all) { all = {}; INLINE.set(t, all); }
+        var all = mapGet(INLINE, t);
+        if (!all) { all = {}; mapSet(INLINE, t, all); }
         var c = all[type];
         if (!c || c.src !== src) c = all[type] = { src: src, fn: compileHandler(src, t) };
         return c.fn;
@@ -180,12 +225,12 @@
         return undefined;
     }
     function handlerOf(t, type) {
-        if (PLAIN.has(t)) return undefined;
+        if (setHas(PLAIN, t)) return undefined;
         // A body or frameset has no handler of its own for a Window type,
         // assigned or inline: the target is the Window (its handler runs
         // when the event reaches the Window) or nothing.
         if (WINDOW_HANDLER_TYPES[type] && isBodyOrFrameset(t)) return undefined;
-        var a = ASSIGNED.get(t);
+        var a = mapGet(ASSIGNED, t);
         if (a && type in a) return a[type];
         if (t === g) return windowProperty('on' + type);
         if (!t[SLOT] || t.nodeType !== 1) return t['on' + type];
@@ -207,7 +252,7 @@
         var n0 = name[0], n1 = name[1];
         if (name.length > 2 && (n0 === 'o' || n0 === 'O') && (n1 === 'n' || n1 === 'N')) {
             name = name.toLowerCase();
-            var type = name.slice(2), a = ASSIGNED.get(t);
+            var type = name.slice(2), a = mapGet(ASSIGNED, t);
             if (a) delete a[type];
             // The body's attribute for a Window type is the Window's
             // handler: it replaces what was assigned to `window.on<type>`.
@@ -256,7 +301,7 @@
         Object.defineProperty(g.SVGElement.prototype, 'on' + type, desc);
     });
     function elementHandlerGet(t, type) {
-        var a = ASSIGNED.get(t);
+        var a = mapGet(ASSIGNED, t);
         if (a && type in a) return a[type];
         return t[SLOT] && t.nodeType === 1 ? inlineHandler(t, type) : null;
     }
@@ -265,8 +310,8 @@
     }
     function elementHandlerSet(t, type, v) {
         if (wheelType(type) && typeof v === 'function') { wheelHandler = true; if (type === 'mousewheel') mousewheelHandler = true; noteWheel(); }
-        var a = ASSIGNED.get(t);
-        if (!a) { a = Object.create(null); ASSIGNED.set(t, a); }
+        var a = mapGet(ASSIGNED, t);
+        if (!a) { a = Object.create(null); mapSet(ASSIGNED, t, a); }
         a[type] = handlerValue(v);
     }
     // HTML §8.1.8.2.1, event handlers on body and frameset elements: the
@@ -331,7 +376,7 @@
             if (pinfo.rt0) setRelated(event, pinfo.rt[at]);
         } else if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
         var type = evType(event);
-        var all = LISTENERS.get(t), list = all && all[type];
+        var all = mapGet(LISTENERS, t), list = all && all[type];
         // A replayed `load` (below) reaches only what its record holds.
         var only = ONLY !== null && ONLY.event === event ? ONLY : null;
         // The legacy type, at a target with no listener or handler for the
@@ -345,16 +390,18 @@
             return;
         }
         if (list) {
-            list = list.slice();
-            for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
-                var l = list[i];
-                if (l.removed || l.capture !== capture) continue;
-                if (only && !setHas(only.entries, l)) continue;
-                if (l.once) t.removeEventListener(type, l.cb, { capture: l.capture });
-                var passiveBefore = passiveNow;
-                passiveNow = l.passive === true ? event : null;
-                try { callListener(t, l.cb, event); } finally { passiveNow = passiveBefore; }
-            }
+            list.heard++;
+            try {
+                for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
+                    var l = list[i];
+                    if (l.removed || (capture !== null && l.capture !== capture)) continue;
+                    if (only && !setHas(only.entries, l)) continue;
+                    if (l.once) removeFrom(t, type, l.cb, l.capture);
+                    var passiveBefore = PASSIVE.event;
+                    PASSIVE.event = l.passive === true ? event : null;
+                    try { callListener(t, l.cb, event); } finally { PASSIVE.event = passiveBefore; }
+                }
+            } finally { list.heard--; }
         }
         // The on<type> handler runs with the non-capture listeners.
         var h = capture || event[STOP_NOW] ? null
@@ -438,7 +485,7 @@
     // node store's parent, in a walk with an end.
     var ONLY = null, LOAD_WALK_MAX = 65536;
     HOOKS.loadSnapshot = function (target, parsed) {
-        var t = thisTarget(target), s = t[SLOT], a = parsed ? undefined : ASSIGNED.get(t);
+        var t = thisTarget(target), s = t[SLOT], a = parsed ? undefined : mapGet(ASSIGNED, t);
         var snap = objCreate(null), any = false;
         snap.target = t; snap.event = null; snap.handler = null; snap.src = null; snap.entries = new WeakSetNow();
         if (a && 'load' in a) { if (typeof a.load === 'function') snap.handler = a.load; }
@@ -448,7 +495,7 @@
             if (src !== null) snap.src = src;
         }
         for (var n = t, steps = 0; !parsed && n && n !== g && steps < LOAD_WALK_MAX; steps++) {
-            var all = LISTENERS.get(n), list = all && all.load;
+            var all = mapGet(LISTENERS, n), list = all && all.load;
             for (var i = 0; list && i < list.length; i++) {
                 if (n === t || list[i].capture) { setAdd(snap.entries, list[i]); any = true; }
             }
@@ -490,13 +537,14 @@
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = [], i, pinfo = null;
+        var t = thisTarget(this), path = null, i, pinfo = null;
         if (HOOKS.shadowEvent) {
             var built = shadowPath(t, event);
             if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
         }
         if (!pinfo) {
-            for (var n = t; n; n = eventParent(n, event)) path.push(n);
+            path = entryList(null);
+            for (var n = t; n; n = eventParent(n, event)) addEntry(path, n);
         }
         mapSet(EV_TARGET, event, t);
         event[ORIGIN] = t;
@@ -505,8 +553,12 @@
         setAdd(DISPATCHING, event);
         try {
             for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
-            if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
-            if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
+            // At its target a node's capturing listeners are first; window and other targets call theirs in order.
+            if (t === g || (t !== doc && !t[SLOT])) { if (path.length && !event[STOP]) invoke(t, event, 2, null); }
+            else {
+                if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
+                if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
+            }
             if (event.bubbles) {
                 for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
             }
@@ -632,7 +684,7 @@
         setCancelable(this, !!cancelable);
         setDrop(CANCELED, this);
     };
-    function cancel(ev) { if (setHas(CANCELABLE, ev) && passiveNow !== ev) setAdd(CANCELED, ev); }
+    function cancel(ev) { if (setHas(CANCELABLE, ev) && PASSIVE.event !== ev) setAdd(CANCELED, ev); }
     // `cancelable` is read-only, as in Chrome for Testing 148 (assignment
     // does nothing; strict code throws).
     Object.defineProperty(Event.prototype, 'cancelable', {
@@ -657,7 +709,7 @@
         var path = this[PATH];
         if (!path) return [];
         var pi = mapGet(PINFO, this);
-        if (!pi) return path.slice();
+        if (!pi) return arrayOf(path);
         var current = mapGet(EV_CURRENT, this);
         if (!current || !path.length) return [];
         var out = [current], level = 0, at = 0, idx;
@@ -913,11 +965,11 @@
     delete doc.createElement;
     delete doc.createTextNode;
     delete doc.createDocumentFragment;
-    // Document and window trade the lifecycle's per-object listener lists
-    // for the shared EventTarget, so element events bubble up to them.
+    // Document and window inherit these from EventTarget, so element events
+    // bubble up to them and a page that wraps one there hears of both.
     ['addEventListener', 'removeEventListener', 'dispatchEvent'].forEach(function (k) {
         delete doc[k];
-        g[k] = EventTarget.prototype[k];
+        delete g[k];
     });
 
     // For web_forms.js, which deletes it: the engine is told of a

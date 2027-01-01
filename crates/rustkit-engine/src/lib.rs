@@ -1365,6 +1365,9 @@ mod hidden_tiles_build_tests;
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/global_names_tests.rs"]
+mod global_names_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/partial_transition_tests.rs"]
 mod partial_transition_tests;
 #[cfg(all(test, feature = "headless"))]
