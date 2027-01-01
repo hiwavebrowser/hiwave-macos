@@ -110,7 +110,7 @@ Float16Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,tru
 BigInt64Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
 BigUint64Array 4:1,1,1,true 3:1,1,1,true 1:1,undefined,undefined,false 4:1,1,1,true / 3:1,1,1,true 2:1,1,undefined,true 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 1:1,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 8:0,0,0,true 7:0,0,0,true 1:0,undefined,undefined,false 4:0,0,0,true / 1 / 1 / undefined / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false / 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false 0:undefined,undefined,undefined,false
 # ok
-==== sg-case cf4a5590d376d64d
+==== sg-case fd8f85af04e5e7ce
 9 | 
 9 | 
 undefined | 
@@ -152,10 +152,10 @@ TypeError: Cannot freeze array buffer views with elements |
 false true true true false
 TypeError: Cannot set property length of [object Object] which has only a getter | 
 4|4|0,5,6, | 
-TypeError | 
+TypeError: Cannot redefine property: 0 | 
 1 | 
-TypeError | 
-TypeError | 
+TypeError: Cannot redefine property: 1 | 
+TypeError: Cannot redefine property: 1 | 
 # ok
 ==== sg-case 78876a704ca1c60a
 1,1,1,1,1,1,1,1,1,1,1.5,7,undefined,s,s,1,0,p0,5,undefined,undefined
