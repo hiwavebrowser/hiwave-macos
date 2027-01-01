@@ -23,18 +23,18 @@ pub(crate) const ARRAY_LENGTH_WRITABLE_SLOT: u32 = INLINE as u32 + 2 + B;
 pub(crate) const FN_ENV_SLOT: u32 = INLINE as u32 + 2 + B;
 
 #[inline(always)]
-fn class_of_word(word: u64) -> Option<Class> {
+pub(crate) fn class_of_word(word: u64) -> Option<Class> {
     Class::from_u8(((word >> object::CLASS_AT) & object::CLASS_MASK) as u8)
 }
 
 #[inline(always)]
-fn is_ic_class(c: Class) -> bool {
+pub(crate) fn is_ic_class(c: Class) -> bool {
     !matches!(c, Class::Proxy | Class::Global | Class::String | Class::Arguments | Class::Namespace)
         && c.element_size().is_none()
 }
 
 #[inline(always)]
-fn elem_len_of(v: Value) -> Option<u32> {
+pub(crate) fn elem_len_of(v: Value) -> Option<u32> {
     v.as_int32().and_then(|n| u32::try_from(n).ok())
 }
 

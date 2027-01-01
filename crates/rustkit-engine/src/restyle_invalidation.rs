@@ -16,7 +16,8 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
-use rustkit_bindings::{Gap, MutationKind, MutationLog};
+use crate::has_reach::{PlainArgument, Reached, Turn};
+use rustkit_bindings::{MutationKind, MutationLog, MutationRecord};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -196,6 +197,9 @@ pub(crate) struct HasSubject {
     /// sibling of the written node or of one of its ancestors, not an
     /// ancestor. `'+'` reaches the one before, `'~'` any before.
     pub(crate) beside: Option<char>,
+    /// The argument, if only its elements' own tag, class, id and attributes decide it (HAS-REACH):
+    /// a write that no element of it can notice leaves the subject alone.
+    pub(crate) argument: Option<Rc<PlainArgument>>,
 }
 
 /// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
@@ -537,6 +541,7 @@ impl InvalidationIndex {
                             let carrier = self.has_compound.clone();
                             for member in SelectorMatcher::split_top_level_commas(&argument.unwrap_or_default()) {
                                 let member = member.trim();
+                                let argument = PlainArgument::read(member);
                                 // `:has(+ .x)` / `:has(~ .x)`: the subject is an
                                 // earlier sibling, not an ancestor.
                                 let beside = member.chars().next().filter(|c| matches!(c, '+' | '~'));
@@ -557,6 +562,7 @@ impl InvalidationIndex {
                                         at: *at,
                                         tokens,
                                         beside,
+                                        argument,
                                     });
                                 }
                             }
@@ -592,6 +598,23 @@ impl InvalidationIndex {
                 tokens.push((kind, name.to_string()));
             }
         }
+    }
+
+    /// The names `compound` reads of its own element, as [`HasSubject::tokens`]; `None` when it reads
+    /// more than that element (a combinator in a list, a `:has()`, a name the index cannot place).
+    pub(crate) fn own_tokens(compound: &str) -> Option<Vec<(char, String)>> {
+        if !crate::has_reach::reads_one_element(compound) {
+            return None;
+        }
+        let mut alone = Self { has_tokens: Some(Vec::new()), ..Self::default() };
+        alone.note_compound(compound, IN_HAS, false);
+        let unplaced = [&alone.classes, &alone.ids, &alone.attributes, &alone.pseudos]
+            .iter()
+            .any(|names| names.values().any(|flags| flags & ANYWHERE != 0));
+        if alone.has || unplaced {
+            return None;
+        }
+        alone.has_tokens
     }
 
     fn note_selector_anywhere(&mut self, list: &str) {
@@ -636,7 +659,7 @@ fn state_reads(name: &str, attr: &str) -> bool {
 /// `compound` with every pseudo-class and pseudo-element (and its
 /// argument) dropped: the tag, classes, id and attribute selectors, which
 /// an element must carry for the compound to match it.
-fn plain_compound(compound: &str) -> String {
+pub(crate) fn plain_compound(compound: &str) -> String {
     let chars: Vec<char> = compound.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -668,11 +691,14 @@ fn plain_compound(compound: &str) -> String {
 }
 
 /// `text` without its quoted strings, for counting brackets.
-fn unquoted(text: &str) -> String {
-    let mut quote = None;
+pub(crate) fn unquoted(text: &str) -> String {
+    let (mut quote, mut escaped) = (None, false);
     text.chars()
         .filter(|&c| match quote {
+            // An escaped quote is part of the string.
+            Some(_) if std::mem::take(&mut escaped) => false,
             Some(q) => {
+                escaped = c == '\\';
                 if c == q {
                     quote = None;
                 }
@@ -702,7 +728,7 @@ fn ident_end(chars: &[char], start: usize) -> usize {
 
 /// The index of the `close` matching the `open` at `at` (quotes and
 /// nesting respected), or the end.
-fn block_end(chars: &[char], at: usize, open: char, close: char) -> usize {
+pub(crate) fn block_end(chars: &[char], at: usize, open: char, close: char) -> usize {
     let mut depth = 0usize;
     let mut quote = None;
     let mut i = at;
@@ -784,6 +810,11 @@ impl DirtySet {
             root_at: None,
             path: None,
         }
+    }
+
+    /// The full set of a flush with a write of kind `kind` that left no record.
+    pub(crate) fn unlogged(kind: &'static str) -> Self {
+        DirtySet { root_write: Some(format!("-:unlogged:{kind}")), ..Self::full("unlogged_mark") }
     }
 
     /// `full` or `subtree`: the path an incremental restyle would take.
@@ -874,18 +905,30 @@ impl DirtySet {
     /// Restyle what `flags` (an [`InvalidationIndex`] entry) says a change
     /// to a token on `node` can reach.
     fn apply(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8) {
-        self.apply_token(index, node, flags, None);
+        self.apply_token(index, node, flags, None, None);
     }
 
     /// [`Self::apply`] for a write to one named token (`kind` as in
     /// [`HasSubject::tokens`]): only the `:has()` arguments that name it can
-    /// change. Without one, any argument may.
-    fn apply_token(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8, token: Option<(char, &str)>) {
+    /// change, and of those the ones `turn` says this write can answer differently. Without a
+    /// token, any argument may.
+    fn apply_token(
+        &mut self,
+        index: &InvalidationIndex,
+        node: &Rc<Node>,
+        flags: u8,
+        token: Option<(char, &str)>,
+        turn: Option<&Turn>,
+    ) {
         if flags & ANYWHERE != 0 {
             self.set_full("anywhere");
         }
         if flags & IN_HAS != 0 {
-            self.has_subjects_from(index, node, token, false);
+            let reached = match (turn, token) {
+                (Some(turn), Some(token)) => turn.token(index, node, token),
+                _ => Reached::All,
+            };
+            self.has_subjects_from(index, node, token, false, &reached);
         }
         if flags & SUBJECT != 0 {
             self.mark(node, STYLE);
@@ -910,6 +953,7 @@ impl DirtySet {
     /// argument that starts with `+` or `~`, the earlier siblings of `node`
     /// and of each ancestor (`inside`: and `node`'s children). Only the
     /// arguments that name `token` are read; without one, every argument.
+    /// `reached` leaves out the ones the write cannot answer differently.
     /// Root and body are the full path (`mark`).
     fn has_subjects_from(
         &mut self,
@@ -917,17 +961,23 @@ impl DirtySet {
         node: &Rc<Node>,
         token: Option<(char, &str)>,
         inside: bool,
+        reached: &Reached,
     ) {
         if index.has_anywhere {
             self.set_full("has");
             return;
         }
-        let named = |s: &&HasSubject| {
+        let named = |s: &HasSubject| {
             token.map_or(true, |(kind, name)| s.tokens.iter().any(|(k, n)| *k == kind && n == name))
         };
         let parse = |s: &HasSubject| (super::AncestorCompound::parse(&s.compound), s.at, s.beside);
-        let (beside, above): (Vec<_>, Vec<_>) =
-            index.has_subjects.iter().filter(named).map(parse).partition(|(_, _, beside)| beside.is_some());
+        let (beside, above): (Vec<_>, Vec<_>) = index
+            .has_subjects
+            .iter()
+            .enumerate()
+            .filter(|(at, s)| named(s) && reached.holds(*at, s.argument.as_ref()))
+            .map(|(_, s)| parse(s))
+            .partition(|(_, _, beside)| beside.is_some());
         // `general` skips the `+` arguments: only the sibling just before reaches them.
         let restyle = |this: &mut Self, at: &Rc<Node>, subjects: &[Subject], general: bool| {
             if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &at.node_type {
@@ -996,6 +1046,7 @@ impl DirtySet {
         let mut set = DirtySet::default();
         let mut placed: HashMap<usize, Placed> = HashMap::new();
         let mut kept = KeptChildren::new(log, index);
+        let turn = Turn::new(log, document);
         // #2950: hosts whose flat subtree a `Tree` record restyles and builds whole. A write inside
         // their shadow trees is covered (and a tree attached since the last build has no index).
         let rebuilt: HashSet<usize> =
@@ -1047,12 +1098,12 @@ impl DirtySet {
                     let new = node.get_attribute("style");
                     if record.attr.is_none() || index.style_write_rematches(record.old.as_deref(), new.as_deref()) {
                         let style = index.attributes.get("style").copied().unwrap_or(0);
-                        set.apply_token(index, &node, style, Some(('[', "style")));
+                        set.apply_token(index, &node, style, Some(('[', "style")), Some(&turn));
                     }
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
-                    set.attribute(index, document, &node, name, record.old.as_deref());
+                    set.attribute(index, document, &node, name, record.old.as_deref(), &turn);
                 }
                 MutationKind::Text => {
                     let Some(parent) = node.parent().filter(|p| p.is_element()) else {
@@ -1065,9 +1116,7 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    let gone_sheet = record.old.is_some();
-                    let at = (record.child, record.gap);
-                    set.child_list(index, &node, at, gone_sheet, &mut placed, document, &mut kept);
+                    set.child_list(index, &node, record, &turn, &mut placed, document, &mut kept);
                 }
                 // #2950: a shadow tree attached, or its sheets set: the host's flat subtree.
                 MutationKind::Tree => set.mark(&node, STYLE | SUBTREE_STYLE | BOX | LAYOUT),
@@ -1108,12 +1157,20 @@ impl DirtySet {
             let record = &log.records[at];
             let kind = format!("{:?}", record.kind).to_ascii_lowercase();
             let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
-            set.root_write = Some(format!("{tag}:{kind}:{attr}"));
+            set.root_write = Some(format!("{tag}:{kind}:{}", crate::forced_read_log::known_attribute(attr)));
         }
         set
     }
 
-    fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
+    fn attribute(
+        &mut self,
+        index: &InvalidationIndex,
+        document: &Document,
+        node: &Rc<Node>,
+        name: &str,
+        old: Option<&str>,
+        turn: &Turn,
+    ) {
         // `rel` is read after the write: a link that stops being a stylesheet is left to `sync_stylesheet_links`.
         if is_sheet_owner(node) {
             self.set_full("sheet");
@@ -1122,7 +1179,7 @@ impl DirtySet {
         let read = |map: &HashMap<String, u8>, key: &str| map.get(key).copied().unwrap_or(0);
         // The index holds names lowercased; an SVG attribute keeps its case.
         let name = name.to_ascii_lowercase();
-        self.apply_token(index, node, read(&index.attributes, &name), Some(('[', &name)));
+        self.apply_token(index, node, read(&index.attributes, &name), Some(('[', &name)), Some(turn));
         match name.as_str() {
             "class" => {
                 let split = |v: Option<&str>| -> HashSet<String> {
@@ -1143,13 +1200,13 @@ impl DirtySet {
                     if declared {
                         self.apply_declared(node, flags);
                     } else {
-                        self.apply_token(index, node, flags, Some(('.', class)));
+                        self.apply_token(index, node, flags, Some(('.', class)), Some(turn));
                     }
                 }
             }
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
-                    self.apply_token(index, node, read(&index.ids, id), Some(('#', id)));
+                    self.apply_token(index, node, read(&index.ids, id), Some(('#', id)), Some(turn));
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
@@ -1183,17 +1240,19 @@ impl DirtySet {
         &mut self,
         index: &InvalidationIndex,
         parent: &Rc<Node>,
-        (child, gap): (Option<usize>, Option<Gap>),
-        removed_sheet: bool,
+        record: &MutationRecord,
+        turn: &Turn,
         placed: &mut HashMap<usize, Placed>,
         document: &Document,
         kept: &mut KeptChildren,
     ) {
+        let (child, gap) = (record.child, record.gap);
+        let removed_sheet = record.old.as_deref() == Some(rustkit_bindings::REPLACED_SHEET);
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
         if index.has {
             self.path = Some("a");
-            self.has_subjects_from(index, parent, None, true);
+            self.has_subjects_from(index, parent, None, true, &turn.part(index, parent, child));
             self.path = None;
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
