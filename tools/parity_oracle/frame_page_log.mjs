@@ -33,7 +33,7 @@ for (const c of cases.cases) {
   for (const text of c.cookies || []) {
     const [pair, ...attributes] = text.split('; ');
     const at = pair.indexOf('=');
-    await context.addCookies([{ name: pair.slice(0, at), value: pair.slice(at + 1), domain: '127.0.0.1', path: '/', httpOnly: attributes.includes('HttpOnly') }]);
+    await context.addCookies([{ name: pair.slice(0, at), value: pair.slice(at + 1), domain: '127.0.0.1', path: '/', httpOnly: attributes.includes('HttpOnly'), sameSite: attributes.find((a) => a.startsWith('SameSite='))?.slice(9) }]);
   }
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });

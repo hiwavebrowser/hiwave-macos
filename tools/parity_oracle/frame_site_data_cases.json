@@ -229,6 +229,54 @@
    "run": "var w=f.contentWindow,s=w.localStorage,c=w.document;f.remove();window.got=[function(){return String(w.localStorage)},function(){s.setItem('k','1');return 'kept '+localStorage.getItem('k')},function(){c.cookie='z=1';return 'cookie '+document.cookie}].map(function(f){try{return f()}catch(e){return e.name}}).join(' / ')",
    "read": "got",
    "expect": "null / SecurityError / cookie "
+  },
+  {
+   "name": "a frame made, listened in and written past in one script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe></iframe>",
+   "routes": {},
+   "run": [
+    "window.log=[];localStorage.setItem('k','0');var i=document.createElement('iframe');document.body.appendChild(i);window.i=i;i.contentWindow.addEventListener('storage',function(e){log.push('I:'+[e.key,e.oldValue,e.newValue].join(','))});localStorage.setItem('k','1');sessionStorage.setItem('q','2')",
+    "localStorage.setItem('k','3')"
+   ],
+   "read": "log.join('|')",
+   "expect": "I:q,,2|I:k,,0|I:k,0,1|I:k,1,3"
+  },
+  {
+   "name": "the same with a listener added after the write",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe></iframe>",
+   "routes": {},
+   "run": [
+    "window.log=[];var i=document.createElement('iframe');document.body.appendChild(i);window.i=i;localStorage.setItem('k','1');i.contentWindow.addEventListener('storage',function(e){log.push('I:'+[e.key,e.oldValue,e.newValue].join(','))})",
+    "1"
+   ],
+   "read": "log.join('|')",
+   "expect": "I:k,,1"
+  },
+  {
+   "name": "two frames made in one script, one writes",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe></iframe>",
+   "routes": {},
+   "run": [
+    "window.log=[];var i=document.createElement('iframe'),j=document.createElement('iframe');document.body.append(i,j);window.i=i;window.j=j;i.contentWindow.addEventListener('storage',function(e){log.push('I:'+[e.key,e.oldValue,e.newValue].join(','))});j.contentWindow.addEventListener('storage',function(e){log.push('J:'+[e.key,e.oldValue,e.newValue].join(','))});i.contentWindow.localStorage.setItem('k','1')",
+    "1"
+   ],
+   "read": "log.join('|')",
+   "expect": "J:k,,1"
+  },
+  {
+   "name": "SameSite in a frame of the same site",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><iframe id=g></iframe>",
+   "cookies": [
+    "s=1; Path=/; SameSite=Strict",
+    "l=1; Path=/; SameSite=Lax",
+    "d=1; Path=/"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>document.cookie='t=2; SameSite=Strict';document.cookie='m=2; SameSite=Lax';document.cookie='n=2; SameSite=None'</script>"
+   },
+   "run": "g.contentDocument.cookie='u=3; SameSite=Strict'",
+   "read": "[document.cookie,f.contentDocument.cookie,g.contentDocument.cookie].join(' / ')",
+   "expect": "s=1; l=1; d=1; t=2; m=2; u=3 / s=1; l=1; d=1; t=2; m=2; u=3 / s=1; l=1; d=1; t=2; m=2; u=3"
   }
  ]
 }
