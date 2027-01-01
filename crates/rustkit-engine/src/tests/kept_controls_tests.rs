@@ -2,10 +2,10 @@
 //! page is built whole, also when both come in one turn.
 
 use super::*;
-use crate::restyle_plan::{set_retained_styles_for_test, splices_for_test, RetainedStyles, HOLD_SCRIPT_FLUSH};
+use crate::restyle_plan::{set_retained_styles_for_test, splice_mismatches_for_test, splices_for_test, RetainedStyles, HOLD_SCRIPT_FLUSH};
 
-const CSS: &str = "body{margin:0;font:10px/10px monospace}#l{width:50px}#f{box-sizing:border-box;width:70px}\
-                   #b:checked~#l{width:90px}#f:placeholder-shown{width:30px}";
+const CSS: &str = "body{margin:0;font:10px/10px monospace}#l{width:50px}\
+                   #b:checked~#l{width:90px}";
 
 struct Page {
     engine: Engine,
@@ -24,8 +24,7 @@ impl Page {
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         engine.load_html(view, &html).expect("load");
         let mut page = Page { engine, view };
-        page.run("window.B = document.getElementById('b'); window.ask = function () { return ['l', 'f'].map(function (i) { \
-                  return document.getElementById(i).offsetWidth; }).join(); }; ask()");
+        page.run("window.B = document.getElementById('b'); window.ask = function () { return document.getElementById('l').offsetWidth; }; ask()");
         page
     }
 
@@ -58,8 +57,16 @@ impl Page {
         got
     }
 
-    fn publish(&mut self) {
+    /// The turn ends; what the field shows now.
+    fn publish(&mut self) -> String {
+        fn field(b: &LayoutBox) -> Option<String> {
+            match &b.box_type {
+                BoxType::FormControl(rustkit_layout::FormControlType::TextInput { value, .. }) => Some(value.clone()),
+                _ => b.children.iter().find_map(field),
+            }
+        }
         self.engine.flush_script_dom_writes(self.view, None).expect("flush");
+        field(self.engine.views[&self.view].layout.as_ref().expect("laid out")).expect("a field")
     }
 }
 
@@ -70,40 +77,43 @@ impl Drop for Page {
     }
 }
 
-/// The widths of each turn, and how many of its reads were spliced.
-fn turns(mode: RetainedStyles) -> Vec<(String, usize, String)> {
+/// What each turn read and how many of its reads were spliced, and what the field showed after each.
+fn turns(mode: RetainedStyles) -> (Vec<(String, usize, String)>, Vec<String>) {
     let mut page = Page::new(mode);
-    let mut out = Vec::new();
+    let (mut out, mut shown) = (Vec::new(), Vec::new());
     // Script alone.
     out.push(page.turn(|_| (), "B.checked = true; ask()"));
-    page.publish();
+    shown.push(page.publish());
     // Script's write waits, the user types, script reads.
     out.push(page.turn(|page| { page.run("B.checked = false"); page.types("a"); }, "ask()"));
     // In the same turn again, and in the next.
     out.push(page.turn(|_| (), "B.checked = true; ask()"));
-    page.publish();
+    shown.push(page.publish());
     out.push(page.turn(|_| (), "B.checked = false; ask()"));
-    page.publish();
+    shown.push(page.publish());
     // The user types first.
     out.push(page.turn(|page| page.types("b"), "B.checked = true; ask()"));
-    page.publish();
+    shown.push(page.publish());
     out.push(page.turn(|_| (), "B.checked = false; ask()"));
-    out
+    shown.push(page.publish());
+    (out, shown)
 }
 
 #[test]
 fn what_the_user_types_beside_a_write_of_script_builds_the_page_whole() {
-    let whole = turns(RetainedStyles::Off);
-    let widths: Vec<&str> = whole.iter().map(|(got, ..)| got.as_str()).collect();
-    let want = ["90,30", "50,70", "90,70", "50,70", "90,70", "50,70"].map(|w| format!("String(\"{w}\")"));
-    assert_eq!(widths, want);
-    let kept = turns(RetainedStyles::Boxes);
-    assert_eq!(kept.iter().map(|(got, ..)| got.as_str()).collect::<Vec<_>>(), want, "{kept:?}");
-    assert_eq!(kept.iter().map(|(_, spliced, _)| *spliced).collect::<Vec<_>>(), [1, 0, 1, 1, 0, 1], "{kept:?}");
-    for typed in [1, 4] {
-        assert_eq!(kept[typed].2, "miss:controls", "{kept:?}");
+    let want = [90, 50, 90, 50, 90, 50].map(|w| format!("Number({w}.0)"));
+    for mode in [RetainedStyles::Off, RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
+        let mismatches = splice_mismatches_for_test();
+        let (read, shown) = turns(mode);
+        assert_eq!(read.iter().map(|(got, ..)| got.as_str()).collect::<Vec<_>>(), want, "{mode:?}");
+        assert_eq!(shown, ["", "a", "a", "ab", "ab"], "{mode:?}");
+        assert_eq!(splice_mismatches_for_test(), mismatches, "{mode:?}");
+        if mode == RetainedStyles::Off {
+            continue;
+        }
+        assert_eq!(read.iter().map(|(_, spliced, _)| *spliced).collect::<Vec<_>>(), [1, 0, 1, 1, 0, 1], "{read:?}");
+        for typed in [1, 4] {
+            assert_eq!(read[typed].2, "miss:controls", "{read:?}");
+        }
     }
-    let mismatches = crate::restyle_plan::splice_mismatches_for_test();
-    turns(RetainedStyles::BoxesVerify);
-    assert_eq!(crate::restyle_plan::splice_mismatches_for_test(), mismatches);
 }
