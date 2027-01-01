@@ -138,7 +138,8 @@ impl Written {
                 self.outside.insert(script.raw());
                 continue;
             }
-            let Some(node) = document.get_node(script) else { continue };
+            // One of the page that a script freed runs in its place too.
+            let Some(node) = document.get_node(script).or_else(|| self.writing.as_parsed(script)) else { continue };
             let kind = script_kind(&node);
             let classic = matches!(kind, Some(ScriptKind::Classic { .. }));
             if self.writing.of_page(script) {

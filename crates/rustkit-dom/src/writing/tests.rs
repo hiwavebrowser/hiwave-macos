@@ -272,6 +272,41 @@ fn shadow_roots_of_the_page_keep_their_nodes() {
     assert_eq!(dump_shadow(page.doc.root()), whole(&format!("<body><script>1</script><!--{}", rests[2])));
 }
 
+/// Only the template that became the root stands for it: not a second one, nor one that asks for no root.
+#[test]
+fn a_template_that_is_no_shadow_root_keeps_its_nodes() {
+    const ROOT: &str = "<template shadowrootmode=open>";
+    // `</b>` takes the second template out and puts it into another `<b>`, in the `<div>` that now stands behind the first.
+    let mut page = page("<body>", &format!("<div>{ROOT}A</template>{ROOT}B</template></b>x</div>"));
+    page.writes(&["<b>"]).ends();
+    let tree = dump_shadow(page.doc.root());
+    assert!(tree.ends_with("<b>() <div>#(\"A\")(<b>(<template>(\"B\")) \"x\"))))"), "{tree}");
+
+    for attached in [false, true] {
+        for freed in [false, true] {
+            let rest = match attached {
+                false => format!("<x-a>{ROOT}A</template>{ROOT}B</template>c</x-a>"),
+                true => "<x-a><template shadowrootmode=no>B</template>c</x-a>".to_string(),
+            };
+            let mut page = self::page("<body>", &rest);
+            let host = all(&page.doc).into_iter().find(|n| n.tag_name() == Some("x-a")).unwrap();
+            if attached {
+                let init = crate::ShadowRootInit { mode: crate::ShadowRootMode::Open, delegates_focus: false, manual_slot_assignment: false };
+                page.doc.attach_shadow(&host, init).unwrap().append_child(page.doc.create_node(NodeType::Text("A".into())));
+            }
+            // A script takes out the template that is no root.
+            host.first_child().unwrap().remove_from_parent();
+            if freed {
+                page.doc.clear_nursery();
+                drop(crate::take_detached());
+            }
+            page.writes(&["<i>"]).ends();
+            let tree = dump_shadow(page.doc.root());
+            assert!(tree.ends_with("<i>(<x-a>#(\"A\")(\"c\")))))"), "{attached} {freed} {tree}");
+        }
+    }
+}
+
 /// An open element that a script took out holds the scripts behind it. (Templates: the recorded pages.)
 #[test]
 fn a_script_in_an_element_that_was_taken_out_is_not_in_the_document() {

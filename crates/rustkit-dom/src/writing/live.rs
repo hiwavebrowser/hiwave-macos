@@ -135,6 +135,33 @@ struct Before {
     /// The first of `made` that the last token made or one after it, and the first that `drop_passed` has not looked at.
     now: usize,
     looked_at: usize,
+    /// The templates that became the shadow root of their parent (`shadow::attach_declarative`), and that parent.
+    roots: HashMap<usize, NodeId>,
+}
+
+impl Before {
+    fn new(doc: Document, made: Vec<(usize, NodeId)>) -> Self {
+        // Of two in one parent the first is the root.
+        let mut of_host = HashMap::new();
+        doc.traverse(|node| {
+            if let (Some(_), Some(host)) = (shadow::declarative_mode(node), node.parent()) {
+                of_host.entry(host.id).or_insert(node.id.raw());
+            }
+        });
+        let roots = of_host.into_iter().map(|(host, template)| (template, host)).collect();
+        Self { doc, made, now: 0, looked_at: 0, roots }
+    }
+
+    /// Node `id` of the page in `doc`. For a template that became a shadow root it is that root: what the page has in the
+    /// template is there. The template is out of the tree, and may be freed or not.
+    fn of_page(&self, doc: &Document, id: NodeId) -> Option<Rc<Node>> {
+        let node = doc.get_node(id);
+        if node.as_ref().is_some_and(|node| node.parent().is_some()) {
+            return node;
+        }
+        let root = || shadow::declarative_root(&doc.get_node(*self.roots.get(&id.raw())?)?);
+        root().or(node)
+    }
 }
 
 /// The document's own tree. A node is named by its id: a write to its data makes it another `Rc`.
@@ -204,7 +231,12 @@ impl Live {
     pub fn take_over(&mut self, read: Read) {
         let Read { mut sink, made, .. } = read;
         sink.finish();
-        self.before = Some(Before { doc: sink.doc, made: made.unwrap_or_default(), now: 0, looked_at: 0 });
+        self.before = Some(Before::new(sink.doc, made.unwrap_or_default()));
+    }
+
+    /// Node `id` as the page's text has it: also when a script freed it. Only while the rest is read again.
+    pub fn as_parsed(&self, id: NodeId) -> Option<Rc<Node>> {
+        self.before.as_ref()?.doc.get_node(id)
     }
 
     pub fn take_arrived(&mut self) -> Vec<usize> {
@@ -228,7 +260,7 @@ impl Live {
 
     fn node(&mut self, id: usize) -> Rc<Node> {
         let node = match &self.before {
-            Some(before) => of_page(&self.doc, &before.doc, NodeId::new(id)),
+            Some(before) => before.of_page(&self.doc, NodeId::new(id)),
             None => self.doc.get_node(NodeId::new(id)),
         };
         if let Some(node) = node {
@@ -338,10 +370,10 @@ impl Live {
     /// script put it.
     fn is_as_parsed(&self, id: usize, node: &Rc<Node>) -> bool {
         let Some(now) = node.parent() else { return false };
-        let Some(page) = self.before.as_ref().map(|before| &before.doc) else { return true };
-        let Some(was) = page.get_node(NodeId::new(id)).and_then(|n| n.parent()) else { return true };
+        let Some(before) = &self.before else { return true };
+        let Some(was) = before.doc.get_node(NodeId::new(id)).and_then(|n| n.parent()) else { return true };
         // No longer there: a script freed it, and has put the node where it is.
-        of_page(&self.doc, page, was.id).is_some_and(|was| self.home(was).id == now.id)
+        before.of_page(&self.doc, was.id).is_some_and(|was| self.home(was).id == now.id)
     }
 
     /// Whether `parent` is in the document, or in a shadow tree of it.
@@ -466,7 +498,7 @@ impl Live {
             if was.is_some_and(|was| self.dropped.contains(&was)) {
                 continue;
             }
-            let was = was.and_then(|was| of_page(&self.doc, &before.doc, NodeId::new(was))).map(|was| self.home(was));
+            let was = was.and_then(|was| before.of_page(&self.doc, NodeId::new(was))).map(|was| self.home(was));
             if let (Some(node), Some(was)) = (self.doc.get_node(*id), was) {
                 if is_child(&node, &was) {
                     node.remove_from_parent();
@@ -517,21 +549,6 @@ impl Live {
         }
         Some(self.meet(part.id.raw()))
     }
-}
-
-/// Node `id` of `page` in `doc`. For a template that became a shadow root (`shadow::attach_declarative`) it is that root:
-/// what the page has in the template is there. The template is out of the tree, and may be freed or not.
-fn of_page(doc: &Document, page: &Document, id: NodeId) -> Option<Rc<Node>> {
-    let node = doc.get_node(id);
-    if node.as_ref().is_some_and(|node| node.parent().is_some()) {
-        return node;
-    }
-    let root = || {
-        let template = page.get_node(id)?;
-        template.get_attribute("shadowrootmode").filter(|_| template.tag_name() == Some("template"))?;
-        doc.get_node(template.parent()?.id)?.shadow_root()
-    };
-    root().or(node)
 }
 
 fn is_child(node: &Rc<Node>, parent: &Rc<Node>) -> bool {

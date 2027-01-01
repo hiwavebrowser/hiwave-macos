@@ -239,6 +239,29 @@ fn a_written_referrer_policy_holds_for_written_scripts() {
     assert_eq!(*page.asked.lock().unwrap(), [("/deep/a.js".to_string(), None)]);
 }
 
+/// A script of the page that is gone when the parser comes to it still runs in its place.
+#[test]
+fn a_script_of_the_page_that_was_freed_runs_in_its_turn() {
+    let mut page = load(
+        "<body><script>var hold = document.getElementById('h'); if (hold) hold.innerHTML = ''; hold = null; log(1)</script>\
+         <script>document.write('<b>'); log(2)</script><div id=h><script>log(3)</script></div><script>log(4)</script>",
+        &[],
+    );
+    assert_eq!(page.log(), "1 ; 2 ; 3 ; 4");
+}
+
+/// One that the parser came to in a template runs when a script puts it into the document, and then never again.
+#[test]
+fn a_held_script_runs_once() {
+    let mut page = load(
+        "<body><script>document.write('<template id=t>')</script><script>log('held')</script></template>\
+         <script>var s = document.getElementById('t').content.querySelector('script'); for (var i = 0; i < 2; i++) { document.body.append(s); s.remove() }\
+         document.body.append(s); log('end')</script>",
+        &[],
+    );
+    assert_eq!(page.log(), "held ; end");
+}
+
 /// The text is kept for as long as a parser script can write, and not longer.
 #[test]
 fn the_pages_text_is_let_go_after_its_last_parser_script() {

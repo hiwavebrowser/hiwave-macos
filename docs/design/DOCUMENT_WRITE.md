@@ -30,7 +30,7 @@ then in a template, or in an open element that a script took out, does not run, 
 `async`. It runs when a script puts it into the document (`HOOKS.scripts.created`), as in Chrome.
 
 A `<template shadowrootmode>` of the page is gone after the parse: for the second reading its place is the shadow root it became
-(`shadow_root_of`). Where a parent is gone for another reason, a script took the node from it, and the node stays.
+(`of_page` in `writing/live.rs`): the first one in its parent that asks for an `open` or a `closed` root, and only until `attachShadow` takes the root over. Where a parent is gone for another reason, a script took the node from it, and the node stays.
 
 A page that writes nothing keeps its text until its last parser script has run, and pays for nothing else.
 The bindings get the text when the page's scripts begin, and let it go at `end_parser`: behind the last parser script, and when the
@@ -59,7 +59,8 @@ already, and is read at once: a script that stands before it runs first.
 They count work, not time, for one document: `MAX_WRITTEN_BYTES`, `MAX_WRITTEN_SCRIPTS` (`rustkit-bindings/src/dom/written.rs`),
 and 21 writes inside each other as in Chrome (`MAX_DEPTH`, `rustkit-dom/src/writing.rs`). A page that reaches the first two gets one
 error on its console and an `unsupported` event, `write (too much written)`. The bytes are 24 MiB because one script may have as many
-(`script_sizes.rs`): a written script is then never over that limit, and needs no check of its own. A script that is stopped at its budget, or a panic, in the middle of a
+(`script_sizes.rs`): what is written is then never over that limit. A written `<script>` without its end tag also takes in the
+page's own text behind it, and can so be longer than one script may be. A script that is stopped at its budget, or a panic, in the middle of a
 write ends the parser: what was read and the rest of the page stay.
 
 A text node that is written ends at 65,536 UTF-16 units and the next one begins, as in Chrome (not in a `<style>`): so the work
@@ -82,6 +83,7 @@ passed.
   next script, so a constructor can write, which throws in Chrome.
 - Chrome's parser stops at a stylesheet that is written in the body; here it goes on to the next script, which waits.
 - A written `<iframe>` has no `contentWindow` before the script is over, and `srcdoc` is not loaded.
-- `<template shadowrootmode>` in written text makes a plain template.
+- `<template shadowrootmode>` in written text makes a plain template. One of the page behind a host that was written does not become
+  that host's root: it was given to the element that is its parent without the write.
 - XHTML pages are read by the HTML parser here, so `write` does not throw in them.
 - The error of a written script with a syntax error lacks Chrome's "Failed to execute 'write' on 'Document':".

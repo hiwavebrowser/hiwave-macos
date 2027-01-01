@@ -285,6 +285,11 @@ impl Writing {
         self.live.as_ref().is_some_and(|live| live.sink().dropped.contains(&node.raw()))
     }
 
+    /// `node` of the page as its text has it, while the rest of it is read again: a script may have freed it.
+    pub fn as_parsed(&self, node: NodeId) -> Option<Rc<Node>> {
+        self.live.as_ref()?.sink().as_parsed(node)
+    }
+
     /// Note what is done to the tree, for `take_changes`.
     pub fn watch(&mut self, on: bool) {
         if let Some(live) = &mut self.live {
