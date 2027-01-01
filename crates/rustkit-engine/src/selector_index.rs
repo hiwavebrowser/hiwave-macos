@@ -331,7 +331,7 @@ impl SubjectCompound {
         // `*:focus`, `*:hover`, `*.a`: the universal selector names no tag;
         // kept as the tag `*`, it matched no element (CH2.E22, an R1 hold
         // on #954).
-        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").unwrap_or("").to_string();
+        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").map(css_ident).unwrap_or_default().into_owned();
         let mut remaining = &selector[tag_end..];
         let mut parts = Vec::new();
         while !remaining.is_empty() {
@@ -1762,7 +1762,7 @@ impl AncestorCompound {
                 // `*` names no tag (`*:hover`: the pointer index filed it
                 // under the tag `*`, which no element is; CH2.E22).
                 if i > current_start && current_start == 0 && chars[0] != '.' && chars[0] != '#' {
-                    out.tag = Some(text(0, i)).filter(|t| t != "*");
+                    out.tag = Some(text(0, i)).filter(|t| t != "*").map(|t| css_ident(&t).into_owned());
                 }
 
                 if !at_end {
@@ -1943,21 +1943,10 @@ impl AncestorCompound {
                         // carries its attributes, permissive for the rest.
                         // Read to the closing bracket and keep reading the
                         // compound.
-                        let mut j = i;
-                        let mut quote = None;
-                        while j < chars.len() {
-                            let c = chars[j];
-                            match quote {
-                                Some(q) if c == q => quote = None,
-                                Some(_) => {}
-                                None if c == '"' || c == '\'' => quote = Some(c),
-                                None if c == ']' => break,
-                                None => {}
-                            }
-                            j += 1;
-                        }
-                        out.attrs.push(text(i + 1, j.min(chars.len())).trim().to_string());
-                        i = (j + 1).min(chars.len());
+                        let rest = text(i + 1, chars.len());
+                        let test = &rest[..SelectorMatcher::attr_bracket_end(&rest)];
+                        out.attrs.push(test.trim().to_string());
+                        i = (i + test.chars().count() + 2).min(chars.len());
                         current_start = i;
                         continue;
                     }

@@ -88,11 +88,12 @@ fn with_writes(program: &str) -> String {
     format!("{show}{WRITES}{}", &program[show.len()..])
 }
 
-/// As Chrome, with the store writing no element in one step, and with every one it may.
+/// As Chrome, with the store writing no element in one step, with every one it may, and with the browser's store.
 fn both_ways(list: &str, programs: Vec<String>, stresses: &'static [u32]) {
     let equal = |want: &str, got: &str| want == got;
     against_recorded_at(list, list, programs.clone(), equal, stresses, SgEngine::with_stress);
-    against_recorded_at(list, list, programs, equal, stresses, |stress| SgEngine::with_stress(stress).putting_elements());
+    against_recorded_at(list, list, programs.clone(), equal, stresses, |stress| SgEngine::with_stress(stress).putting_elements());
+    against_recorded_in_browsers_store(list, list, programs, equal, stresses);
 }
 
 #[test]

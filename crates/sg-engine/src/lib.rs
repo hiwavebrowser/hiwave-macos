@@ -1,7 +1,7 @@
 //! Standalone Striped Gorilla shell and Chrome fixture runner.
 mod sg;
 
-pub use sg::SgEngine;
+pub use sg::{SgEngine, REGISTERS};
 pub use sg_engine_api::{End, Engine, Outcome};
 
 /// Match the browser's script stack when compiling deeply nested inputs.
