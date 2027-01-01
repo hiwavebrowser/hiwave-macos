@@ -22,7 +22,8 @@ pub(crate) enum Op {
 pub(crate) struct Set {
     pub key: Arc<str>,
     pub value: Arc<str>,
-    /// The area did not have the key before what waits: taken back, nothing of it is left to write.
+    /// The file does not have the key, as far as what was written before went well: taken back, nothing of it is
+    /// left to write.
     added: bool,
     /// The key was removed first, in the same wait: its item goes before this one comes.
     pub removed_first: bool,
@@ -44,6 +45,8 @@ struct Ops {
     turn: u64,
     /// The writer has ended: nothing waits for it any more.
     ended: bool,
+    /// The store is gone: the writer ends when nothing waits.
+    no_more: bool,
 }
 
 impl Ops {
@@ -76,7 +79,8 @@ impl Ops {
         self.area(partition).keys.insert(key, turn);
     }
 
-    fn remove(&mut self, partition: &Partition, key: &str) {
+    /// `healthy`: every write so far went well, so a key that was `added` is not in the file.
+    fn remove(&mut self, partition: &Partition, key: &str, healthy: bool) {
         let Some(turn) = self.area(partition).keys.get(key).copied() else {
             let key: Arc<str> = key.into();
             let turn = self.push(Op::Remove(partition.clone(), key.clone()));
@@ -87,7 +91,7 @@ impl Ops {
             Some(Op::Set(_, set)) => (set.key.clone(), set.added),
             _ => return,
         };
-        if added {
+        if added && healthy {
             self.ops.remove(&turn);
             self.area(partition).keys.remove(&key);
         } else {
@@ -144,8 +148,8 @@ impl Waiting {
         self.with(|ops| ops.set(partition, key, value, added));
     }
 
-    pub(crate) fn remove(&self, partition: &Partition, key: &str) {
-        self.with(|ops| ops.remove(partition, key));
+    pub(crate) fn remove(&self, partition: &Partition, key: &str, healthy: bool) {
+        self.with(|ops| ops.remove(partition, key, healthy));
     }
 
     pub(crate) fn clear(&self, partition: &Partition) {
@@ -156,14 +160,23 @@ impl Waiting {
         self.with(|ops| ops.push_for_all(op))
     }
 
-    /// All that waits, in turn, once something does.
-    pub(crate) fn take(&self) -> std::collections::btree_map::IntoValues<u64, Op> {
+    /// All that waits, in turn, once something does. `None` when nothing does and the store is gone.
+    pub(crate) fn take(&self) -> Option<std::collections::btree_map::IntoValues<u64, Op>> {
         let mut ops = self.lock();
         while ops.ops.is_empty() {
+            if ops.no_more {
+                return None;
+            }
             ops = self.some.wait(ops).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
         ops.areas.clear();
-        std::mem::take(&mut ops.ops).into_values()
+        Some(std::mem::take(&mut ops.ops).into_values())
+    }
+
+    /// The store is gone: what waits is still written, then the writer ends.
+    pub(crate) fn no_more(&self) {
+        self.lock().no_more = true;
+        self.some.notify_one();
     }
 
     /// The writer ends: who waits for an answer hears that there is none.
@@ -202,13 +215,13 @@ mod tests {
         ops.set(&a, "l", "1".into(), true);
         ops.set(&a, "k", "2".into(), false);
         assert_eq!(text(&ops), ["a k=2", "b k=1", "a l=1"]);
-        ops.remove(&a, "k");
-        ops.remove(&a, "l");
+        ops.remove(&a, "k", true);
+        ops.remove(&a, "l", true);
         assert_eq!(text(&ops), ["a -k", "b k=1"], "`l` was never on the disk");
         ops.set(&a, "k", "3".into(), true);
         assert_eq!(text(&ops), ["b k=1", "a k=3 anew"]);
-        ops.remove(&a, "k");
-        ops.remove(&a, "k");
+        ops.remove(&a, "k", true);
+        ops.remove(&a, "k", true);
         assert_eq!(text(&ops), ["b k=1", "a -k"]);
     }
 
@@ -233,7 +246,7 @@ mod tests {
         ops.set(&a, "k", "1".into(), true);
         ops.push_for_all(Op::Flush(mpsc::channel().0));
         ops.set(&a, "k", "2".into(), false);
-        ops.remove(&a, "k");
+        ops.remove(&a, "k", true);
         assert_eq!(text(&ops), ["a k=1", "other", "a -k"]);
     }
 
@@ -243,9 +256,21 @@ mod tests {
         for n in 0..1000 {
             ops.set(&a, &format!("k{n}"), "x".into(), true);
             ops.set(&a, &format!("k{n}"), "y".into(), false);
-            ops.remove(&a, &format!("k{n}"));
+            ops.remove(&a, &format!("k{n}"), true);
         }
         assert!(text(&ops).is_empty());
         assert!(ops.areas[&a].keys.is_empty());
+        ops.set(&a, "k", "x".into(), true);
+        ops.remove(&a, "k", false);
+        assert_eq!(text(&ops), ["a -k"], "after a write that failed the file may have it");
+    }
+
+    #[test]
+    fn what_waits_is_still_taken_when_the_store_is_gone() {
+        let waiting = Waiting::default();
+        waiting.set(&site("a"), "k", "1".into(), true);
+        waiting.no_more();
+        assert_eq!(waiting.take().map(|taken| taken.count()), Some(1));
+        assert!(waiting.take().is_none());
     }
 }

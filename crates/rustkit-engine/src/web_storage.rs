@@ -44,6 +44,8 @@ struct Items {
     order: Vec<String>,
     values: HashMap<String, Arc<str>>,
     bytes: usize,
+    /// `localStorage`: every key the file has for the area is here, so one that is not is new to the file.
+    whole: bool,
 }
 
 fn utf16_bytes(s: &str) -> usize {
@@ -303,7 +305,7 @@ fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &
 /// The disk behind `localStorage` ([`LocalStore`]; a fake in tests).
 pub(crate) trait Disk: Send + Sync {
     fn load(&self, partition: &Partition) -> Result<Vec<(String, String)>, String>;
-    /// `added`: the area did not have the key.
+    /// `added`: the file does not have the key.
     fn set(&self, partition: &Partition, key: &str, value: &Arc<str>, added: bool);
     fn remove(&self, partition: &Partition, key: &str);
     fn clear(&self, partition: &Partition);
@@ -368,13 +370,15 @@ fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
         return;
     }
     let mut loaded = Items::default();
+    let same_file = s.disk.as_ref().is_some_and(|now| Arc::ptr_eq(now, &disk));
     match read {
         // Site data was cleared while this read ran: what it found is gone from the file too.
-        Ok(_) if s.clear_generation != generation => {}
+        Ok(_) if s.clear_generation != generation => loaded.whole = same_file,
         Ok(rows) => {
+            loaded.whole = same_file;
             for (key, value) in rows {
-                // The file holds no more than one quota's worth; a hand-edited one is cut there.
-                let _ = loaded.set(&key, &value);
+                // Past one quota's worth (a hand-edited file, a late takeover) a row stays in the file only.
+                loaded.whole &= loaded.set(&key, &value).is_ok();
             }
         }
         Err(error) => {
@@ -463,10 +467,11 @@ fn call_in(
             let value = value.unwrap_or("");
             let area_items = items(s, area, tab, origin);
             let old = area_items.set(key, value)?;
+            let added = old.is_none() && area_items.whole;
             let new = area_items.values.get(key).cloned();
             if old.as_deref() != Some(value) {
                 if let (Some(disk), Some(new)) = (disk_for(s, area, origin), &new) {
-                    disk.set(origin, key, new, old.is_none());
+                    disk.set(origin, key, new, added);
                 }
                 notify(s, area, caller, origin, || StorageEvent {
                     area,
@@ -497,7 +502,7 @@ fn call_in(
         "clear" => {
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
-            *area_items = Items::default();
+            *area_items = Items { whole: area_items.whole, ..Items::default() };
             if had {
                 if let Some(disk) = disk_for(s, area, origin) {
                     disk.clear(origin);
@@ -585,15 +590,16 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
         (partition, rows)
     }).collect();
     let mut s = lock(shared);
+    // Those not read here are not known to have all of this file.
+    s.local.values_mut().for_each(|area| area.whole = false);
     for (partition, rows) in saved {
         match rows {
             Ok(rows) => {
                 let Some(area) = s.local.get_mut(&partition) else { continue };
+                area.whole = true;
                 for (key, value) in rows {
-                    if area.get(&key).is_none() {
-                        // The file holds no more than one quota's worth; past it, memory wins.
-                        let _ = area.set(&key, &value);
-                    }
+                    // Past one quota's worth memory wins, and the row stays in the file only.
+                    area.whole &= area.values.contains_key(&key) || area.set(&key, &value).is_ok();
                 }
             }
             Err(error) => {
