@@ -34,18 +34,20 @@ const GAPS: &[(&str, &str)] = &[
     ("after the load", DOCUMENT_IS_PARSED),
     ("open after the load", DOCUMENT_IS_PARSED),
 ];
-/// Pages of which one part differs, `log`, `tree` or `asked`. The other two are as recorded.
+/// Pages of which one part differs, `log`, `tree` or `asked`. The other two are as recorded, and a tree has the same tags and
+/// texts in another order.
 const PARTS: &[(&str, &str, &str)] = &[
     ("the element that holds scripts is put back", "tree", "what a script appends stands behind the page's rest"),
 ];
 /// The page's scripts are fetched ahead here too, and given up when the parser passes them: it is a matter of time whether the
-/// server has seen such a request. Chrome has always asked. One that runs after all is asked for again here. Nothing else is asked.
-const GIVEN_UP: &[&str] = &[
-    "a written template that no end tag closes",
-    "a module of the page in a written template",
-    "an open element that was taken out holds scripts",
-    "the element that holds scripts is put back",
-    "the element that holds scripts is put back by a deferred script",
+/// server has seen such a request. Chrome has always asked, once for each file. With each page: how often a file may be asked for
+/// here. That is twice where a script puts the held one in after all: its first request was given up, and it is asked for again.
+const GIVEN_UP: &[(&str, usize)] = &[
+    ("a written template that no end tag closes", 1),
+    ("a module of the page in a written template", 1),
+    ("an open element that was taken out holds scripts", 1),
+    ("the element that holds scripts is put back", 2),
+    ("the element that holds scripts is put back by a deferred script", 2),
 ];
 const DOCUMENT_IS_PARSED: &str = "a write that opens a new document is not there yet";
 
@@ -173,16 +175,29 @@ fn recorded_pages(part: usize, parts: usize) {
         theirs_asked.sort();
         let theirs = [strings(&page["log"]).join(" ; "), page["tree"].as_str().unwrap().to_string(), theirs_asked.join(" ")];
         let mut ours = [ours.log(), ours.tree(), ours.asked().join(" ")];
-        if GIVEN_UP.contains(&name) && ours[2].split_whitespace().all(|file| theirs[2].split(' ').any(|asked| asked == file)) {
-            ours[2].clone_from(&theirs[2]);
+        if let Some((_, most)) = GIVEN_UP.iter().find(|(page, _)| *page == name) {
+            let free = ours[2].split_whitespace().all(|file| {
+                let times = |asked: &str| asked.split_whitespace().filter(|other| *other == file).count();
+                times(&theirs[2]) == 1 && times(&ours[2]) <= *most
+            });
+            if free {
+                ours[2].clone_from(&theirs[2]);
+            }
         }
+        // The tags and texts, in any order.
+        let pieces = |tree: &str| {
+            let mut pieces: Vec<_> = tree.split('<').map(str::to_string).collect();
+            pieces.sort();
+            pieces
+        };
+        let reordered = pieces(&ours[1]) == pieces(&theirs[1]);
         let differs: Vec<_> = ["log", "tree", "asked"].into_iter().zip(ours.iter().zip(&theirs)).filter(|(_, (o, t))| o != t).collect();
         let gap = GAPS.iter().any(|(gap, _)| *gap == name);
         let part: Vec<_> = PARTS.iter().filter(|(page, ..)| *page == name).map(|(_, part, _)| *part).collect();
         if differs.is_empty() && (gap || !part.is_empty()) {
             wrong.push(format!("{name}: matches now, take it from the lists above"));
         }
-        if !gap && differs.iter().any(|(what, _)| !part.contains(what)) {
+        if !gap && differs.iter().any(|(what, _)| !part.contains(what) || *what == "tree" && !reordered) {
             let differs: Vec<_> = differs.iter().map(|(what, (o, t))| format!("  {what}\n    ours   {o}\n    Chrome {t}")).collect();
             wrong.push(format!("{name}\n{}", differs.join("\n")));
         }
