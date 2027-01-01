@@ -46,10 +46,10 @@ fn a_move_of_the_focus_builds_few_elements() {
         (got, built_elements_for_test() - before)
     };
     let (width, built) = run("a.focus(); a.offsetWidth === b.offsetWidth");
-    assert_eq!(width, "false");
+    assert_eq!(width, "Boolean(false)");
     assert!(built < 20, "{built} elements built");
     let (width, built) = run("b.focus(); a.offsetWidth < b.offsetWidth");
-    assert_eq!(width, "false");
+    assert_eq!(width, "Boolean(false)");
     assert!(built < 20, "{built} elements built");
     // No rule of the page reads it on a button: a box that is read does not wait for its outline.
     let (_, built) = run("c.focus(); c.offsetWidth");
