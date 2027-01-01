@@ -1,5 +1,5 @@
 //! `Intl`, and the numbers' `toLocaleString`. In English, which is all there is.
-use super::string::English;
+use super::string::{English, InEnglish};
 use super::*;
 
 /// `s` prints what a format was told and what it makes of some numbers.
@@ -250,11 +250,7 @@ fn locales_are_chosen_as_in_chrome() {
 
 #[test]
 fn without_a_locale_the_hosts_is_used() {
-    as_chrome_in("NUMBER_FORMAT_HERE", showing(NUMBER_FORMAT_HERE), |stress| {
-        let mut engine = SgEngine::with_stress(stress);
-        engine.set_host(Box::new(English));
-        engine
-    });
+    as_chrome_prepared("NUMBER_FORMAT_HERE", showing(NUMBER_FORMAT_HERE), InEnglish);
 }
 
 #[test]
