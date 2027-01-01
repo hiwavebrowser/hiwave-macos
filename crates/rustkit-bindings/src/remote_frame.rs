@@ -53,7 +53,9 @@ impl DomBindings {
         self.broadcast.set_origin("null");
         *self.inherited_origin.borrow_mut() = Some("null".to_string());
         self.canvases.borrow_mut().origin = Some(Url::parse("data:,").expect("a URL").origin());
-        self.host_bookkeeping_with("__rk.opaque = true;", &[]).map(|_| ())
+        let said = "__rk.opaque = true;
+            Object.defineProperty(globalThis, 'origin', { get: function () { return 'null'; }, configurable: true, enumerable: true });";
+        self.host_bookkeeping_with(said, &[]).map(|_| ())
     }
 
     /// Whether the document was given one ([`Self::set_opaque_origin`]).

@@ -107,6 +107,7 @@ fn serve(routes: serde_json::Map<String, serde_json::Value>, said: Arc<Mutex<Vec
                 let head = String::from_utf8_lossy(&head).to_string();
                 let header = |name: &str| head.lines().filter_map(|l| l.split_once(": ")).find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string());
                 let asked = header("x-original-url").unwrap_or_default();
+                let asked = asked.split('#').next().unwrap_or_default().to_string();
                 let Some((host, path)) = asked.strip_prefix("http://").and_then(|rest| rest.split_at_checked(rest.find('/')?)) else { return };
                 let heard = |text: String| said.lock().unwrap().push(format!("{host} {text}"));
                 if let Some(text) = path.strip_prefix("/said?") {

@@ -78,8 +78,6 @@ const DIFFERENT: &[(&str, &str)] = &[
     ("meta charset", "Привет UTF-8"),
     // The page's own `load` does not wait for its frames yet: its line threw, with no frame window to read.
     ("the page's load waits for its frames", "P:dcl|C:run|C:dcl|C:load|f:load"),
-    // `window[i]` comes with the frames' names, in a change of its own.
-    ("cross-realm identity", "false true true true false true [object Window] true"),
     // Until the page's `load`, a frame has no document while the script that finds it runs.
     ("images a page adds to a blank frame", ""),
     // A node of another document of the tree is refused, where Chrome adopts it.
@@ -103,6 +101,7 @@ fn a_frames_document_has_what_chrome_gives_it() {
         }
         let got = page.js(&format!("String({})", case["read"].as_str().unwrap()));
         let got = got.replace(&page.server.port.to_string(), "PORT").replace(&page.other.port.to_string(), "XPORT");
+        let said = got.clone();
         let got = if got.starts_with("threw") { "threw".to_string() } else { got };
         let want = DIFFERENT.iter().find(|(n, _)| *n == name).map_or(case["expect"].as_str().unwrap(), |(_, ours)| ours);
         // The order of two areas' events is not defined.
@@ -114,7 +113,7 @@ fn a_frames_document_has_what_chrome_gives_it() {
             parts.join("|")
         };
         if sorted(&got) != sorted(want) {
-            wrong.push(format!("{name}\n  want {want}\n  got  {got}"));
+            wrong.push(format!("{name}\n  want {want}\n  got  {said}"));
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));

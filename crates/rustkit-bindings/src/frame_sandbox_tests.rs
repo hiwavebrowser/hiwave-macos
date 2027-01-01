@@ -49,6 +49,17 @@ fn chrome_has_document(group: &str, name: &str) -> bool {
     }
 }
 
+/// `window.origin` is the document's, and 'null' for one with an origin like no other.
+#[test]
+fn a_window_says_its_documents_origin() {
+    let (b, _) = page("");
+    b.set_location(&Url::parse("https://a.test/x?y").unwrap()).unwrap();
+    let says = |b: &DomBindings| b.evaluate("origin + ' ' + self.origin + ' ' + location.origin").unwrap();
+    assert!(matches!(says(&b), JsValue::String(s) if s == "https://a.test https://a.test https://a.test"));
+    b.set_opaque_origin().unwrap();
+    assert!(matches!(says(&b), JsValue::String(s) if s == "null null https://a.test"));
+}
+
 #[test]
 fn a_request_carries_the_attribute_value() {
     let (b, _) = page("");

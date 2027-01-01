@@ -110,7 +110,7 @@
     def(g, 'length', 0);
     def(g, 'status', '');
     def(g, 'crossOriginIsolated', false);
-    getter(g, 'origin', function () { return __rk.opaque ? 'null' : g.location && g.location.origin; });
+    getter(g, 'origin', function () { return g.location && g.location.origin; });
     getter(g, 'isSecureContext', function () {
         var p = g.location && g.location.protocol;
         // Potentially trustworthy origins (Secure Contexts §3.1): loopback by

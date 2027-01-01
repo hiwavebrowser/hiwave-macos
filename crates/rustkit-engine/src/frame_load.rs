@@ -643,7 +643,9 @@ impl Engine {
     fn frame_admits(&self, fid: EngineViewId, label: &str, bytes: usize) -> bool {
         let Some(frame) = self.views.get(&fid) else { return false };
         let Some(child) = frame.doc.live_bindings() else { return false };
-        frame.doc.script_sizes.admit(bytes, label, child, &frame.inspector).is_ok()
+        // The name an inline script of a frame has in its errors too.
+        let place = if label.starts_with("inline#") { format!("frame-{label}") } else { label.to_string() };
+        frame.doc.script_sizes.admit(bytes, &place, child, &frame.inspector).is_ok()
     }
 
     fn frame_contents_loaded(&mut self, fid: EngineViewId) {
