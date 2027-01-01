@@ -179,22 +179,6 @@ fn a_source_taken_back_is_loaded_again() {
     early_play_but("a_source_taken_back", &["abort"]);
 }
 
-/// Taken back with no call after it, no load comes here: what plays plays on, and play() is answered.
-#[test]
-fn a_play_after_a_load_that_did_not_come_is_answered() {
-    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
-    page.engine.execute_script(page.view, CASES).expect("cases");
-    let ours = page.case(
-        "const r = new Rig(); await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
-         await r.append(0, '/av/init.mp4'); for (const s of ['seg1', 'seg2', 'seg3']) await r.append(0, `/av/${s}.m4s`); \
-         const ended = (p) => Promise.race([p.then(() => 'played', (e) => e.name), sleep(1000).then(() => 'nothing')]); \
-         const first = await ended(r.v.play()), url = r.v.src; \
-         r.v.src = URL.createObjectURL(new MediaSource()); const second = ended(r.v.play()); r.v.src = url; \
-         return { first, second: await second, third: await ended(r.v.play()), paused: r.v.paused };",
-    );
-    assert_eq!(ours, serde_json::json!({"first": "played", "second": "played", "third": "played", "paused": false}));
-}
-
 /// One that plays leaves the document in the task that gave it something else to load and called play():
 /// the load comes, the play() is that resource's, and the pause for leaving comes last.
 fn left(case: &str) {
@@ -233,15 +217,8 @@ fn a_video_put_back_at_once_plays_and_later_stays_paused() {
     left("left_and_put_back_later");
 }
 
-/// Its source taken back too, no load comes here (Chrome loads it twice): it pauses where it is.
+/// Its source taken back too: the load comes, and fails here as after any second attach.
 #[test]
 fn a_video_that_leaves_with_its_source_taken_back_stays_paused() {
-    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
-    page.engine.execute_script(page.view, CASES).expect("cases");
-    let ours = page.case(
-        "const out = await AUTOPLAY_CASES.left_after_a_source_taken_back(), at = window.__rig.v.currentTime; await sleep(300); \
-         return { paused: out.state.paused, still: window.__rig.v.currentTime === at, \
-         play: out.order.filter((l) => l[0] === '<'), last: out.order.filter((l) => l[0] !== '<').pop() };",
-    );
-    assert_eq!(ours, serde_json::json!({"paused": true, "still": true, "play": ["<play AbortError>"], "last": "pause"}));
+    left_but("left_after_a_source_taken_back", &["error", "pause"]);
 }

@@ -29,9 +29,7 @@
   {
    "name": "capture and bubble listeners both run at the target, in order added",
    "js": "var t = new EventTarget(), log = []; t.addEventListener('x', function () { log.push('bubble'); }); t.addEventListener('x', function () { log.push('capture'); }, true); t.dispatchEvent(new Event('x')); log.join()",
-   "chrome": "bubble,capture",
-   "engine": "capture,bubble",
-   "gap": "the engine runs capture listeners first at the target, as DOM 2.9 has it and as Chrome does for a node; Chrome runs a non-node target's listeners in the order added"
+   "chrome": "bubble,capture"
   },
   {
    "name": "once, removeEventListener and the same listener twice",

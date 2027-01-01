@@ -230,11 +230,16 @@ impl Host for RecordedZone {
 
 /// As [`as_chrome`], in a time zone.
 fn as_chrome_at(zone: &'static str, list: &str, programs: Vec<String>) {
-    as_chrome_in(list, programs, move |stress| {
-        let mut engine = SgEngine::with_stress(stress);
-        engine.set_host(Box::new(RecordedZone::new(zone)));
-        engine
-    });
+    as_chrome_prepared(list, programs, InZone(zone));
+}
+
+#[derive(Clone)]
+struct InZone(&'static str);
+
+impl Prepared for InZone {
+    fn prepare<S: Store>(&self, engine: &mut SgEngine<S>) {
+        engine.set_host(Box::new(RecordedZone::new(self.0)));
+    }
 }
 
 fn in_utc(list: &str, programs: &[&str]) {

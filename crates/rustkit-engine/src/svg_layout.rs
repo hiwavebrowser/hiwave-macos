@@ -194,44 +194,42 @@ impl layout_ctx::LayoutCtx {
             let prepass = self.svg_prepass.borrow();
             prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
         };
-        let svg_gen = rustkit_dom::svg_generation();
-        let mut_gen = rustkit_dom::mutation_generation();
         let key = svg_prepass::PaintKey {
-            gen: mut_gen,
-            svg_gen_only: false,
+            at: svg_prepass::Moment::now(),
+            follows: svg_prepass::Follows::Everything,
             external: Rc::downgrade(external),
             viewport: viewport.map(|(w, h)| (w.to_bits(), h.to_bits(), rustkit_css::device_scale::key())),
             javascript_enabled,
             state: reads_state.then(|| state.clone()),
         };
-        let kept = self.svg_prepass.borrow_mut().paint_for(document.root(), &key, svg_gen, mut_gen);
+        let kept = self.svg_prepass.borrow_mut().paint_for(document.root(), &key);
         if let Some(map) = kept {
+            #[cfg(test)]
+            svg_prepass::check_kept(self, &map, || {
+                self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state, None)
+            });
             *self.svg_paint_styles.borrow_mut() = map;
             return;
         }
         // HOVER-FULL-REBUILD: the map last used for this document under
         // the same DOM, sheets and viewport but another element state.
-        let previous = self
-            .svg_prepass
-            .borrow()
-            .paint_under_other_state(document.root(), &key, svg_gen, mut_gen);
+        let previous = self.svg_prepass.borrow().paint_under_other_state(document.root(), &key);
         let previous = previous.as_ref().map(|(was, map)| (was, &**map));
         let map =
             self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state, previous);
-        // The rules read now decide whether the state and SVG-only generation apply.
-        let (reads_state, svg_gen_only) = {
+        // The rules read now decide which state and which writes the map follows.
+        let (reads_state, follows) = {
             let prepass = self.svg_prepass.borrow();
             match prepass.paint_rules.as_ref() {
                 Some(rules) => (
                     rules.map_reads_state(prepass.var_attrs),
-                    rules.local && !rules.sibling_vars && rules.opaque_vars.is_empty() && !rules.reads_below,
+                    rules.follows.clone(),
                 ),
-                None => (true, false),
+                None => (true, svg_prepass::Follows::Everything),
             }
         };
         let key = svg_prepass::PaintKey {
-            gen: if svg_gen_only { svg_gen } else { mut_gen },
-            svg_gen_only,
+            follows,
             state: reads_state.then_some(state),
             ..key
         };
@@ -388,6 +386,8 @@ impl layout_ctx::LayoutCtx {
     ) -> HashMap<usize, SvgPaintStyle> {
         #[cfg(test)]
         SVG_PAINT_MAPS.with(|c| c.set(c.get() + 1));
+        // Before the build that installs them: what `:defined` matches is this document's.
+        let _names = shadow_tree::NameScope::install(document);
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
         let inline_owned = self.inline_sheets(document, lay, javascript_enabled);
@@ -822,6 +822,10 @@ impl layout_ctx::LayoutCtx {
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
         ];
+        let selector_of = |(source, index): (SheetRef, usize)| match source {
+            SheetRef::Inline(i) => inline[i].rules[index].selector.as_str(),
+            SheetRef::External(i) => external[i].rules[index].selector.as_str(),
+        };
         // A variable used by a paint rule can depend on a different
         // selector. Include those selectors in reuse and hover checks.
         let selectors = || {
@@ -829,10 +833,7 @@ impl layout_ctx::LayoutCtx {
                 .iter()
                 .map(|(_, source, index, ..)| (*source, *index))
                 .chain(vars.iter().filter(|_| paint_uses_vars).map(|(_, source, index, ..)| (*source, *index)))
-                .map(|(source, index)| match source {
-                    SheetRef::Inline(i) => inline[i].rules[index].selector.as_str(),
-                    SheetRef::External(i) => external[i].rules[index].selector.as_str(),
-                })
+                .map(selector_of)
         };
         let local = selectors().all(|selector| !NON_LOCAL.iter().any(|t| selector.contains(t)));
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked", ":indeterminate", ":default"];
@@ -840,17 +841,11 @@ impl layout_ctx::LayoutCtx {
         let nonlocal_vars: Vec<(usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>, bool)> = vars
             .iter()
             .filter(|(_, source, index, ..)| {
-                let selector = match *source {
-                    SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                    SheetRef::External(i) => &external[i].rules[*index].selector,
-                };
+                let selector = selector_of((*source, *index));
                 NON_LOCAL.iter().any(|t| selector.contains(t))
             })
             .map(|(order, source, index, keys, members)| {
-                let selector = match *source {
-                    SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                    SheetRef::External(i) => &external[i].rules[*index].selector,
-                };
+                let selector = selector_of((*source, *index));
                 // `:has` and the document-state ones read more than siblings and children.
                 let opaque = [":has", ":target", ":scope", ":defined", ":indeterminate", ":default"]
                     .iter()
@@ -862,10 +857,7 @@ impl layout_ctx::LayoutCtx {
         let opaque_vars: Vec<_> =
             nonlocal_vars.into_iter().filter(|(.., opaque)| *opaque).map(|(o, k, m, _)| (o, k, m)).collect();
         let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
-            let selector = match *source {
-                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
-                SheetRef::External(i) => &external[i].rules[*index].selector,
-            };
+            let selector = selector_of((*source, *index));
             STATE.iter().any(|t| selector.contains(t))
         });
         // HOVER-FULL-REBUILD: whether a paint rule can read the state of an
@@ -886,6 +878,13 @@ impl layout_ctx::LayoutCtx {
                 )
             })
             .fold(0, |all, bits| all | bits);
+        let follows = if local && !sibling_vars && opaque_vars.is_empty() && !reads_below {
+            svg_prepass::Follows::Svgs
+        } else {
+            let places = paint.iter().map(|r| (r.1, r.2)).chain(vars.iter().map(|r| (r.1, r.2)));
+            // A rule that reads only the element and its ancestors follows the writes there anyway.
+            svg_prepass::Follows::of(places.map(selector_of).filter(|s| NON_LOCAL.iter().any(|t| s.contains(t))))
+        };
         let paint_index = svg_prepass::SvgRuleIndex::build(paint.iter().map(|r| r.3.as_slice()));
         let vars_index = svg_prepass::SvgRuleIndex::build(vars.iter().map(|r| r.3.as_slice()));
         let opaque_vars_index = svg_prepass::SvgRuleIndex::build(opaque_vars.iter().map(|r| r.1.as_slice()));
@@ -893,7 +892,7 @@ impl layout_ctx::LayoutCtx {
             inline, external: Rc::downgrade(external), viewport: viewport_bits, order: sheet_order.to_vec(),
             layered, paint, paint_index, vars, vars_index, id: svg_prepass::next_rules_id(),
             sibling_vars, opaque_vars, opaque_vars_index, local, reads_state, vars_read_state,
-            reads_below, sibling_state,
+            reads_below, sibling_state, follows,
         });
         let mut prepass = self.svg_prepass.borrow_mut();
         prepass.paint_rules = Some(rules.clone());
@@ -959,6 +958,8 @@ pub(crate) struct SvgPaintRules {
     /// The states (`SvgElementState::state_changes`' bits) a paint rule
     /// reads of an earlier sibling: the pseudo-class with `+` or `~` after it.
     pub(crate) sibling_state: u8,
+    /// The writes a paint map made with these rules follows.
+    pub(crate) follows: svg_prepass::Follows,
 }
 
 impl SvgPaintRules {

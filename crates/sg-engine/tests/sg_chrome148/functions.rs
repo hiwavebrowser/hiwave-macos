@@ -1,6 +1,5 @@
 //! Function names and `new.target`.
 use super::*;
-use sg_vm::model::Model;
 use sg_vm::{Args, Halt, Local, Scope};
 
 /// The `name` of a function made by a literal's method, accessor or property. Chrome for Testing 148.0.7778.216
@@ -84,7 +83,7 @@ const NUMBER_KEYS: &[&str] = &[
 ];
 
 /// `S` for an engine: Chrome shows an object by its constructor's name, or as any other when that has none.
-fn shown<'s>(cx: &'s Scope<'_, Model>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+fn shown<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(name) = cx.made_name(args.get(0))? else { return cx.string("[object Object]") };
     let mut text: Vec<u16> = "#<".encode_utf16().collect();
     text.extend(cx.units(name));
@@ -94,13 +93,22 @@ fn shown<'s>(cx: &'s Scope<'_, Model>, args: Args<'s>) -> Result<Local<'s>, Halt
 
 fn engine_with_shown(stress: u32) -> SgEngine {
     let mut engine = SgEngine::with_stress(stress);
-    engine.add_function("shown", 1, shown);
+    WithShown.prepare(&mut engine);
     engine
+}
+
+#[derive(Clone)]
+struct WithShown;
+
+impl Prepared for WithShown {
+    fn prepare<S: Store>(&self, engine: &mut SgEngine<S>) {
+        engine.add_function("shown", 1, shown);
+    }
 }
 
 #[test]
 fn a_function_is_shown_by_the_name_it_was_made_with() {
-    as_chrome_in("MADE_NAMES", MADE_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect(), engine_with_shown);
+    as_chrome_prepared("MADE_NAMES", MADE_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect(), WithShown);
 }
 
 #[test]
