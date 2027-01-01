@@ -199,6 +199,11 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.sg-builtins]
 opt-level = 2
+# sg-engine instantiates the interpreter loop for its stores (`Vm<S>::interpret`), so that code is built with
+# this package's settings, not sg-vm's. Unoptimized, one activation took 57 KiB of native stack on x86-64
+# and a chain of 100 promises, which Chrome runs, ended in a RangeError.
+[profile.dev.package.sg-engine]
+opt-level = 2
 
 # tiny-skia's 16-lane integer maths wraps on aarch64 (NEON `vsubq_u16`) and in release builds, but on
 # x86-64 it is the plain operator, so a debug build's overflow check panics in it (wide/u16x16_t.rs,
