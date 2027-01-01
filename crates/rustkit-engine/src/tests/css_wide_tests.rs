@@ -233,6 +233,29 @@ fn every_property_takes_every_css_wide_keyword() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// What a child takes of an animated property without asking is what the list of inherited properties says.
+#[test]
+fn the_inherited_animatable_properties_are_the_ones_a_child_takes() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let initial = ComputedStyle::new();
+    let (mut wrong, mut checked) = (Vec::new(), 0);
+    for property in properties() {
+        let [index] = animations::prop_indices(&property)[..] else { continue };
+        let mut set = initial.clone();
+        engine.lctx.apply_style_property(&mut set, &property, sample(&property));
+        let value = |style: &ComputedStyle| animations::prop_value(style, index);
+        if value(&set) == value(&initial) {
+            wrong.push(format!("{property}: the sample {:?} changes nothing", sample(&property)));
+            continue;
+        }
+        checked += 1;
+        if (value(&ComputedStyle::inherit_from(&set)) == value(&set)) != is_inherited_property(&property) {
+            wrong.push(property);
+        }
+    }
+    assert!(wrong.is_empty() && checked > 30, "{checked} checked, wrong: {wrong:?}");
+}
+
 /// `all` reaches every property: set each one, and `all: initial` undoes it.
 #[test]
 fn all_reaches_every_property() {
