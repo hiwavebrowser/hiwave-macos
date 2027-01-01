@@ -78,3 +78,35 @@ fn a_measured_element_is_built_alone_however_large_the_page_is() {
     }
     assert!(whole.iter().all(|(_, reads, _)| *reads >= 60 * READS), "without kept boxes each read builds the page: {whole:?}");
 }
+
+/// A hidden page lets its second box tree go after each task, and keeps one again once it is shown.
+#[test]
+fn a_hidden_page_keeps_no_second_tree() {
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    engine.load_html(view, &page(20)).expect("load");
+    let kept = |engine: &Engine| {
+        let lay = &engine.views[&view].lay;
+        lay.script_unlaid.borrow().is_some() || lay.laid.borrow().is_some()
+    };
+    let read = |engine: &mut Engine, text: &str| {
+        let script = format!("document.getElementById('out').textContent = '{text}'; document.getElementById('out').offsetWidth");
+        engine.execute_script(view, &script).expect("script")
+    };
+    let wide = read(&mut engine, "four");
+    assert!(kept(&engine));
+    engine.set_page_hidden(view, true);
+    assert!(!kept(&engine), "let go when the page is hidden");
+    let narrow = read(&mut engine, "xy");
+    assert_ne!(wide, narrow);
+    assert_eq!(read(&mut engine, "four"), wide);
+    assert!(!kept(&engine), "and after what it does while it is hidden");
+    engine.set_page_hidden(view, false);
+    read(&mut engine, "xy");
+    assert!(kept(&engine));
+    let before = splices_for_test().0;
+    assert_eq!(read(&mut engine, "four"), wide);
+    assert!(splices_for_test().0 > before, "{}", splices_for_test().1);
+    set_retained_styles_for_test(None);
+}

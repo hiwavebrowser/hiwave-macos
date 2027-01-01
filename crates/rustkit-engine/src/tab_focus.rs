@@ -171,6 +171,10 @@ impl Engine {
             return;
         }
         view.page_hidden = hidden;
+        if hidden {
+            view.lay.let_kept_boxes_go();
+            view.retained_styles = None;
+        }
         if view.control.stops_all() {
             return;
         }

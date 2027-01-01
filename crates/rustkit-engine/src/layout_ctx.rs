@@ -921,6 +921,19 @@ impl ViewLayout {
         nodes
     }
 
+    /// The box trees kept for the next build go: that build makes the whole page.
+    pub(crate) fn let_kept_boxes_go(&self) {
+        self.script_unlaid.borrow_mut().take();
+        self.script_unlaid_around.borrow_mut().take();
+        self.script_unlaid_animated.borrow_mut().clear();
+        self.script_unlaid_unpublished.set(false);
+        self.laid.borrow_mut().take();
+        self.resize.borrow_mut().take();
+        self.forced_tree.borrow_mut().take();
+        self.forced_laid.borrow_mut().take();
+        self.forced_splice_stamp.borrow_mut().take();
+    }
+
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {

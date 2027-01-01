@@ -211,6 +211,10 @@ impl Engine {
             if view.lay.forced_tree.borrow_mut().take().is_some() {
                 forced_reuse::note("miss:task_end");
             }
+            // A page nobody sees keeps no second tree between its tasks.
+            if view.page_hidden {
+                view.lay.let_kept_boxes_go();
+            }
         }
     }
 
