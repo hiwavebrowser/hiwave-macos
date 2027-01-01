@@ -255,14 +255,18 @@ const MSE_READS: [&str; 4] = ["mseBuffered", "mseNear", "mseHighestPts", "mseDro
 
 /// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
 fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
-    if !MSE_READS.contains(&op) {
-        if let Some(source) = store.source(args) {
-            source.revision += 1;
-        }
+    if let Some(source) = store.source(args).filter(|_| !MSE_READS.contains(&op)) {
+        source.revision += 1;
     }
+    // `(id)`: web_mse.js changed something it holds itself (`tell`).
+    if op == "mseChanged" {
+        return JsValue::Undefined;
+    }
+    mse_op(store, op, args)
+}
+
+fn mse_op(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
     match op {
-        // `(id)`: web_mse.js changed something it holds itself (`tell`), counted above.
-        "mseChanged" => JsValue::Undefined,
         "mseNew" => {
             store.next_source += 1;
             let id = store.next_source;
