@@ -14,6 +14,7 @@ fn answers(mode: RetainedStyles) -> Vec<String> {
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         engine.load_html(view, recorded["page"].as_str().expect("page")).expect("load");
         let got = engine.execute_script(view, &format!("(function () {{ {} }})()", text("script"))).expect("script");
+        let got = got.trim_start_matches("String(\"").trim_end_matches("\")").replace("\\\"", "\"");
         if got != text("answer") {
             wrong.push(format!("{}:\n   Chrome {}\n   here   {got}", text("name"), text("answer")));
         }

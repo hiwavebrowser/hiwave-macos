@@ -229,9 +229,11 @@ impl Surroundings {
     }
 
     /// Script moved the focus from `before` to `now`, and what that can restyle is on record.
-    pub(crate) fn focus_moved(&mut self, before: (&[usize], bool), now: (&[usize], bool)) {
-        if (&self.focus_chain[..], self.focus_visible) == before {
-            (self.focus_chain, self.focus_visible) = (now.0.to_vec(), now.1);
+    /// The last of each: the control that has the keys.
+    pub(crate) fn focus_moved(&mut self, before: (&[usize], bool, Option<usize>), now: (&[usize], bool, Option<usize>)) {
+        if (&self.focus_chain[..], self.focus_visible, self.focused) == before && self.focus == self.focused {
+            (self.focus_chain, self.focus_visible, self.focused) = (now.0.to_vec(), now.1, now.2);
+            self.focus = now.2;
         }
     }
 
@@ -412,7 +414,8 @@ impl<T> std::fmt::Debug for SameList<T> {
 
 /// What the controls held before script's writes to them, when every one of the writes is on record: the kept boxes then
 /// stand for what the controls hold now, but for what a build places.
-pub(crate) struct RecordedControls(Option<u64>);
+/// The styles kept beside the boxes stand for the same reason (`restyled_controls`).
+pub(crate) struct RecordedControls(Option<(u64, u64)>);
 
 impl RecordedControls {
     pub(crate) fn of(
@@ -420,23 +423,36 @@ impl RecordedControls {
         writes: &rustkit_bindings::ControlWrites,
         log: Option<&rustkit_bindings::MutationLog>,
     ) -> RecordedControls {
-        let Some(log) = log.filter(|log| !log.full && lay.script_unlaid_around.borrow().is_some()) else {
+        let Some(log) = log.filter(|log| !log.full) else {
             return RecordedControls(None);
         };
         let kind = rustkit_bindings::MutationKind::FormValue;
         let known: std::collections::HashSet<usize> = log.records.iter().filter(|r| r.kind == kind).map(|r| r.node).collect();
         let checked = writes.checked.iter().map(|(raw, _)| raw & !rustkit_bindings::INDETERMINATE_KEY_BIT);
         let all = writes.values.iter().map(|(raw, _)| *raw).chain(checked).all(|raw| known.contains(&raw));
-        RecordedControls(all.then(|| controls_fingerprint(lay)))
+        RecordedControls(all.then(|| Self::held(lay)))
+    }
+
+    /// What is done to the controls until [`Self::written`] is on record, or changes nothing a build makes.
+    pub(crate) fn known(lay: &ViewLayout) -> RecordedControls {
+        RecordedControls(Some(Self::held(lay)))
+    }
+
+    fn held(lay: &ViewLayout) -> (u64, u64) {
+        (controls_fingerprint(lay), crate::style_memo::retained_controls_fingerprint(lay))
     }
 
     /// The writes are made.
     pub(crate) fn written(self, lay: &ViewLayout) {
-        if let (Some(before), Some(around)) = (self.0, lay.script_unlaid_around.borrow_mut().as_mut()) {
-            if around.controls == before {
-                around.controls = controls_fingerprint(lay);
-            }
+        let Some(before) = self.0 else {
+            return;
+        };
+        let now = Self::held(lay);
+        if let Some(around) = lay.script_unlaid_around.borrow_mut().as_mut().filter(|around| around.controls == before.0) {
+            around.controls = now.0;
         }
+        let from = lay.restyled_controls.get().filter(|(_, to)| *to == before.1).map_or(before.1, |(from, _)| from);
+        lay.restyled_controls.set(Some((from, now.1)));
     }
 }
 

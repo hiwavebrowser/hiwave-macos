@@ -64,7 +64,12 @@ impl Engine {
             }
             let (chain, visible) = Self::focus_at(&lay, Some(&document), target);
             let before = (lay.focus_chain.replace(chain.clone()), lay.focus_visible.replace(visible));
-            if before == (chain.clone(), visible) {
+            // The keys go with it, and the first focus of a text control gives it an edit state of what it shows.
+            let keys = (lay.focused_node.get().map(|n| n.raw()), target.and_then(|raw| Self::keys_control(&document, raw)));
+            let controls = forced_reuse::RecordedControls::known(&lay);
+            Self::set_focus_in(&lay, Some(&document), keys.1);
+            controls.written(&lay);
+            if before == (chain.clone(), visible) && keys.0 == keys.1 {
                 return nothing();
             }
             let index = lay.rule_reads.borrow();
@@ -75,10 +80,16 @@ impl Engine {
                 return FocusChange::Anything;
             }
             let rules = Self::focus_rule_changes(&document, reads, (&before.0, before.1), (&chain, visible));
-            let outline = Self::outline_changes((&before.0, before.1), (&chain, visible));
+            let mut outline = Self::outline_changes((&before.0, before.1), (&chain, visible));
+            if keys.0 != keys.1 {
+                // The caret is drawn in the box of the control that has the keys.
+                outline.extend([keys.0, keys.1].into_iter().flatten());
+                outline.sort_unstable();
+                outline.dedup();
+            }
             // What the kept boxes were built with is as it is now, but for what goes on record.
             if let Some(around) = lay.script_unlaid_around.borrow_mut().as_mut() {
-                around.focus_moved((&before.0, before.1), (&chain, visible));
+                around.focus_moved((&before.0, before.1, keys.0), (&chain, visible, keys.1));
             }
             FocusChange::Of { rules: with_later_siblings(&document, rules), outline }
         }))
@@ -443,7 +454,7 @@ impl Engine {
             Self::form_control(&node).or_else(|| Self::editing_host_of(&node).filter(|(host, _)| *host == raw))
         });
         let before = self.views.get(&id).and_then(|v| v.lay.focused_node.get());
-        self.set_focus(id, control);
+        self.set_focus(id, control.map(|(raw, _)| raw));
         // The control that took (or lost) the keys paints its caret.
         if let Some(view) = self.views.get_mut(&id) {
             view.pointer_restyle |= before != view.lay.focused_node.get();

@@ -637,7 +637,7 @@ impl Engine {
             },
         };
 
-        self.set_focus(id, focusable.clone());
+        self.set_focus(id, focusable.as_ref().map(|(raw, _)| *raw));
         let target = match focusable.as_ref() {
             Some((raw, _)) => Some(*raw),
             None if matches!(why, PointFocus::Label) => None,
@@ -734,21 +734,7 @@ impl Engine {
         else {
             return false;
         };
-        let control = moved.and_then(|raw| {
-            let doc = self.views.get(&id)?.document.as_ref()?;
-            let node = doc.get_node(rustkit_dom::NodeId::new(raw))?;
-            match &node.node_type {
-                NodeType::Element { tag_name, .. } => {
-                    let tag = tag_name.to_lowercase();
-                    if matches!(tag.as_str(), "input" | "textarea" | "select") {
-                        Some((raw, tag))
-                    } else {
-                        Self::editing_host_of(&node).filter(|(host, _)| *host == raw)
-                    }
-                }
-                _ => None,
-            }
-        });
+        let control = moved.and_then(|raw| Self::keys_control(self.views.get(&id)?.document.as_deref()?, raw));
         let before = self.views.get(&id).and_then(|v| v.lay.focused_node.get());
         self.set_focus(id, control);
         // The cascade follows the page's focus, a button's too (CH2.E22).
@@ -756,62 +742,50 @@ impl Engine {
         restyles || before != self.views.get(&id).and_then(|v| v.lay.focused_node.get())
     }
 
-    /// Make a form control (raw NodeId and tag) the focused node, or
-    /// nothing.
-    pub(crate) fn set_focus(&mut self, id: EngineViewId, focusable: Option<(usize, String)>) {
+    /// The control that takes the keys while the page's focus is on `raw`: itself, if it is one or an editing host.
+    pub(crate) fn keys_control(document: &Document, raw: usize) -> Option<usize> {
+        let node = document.get_node(rustkit_dom::NodeId::new(raw))?;
+        let NodeType::Element { tag_name, .. } = &node.node_type else {
+            return None;
+        };
+        let takes = matches!(tag_name.to_lowercase().as_str(), "input" | "textarea" | "select")
+            || Self::editing_host_of(&node).is_some_and(|(host, _)| host == raw);
+        takes.then_some(raw)
+    }
+
+    /// Make a form control (raw NodeId) the focused node, or nothing.
+    pub(crate) fn set_focus(&mut self, id: EngineViewId, control: Option<usize>) {
+        if let Some(view) = self.views.get(&id) {
+            Self::set_focus_in(&view.lay, view.document.as_deref(), control);
+            debug!(?id, ?control, "Focused element");
+        }
+    }
+
+    /// [`Engine::set_focus`] on the view's shared state.
+    pub(crate) fn set_focus_in(lay: &layout_ctx::ViewLayout, document: Option<&Document>, control: Option<usize>) {
         // Seed edit state from the element's authored value the FIRST time it
         // is focused. Re-focusing must not reset what the user has typed, so
         // the seed is guarded by the entry being absent.
-        if let Some((raw, ref tag)) = focusable {
-            let already_seeded = self
-                .views
-                .get(&id)
-                .map(|v| v.lay.edit_states.borrow().contains_key(&raw))
-                .unwrap_or(false);
-            if matches!(tag.as_str(), "input" | "textarea") && !already_seeded {
-                let seed = self
-                    .views
-                    .get(&id)
-                    .and_then(|v| v.document.as_ref())
-                    .and_then(|d| d.get_node(rustkit_dom::NodeId::new(raw)))
-                    .map(|node| match &node.node_type {
-                        NodeType::Element { attributes, .. } => {
-                            if tag == "textarea" {
-                                node.text_content()
-                            } else {
-                                attributes.get("value").cloned().unwrap_or_default()
-                            }
-                        }
-                        _ => String::new(),
-                    })
-                    .unwrap_or_default();
-                let state = rustkit_dom::forms::TextEditState::with_value(seed);
-                state.move_to_end(false);
-                // Paste and copy rules (input type, maxlength, readonly).
-                if let Some(node) = self
-                    .views
-                    .get(&id)
-                    .and_then(|v| v.document.as_ref())
-                    .and_then(|d| d.get_node(rustkit_dom::NodeId::new(raw)))
-                {
-                    state.sync_attributes(&node);
-                }
-                if let Some(v) = self.views.get_mut(&id) {
-                    v.lay.edit_states.borrow_mut().insert(raw, state);
+        let node = control.and_then(|raw| document?.get_node(rustkit_dom::NodeId::new(raw)));
+        if let (Some(node), Ok(mut states)) = (node, lay.edit_states.try_borrow_mut()) {
+            if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+                let tag = tag_name.to_lowercase();
+                if matches!(tag.as_str(), "input" | "textarea") {
+                    states.entry(node.id.raw()).or_insert_with(|| {
+                        let seed = match tag.as_str() {
+                            "textarea" => node.text_content(),
+                            _ => attributes.get("value").cloned().unwrap_or_default(),
+                        };
+                        let state = rustkit_dom::forms::TextEditState::with_value(seed);
+                        state.move_to_end(false);
+                        // Paste and copy rules (input type, maxlength, readonly).
+                        state.sync_attributes(&node);
+                        state
+                    });
                 }
             }
         }
-
-        let Some(view) = self.views.get_mut(&id) else {
-            return;
-        };
-        match focusable {
-            Some((raw, tag)) => {
-                view.lay.focused_node.set(Some(rustkit_dom::NodeId::new(raw)));
-                debug!(?id, %tag, "Focused element");
-            }
-            None => view.lay.focused_node.set(None),
-        }
+        lay.focused_node.set(control.map(rustkit_dom::NodeId::new));
     }
 
     /// Deliver a primary-button press at VIEWPORT coordinates to the page:

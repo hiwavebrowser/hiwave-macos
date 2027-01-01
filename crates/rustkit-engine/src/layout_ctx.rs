@@ -621,6 +621,9 @@ pub(crate) struct ViewLayout {
     /// `execCommand` and the user's edit commands run on these states, so
     /// script's undo undoes the user's typing.
     pub(crate) edit_states: rustkit_bindings::SharedEditStates,
+    /// What the controls held (`retained_controls_fingerprint`) before and after the writes to them that are on record
+    /// since the last relayout.
+    pub(crate) restyled_controls: Cell<Option<(u64, u64)>>,
     /// Checkedness of the checkboxes and radio buttons a click or script
     /// has set, keyed by raw NodeId: the other half of the same side table.
     /// A control missing here is checked when it has the `checked`

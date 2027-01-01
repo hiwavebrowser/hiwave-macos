@@ -391,13 +391,14 @@ impl Engine {
             return false;
         }
         let controls = retained_controls_fingerprint(&view.lay);
+        let written = view.lay.restyled_controls.take();
         let mut memo = view
             .retained_styles
             .take()
             .unwrap_or_else(|| StyleMemo::retained(mode.verifies()));
         memo.verify = mode.verifies();
         let trusted = memo.key.is_some()
-            && memo.controls == controls
+            && (memo.controls == controls || written == Some((memo.controls, controls)))
             && dirty.is_some_and(|d| d.full.is_none())
             && !causes.counts.is_empty()
             && causes

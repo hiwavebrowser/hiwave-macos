@@ -330,15 +330,11 @@ fn a_focus_moved_after_the_read_is_built() {
     // The border box: 100px of content and the control's own padding and border.
     let unfocused = width(&mut engine, view, "f");
     assert_eq!(task(&mut engine, view, ""), HIT);
-    // Script's focus reaches the view after the task: the task's relayout paints the tree built
-    // before it (what a build then would build), and the focus's own relayout builds.
+    // Script's focus is a write of the task: its relayout does not take the tree built before it, and is the only one.
     let relayouts = engine.relayout_stats(view).unwrap().relayouts;
-    assert_eq!(task(&mut engine, view, "document.getElementById('f').focus();"), HIT);
+    assert_eq!(task(&mut engine, view, "document.getElementById('f').focus();"), (0, "miss:focus"));
     assert_eq!(width(&mut engine, view, "f"), unfocused - 45.0, "#f:focus, 55px of content");
-    assert!(
-        engine.relayout_stats(view).unwrap().relayouts >= relayouts + 2,
-        "the task's relayout, then the focus's own"
-    );
+    assert_eq!(engine.relayout_stats(view).unwrap().relayouts, relayouts + 1);
 }
 
 #[test]
