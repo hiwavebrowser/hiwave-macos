@@ -14,10 +14,9 @@ enum Step {
     Bounds(u32, u32),
     /// The user types into `a`.
     Type(&'static str),
-    Zoom(f32),
     Wait(u64),
 }
-use Step::{Pointer, Press, Release, Script, Type, Wait, Zoom};
+use Step::{Pointer, Press, Release, Script, Type, Wait};
 
 const ON: Step = Pointer(10.0, 10.0);
 const OFF: Step = Pointer(300.0, 250.0);
@@ -54,14 +53,13 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[Step]) -> (String, bool) {
                 let mut states = view.lay.edit_states.borrow_mut();
                 states.entry(field).or_insert_with(|| rustkit_dom::forms::TextEditState::with_value("")).insert_text(text);
             }
-            Zoom(zoom) => drop(engine.set_view_zoom(view, *zoom).expect("zoom")),
             Wait(ms) => animation_test_support::pump(&mut engine, view, *ms, 16),
         }
         short += &format!("{}; ", last_restyle_miss_for_test());
     }
     let spliced = splices_for_test().0 > before;
     let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
-    let ask = "[a, window.b || a].map(function (e) { var s = getComputedStyle(e); return s.backgroundColor + s.color; }).join() + window.got";
+    let ask = "[a, window.b || a].map(function (e) { var s = getComputedStyle(e); return s.backgroundColor + s.color; }).join()";
     let read = engine.execute_script(view, ask).expect("read");
     set_retained_styles_for_test(None);
     eprintln!("KEPT-POINTER {mode:?} {page} last spliced {spliced}, {}, misses {short}", splices_for_test().1);
@@ -114,17 +112,7 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         ("miss:active", "<style>#a:active{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![ON, W1, DOWN, W2]),
         ("miss:focus", "<style>#a:focus{background-color:rgb(9,0,0)}</style><div id=a tabindex=0></div>", vec![W1, Script("a.focus()"), W2]),
         ("miss:controls", "<input id=a>", vec![W1, Type("typed"), W2]),
-        ("miss:viewport", "<style>#a{width:50vw;background-color:red}</style><div id=a></div>", vec![W1, Step::Bounds(300, 300), W2]),
-        // A frame hears of the zoom before the page around it is laid out.
-        (
-            "miss:dpr",
-            "<style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a></div><iframe id=f></iframe>",
-            vec![
-                Script("f.contentWindow.onresize = function () { w.style.paddingLeft = '20px'; window.got = w.offsetWidth + getComputedStyle(a).backgroundColor; }"),
-                W1,
-                Zoom(2.0),
-            ],
-        ),
+        ("miss:viewport", "<style>@media (max-width:350px){#a{background-color:red}}</style><div id=a></div>", vec![W1, Step::Bounds(300, 300), W2]),
         (PATCHED, "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, Script("a.style.outlineColor = 'blue'"), OFF, W2]),
         (MOVED, "<style>#a{transition:background-color .2s}</style><div id=a></div>", vec![Script("a.style.backgroundColor = 'rgb(200,0,0)'"), Wait(320), W2]),
         (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(96), W2]),
@@ -148,4 +136,42 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A frame hears of a zoom before the page around it is laid out, and may write to that page and read it.
+#[test]
+fn a_frame_reads_the_page_around_it_at_the_new_zoom() {
+    let html = "<!doctype html><style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a>a</div><div id=w>w</div><iframe id=f src=/f></iframe>";
+    let read = |mode: RetainedStyles| {
+        set_retained_styles_for_test(Some(mode));
+        let server = crate::script_net_tests::serve_routes(vec![("/", "text/html", html.to_string()), ("/f", "text/html", "<!doctype html><p>f</p>".to_string())]);
+        let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+        let mut engine = Engine::new(config).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).expect("url"))).expect("load");
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        let listens = "window.got = []; f.contentWindow.onresize = function () { w.style.paddingLeft = '20px'; got.push(w.offsetWidth + getComputedStyle(a).backgroundColor); }";
+        for script in [listens, "w.style.paddingLeft = '10px'; w.offsetWidth"] {
+            engine.execute_script(view, script).expect("script");
+            engine.flush_script_dom_writes(view, None).expect("flush");
+        }
+        let before = splices_for_test().0;
+        engine.set_view_zoom(view, 2.0).expect("zoom");
+        let got = engine.execute_script(view, "got.join()").expect("read");
+        let (after, why) = splices_for_test();
+        set_retained_styles_for_test(None);
+        eprintln!("KEPT-ZOOM {mode:?}: {got}, {} built alone, {why}", after - before);
+        got
+    };
+    let whole = read(RetainedStyles::Off);
+    assert!(whole.contains("rgb"), "the frame did not read: {whole}");
+    assert_eq!(read(RetainedStyles::Boxes), whole);
+    IGNORED.with(|ignored| ignored.set("miss:dpr"));
+    let without = read(RetainedStyles::Boxes);
+    IGNORED.with(|ignored| ignored.set(""));
+    assert_ne!(without, whole, "the check of the zoom is not needed here");
 }
