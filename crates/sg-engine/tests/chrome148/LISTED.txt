@@ -318,7 +318,7 @@ values [2]
 entries [["v",2]]
 assign [["v"],{"v":2}]
 # ok
-==== sg-case 634cee036f265a5a
+==== sg-case 90cb02b9a1e28226
 in ["own","0"]
 keys ["own"]
 values [1]
@@ -428,7 +428,7 @@ values [1]
 entries [["a",1]]
 assign TypeError: Cannot assign to read only property 'a' of object '#<Object>'
 # ok
-==== sg-case 2bebb29058ce7291
+==== sg-case 4a429c4fe0f88b93
 ["a","b"]
 ["a","c"]
 ["a","b","c"]
@@ -440,8 +440,6 @@ assign TypeError: Cannot assign to read only property 'a' of object '#<Object>'
 ["a","b","c"]
 ["a","b","c"]
 ["a","b","c"]
-desc b
-desc c
 ["a","c"]
 ["a","b","c"]
 ["a","b","c"]
