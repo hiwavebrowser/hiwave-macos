@@ -111,6 +111,21 @@ fn an_output_emptied_while_it_has_not_answered_is_filled_up_to_the_cut() {
     }
 }
 
+/// Other sound went after that, in the part that was queued anew: it goes once the first answer is there.
+#[test]
+fn a_cut_after_a_seek_while_waiting_follows_the_answer() {
+    let (out, mut queue, frames, mut to) = queued();
+    queue.step(&out, Some(6.0), 1.0, &mut to, true);
+    queue.emptied();
+    to = 2.0;
+    feed(&out, &mut queue, &frames, &mut to);
+    assert_eq!(queue.step(&out, Some(5.0), 2.0, &mut to, true), Queue::Goes);
+    assert_eq!(out.asked.borrow().len(), 1);
+    out.answer.set(Some(false));
+    assert_eq!(queue.step(&out, None, 2.0, &mut to, true), Queue::Goes);
+    assert_eq!((out.asked.borrow().clone(), to), (vec![6.0, 5.0], 5.0));
+}
+
 #[test]
 fn a_cut_near_the_position_or_in_an_output_that_is_not_heard_is_not_asked_for() {
     for (at, plays) in [(1.1, true), (6.0, false)] {

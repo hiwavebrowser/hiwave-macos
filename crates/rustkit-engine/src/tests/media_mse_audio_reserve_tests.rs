@@ -243,6 +243,31 @@ fn sound_ahead_is_taken_back_without_a_break() {
     }
 }
 
+/// A pause or a seek in the turn after sound was asked back, the answer there or not: what the page has is
+/// heard afterwards, all of it.
+#[test]
+fn a_pause_or_a_seek_while_sound_is_asked_back() {
+    for (act, back) in [("r.v.pause()", "r.v.play()"), ("r.v.currentTime = 7", "0"), ("r.v.currentTime = 0.2", "0")] {
+        let mut page = playing(3);
+        script(&mut page, "r.sbs[0].remove(8, 100)");
+        run(&mut page, 1);
+        script(&mut page, act);
+        run(&mut page, 100);
+        script(&mut page, back);
+        script(
+            &mut page,
+            "window.ready = false; (async () => { r.sbs[0].timestampOffset = 8; \
+             for (let s = 1; s <= 4; s++) await r.append(0, '/a/seg' + s + '.m4s'); window.ready = true; })()",
+        );
+        until(&mut page, "ready");
+        run(&mut page, 600);
+        let (at, (queued, runs, _)) = (number(&mut page, "r.v.currentTime"), queue(&page).expect("an output"));
+        let end = number(&mut page, "r.v.buffered.end(0)").min(at + 9.5);
+        assert!(runs && queued > end - 0.1, "{act}: at {at}, queued up to {queued} of {end}");
+        in_step();
+    }
+}
+
 #[test]
 fn a_removed_source_buffer_takes_its_sound_along() {
     let mut page = opened(
