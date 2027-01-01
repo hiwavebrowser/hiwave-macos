@@ -32,24 +32,6 @@ fn a_request_the_server_refused_is_sent_once_more() {
 }
 
 #[test]
-fn a_dead_connection_is_found_out_and_replaced() {
-    let (server, client) = (server(), asking());
-    let now = format!("{}/now", server.base);
-    page().block_on(async {
-        assert_eq!(text(client.get(&now).await), "c1");
-        server.die();
-        rest(500).await;
-        // A GET goes out with the PING and once more after it. A POST waits for the answer, and goes out once.
-        let (post, other, get) = tokio::join!(send(&client, Method::POST, &now), send(&client, Method::POST, &now), client.get(&now));
-        assert_eq!([text(post), text(other), text(get)], ["c2", "c2", "c2"]);
-        // What was written to the dead connection is read now.
-        server.revive();
-        rest(500).await;
-        assert_eq!((server.seen.times("GET /now"), server.seen.times("POST /now")), (3, 2));
-    });
-}
-
-#[test]
 fn a_post_after_a_silence_goes_out_on_a_connection_that_lives() {
     let (server, client) = (server(), asking());
     let now = format!("{}/now", server.base);
@@ -154,6 +136,8 @@ enum First {
     Close,
     /// Says GOAWAY, and that it has acted on no stream.
     GoAway,
+    /// Reads on, and says nothing any more.
+    Silent,
 }
 
 fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
@@ -194,6 +178,9 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                         4 if head[4] & 1 == 0 => socket.write_all(&frame(4, 1, 0, &[])).await.unwrap(),
                         1 => {
                             seen.note(format!("request on {connection}"));
+                            if left == 0 && then == First::Silent {
+                                continue;
+                            }
                             if left == 0 {
                                 if then == First::GoAway {
                                     socket.write_all(&frame(7, 0, 0, &[0; 8])).await.unwrap();
@@ -222,6 +209,18 @@ async fn a_request_the_server_says_it_did_not_act_on_is_sent_once_more() {
         assert!(send(&client, method, &base).await.is_ok());
         assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 1));
     }
+}
+
+#[tokio::test]
+async fn a_dead_connection_is_found_out_and_replaced() {
+    let (base, seen) = by_hand(&[1], First::Silent).await;
+    let client = asking();
+    client.get(&base).await.unwrap();
+    rest(500).await;
+    // The GET goes out with the PING and once more after it. A POST waits for the answer, and goes out once.
+    let (post, other, get) = tokio::join!(send(&client, Method::POST, &base), send(&client, Method::POST, &base), client.get(&base));
+    assert!(post.is_ok() && other.is_ok() && get.is_ok());
+    assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 3));
 }
 
 #[tokio::test]
