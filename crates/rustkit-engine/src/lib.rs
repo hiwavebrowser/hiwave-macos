@@ -1279,6 +1279,9 @@ mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_autoplay_tests.rs"]
 mod media_mse_autoplay_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/media_new_source_tests.rs"]
+mod media_new_source_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_audio_reserve_tests.rs"]
 mod media_mse_audio_reserve_tests;
@@ -1417,6 +1420,7 @@ mod export_json;
 use export_json::*;
 mod query_match;
 mod selector_match;
+mod selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
 use selector_index::*;
@@ -1487,6 +1491,9 @@ mod ancestor_attribute_tests;
 #[cfg(test)]
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
+#[cfg(test)]
+#[path = "tests/query_syntax_tests.rs"]
+mod query_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/attr_value_escape_tests.rs"]
 mod attr_value_escape_tests;
