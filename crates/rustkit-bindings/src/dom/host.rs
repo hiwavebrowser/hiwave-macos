@@ -28,6 +28,9 @@ impl FrameAttributes {
 #[derive(Default)]
 pub(crate) struct DomHost {
     pub(super) document: Option<Rc<Document>>,
+    /// The Content Security Policies the document came with: its response's headers, or those of the document it
+    /// was made by (`DomBindings::set_policies`). Its `<meta>`s' are its own.
+    pub(crate) came_with: Vec<String>,
     /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
     /// sweep (their wrappers stay strong); looked at again at every sweep.
     pub(super) held_roots: RefCell<Vec<std::rc::Weak<Node>>>,
@@ -212,7 +215,9 @@ pub(crate) struct DomHost {
     pub(super) inserted_scripts: Vec<crate::InsertedScript>,
     /// HTML §4.12.3 template contents: each `<template>`'s content
     /// fragment, by the template's NodeId (see `adopt_template_contents`).
-    pub(super) templates: RefCell<HashMap<usize, Rc<Node>>>,
+    pub(super) templates: Rc<RefCell<HashMap<usize, Rc<Node>>>>,
+    /// What the page's scripts write into it while it is parsed (`document.write`).
+    pub(super) written: Option<super::written::Written>,
     /// The XML documents (DOMParser, responseXML): attribute names in them keep their case.
     pub(super) xml_documents: RefCell<std::collections::HashSet<usize>>,
     /// The `<img>` elements (by NodeId) whose `src` or `srcset` script has
@@ -349,12 +354,14 @@ impl DomHost {
             pending.extend(node.children());
         }
         self.xml_documents.get_mut().clear();
-        let templates = self.templates.get_mut();
+        self.written = None;
+        let mut templates = self.templates.borrow_mut();
         templates.clear();
         // The page's own document owns itself and every node it has; what
         // is made or moved in later takes its document from there.
         document.root().set_owner(document.root().id.raw());
-        adopt_template_contents(&document, document.root(), templates);
+        adopt_template_contents(&document, document.root(), &mut templates);
+        drop(templates);
         self.document = Some(document);
         self.generation += 1;
         // The engine installs one for the new document with its first layout.
@@ -425,6 +432,9 @@ impl DomHost {
         self.submit_requests.clear();
         self.submit_frames.clear();
         self.stop_requested = true;
+        if let Some(written) = &mut self.written {
+            written.stop();
+        }
         // What was written and has not settled: not only what the engine has yet to take (a
         // `stop()` from a handler or a timer comes turns after the engine took the write).
         let mut writes: HashSet<usize> = self.image_writes.get_mut().drain().collect();
@@ -521,6 +531,12 @@ impl DomHost {
     pub(crate) fn frame_attributes(&self, node: usize) -> FrameAttributes {
         let node = self.document.as_ref().and_then(|document| document.get_node(NodeId::new(node)));
         node.map(|node| FrameAttributes::of(&node)).unwrap_or_default()
+    }
+
+    /// The Content Security Policies of the bound document as they are now.
+    pub(crate) fn policies(&self) -> Vec<String> {
+        let metas = self.document.as_ref().map(|document| document.meta_policies()).unwrap_or_default();
+        self.came_with.iter().cloned().chain(metas).collect()
     }
 
     /// Those of the bound document's iframes that have any, by NodeId.

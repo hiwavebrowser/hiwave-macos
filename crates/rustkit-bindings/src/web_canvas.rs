@@ -102,6 +102,11 @@ impl CanvasSource {
         self.0.borrow().snapshot(node)
     }
 
+    /// Whether the canvas element `node`'s recording holds text.
+    pub fn has_text(&self, node: usize) -> bool {
+        self.0.borrow().contexts.get(&node).is_some_and(|c| c.has_text())
+    }
+
     /// The canvas element `node`'s recording generation
     /// (`CanvasRenderingContext2D::generation`); `None` with no 2D context.
     /// A reader that cached what it built from a snapshot rebuilds only

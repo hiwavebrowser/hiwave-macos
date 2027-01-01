@@ -5,6 +5,8 @@ use crate::bytesearch;
 use crate::cursor;
 use crate::cursor::{Backward, Direction, Forward};
 use crate::exec;
+#[cfg(feature = "utf16")]
+use crate::firstunit::FirstUnit;
 use crate::indexing::{AsciiInput, ElementType, InputIndexer, Utf8Input};
 use crate::insn::StartPredicate;
 use crate::insn::{CompiledRegex, Insn, LoopFields};
@@ -204,6 +206,22 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             _ => self.steps = usize::MAX,
         }
         self.stopped.is_none()
+    }
+
+    /// HIWAVE PATCH (regex-first-unit): the first place from `at` on where a match can start. What is passed over counts
+    /// as a run of single characters does, so a long scan is asked whether to end as often as one.
+    #[cfg(feature = "utf16")]
+    fn next_start(&mut self, units: &[u16], mut at: usize) -> Option<usize> {
+        while at < units.len() {
+            let to = units.len().min(at + POLL_EVERY * UNITS_PER_STEP);
+            let found = self.re.first_unit.find_in(units, at, to);
+            let passed = found.unwrap_or(to) - at;
+            if !self.step(passed / UNITS_PER_STEP) || found.is_some() {
+                return found.filter(|_| self.stopped.is_none());
+            }
+            at = to;
+        }
+        None
     }
 
     #[cfg(feature = "utf16")]
@@ -1261,7 +1279,19 @@ impl<'r, Input: InputIndexer<Position = IndexPosition<'static>>> BacktrackExecut
         matcher.s.groups.clear();
         matcher.s.groups.resize(re.groups as usize, GroupData::new());
         let once = sticky || matches!(re.start_pred, StartPredicate::StartAnchored);
+        // HIWAVE PATCH (regex-first-unit)
+        let units = if once || matches!(re.first_unit, FirstUnit::Any) { None } else { input.units() };
         let found = loop {
+            if let Some(units) = units {
+                let here = input.pos_to_offset(pos);
+                if !re.first_unit.starts_at(units, here) {
+                    let next = matcher.next_start(units, here);
+                    match next.and_then(|at| input.try_move_right(input.left_end(), at)) {
+                        Some(at) => pos = at,
+                        None => break None,
+                    }
+                }
+            }
             if matcher.stopped.is_some() {
                 break None;
             }

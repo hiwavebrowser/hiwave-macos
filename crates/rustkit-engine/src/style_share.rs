@@ -679,7 +679,7 @@ impl PointerReads {
             found += self.note_compound(inner, Some(&merged), mark, reach);
         }
         for alts in &compound.any_of {
-            for inner in &alts.compounds {
+            for inner in alts.compounds.iter().chain(&alts.placed) {
                 found += self.note_compound(inner, Some(&merged), mark, reach);
             }
             // A complex member is matched with the element as its subject:
@@ -831,7 +831,7 @@ impl SelectorReads {
                         // alike in every key can differ in it.
                         " " | ">" => {
                             self.note_ancestor(compound);
-                            positional |= compound.relational || compound.has_structural();
+                            positional |= compound.relational || compound.placed;
                         }
                         _ => positional = true,
                     }
@@ -853,7 +853,8 @@ impl SelectorReads {
             }
             self.ancestor_attributes.insert(name);
         }
-        for inner in compound.any_of.iter().flat_map(|alts| &alts.compounds).chain(&compound.none_of) {
+        let members = compound.any_of.iter().flat_map(|alts| alts.compounds.iter().chain(&alts.placed));
+        for inner in members.chain(&compound.none_of).chain(&compound.not_placed) {
             self.note_ancestor(inner);
         }
         // A complex `:is()` member is matched against the ancestor's chain

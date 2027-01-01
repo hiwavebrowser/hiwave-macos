@@ -1,0 +1,12 @@
+==== sg-case e7e36072c22a7431
+TypeError: Cannot convert 1 to a BigInt | 
+TypeError: Cannot convert 1 to a BigInt | 
+TypeError: Cannot convert undefined to a BigInt | 
+TypeError: Cannot convert 1 to a BigInt | 
+TypeError: Cannot convert 1 to a BigInt | 
+TypeError: Cannot convert undefined to a BigInt | 
+# ok
+==== sg-case 1e9dea7942132ed3
+TypeError: Cannot read properties of null (reading '0') | 
+TypeError: Cannot read properties of undefined (reading '1') | 
+# ok

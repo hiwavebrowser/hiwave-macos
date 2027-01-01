@@ -56,6 +56,18 @@ fn a_child_a_script_gives_the_template_itself_counts() {
 }
 
 #[test]
+fn a_meta_of_svg_is_another_element() {
+    let doc = page("", "");
+    let attributes = [("http-equiv", "Content-Security-Policy"), ("content", "frame-src a")];
+    doc.head().unwrap().append_child(doc.create_node(NodeType::Element {
+        tag_name: "meta".into(),
+        namespace: String::from("http://www.w3.org/2000/svg"),
+        attributes: attributes.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+    }));
+    assert!(doc.meta_policies().is_empty());
+}
+
+#[test]
 fn one_a_script_puts_in_counts_and_stays_when_it_goes() {
     let (doc, other) = (page("", ""), page("", ""));
     let m = meta(&doc, &[("http-equiv", "Content-Security-Policy"), ("content", "frame-src a")]);

@@ -877,6 +877,70 @@ fn jit_element_read_into_its_own_object_register_fills_the_cache() {
     assert_eq!(vm.ics_filled("named"), Some(2), "both keyed reads of m[i][j] are cached");
 }
 
+/// Elements of typed arrays at one place of a compiled function: every kind, more kinds than a place remembers, what is
+/// not there, a result that overwrites its array or its key, and buffers that are resized and taken away in between.
+#[test]
+fn jit_matches_interpreter_typed_array_elements() {
+    let source = r#"
+        function rd(a, i) { return a[i]; }
+        function wr(a, i, v) { a[i] = v; return v; }
+        function over(a, i) { a = a[i]; return a; }
+        function keyed(a, k) { k = a[k]; return k; }
+        function sum(a, n) { var t = 0; for (var i = 0; i < n; i++) { a[i] += 0.5; if (a[i] !== undefined) t += a[i]; } return t; }
+        var kinds = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array,
+            Float32Array, Float64Array, BigInt64Array, BigUint64Array];
+        var out = [];
+        for (var round = 0; round < 6; round++) {
+            kinds.forEach(function (K, n) {
+                var big = n > 9, b = new ArrayBuffer(64, { maxByteLength: 128 }), a = new K(b), fixed = new K(b, 8, 2);
+                for (var i = 0; i < 20; i++) {
+                    wr(a, i, big ? BigInt(i - 9) : i * 37.5 - 200);
+                    out.push(rd(a, i), rd(fixed, i % 3), over(a, i), keyed(a, i));
+                }
+                if (!big) out.push(sum(a, 20), 1 / (wr(a, 0, -0), rd(a, 0)));
+                wr(a, 1, big ? 5n : { valueOf: function () { b.resize(8); return 9; } });
+                out.push(a.length, rd(a, 0), rd(a, 1), rd(fixed, 0));
+                b.resize(128);
+                out.push(a.length, rd(a, 127 / a.BYTES_PER_ELEMENT | 0), rd(fixed, 1));
+                b.transfer();
+                wr(a, 0, big ? 1n : 1);
+                out.push(a.length, rd(a, 0), rd(fixed, 0));
+                try { wr(new K(2), 0, big ? 1 : 1n); } catch (e) { out.push(e.name); }
+                try { wr(new K(2), 7, Symbol()); } catch (e) { out.push(e.name); }
+            });
+            print(out.map(String).join());
+            out = [];
+        }
+    "#;
+    assert_jit_matches_interp("typed_array_elements", source);
+}
+
+/// A compiled function remembers the arrays it has seen, also where the element's register was the array's.
+#[test]
+fn jit_typed_array_elements_fill_the_cache() {
+    let source = r#"
+        function cell(m, i, j, go) { if (!go) return 0; return m[i][j]; }
+        function put(a, i, v, go) { if (go) a[i] = v; }
+        function big(a, i, go) { if (!go) return 0; return a[i]; }
+        for (var n = 0; n < 40; n++) { cell(null, 0, 0, false); put(null, 0, 0, false); big(null, 0, false); }
+        var a = new Float32Array([1.5, 2.5]);
+        put(a, 1, 3.5, true);
+        print(cell([a], 0, 1, true), cell([a], 0, 0, true), cell([a], 0, 9, true), big(new BigInt64Array(1), 0, true));
+    "#;
+    let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    vm.set_jit_enabled(true);
+    if !vm.jit_enabled() {
+        return; // no machine code on this platform
+    }
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&compile(source, 1 << 20).expect("compiles")).expect("verifies");
+    vm.run(id).expect("runs");
+    assert_eq!(vm.output(), ["3.5 1.5 undefined 0"]);
+    assert_eq!(vm.ics_filled("cell"), Some(2), "the array's place in the list and the element");
+    assert_eq!(vm.ics_filled("put"), Some(1), "the element written");
+    assert_eq!(vm.ics_filled("big"), Some(0), "a bigint is made anew for each read");
+}
+
 /// The output, how the program ended, and how many calls compiled code made through the VM.
 fn run_under_limit(source: &str, limit: Option<u64>, jit: bool) -> (Vec<String>, Result<(), Halt>, u64) {
     let (vm, end) = vm_under_limit(source, limit, jit);

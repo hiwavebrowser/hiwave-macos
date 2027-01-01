@@ -418,16 +418,20 @@ fn a_write_no_paint_rule_reads_keeps_the_paint_map() {
 /// `customElements.define()` writes to no element, and changes what `:defined` matches.
 #[test]
 fn a_definition_has_the_paint_map_worked_out_again() {
-    let html = "<!doctype html><style>svg path{fill:rgb(0,0,0)}p:has(x-b:defined) path{fill:rgb(0,128,0)}</style>\
-        <p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg><x-b id=b>text</x-b></p>";
-    let (mut engine, view) = page(html);
-    assert_eq!(path_fills(&engine, view), [BLACK]);
-    engine.execute_script(view, "customElements.define('x-b', class extends HTMLElement {})").expect("script");
-    engine.relayout(view).expect("relayout");
-    assert_eq!(path_fills(&engine, view), [GREEN]);
-    engine.execute_script(view, "document.getElementById('b').title = 'x'").expect("script");
-    engine.relayout(view).expect("relayout");
-    assert_eq!(path_fills(&engine, view), [GREEN]);
+    for selector in ["p:has(x-b:defined) path", "x-b:defined ~ p path", "x-b:not(:defined) ~ p path"] {
+        let html = format!(
+            "<!doctype html><style>svg path{{fill:rgb(0,0,0)}}{selector}{{fill:rgb(0,128,0)}}</style>\
+             <x-b id=a></x-b><p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg><x-b id=b>text</x-b></p>"
+        );
+        let (mut engine, view) = page(&html);
+        let (before, after) = if selector.contains(":not(") { (GREEN, BLACK) } else { (BLACK, GREEN) };
+        assert_eq!(path_fills(&engine, view), [before], "{selector}");
+        for script in ["customElements.define('x-b', class extends HTMLElement {})", "document.getElementById('b').title = 'x'"] {
+            engine.execute_script(view, script).expect("script");
+            engine.relayout(view).expect("relayout");
+            assert_eq!(path_fills(&engine, view), [after], "{selector}: {script}");
+        }
+    }
 }
 
 /// One rule whose answer hangs on more than names: every write is followed.

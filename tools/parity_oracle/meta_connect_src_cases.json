@@ -1,0 +1,741 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "none",
+   "head": "",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in the head",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "in the body",
+   "head": "",
+   "body": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "expect": "open"
+  },
+  {
+   "name": "in a template of the head",
+   "head": "<template><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></template>",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in a template of the body",
+   "head": "",
+   "body": "<template><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></template>",
+   "expect": "open"
+  },
+  {
+   "name": "in the head, in another case",
+   "head": "<meta HTTP-EQUIV=content-security-POLICY content=\"CONNECT-SRC 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "with spaces around its name",
+   "head": "<meta http-equiv=' Content-Security-Policy ' content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "two, the second refuses",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src *\"><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "two, the first refuses",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><meta http-equiv=Content-Security-Policy content=\"connect-src *\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "default-src",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "default-src with connect-src",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; connect-src 'self'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "two policies in one",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src *, connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "report only",
+   "head": "<meta http-equiv=Content-Security-Policy-Report-Only content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in the head, taken out",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><script>document.querySelector('meta').remove();</script>",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "in the head, changed",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><script>document.querySelector('meta').content = 'connect-src *';</script>",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "a script puts one in the head",
+   "head": "",
+   "body": "<script>var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m);</script>",
+   "expect": "error"
+  },
+  {
+   "name": "a script puts one in the body",
+   "head": "",
+   "body": "<script>var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.body.append(m);</script>",
+   "expect": "open"
+  },
+  {
+   "name": "in an svg of the head",
+   "head": "",
+   "body": "<svg><desc><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></desc></svg>",
+   "expect": "open"
+  },
+  {
+   "name": "with a name, no http-equiv",
+   "head": "<meta name=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "a script puts one in the head right after the socket",
+   "head": "",
+   "body": "",
+   "then": "var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m);",
+   "expect": "open"
+  },
+  {
+   "name": "a script puts one in the head a microtask after the socket",
+   "head": "",
+   "body": "",
+   "then": "Promise.resolve().then(function () { var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); });",
+   "expect": "open"
+  },
+  {
+   "name": "in a second head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var h = document.createElement('head'); document.documentElement.append(h); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; h.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in a head inside the body",
+   "head": "",
+   "body": "",
+   "run": [
+    "var h = document.createElement('head'); document.body.append(h); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; h.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in a head put in before the page's own",
+   "head": "",
+   "body": "",
+   "run": [
+    "var h = document.createElement('head'); document.documentElement.prepend(h); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; h.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in the page's own head behind another",
+   "head": "",
+   "body": "",
+   "run": [
+    "var own = document.head; var h = document.createElement('head'); document.documentElement.prepend(h); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; own.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in a head that takes the place of the page's",
+   "head": "",
+   "body": "",
+   "run": [
+    "var h = document.createElement('head'); document.head.replaceWith(h); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; h.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in a head made elsewhere and then put in",
+   "head": "",
+   "body": "",
+   "run": [
+    "var h = document.createElement('head'); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; h.append(m); document.head.replaceWith(h);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "in a div of the head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var v = document.createElement('div'); document.head.append(v); var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; v.append(m);"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "a meta of SVG in the head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var m = document.createElementNS('http://www.w3.org/2000/svg', 'meta'); m.setAttribute('http-equiv', 'Content-Security-Policy'); m.setAttribute('content', \"connect-src 'none'\"); document.head.append(m);"
+   ],
+   "expect": "open"
+  },
+  {
+   "name": "a meta that gets its http-equiv in the head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var m = document.createElement('meta'); m.content = \"connect-src 'none'\"; document.head.append(m); m.httpEquiv = 'Content-Security-Policy';"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "the page's header",
+   "head": "",
+   "body": "",
+   "headers": {
+    "Content-Security-Policy": "connect-src 'none'"
+   },
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame put in after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "var f = document.createElement('iframe'); document.body.append(f);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame put in before a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "the page, its blank frame put in before a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }"
+   ],
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame of a page with a header",
+   "head": "",
+   "body": "",
+   "headers": {
+    "Content-Security-Policy": "connect-src 'none'"
+   },
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame of a page with a meta",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame of the markup",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "<iframe id=f></iframe>",
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame of the markup behind a script's meta",
+   "head": "<script>{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }</script>",
+   "body": "<iframe id=f></iframe>",
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame of the markup before a script's meta",
+   "head": "",
+   "body": "<iframe id=f></iframe><script>{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }</script>",
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame beside another, after a meta",
+   "head": "",
+   "body": "<iframe></iframe>",
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }"
+   ],
+   "window": "var f = document.createElement('iframe'); document.body.append(f); f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame beside another, before a meta",
+   "head": "",
+   "body": "<iframe></iframe>",
+   "run": [
+    "1"
+   ],
+   "window": "var f = document.createElement('iframe'); document.body.append(f); { var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); } f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame made before a meta and put in after it",
+   "head": "",
+   "body": "<iframe></iframe>",
+   "run": [
+    "var f = document.createElement('iframe');",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }"
+   ],
+   "window": "document.body.append(f); f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame taken out and put in again after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "f.remove(); { var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "document.body.append(f);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame sent to about:blank after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.src = 'about:blank';"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a srcdoc frame after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "var f = document.createElement('iframe'); f.srcdoc = '<p>x'; document.body.append(f);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a meta in a blank frame's own head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = f.contentDocument.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; f.contentDocument.head.append(m); }"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "the page, a meta in its blank frame's head",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = f.contentDocument.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; f.contentDocument.head.append(m); }"
+   ],
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame in a blank frame after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "var i = f.contentDocument.createElement('iframe'); f.contentDocument.body.append(i);"
+   ],
+   "window": "i.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame in a blank frame with a meta of its own",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = f.contentDocument.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; f.contentDocument.head.append(m); }",
+    "var i = f.contentDocument.createElement('iframe'); f.contentDocument.body.append(i);"
+   ],
+   "window": "i.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page under a page with a header",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "headers": {
+    "Content-Security-Policy": "connect-src 'none'"
+   },
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page under a page with a meta",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page with its own header",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "headers": {
+      "Content-Security-Policy": "connect-src 'none'"
+     },
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "the page, its framed page with a header",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "headers": {
+      "Content-Security-Policy": "connect-src 'none'"
+     },
+     "body": "<p>f"
+    }
+   },
+   "expect": "open"
+  },
+  {
+   "name": "a framed page with its own meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "the page, its framed page with a meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    }
+   },
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame in a framed page with a meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "var i = f.contentDocument.createElement('iframe'); f.contentDocument.body.append(i);"
+   ],
+   "window": "i.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame in a framed page with a header",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "headers": {
+      "Content-Security-Policy": "connect-src 'none'"
+     },
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "var i = f.contentDocument.createElement('iframe'); f.contentDocument.body.append(i);"
+   ],
+   "window": "i.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame in a framed page under a page with a header",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "headers": {
+    "Content-Security-Policy": "connect-src 'none'"
+   },
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "var i = f.contentDocument.createElement('iframe'); f.contentDocument.body.append(i);"
+   ],
+   "window": "i.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame sent to a page",
+   "head": "",
+   "body": "",
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "f.src = '/f';"
+   ],
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page sent to about:blank after a meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.src = 'about:blank';"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page with an error",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "status": 404,
+     "headers": {
+      "Content-Security-Policy": "connect-src 'none'"
+     },
+     "body": "<p>f"
+    }
+   },
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page that sends itself to about:blank, its page with a meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.contentWindow.setTimeout(\"location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page with a meta that sends itself to about:blank",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "f.contentWindow.setTimeout(\"location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page its page with a meta sends to about:blank",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.contentWindow.location = 'about:blank';"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page with a meta its page sends to about:blank",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    }
+   },
+   "run": [
+    "f.contentWindow.location = 'about:blank';"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page a sibling with a meta sends to about:blank",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe><iframe id=s src=/s></iframe>",
+   "frames": {
+    "/f": {
+     "head": "",
+     "body": "<p>f"
+    },
+    "/s": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>s"
+    }
+   },
+   "run": [
+    "s.contentWindow.setTimeout(\"parent.f.contentWindow.location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a framed page with a meta a sibling sends to about:blank",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe><iframe id=s src=/s></iframe>",
+   "frames": {
+    "/f": {
+     "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+     "body": "<p>f"
+    },
+    "/s": {
+     "head": "",
+     "body": "<p>s"
+    }
+   },
+   "run": [
+    "s.contentWindow.setTimeout(\"parent.f.contentWindow.location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a framed page a sibling sends to about:blank, its page with a meta",
+   "head": "",
+   "body": "<iframe id=f src=/f></iframe><iframe id=s src=/s></iframe>",
+   "frames": {
+    "/f": {
+     "head": "",
+     "body": "<p>f"
+    },
+    "/s": {
+     "head": "",
+     "body": "<p>s"
+    }
+   },
+   "run": [
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "s.contentWindow.setTimeout(\"parent.f.contentWindow.location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  },
+  {
+   "name": "a blank frame its page sends to about:blank after a meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.contentWindow.location = 'about:blank';"
+   ],
+   "window": "f.contentWindow",
+   "expect": "error"
+  },
+  {
+   "name": "a blank frame that sends itself to about:blank after its page's meta",
+   "head": "",
+   "body": "",
+   "run": [
+    "var f = document.createElement('iframe'); document.body.append(f);",
+    "{ var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m); }",
+    "f.contentWindow.setTimeout(\"location = 'about:blank'\", 0);"
+   ],
+   "window": "f.contentWindow",
+   "expect": "open"
+  }
+ ]
+}

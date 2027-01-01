@@ -382,6 +382,306 @@
           ]
         }
       ]
+    },
+    {
+      "label": "seg1-seek-0.55-replaced",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": 0.55,
+      "then": "rig.sbs[0].timestampOffset = 0.5; await rig.append(0, '/av/seg1.m4s');",
+      "rs": 4,
+      "t": 0.55,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        0,
+        254
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            253,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "label": "seg1-seek-0.55-again-replaced-later",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": 0.55,
+      "then": "const seeked = rig.until('seeked', 3000); rig.v.currentTime = 0.57; await seeked; await sleep(100); rig.sbs[0].timestampOffset = 0.51; await rig.append(0, '/av/seg1.m4s');",
+      "rs": 4,
+      "t": 0.57,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        0,
+        254
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            253,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "label": "seg1-seek-0.55-replaced-later",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": 0.55,
+      "then": "rig.sbs[0].timestampOffset = 0.501; await rig.append(0, '/av/seg1.m4s');",
+      "rs": 4,
+      "t": 0.55,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        0,
+        254
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            253,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "label": "seek-1.55-before-the-data",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": null,
+      "then": "rig.ms.duration = 3; rig.v.currentTime = 1.55; await sleep(200); await rig.append(0, '/av/seg2.m4s'); await sleep(200);",
+      "rs": 4,
+      "t": 1.55,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        0,
+        254
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            255,
+            1,
+            255
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            0,
+            254
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "label": "stopped-at-the-end-of-the-data",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": null,
+      "then": "await rig.v.play(); while (rig.v.currentTime < 0.9 || rig.v.readyState > 2) await sleep(10); rig.v.pause(); await sleep(100); await rig.append(0, '/av/seg2.m4s'); await sleep(200);",
+      "rs": 4,
+      "t": 0.965309,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": [
+        255,
+        1,
+        0
+      ],
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            255,
+            1,
+            0
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
     }
   ]
 }

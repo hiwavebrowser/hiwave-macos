@@ -4,7 +4,7 @@ mod error;
 pub use error::Refusal;
 use crate::interp::{truthy, Failure, Halt, Vm};
 use crate::registers::intrinsic;
-use crate::runtime::Descriptor;
+use crate::runtime::{Descriptor, Found};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::Cell;
@@ -733,7 +733,9 @@ impl<S: Store> Vm<S> {
         let holder = cx.root(cx.peek(object))?;
         let (mut out_keys, mut pairs, mut prev_keys): (Vec<Key>, Vec<(Key, bool)>, Vec<Vec<Key>>) = Default::default();
         let mut seen: Option<HashSet<Key>> = None;
-        let (mut first, mut has_proxy, mut steps) = (true, false, 0usize);
+        let (mut first, mut steps) = (true, 0usize);
+        // A proxy further up the chain is the last object whose names are listed, as in V8.
+        let to_the_end = self.store.class(cx.peek(object)) == Class::Proxy;
         loop {
             steps += 1;
             if steps > MAX_CHAIN {
@@ -741,7 +743,6 @@ impl<S: Store> Vm<S> {
             }
             let cur = cx.peek(holder);
             let is_proxy = self.store.class(cur) == Class::Proxy;
-            has_proxy |= is_proxy;
             pairs.clear();
             if !is_proxy && self.store.own_for_in_keys(cur, &mut pairs) {
                 let next_proto = cx.root(self.proto_of(cur)?)?;
@@ -768,7 +769,7 @@ impl<S: Store> Vm<S> {
             }
             let keys = self.own_keys(cx.cell(holder)?)?;
             let next_proto = cx.root(self.proto_of(cx.peek(holder))?)?;
-            let last = !cx.is_object(next_proto);
+            let last = !cx.is_object(next_proto) || (is_proxy && !to_the_end);
             for key in keys {
                 if matches!(key, Key::Symbol(_)) {
                     continue;
@@ -818,7 +819,7 @@ impl<S: Store> Vm<S> {
                 each.define(list, Key::Index(n as u32), rooted, Attrs::DATA)?;
             }
         }
-        self.for_in_state(&cx, object, list, has_proxy, None)
+        self.for_in_state(&cx, object, list, None)
     }
 
     /// The next key of a `for-in` loop, or `None` at the end.
@@ -830,7 +831,6 @@ impl<S: Store> Vm<S> {
         if let Some(name) = self.plain_for_in_next(state.get())? {
             return Ok(Some(name));
         }
-        let has_proxy = self.store.slot(state.get(), 3).as_bool().unwrap_or(false);
         loop {
             let list = self.store.slot(state.get(), 1);
             let done = self.store.slot(state.get(), 2).as_int32().unwrap_or(0) as u32;
@@ -847,31 +847,35 @@ impl<S: Store> Vm<S> {
             let Some(name) = name else { continue };
             let name = cx.root(name)?;
             let key = cx.to_key(name)?;
-            if !has_proxy {
-                if self.has(self.store.slot(state.get(), 0), key)? {
-                    return Ok(Some(cx.peek(name)));
-                }
-                continue;
-            }
-            let mut cur = cx.root(self.store.slot(state.get(), 0))?;
-            let mut steps = 0usize;
-            let mut keep = false;
-            while cx.is_object(cur) {
-                steps += 1;
-                if steps > MAX_CHAIN {
-                    return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-                }
-                if let Some(own) = self.own_property(cx.cell(cur)?, key)? {
-                    keep = own.attrs.enumerable();
-                    break;
-                }
-                let next = self.proto_of(cx.peek(cur))?;
-                cur = cx.root(next)?;
-            }
-            if keep {
+            if self.for_in_has(&cx, cx.root(self.store.slot(state.get(), 0))?, key)? {
                 return Ok(Some(cx.peek(name)));
             }
         }
+    }
+
+    /// Whether a name that was listed still counts: one that an object of the chain has, enumerable or not, unless a
+    /// proxy comes first. That is asked for the property, and says no with one that is not enumerable.
+    fn for_in_has(&self, cx: &Scope<'_, S>, object: Local, key: Key) -> R<bool> {
+        let holder = cx.root(cx.peek(object))?;
+        for _ in 0..=MAX_CHAIN {
+            let each = cx.child();
+            let next = match self.has_before_proxy(each.peek(holder), key)? {
+                Found::Yes => return Ok(true),
+                Found::No => return Ok(false),
+                Found::Proxy(proxy) => {
+                    each.assign(holder, each.root(proxy)?);
+                    if let Some(own) = self.own_property(each.cell(holder)?, key)? {
+                        return Ok(own.attrs.enumerable());
+                    }
+                    each.root(self.proto_of(each.peek(holder))?)?
+                }
+            };
+            if !each.is_object(next) {
+                return Ok(false);
+            }
+            each.assign(holder, next);
+        }
+        Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"))
     }
 }
 

@@ -7,6 +7,7 @@
 
 pub mod local;
 mod partition;
+mod waiting;
 
 pub use local::{LocalStore, StorageError};
 pub use partition::Partition;

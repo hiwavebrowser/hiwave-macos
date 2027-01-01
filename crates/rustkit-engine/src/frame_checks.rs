@@ -49,8 +49,8 @@ pub(crate) fn document_request(
 
 /// What came back for an iframe's URL.
 pub(crate) enum FrameAnswer {
-    /// The document's markup, its URL after redirects, and what its policies say of the frames in it.
-    Document(String, Url, Arc<FrameSrc>),
+    /// The document's markup, its URL after redirects, and the policies of its response.
+    Document(String, Url, Vec<String>),
     /// No document: another origin's, no response, or one that was refused (its URL, and by what).
     Blank(Option<(Url, &'static str)>),
     /// Not a document (Chrome downloads it): the frame keeps its initial document and hears no `load`.
@@ -78,14 +78,12 @@ impl Engine {
     /// What the policies of view `id`'s document say of the frames in it: its response's, and its `<meta>`s' so far.
     pub(crate) fn frame_src(&self, id: EngineViewId) -> Arc<FrameSrc> {
         let view = self.views.get(&id);
-        let of_response = view.and_then(|view| {
-            let of_page = || {
-                let policies = view.doc.script_policy.as_ref()?.response_policies();
-                Some(Arc::new(FrameSrc::new(view.doc.url.as_ref()?, policies.iter().map(String::as_str))))
-            };
-            view.doc.frame_src.clone().or_else(of_page)
+        let of_response = view.and_then(|view| view.doc.frame_src.clone()).unwrap_or_else(|| {
+            // Without bindings nobody can say what the page's policies are: no frame then.
+            let policies = view.and_then(|view| view.doc.live_bindings()).map_or_else(|| vec!["frame-src 'none'".into()], DomBindings::policies_it_came_with);
+            let url = view.and_then(|view| view.doc.url.clone()).unwrap_or_else(|| Url::parse("about:blank").expect("about:blank"));
+            Arc::new(FrameSrc::new(&url, policies.iter().map(String::as_str)))
         });
-        let of_response = of_response.unwrap_or_else(|| Arc::new(FrameSrc::new(&Url::parse("about:blank").expect("about:blank"), [])));
         let metas = view.and_then(|view| view.doc.document.as_ref()).map(|document| document.meta_policies()).unwrap_or_default();
         if metas.is_empty() {
             return of_response;
@@ -114,7 +112,7 @@ impl Engine {
             return FrameAnswer::Blank(None);
         }
         let (url, status) = (response.url.clone(), response.status);
-        let policies = Arc::new(FrameSrc::new(&url, borrowed(&values(&response.headers, "content-security-policy"))));
+        let policies: Vec<String> = values(&response.headers, "content-security-policy").into_iter().map(Cow::into_owned).collect();
         // No content: a blank document, whatever type it names.
         if matches!(status.as_u16(), 204 | 205) {
             return FrameAnswer::Document(String::new(), url, policies);

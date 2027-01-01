@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use rustkit_bindings::{SocketCommand, SocketItem};
 use rustkit_net::policy::FetchPolicy;
-use rustkit_net::web_socket::{Command, Handle, Incoming, WebSocketRequest};
+use rustkit_net::web_socket::{Command, ConnectSrc, Handle, Incoming, WebSocketRequest};
 use rustkit_net::ResourceLoader;
 use url::Url;
 
@@ -42,10 +42,11 @@ pub(crate) fn run_commands(
     };
     for command in commands {
         match command {
-            SocketCommand::Open { id, url, protocols } => {
+            SocketCommand::Open { id, url, protocols, policies } => {
                 // The page side made it with `URL`: it parses.
                 let Ok(url) = Url::parse(&url) else { continue };
-                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols }, policy, loader, inspector) });
+                let connect_src = ConnectSrc::new(policies.iter().map(String::as_str));
+                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols, connect_src }, policy, loader, inspector) });
             }
             SocketCommand::Text { id, text } => tell(sockets, id, Command::Text(text)),
             SocketCommand::Binary { id, bytes } => tell(sockets, id, Command::Binary(bytes)),
@@ -127,16 +128,4 @@ fn item_of(incoming: Incoming) -> SocketItem {
         Incoming::Closing => SocketItem::Closing,
         Incoming::Closed { code, reason, clean, failed } => SocketItem::Closed { code, reason, clean, failed },
     }
-}
-
-/// What this page's document may connect to: its `Content-Security-Policy` headers, then the
-/// `<meta http-equiv>`s its markup had.
-pub(crate) fn connect_src(headers: &[String], document: Option<&rustkit_dom::Document>) -> rustkit_net::web_socket::ConnectSrc {
-    let metas: Vec<String> = document
-        .into_iter()
-        .flat_map(|document| document.get_elements_by_tag_name("meta"))
-        .filter(|meta| meta.get_attribute("http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("content-security-policy")))
-        .filter_map(|meta| meta.get_attribute("content").map(|v| v.to_string()))
-        .collect();
-    rustkit_net::web_socket::ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str)).of_response(headers)
 }
