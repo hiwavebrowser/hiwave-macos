@@ -110,7 +110,8 @@ fn recorded_path(file: &str) -> String {
     format!("{}/tests/chrome148/{file}.txt", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
+/// The engine's answer must be Chrome's on both stores, with the heap moving never and at every allocation, or on the
+/// browser's store at some where the list is not one of [`SHORT_WAYS`]. With `SG_CORPUS_DIR`
 /// set the programs are written there instead, for the recorder.
 fn as_chrome(list: &str, programs: Vec<String>) {
     against_chrome(list, programs, |want, got| want == got);
@@ -161,8 +162,44 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     against_recorded_at(list, file, programs.clone(), agree, &[0, 1], SgEngine::with_stress);
-    against_recorded_at(list, file, programs, agree, &[0, 1], in_browsers_store);
+    let stresses = if about_a_short_way(list) { &[0, 1] } else { &[0, NOW_AND_THEN] };
+    against_recorded_in_browsers_store(list, file, programs, agree, stresses);
 }
+
+/// On the store of the browser. Where there is machine code, a list about a short way runs a second time with each
+/// function compiled at its first call: most programs are too short to come to that by themselves.
+fn against_recorded_in_browsers_store(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
+    against_recorded_at(list, file, programs.clone(), agree, stresses, in_browsers_store);
+    if MACHINE_CODE && about_a_short_way(list) {
+        against_recorded_at(list, file, programs, agree, stresses, |stress| in_browsers_store(stress).compiling_at_first_call());
+    }
+}
+
+const MACHINE_CODE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+#[test]
+fn a_short_program_can_run_as_machine_code() {
+    let made = on_script_thread(|| {
+        [false, true].map(|at_first_call| {
+            let engine = if at_first_call { in_browsers_store(0).compiling_at_first_call() } else { in_browsers_store(0) };
+            let program = "function first(a) { return a[0]; } print(first([1]), first(new Uint8Array(1)));";
+            assert_eq!(engine.try_run_modules(&[("m.js", program)]).as_deref(), Ok("1 0\n# ok\n"));
+            engine.machine_code() > 0
+        })
+    });
+    assert_eq!(made, [false, MACHINE_CODE]);
+}
+
+fn about_a_short_way(list: &str) -> bool {
+    SHORT_WAYS.iter().any(|start| list.starts_with(start))
+}
+
+/// How the lists start that are about a short way of the browser's store, or about what one of them has to know: those
+/// run there with a collection at every allocation too.
+const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "LISTED", "PROXIED", "REGEXP", "TYPED"];
+
+/// The other lists collect at each allocation of this number there: every one would take most of the suite's time.
+const NOW_AND_THEN: u32 = 17;
 
 /// The engine on the store of the browser, which moves the heap before each `stress`th allocation, and with 0 when it
 /// has grown.
@@ -174,7 +211,7 @@ fn in_browsers_store(stress: u32) -> SgEngine<HeapStore> {
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
     against_recorded_at(list, list, programs.clone(), |want, got| want == got, &[0], SgEngine::with_stress);
-    against_recorded_at(list, list, programs, |want, got| want == got, &[0], in_browsers_store);
+    against_recorded_in_browsers_store(list, list, programs, |want, got| want == got, &[0]);
 }
 
 /// What a list needs from its host, on either store.
