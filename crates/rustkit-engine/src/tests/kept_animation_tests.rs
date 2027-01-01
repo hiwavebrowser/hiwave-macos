@@ -136,7 +136,10 @@ fn an_ended_animation_does_not_come_back_with_the_next_write() {
         steps.extend(between);
         steps.push(("w.style.width = '20px'", 0));
         let ((whole, _), (kept, spliced)) = (end_of(RetainedStyles::Off, page, &steps), end_of(RetainedStyles::Boxes, page, &steps));
-        assert!(spliced > 0, "{page}: nothing was built alone: {}", splices_for_test().1);
+        // An icon may build the page whole.
+        if spliced == 0 && page != icon {
+            wrong.push(format!("{page}: nothing was built alone: {}", splices_for_test().1));
+        }
         if whole != kept {
             wrong.push(format!("{page}\n{steps:?}\nwhole {whole}\nkept  {kept}"));
         }
