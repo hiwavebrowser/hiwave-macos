@@ -96,7 +96,26 @@ window.NEW_SOURCE_CASES = (() => {
     first();
     return settled(v, order, (l) => l.startsWith('p '));
   };
+  // Loads with no source to load, and a source later. `calls`: what is called in the task of the loads.
+  const nothing = async (calls, done) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    document.body.appendChild(v);
+    await sleep(100);
+    const { order, play } = told(v);
+    v.load();
+    v.load();
+    calls(v, play);
+    const at_once = read(v);
+    await sleep(200);
+    const later = read(v);
+    order.push('a source');
+    v.src = filled('first');
+    return { at_once, later, ...await settled(v, order, done) };
+  };
   return {
+    two_loads_of_nothing: () => nothing(() => {}, (l) => l.startsWith('canplaythrough')),
+    two_loads_of_nothing_and_a_play: () => nothing((v, play) => play('p'), (l) => l.startsWith('p ')),
     another_source_when_it_aborts: async () => { const v = await attached(); return again(v, 'abort', () => { v.src = blob('second'); }); },
     another_source_when_it_empties: async () => { const v = await attached(); return again(v, 'emptied', () => { v.src = blob('second'); }); },
     another_source_when_it_pauses: async () => { const v = await attached(); await v.play(); return again(v, 'pause', () => { v.pause(); v.play(); }); },

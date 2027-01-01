@@ -1688,8 +1688,9 @@ impl MediaElements {
             if !(changed || reload.contains(&raw)) {
                 continue;
             }
-            if entry.serial == 0 && selected.is_none() {
-                // Never had a resource: nothing to announce.
+            if entry.serial == 0 && selected.is_none() && !entry.play.again {
+                // Never had a resource: nothing to announce. (A load after such a load does: Chrome 148,
+                // media_new_source_cft148 two_loads_of_nothing.)
                 entry.serial = 1;
                 entry.state.network_state = 0;
                 continue;

@@ -77,6 +77,12 @@ fn another_source_before_the_first_is_taken_ends_its_play() {
     same_as_chrome(&["two_sources_before_the_first_is_taken", "two_sources_and_a_play_of_the_first"]);
 }
 
+/// The calls after such a load run although none of it comes, and the source is a first one.
+#[test]
+fn loads_with_no_source_leave_nothing_behind() {
+    same_as_chrome(&["two_loads_of_nothing", "two_loads_of_nothing_and_a_play"]);
+}
+
 #[test]
 fn a_first_source_outside_the_document_is_loaded() {
     same_as_chrome(&["a_first_source_outside_the_document"]);

@@ -196,8 +196,8 @@
             // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
             if (st.duration === 'Infinity') st.duration = Infinity;
             var l = mediaLocal.get(target), before = mediaStates.get(target), dropped = l && l.owed && st.seq < l.owed;
-            // From a load's first event to its `loadstart` the new source is not taken yet.
-            st.between = !dropped && /^(abort|emptied)$/.test(type || '') || !!(before && before.between) && (dropped || type !== 'loadstart');
+            // From a load's first event to its `loadstart` the new source is not taken yet, if there is one.
+            st.between = !dropped && /^(abort|emptied)$/.test(type || '') || !!(before && before.between) && (dropped || type !== 'loadstart' && st.ns !== 0);
             if (dropped) st.src = before ? before.src : st.src;
             mediaStates.set(target, st);
             if (l && l.over && st.seq >= l.seq) l.over = null;

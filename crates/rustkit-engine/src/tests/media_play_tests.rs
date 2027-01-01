@@ -890,6 +890,26 @@ fn calls_that_wait_for_a_load_go_with_a_freed_element() {
     assert!(!commands.iter().any(|c| c == "play") && commands.ends_with(&["destroy".into()]), "{commands:?}");
 }
 
+/// Two loads of an element that never had a source: nothing of them waits, and the play() after them has run.
+#[test]
+fn loads_with_no_source_do_not_wait() {
+    let mut page = Page::open(true);
+    page.run("document.body.appendChild(document.createElement('video'));");
+    page.settle();
+    let view = page.engine.views.get_mut(&page.view).unwrap();
+    let document = view.document.clone().unwrap();
+    let node = document.get_elements_by_tag_name("video")[0].id.raw();
+    let mut media = crate::media::MediaElements::default();
+    let load = |again| (node, MediaCall::Load { again, unheard: None });
+    media.apply_calls(vec![load(false), load(true), (node, MediaCall::Play(true))], true);
+    assert!(media.awaits_load());
+    media.sync(&document, &[node, node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
+    assert!(!media.awaits_load());
+    let kinds: Vec<&str> = media.take_events().iter().map(|e| e.kind).collect();
+    let at = |kind| kinds.iter().position(|k| *k == kind);
+    assert!(at("emptied").is_some() && at("emptied") < at("play"), "{kinds:?}");
+}
+
 /// A page whose video plays, at 0.3 s.
 fn playing() -> Page {
     let mut page = Page::open(true);
