@@ -523,6 +523,11 @@ impl DomHost {
         node.map(|node| FrameAttributes::of(&node)).unwrap_or_default()
     }
 
+    /// The policies of the bound document's `<meta>`s, as they are now.
+    pub(crate) fn meta_policies(&self) -> Vec<String> {
+        self.document.as_ref().map(|document| document.meta_policies()).unwrap_or_default()
+    }
+
     /// Those of the bound document's iframes that have any, by NodeId.
     pub(crate) fn frames_with_attributes(&self) -> HashMap<usize, FrameAttributes> {
         let mut found = HashMap::new();

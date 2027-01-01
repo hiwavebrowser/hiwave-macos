@@ -11,7 +11,8 @@ const MAX_WAITING: usize = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocketCommand {
-    Open { id: u64, url: String, protocols: Vec<String> },
+    /// `metas`: the policies of the document's `<meta>`s at the call.
+    Open { id: u64, url: String, protocols: Vec<String>, metas: Vec<String> },
     Text { id: u64, text: String },
     Binary { id: u64, bytes: Vec<u8> },
     Close { id: u64, code: Option<u16>, reason: String },
@@ -72,7 +73,7 @@ fn bytes_of(args: &[JsValue]) -> Vec<u8> {
 }
 
 /// `__rustkit_ws(op, id, a, b)`, which `web_socket.js` takes off the global.
-fn host_call(queue: &SharedSocketQueue, args: &[JsValue]) -> f64 {
+fn host_call(queue: &SharedSocketQueue, host: &dom::SharedDomHost, args: &[JsValue]) -> f64 {
     let id = match args.get(1) {
         Some(JsValue::Number(n)) if *n >= 0.0 => *n as u64,
         _ => 0,
@@ -83,7 +84,8 @@ fn host_call(queue: &SharedSocketQueue, args: &[JsValue]) -> f64 {
             queue.last_id += 1;
             let (id, protocols) = (queue.last_id, text_of(args, 3));
             let protocols = protocols.split(',').filter(|p| !p.is_empty()).map(str::to_string).collect();
-            queue.commands.push(SocketCommand::Open { id, url: text_of(args, 2), protocols });
+            let metas = host.borrow().meta_policies();
+            queue.commands.push(SocketCommand::Open { id, url: text_of(args, 2), protocols, metas });
             id as f64
         }
         "text" => {
@@ -110,9 +112,9 @@ fn host_call(queue: &SharedSocketQueue, args: &[JsValue]) -> f64 {
 
 impl DomBindings {
     pub(crate) fn install_web_socket(&self) -> Result<(), BindingError> {
-        let queue = self.sockets.clone();
+        let (queue, host) = (self.sockets.clone(), self.dom_host.clone());
         let mut runtime = self.runtime.borrow_mut();
-        runtime.register_host_function("__rustkit_ws", 4, Box::new(move |args| JsValue::Number(host_call(&queue, args))))?;
+        runtime.register_host_function("__rustkit_ws", 4, Box::new(move |args| JsValue::Number(host_call(&queue, &host, args))))?;
         runtime.install_with_host(include_str!("web_socket.js"))?;
         Ok(())
     }

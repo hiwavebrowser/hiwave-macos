@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use rustkit_bindings::{DomBindings, SocketCommand, SocketItem};
+use rustkit_bindings::{SocketCommand, SocketItem};
 use rustkit_net::policy::FetchPolicy;
 use rustkit_net::web_socket::{Command, ConnectSrc, Handle, Incoming, WebSocketRequest};
 use rustkit_net::ResourceLoader;
@@ -29,7 +29,7 @@ pub(crate) struct Socket {
 
 /// Do what the page asked of its sockets.
 pub(crate) fn run_commands(
-    bindings: &DomBindings,
+    commands: Vec<SocketCommand>,
     policy: &Arc<FetchPolicy>,
     loader: &Arc<ResourceLoader>,
     inspector: &Arc<Inspector>,
@@ -40,13 +40,11 @@ pub(crate) fn run_commands(
             socket.handle.command(command);
         }
     };
-    for command in bindings.take_socket_commands() {
+    for command in commands {
         match command {
-            SocketCommand::Open { id, url, protocols } => {
+            SocketCommand::Open { id, url, protocols, metas } => {
                 // The page side made it with `URL`: it parses.
                 let Ok(url) = Url::parse(&url) else { continue };
-                // A script may have put in more of them since the page began.
-                let metas = bindings.document().map(|document| document.meta_policies()).unwrap_or_default();
                 let metas = ConnectSrc::new(metas.iter().map(String::as_str));
                 sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols, metas }, policy, loader, inspector) });
             }
