@@ -148,7 +148,8 @@ fn an_ended_animation_does_not_come_back_with_the_next_write() {
 }
 
 /// An element that inherits a value from one animation and has another of its own, which does not inherit: what is under
-/// it took the first.
+/// it took the first. Green without the `|=` in `note_retained_animating` too: the element has no kept style while it
+/// inherits from the animation, so the next build counts it as changed, and what is under it cascades.
 #[test]
 fn a_second_animation_hides_no_inherited_one() {
     let page = "<div id=g>text<div id=c style='display:contents'><b id=a style='display:none'>x</b><div id=s style='color:green'>s</div></div></div>";
