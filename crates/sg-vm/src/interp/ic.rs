@@ -1,7 +1,7 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
 use super::{jit_host::Host, realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, MAX_FRAMES, RESERVE};
-use crate::store::{Attrs, PropIcSlot, Store, Word, IC_PROTO_GETTER, IC_PROTO_SETTER};
+use crate::store::{Attrs, PropIcSlot, Store, Word, IC_ELEM_DENSE, IC_ELEM_TYPED, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
 
@@ -219,6 +219,26 @@ impl<S: Store> Vm<S> {
         self.define_prop_slow(r, at, o, name, a, fb)
     }
 
+    /// Notes for machine code at `fb` how `object` has its elements. An interpreted loop over a typed array comes here at
+    /// each round, mostly with a shape that is noted already.
+    #[inline]
+    fn note_elements(&self, at: &Loaded, fb: u16, object: S::V) {
+        let shape = self.store.object_shape(object);
+        if shape == 0 {
+            return;
+        }
+        let Some(cell) = at.ensure_ic().get(usize::from(fb)) else { return };
+        let mut bucket = cell.get();
+        if bucket.entries.iter().any(|e| e.shape == shape && matches!(e.kind, IC_ELEM_DENSE | IC_ELEM_TYPED)) {
+            return;
+        }
+        if let Some(plan) = self.store.ic_plan_elem(object) {
+            bucket.insert(plan);
+            cell.set(bucket);
+            self.note_ic_populated(at);
+        }
+    }
+
     #[inline(always)]
     pub(super) fn op_get_elem(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, fb: u16) -> Result<S::V, Halt> {
         self.sync_all_ics();
@@ -229,14 +249,7 @@ impl<S: Store> Vm<S> {
             }
             let v = self.get_elem_noted(op, r, at, o, k)?;
             self.sync_all_ics();
-            if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
-                    let mut bucket = cell.get();
-                    bucket.insert(plan);
-                    cell.set(bucket);
-                    self.note_ic_populated(at);
-                }
-            }
+            self.note_elements(at, fb, r[usize::from(o)].get());
             return Ok(v);
         }
         if key_val.kind() == crate::store::Kind::String {
@@ -288,14 +301,7 @@ impl<S: Store> Vm<S> {
             }
             self.set_elem_noted(op, r, at, o, k, a, strict)?;
             self.sync_all_ics();
-            if let Some(plan) = self.store.ic_plan_elem(r[usize::from(o)].get()) {
-                if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
-                    let mut bucket = cell.get();
-                    bucket.insert(plan);
-                    cell.set(bucket);
-                    self.note_ic_populated(at);
-                }
-            }
+            self.note_elements(at, fb, r[usize::from(o)].get());
             return Ok(());
         }
         if key_val.kind() == crate::store::Kind::String {
