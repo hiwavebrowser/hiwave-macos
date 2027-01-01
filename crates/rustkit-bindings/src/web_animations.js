@@ -959,7 +959,7 @@
     // animations, in document order (Web Animations §5.4.1).
     function cssAnimations() {
         var out = [];
-        layer.css().forEach(function (info) {
+        layer.css(true).forEach(function (info) {
             var w = wrapCss(info);
             if (w) out.push(w);
         });

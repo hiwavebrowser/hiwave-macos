@@ -1434,6 +1434,7 @@ impl Engine {
     /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
     /// video failed to decode is told, so it takes no more appends.
     pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
+        let _decode = wgate::bucket(wgate::HoldBucket::Decode);
         media.show_mse_frames(|source, t, skip_pts, f| {
             bindings.with_mse_video_if_changed(source, t, skip_pts, |codec, gop, shown_idx, pts| {
                 f(codec, gop, shown_idx, pts)
@@ -1451,6 +1452,7 @@ impl Engine {
     pub(crate) fn fire_media_events(media: &mut media::MediaElements, bindings: &DomBindings, id: EngineViewId) -> usize {
         let events = media.take_events();
         let mut detaches = media.take_detaches();
+        let _script = (!events.is_empty()).then(wgate::script_turn);
         for event in &events {
             if event.kind == media::MSE_DETACH {
                 if let Some(source) = detaches.pop_front() {
@@ -1487,7 +1489,7 @@ impl Engine {
         // With no calls too: `autoplay` may need to know of a click, and a page need not have script.
         view.media.apply_calls(calls, activated);
         let Some(view) = self.views.get(&id) else { return none };
-        if !reload.is_empty() || view.media.synced_for != Some(generation) || view.media.lost_element(&document) {
+        if !reload.is_empty() || view.media.awaits_load() || view.media.synced_for != Some(generation) || view.media.lost_element(&document) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
             // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
@@ -1506,6 +1508,7 @@ impl Engine {
                 &media::can_play_type,
                 &attach,
             );
+            media.apply_left_calls();
             media.synced_for = Some(generation);
             let view = self.views.get_mut(&id).expect("checked");
             view.media = media;
@@ -1602,7 +1605,7 @@ impl Engine {
         tick.resized |= view.media.poll(backend.as_ref());
         if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
-            view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
+            view.doc.media.play_mse(|| bindings.media_now_ms() / 1000.0);
             let cut = |id, t| bindings.take_mse_audio_cut(id, t);
             let sounds = view.doc.media.feed_mse_audio(&self.page_sound, cut, |id, from, to, f| {
                 bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));

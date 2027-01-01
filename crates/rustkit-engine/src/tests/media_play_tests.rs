@@ -27,6 +27,7 @@
 
 use super::*;
 use crate::media_fetch_tests::{needs_decoder, serve_media};
+use rustkit_bindings::MediaCall;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, Snapshot};
 use std::sync::Mutex;
 
@@ -812,6 +813,93 @@ fn removal_aborts_a_pending_play() {
         page.read("v.paused"),
         chrome("pending_play_removed", "paused").to_string()
     );
+}
+
+/// A playing element that leaves in the task that gave it something to load and called play(): that load's
+/// events, then the pause steps, and its player is never told to play. RustKit loads no further then.
+#[test]
+fn a_load_a_play_and_a_removal_in_one_task_leave_it_paused() {
+    for (case, script) in [
+        ("playing_new_src_play_removed", "log.mark('src=again'); v.src = '/color-steps.mp4?2';"),
+        ("playing_load_play_removed", "log.mark('load()'); v.load();"),
+    ] {
+        let mut page = playing();
+        let before = page.host().commands().len();
+        page.run(&format!("{script} log.play(); v.remove();"));
+        page.settle();
+        let upto_pause = |events: Vec<String>| {
+            let all = kinds(&events);
+            let mark = all.iter().rposition(|e| e.starts_with('<') && e != "<play()>").expect("a mark");
+            let end = all.iter().rposition(|e| e == "pause").expect("a pause");
+            all[mark..=end].to_vec()
+        };
+        assert_eq!(upto_pause(page.events()), upto_pause(chrome_events(case)), "{case}");
+        assert_eq!(kinds(&page.events()).last().map(String::as_str), Some("pause"), "{case}");
+        assert_eq!(page.promises(), chrome_promises(case), "{case}");
+        assert_eq!(page.read("[v.paused, v.currentTime]"), "true,0", "{case}");
+        assert_eq!(page.host().commands()[before..], ["destroy"], "{case}");
+    }
+}
+
+/// The new source is taken back in that task: the source is loaded again, and the play() does not reach the player.
+#[test]
+fn a_source_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    let before = page.host().commands().len();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.volume = 0.5; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
+    let commands = page.host().commands()[before..].to_vec();
+    assert_eq!(commands, ["destroy"]);
+    // Put back, it is loaded and stays paused.
+    page.run("document.body.appendChild(v)");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
+}
+
+/// The same with a seek after the play(): the seek reads as made, and the element still says it is paused.
+#[test]
+fn a_seek_before_the_source_is_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.currentTime = 1; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.seeking, v.ended]"), "true,false,false");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
+}
+
+/// The same with an element whose node was freed: its calls go with it and make no new record of it.
+#[test]
+fn calls_that_wait_for_a_load_go_with_a_freed_element() {
+    let mut page = playing();
+    let view = page.engine.views.get_mut(&page.view).unwrap();
+    let node = view.document.as_ref().unwrap().get_elements_by_tag_name("video")[0].id.raw();
+    let host = page.host.as_ref().unwrap();
+    let before = host.commands().len();
+    let media = &mut view.media;
+    media.apply_calls(vec![(node, MediaCall::Load), (node, MediaCall::Play(true))], true);
+    assert!(media.awaits_load());
+    let gone = Document::new();
+    media.sync(&gone, &[node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
+    assert!(!media.awaits_load(), "its calls are left");
+    media.apply_left_calls();
+    assert!(!media.knows(node), "it has a new record");
+    assert!(!media.audible());
+    let commands = &host.commands()[before..];
+    assert!(!commands.iter().any(|c| c == "play") && commands.ends_with(&["destroy".into()]), "{commands:?}");
+}
+
+/// A page whose video plays, at 0.3 s.
+fn playing() -> Page {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page
 }
 
 /// (3) A playing element taken out pauses (`timeupdate`, `pause`) and keeps its

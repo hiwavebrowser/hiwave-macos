@@ -335,6 +335,8 @@ pub struct RelayoutStats {
     /// time in milliseconds. Not in `forced_layouts` or `forced_ms`.
     pub forced_styles: u64,
     pub forced_style_ms: f64,
+    /// Reads of hidden elements answered by styling only those (`hidden_styles`).
+    pub hidden_reads: u64,
     /// Their time in milliseconds (LAT7; LAT1's sizing input).
     pub forced_ms: f64,
     /// Time spent in them, layout and the paint it ends with.

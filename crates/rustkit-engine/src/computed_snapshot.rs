@@ -385,6 +385,7 @@ pub(crate) fn publish_geometry(
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
     let hidden_styles = lay.hidden_styles.clone();
+    let styled = Rc::downgrade(&lay);
     bindings.set_geometry_source_with_size(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
@@ -402,20 +403,29 @@ pub(crate) fn publish_geometry(
     }), offset_size);
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
-    // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
-    bindings.set_hidden_styles(Some(hidden_styles));
+    // YAHOO-Y1: a read of an unstyled hidden element asks for its style.
+    let has_style = move |node| styled.upgrade().is_some_and(|lay| lay.has_hidden_style(node));
+    bindings.set_hidden_styles(hidden_styles, Rc::new(has_style));
 }
 
-/// The CSS animations as of this frame, for `getAnimations()`, and the
-/// properties they animate, for computed reads.
-pub(crate) fn publish_animations(bindings: &DomBindings, lay: &layout_ctx::ViewLayout) {
-    {
-        let anims = lay.animations.borrow();
-        let mut animated = lay.animated.borrow_mut();
-        animated.css = anims.describe();
-        animated.css_props = anims.animated_props();
-    }
+/// The view's CSS animations, for `getAnimations()` and for computed reads.
+pub(crate) fn publish_animations(bindings: &DomBindings, lay: &Rc<layout_ctx::ViewLayout>) {
+    lay.animated.borrow_mut().css.get_or_insert_with(|| Rc::new(ViewAnimations(Rc::downgrade(lay))));
     bindings.share_animated_styles(lay.animated.clone());
+}
+
+/// A view's animations as script reads them. Weak: the view owns what holds this.
+#[derive(Debug)]
+struct ViewAnimations(std::rc::Weak<layout_ctx::ViewLayout>);
+
+impl rustkit_bindings::CssAnimations for ViewAnimations {
+    fn list(&self) -> Vec<rustkit_bindings::CssAnimationInfo> {
+        self.0.upgrade().map_or_else(Vec::new, |lay| lay.animations.borrow().describe())
+    }
+
+    fn animates(&self, node: usize, property: &str) -> bool {
+        self.0.upgrade().is_some_and(|lay| lay.animations.borrow().animates(node, property))
+    }
 }
 
 /// ROOT-REM: make the view's `rem` (its `<html>` font-size at its last build) the thread's.
@@ -712,223 +722,6 @@ impl layout_ctx::ViewLayout {
 }
 
 impl layout_ctx::LayoutCtx {
-    /// `<head>`'s computed style (`display: none` whatever is declared:
-    /// it never generates a box here) and its subtree's, for script
-    /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.
-    pub(crate) fn note_head_styles(
-        &self,
-        head: &Rc<Node>,
-        stylesheets: &[Stylesheet],
-        css_vars: &HashMap<String, String>,
-        root_ancestor: &[Ancestor],
-        html_style: &ComputedStyle,
-    ) {
-        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
-            None => return,
-            Some(false) => {
-                self.forget_hidden_notes(head);
-                return;
-            }
-            Some(true) => {}
-        }
-        let NodeType::Element { tag_name, attributes, .. } = &head.node_type else {
-            return;
-        };
-        let _relational = RelationalNodeScope::enter(Some(head.clone()));
-        let siblings = head.parent().map(|p| {
-            p.children().iter().filter(|c| matches!(c.node_type, NodeType::Element { .. })).count()
-        });
-        let sib = SiblingContext {
-            index: 0,
-            count: siblings.unwrap_or(1).max(1),
-            type_index: 0,
-            type_count: 1,
-            has_children: Engine::node_has_children(head),
-        };
-        let mut style = self.compute_style_for_element(
-            tag_name,
-            attributes,
-            stylesheets,
-            css_vars,
-            root_ancestor,
-            &[],
-            sib,
-            Some(html_style),
-        );
-        self.resolve_computed_values(&mut style, Some(html_style));
-        style.display = rustkit_css::Display::None;
-        let mut styled = LayoutBox::new(BoxType::Block, style);
-        styled.node_id = Some(head.id.raw());
-        self.note_boxless_style(&styled, Some(html_style));
-        self.note_hidden_subtree_styles(
-            head,
-            "head",
-            attributes,
-            stylesheets,
-            css_vars,
-            root_ancestor,
-            &styled.style,
-            false,
-        );
-    }
-
-    /// Drop the hidden-subtree notes (`BoxlessStyle::hidden`) of every
-    /// element under `node`.
-    pub(crate) fn forget_hidden_notes(&self, node: &Rc<Node>) {
-        self.with_building_lay(|lay| {
-            let mut notes = lay.boxless_styles.borrow_mut();
-            if !notes.values().any(|n| n.hidden) {
-                return;
-            }
-            let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
-            while let Some(n) = stack.pop() {
-                if notes.get(&n.id.raw()).is_some_and(|b| b.hidden) {
-                    notes.remove(&n.id.raw());
-                }
-                stack.extend(n.children().iter().cloned());
-            }
-            lay.hidden_styles.held.set(notes.values().any(|n| n.hidden));
-        });
-    }
-
-    /// YAHOO-Y1: style the element children of `node`, an element that
-    /// generates no box (`display: none`, `<head>`), and everything under
-    /// them, for `getComputedStyle` alone. Chrome reads each such element's
-    /// own computed value (an abspos `inline-block` in `<head>` reads
-    /// `block`); with nothing styled they read `none`, and ad-block bait
-    /// checks took that for an ad blocker. Cascade and computed values
-    /// only: no boxes, no transitions, no memo, no restyle bookkeeping.
-    /// `ancestors` are `node`'s, `style` is its computed style. A build
-    /// with no view (nothing can read the notes) walks nothing.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn note_hidden_subtree_styles(
-        &self,
-        node: &Rc<Node>,
-        tag_lower: &str,
-        attributes: &rustkit_dom::AttrMap,
-        stylesheets: &[Stylesheet],
-        css_vars: &HashMap<String, String>,
-        ancestors: &[Ancestor],
-        style: &ComputedStyle,
-        svg: bool,
-    ) {
-        // An svg's content is walked when its svg was asked for (`ViewLayout::svg_walked`, which
-        // the caller checks), whatever the hidden walk does.
-        let walk = match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
-            None => return,
-            Some(walk) => walk || svg,
-        };
-        if !walk {
-            // A restyle keeps the notes it does not walk: under an
-            // element it built, they may be stale. Forgotten, a read
-            // misses and asks for the walk again.
-            if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
-                self.forget_hidden_notes(node);
-            }
-            return;
-        }
-        let children: Vec<Rc<Node>> = node
-            .children()
-            .iter()
-            .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
-            .cloned()
-            .collect();
-        if children.is_empty() {
-            return;
-        }
-        let carried = match document_rule_index(stylesheets) {
-            Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
-            None => attributes.clone(),
-        };
-        let mut chain: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
-        chain.push(Rc::new((
-            tag_lower.to_string(),
-            element_classes(attributes),
-            attributes.get("id").cloned(),
-            Some(Rc::new(carried)),
-        )));
-        chain.extend(ancestors.iter().cloned());
-        let mut type_totals: HashMap<String, usize> = HashMap::new();
-        for c in &children {
-            if let NodeType::Element { tag_name, .. } = &c.node_type {
-                *type_totals.entry(lower_tag(tag_name).into_owned()).or_insert(0) += 1;
-            }
-        }
-        let mut type_seen: HashMap<String, usize> = HashMap::new();
-        let mut preceding: Vec<SiblingKey> = Vec::with_capacity(children.len());
-        for child in &children {
-            let NodeType::Element { tag_name, attributes, .. } = &child.node_type else {
-                continue;
-            };
-            let t = lower_tag(tag_name).into_owned();
-            let live = self.live_attributes(child, &t, attributes);
-            // Metadata elements read `display: none` from the no-style
-            // fallback, as in Chrome; a site's `<head>` holds hundreds, and
-            // styling them would cost every build. They still count as
-            // siblings for `:nth-child()`.
-            if matches!(
-                &*t,
-                "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
-            ) {
-                *type_seen.entry(t.clone()).or_insert(0) += 1;
-                let state = ElementState::of(&t, &live);
-                preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
-                continue;
-            }
-            let sib = SiblingContext {
-                index: preceding.len(),
-                count: children.len(),
-                type_index: type_seen.get(&t).copied().unwrap_or(0),
-                type_count: type_totals.get(&t).copied().unwrap_or(1),
-                has_children: Engine::node_has_children(child),
-            };
-            let mut child_style = {
-                let _relational = RelationalNodeScope::enter(Some(child.clone()));
-                let _own = shadow_tree::OwnRules::install(child, &t, &live, &chain, sib);
-                self.compute_style_for_element(
-                    tag_name,
-                    &live,
-                    stylesheets,
-                    css_vars,
-                    &chain,
-                    &preceding,
-                    sib,
-                    Some(style),
-                )
-            };
-            self.resolve_computed_values(&mut child_style, Some(style));
-            // The build's blockification (CSS Display 3 §2.7), for the
-            // value script reads; `none` and `contents` stay.
-            let out_of_flow = matches!(
-                child_style.position,
-                rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
-            );
-            if out_of_flow {
-                child_style.float = rustkit_css::Float::None;
-            }
-            let is_item = style.blockifies_children();
-            if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
-                child_style.display = child_style.display.blockified();
-            }
-            let mut noted = LayoutBox::new(BoxType::Block, child_style);
-            noted.node_id = Some(child.id.raw());
-            self.note_boxless_style_as(&noted, Some(style), true, svg);
-            self.note_hidden_subtree_styles(
-                child,
-                &t,
-                &live,
-                stylesheets,
-                css_vars,
-                &chain,
-                &noted.style,
-                svg,
-            );
-            *type_seen.entry(t.clone()).or_insert(0) += 1;
-            let state = ElementState::of(&t, &live);
-            preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
-        }
-    }
-
     /// Remember the cascaded `::before`/`::after` style of `node` for
     /// `getComputedStyle(el, pseudo)`, in the map of the view being built. A
     /// `display: none` pseudo has no box to read it from, and that is the
@@ -1170,6 +963,56 @@ pub(crate) fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, boo
     out
 }
 
+/// Style what `plan` names in a restyle build whose boxes are not kept: only the styles it notes in
+/// `lay` stay, and transitions, animations and the style memo are left as they were. Why it styled
+/// nothing for some root, if it did.
+pub(crate) fn restyle_styles(
+    lctx: &layout_ctx::LayoutCtx,
+    lay: &Rc<layout_ctx::ViewLayout>,
+    document: &Rc<Document>,
+    building: &layout_ctx::BuildView,
+    sheets: &Rc<Vec<Stylesheet>>,
+    javascript_enabled: bool,
+    plan: RestylePlan,
+) -> Option<&'static str> {
+    let RestylePlan { roots, path, pending } = plan;
+    let baseline = AnimationBaseline::save(lay);
+    let memo_aside = StyleMemoAside::take();
+    RESTYLE_BUILD.with(|build| {
+        *build.borrow_mut() = Some(RestyleBuild {
+            path,
+            roots: roots.iter().copied().collect(),
+            pending,
+            found: HashMap::new(),
+            dropped: Default::default(),
+            refused: None,
+            walked: 0,
+            reached: Default::default(),
+        })
+    });
+    // Taken whether the build returns or unwinds: a later build must not run as this restyle.
+    struct TakeRestyle<'a>(&'a Cell<bool>);
+    impl Drop for TakeRestyle<'_> {
+        fn drop(&mut self) {
+            RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+            self.0.set(false);
+        }
+    }
+    lay.styles_in_place.set(true);
+    let take = TakeRestyle(&lay.styles_in_place);
+    let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
+    let build = RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+    drop(take);
+    drop(memo_aside);
+    baseline.restore(lay);
+    match &build {
+        None => Some("no restyle build"),
+        Some(build) if build.refused.is_some() => build.refused,
+        Some(build) if roots.iter().any(|root| !build.reached.contains(root)) => Some("a root the build did not reach"),
+        Some(_) => None,
+    }
+}
+
 /// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
 /// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
 /// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
@@ -1191,7 +1034,7 @@ pub(crate) fn svg_content_restyle(
         || writes.probe.layout_write_pending
         || !writes.values.is_empty()
         || !writes.checked.is_empty()
-        || lay.hidden_styles.wanted.get()
+        || !lay.hidden_styles.wanted.borrow().is_empty()
     {
         return None;
     }
@@ -1200,44 +1043,12 @@ pub(crate) fn svg_content_restyle(
         return None;
     }
     let layout = current_layout()?;
-    let RestylePlan { roots, path, pending } = restyle_plan(document, &svgs).ok()?;
+    let plan = restyle_plan(document, &svgs).ok()?;
     let started = std::time::Instant::now();
-    let baseline = AnimationBaseline::save(lay);
-    let memo_aside = StyleMemoAside::take();
-    RESTYLE_BUILD.with(|build| {
-        *build.borrow_mut() = Some(RestyleBuild {
-            path,
-            roots: roots.iter().copied().collect(),
-            pending,
-            found: HashMap::new(),
-            dropped: Default::default(),
-            refused: None,
-            walked: 0,
-            reached: Default::default(),
-        })
-    });
-    // Taken whether the build returns or unwinds: a later build must not run as this restyle.
-    struct TakeRestyle;
-    impl Drop for TakeRestyle {
-        fn drop(&mut self) {
-            RESTYLE_BUILD.with(|build| build.borrow_mut().take());
-        }
-    }
-    let take = TakeRestyle;
-    let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
-    let build = RESTYLE_BUILD.with(|build| build.borrow_mut().take());
-    drop(take);
-    drop(memo_aside);
-    baseline.restore(lay);
     // #1855 R2: as the other restyle caller does, a build that refused or missed a root styled
     // nothing for it. `style_document` took the svgs off `svg_wanted` at its start, so they go
     // back on it, and the read takes the full style build.
-    let missed = match &build {
-        None => Some("no restyle build"),
-        Some(build) if build.refused.is_some() => build.refused,
-        Some(build) if roots.iter().any(|root| !build.reached.contains(root)) => Some("an svg the build did not reach"),
-        Some(_) => None,
-    };
+    let missed = restyle_styles(lctx, lay, document, building, sheets, javascript_enabled, plan);
     if let Some(why) = missed {
         let mut wanted = lay.hidden_styles.svg_wanted.borrow_mut();
         for svg in &svgs {
@@ -1255,15 +1066,8 @@ pub(crate) fn svg_content_restyle(
         "Forced style of svg content (restyle of its svg)"
     );
     let root_element = document.document_element().map(|e| e.id.raw());
-    Some(rustkit_bindings::ForcedGeometry {
-        offset_size: None,
-        source: Box::new(|| (HashMap::new(), HashMap::new())),
-        text_rects: None,
-        hit_tester: None,
-        computed_lines: Some(computed_lines_source(move || Some(layout.clone()), root_element, lay.clone())),
-        max_scroll: (0.0, 0.0),
-        framed: false,
-    })
+    let lines = computed_lines_source(move || Some(layout.clone()), root_element, lay.clone());
+    Some(rustkit_bindings::ForcedGeometry::styles(Some(lines)))
 }
 
 /// LAT8: formats one element's computed style of `layout` on its first
@@ -1320,10 +1124,12 @@ pub(crate) fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
-                    if style.svg {
-                        lay.svg_style_reads.set(lay.svg_style_reads.get().saturating_add(1));
-                    } else if style.hidden {
-                        lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
+                    let reads = match style.svg {
+                        true => &lay.svg_style_reads,
+                        false => &lay.hidden_reads.elements,
+                    };
+                    if style.hidden {
+                        reads.set(reads.get().saturating_add(1));
                     }
                     let mut lines = boxless_style_lines(style);
                     if style.own_vars {

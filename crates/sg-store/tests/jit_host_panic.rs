@@ -93,7 +93,7 @@ fn a_panic_leaves_each_kind_of_helper_with_its_payload() {
 /// `catch` that was about to run.
 #[test]
 fn a_panic_while_a_stack_is_captured_leaves_too() {
-    fn capture<S: Store>(_: &Scope<'_, S>, _: Local<'_>, _: Option<&Args<'_>>) -> Result<(), Halt> {
+    fn capture<S: Store>(_: &Scope<'_, S>, _: Local<'_>) -> Result<(), Halt> {
         panic_any(Boom("capture"))
     }
     for jit in [false, true] {

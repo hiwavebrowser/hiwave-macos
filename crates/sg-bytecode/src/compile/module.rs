@@ -29,7 +29,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
-        module: Module { has_tla, ..Module::default() },
+        module: Module { has_tla, text: unit.source.text(), ..Module::default() },
         requests: HashMap::new(),
         imports: HashMap::new(),
         exports: Vec::new(),
