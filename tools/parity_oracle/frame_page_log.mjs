@@ -1,6 +1,8 @@
 // What a page and its same-origin iframes read in the oracle's Chrome. One case is a page, its frames' documents
 // and an expression polled until `done()`; the engine tests replay the same file. A document is its markup, or
 // `{ status, type, headers, body }`, with a list for a header sent several times.
+// `again`: what a request that names the document's `ETag` is answered (a 304).
+// `pause`: how long the page waits before each `run` (ms).
 // `path`: where the page is, when not at `/`. `referers`: what is seen of a request includes its `Referer`.
 // usage: node tools/parity_oracle/frame_page_log.mjs <cases.json> [--write]
 import { chromium } from 'playwright';
@@ -15,7 +17,8 @@ const seen = [];
 const server = createServer(async (req, res) => {
   let sent = '';
   if (req.method === 'POST') for await (const chunk of req) sent += chunk;
-  const r = routes[req.url];
+  let r = routes[req.url];
+  if (r && r.again && req.headers['if-none-match']) r = r.again;
   if (r === undefined) { res.writeHead(404); return res.end(); }
   const whole = r.body !== undefined || r.headers || r.status ? r : {};
   const [type, body] = whole === r ? [r.type || 'text/html', r.body || ''] : Array.isArray(r) ? r : [/\.js$/.test(req.url) ? 'text/javascript' : /\.css$/.test(req.url) ? 'text/css' : 'text/html', r];
@@ -36,7 +39,7 @@ for (const c of cases.cases) {
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}${c.path || '/'}`, { waitUntil: 'load' });
   // One script, or several with the page's reaction in between.
-  for (const run of [c.run || []].flat()) { await page.waitForTimeout(150); await page.evaluate(run); }
+  for (const run of [c.run || []].flat()) { await page.waitForTimeout(c.pause || 150); await page.evaluate(run); }
   await page.waitForTimeout(c.wait || 250);
   c.expect = await page.evaluate(c.read).then((x) => String(x).replaceAll(String(server.address().port), 'PORT').replaceAll(String(other.address().port), 'XPORT'), (e) => 'threw ' + String(e).split('\n')[0]);
   if (c.seen) c.seen = seen.filter((r) => !r.includes('favicon')).map((r) => r.replaceAll(String(server.address().port), 'PORT'));

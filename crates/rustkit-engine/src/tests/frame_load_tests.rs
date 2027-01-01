@@ -10,13 +10,18 @@ use std::sync::{Arc, Mutex};
 const CASES: &str = include_str!("../../../../tools/parity_oracle/frame_load_cases.json");
 
 /// What frames do not do as Chrome yet, for other reasons than these checks.
-const ELSEWHERE: [(&str, &str); 5] = [
+const ELSEWHERE: [(&str, &str); 8] = [
     ("response: an error page", "the frame is blank"),
     ("response: no content with DENY", "the frame hears `load`"),
     ("response: the window of a frame that was refused", "a frame without a document has no window"),
     ("response: a file with DENY", "no `load`, as in Chrome, but the frame has no blank document before its first one"),
     ("referrer: after a redirect with a policy of its own", "the redirect's `Referrer-Policy` is the HTTP client's to follow"),
+    ("page: src, then a meta that refuses, in one script", STRICTER),
+    ("page: a frame put in, then a meta that refuses, in one script", STRICTER),
+    ("page: another src, then a meta that refuses, in one script", STRICTER),
 ];
+/// Chrome asks the page's policies as they are when `src` is set.
+const STRICTER: &str = "the policies are asked when the request goes out, after the script";
 
 /// Serve `routes`, a document each as the case file writes it. Notes each request, with its `Referer`.
 fn serve(routes: serde_json::Map<String, serde_json::Value>, seen: Arc<Mutex<Vec<(String, String)>>>) -> u16 {
@@ -44,6 +49,8 @@ fn serve(routes: serde_json::Map<String, serde_json::Value>, seen: Arc<Mutex<Vec
                     return;
                 };
                 seen.lock().unwrap().push((format!("GET {path}"), referer));
+                let again = head.to_ascii_lowercase().contains("\r\nif-none-match:");
+                let route = Some(&route["again"]).filter(|answer| again && answer.is_object()).unwrap_or(route);
                 let body = route.as_str().or_else(|| route["body"].as_str()).unwrap_or_default();
                 let mut reply = format!(
                     "HTTP/1.1 {} X\r\nContent-Type: {}\r\nConnection: close\r\n",
@@ -55,10 +62,13 @@ fn serve(routes: serde_json::Map<String, serde_json::Value>, seen: Arc<Mutex<Vec
                         reply.push_str(&format!("{name}: {}\r\n", value.as_str().unwrap()));
                     }
                 }
-                if route["status"] != 204 {
+                if !matches!(route["status"].as_u64(), Some(204 | 304)) {
                     reply.push_str(&format!("Content-Length: {}\r\n", body.len()));
                 }
-                let _ = stream.write_all(format!("{reply}\r\n{body}").as_bytes());
+                // A header's characters are its bytes, as the recorder's server sends them.
+                let mut reply: Vec<u8> = reply.chars().map(|c| c as u8).collect();
+                reply.extend_from_slice(format!("\r\n{body}").as_bytes());
+                let _ = stream.write_all(&reply);
             });
         }
     });
@@ -98,6 +108,7 @@ fn a_frame_shows_what_its_response_and_its_page_allow() {
         };
         turns(&mut engine);
         for run in strings(&case["run"]) {
+            std::thread::sleep(std::time::Duration::from_millis(case["pause"].as_u64().unwrap_or(0)));
             engine.execute_script(view, run).expect("run");
             turns(&mut engine);
         }
@@ -113,6 +124,6 @@ fn a_frame_shows_what_its_response_and_its_page_allow() {
         }
         ran += 1;
     }
-    assert!(ran >= 96, "the file has its cases ({ran})");
+    assert!(ran >= 102, "the file has its cases ({ran})");
     assert!(wrong.is_empty(), "{} of {ran} differ:\n{}", wrong.len(), wrong.join("\n"));
 }

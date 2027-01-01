@@ -157,7 +157,7 @@ fn every_frame_src_source_matches_what_it_does_in_chrome() {
     assert_eq!(file["chrome"], "148.0.7778.216");
     let urls: Vec<Url> = file["urls"].as_array().unwrap().iter().map(|u| Url::parse(u.as_str().unwrap()).unwrap()).collect();
     let rows = file["rows"].as_array().unwrap();
-    assert!(rows.len() >= 190, "the file has its rows ({})", rows.len());
+    assert!(rows.len() >= 210, "the file has its rows ({})", rows.len());
     let mut wrong = Vec::new();
     for row in rows {
         let (page, source, chrome) = (row[0].as_str().unwrap(), row[1].as_str().unwrap(), row[2].as_str().unwrap());

@@ -15,7 +15,7 @@ const SOURCES = [
   '', "'none'", "'self'", "'SELF'", "'unsafe-inline'", '*', 'http:', 'HTTPS:', 'data:', 'a.test', 'A.TEST', 'a.test:80', 'a.test:81', 'a.test:443', 'a.test:*', '*.a.test', '*.a.test:*', '*.test', '*a.test', 'a.*',
   'http://a.test', 'HTTP://A.test', 'https://a.test', 'http://a.test:80', 'http://a.test:443', 'https://a.test:80', 'https://a.test:443', 'https://a.test:444', 'http://a.test:*', 'https://*.a.test', 'http://*', 'https://*', '*:*', '*:81', 'http://*:80',
   'a.test/', 'a.test/dir', 'a.test/dir/', 'a.test/DIR/', 'a.test/dir/f.html', 'a.test/dir/f.html?q=1', 'a.test/dir/#x', 'a.test/%64ir/', 'a.test/dir%2Ff.html', 'https://a.test/dir/', 'a.test:80/dir/',
-  'page.test', 'https://page.test', '127.0.0.1', '[::1]', 'under_score.test', 'a.test.', 'a.test:', 'a.test:x', 'http://', '//a.test', '/dir/', 'self', 'none', "'none' a.test", "'self' a.test:81", 'a.test,', 'http:a.test', 'a..test', '.a.test', '*.',
+  'page.test', 'https://page.test', '127.0.0.1', '[::1]', 'under_score.test', 'a.test.', 'a.test:', 'a.test:x', 'a.test:+80', 'a.test:+81', 'a.test:081', 'a.test:-81', 'http://', '//a.test', '/dir/', 'self', 'none', "'none' a.test", "'self' a.test:81", 'a.test,', 'http:a.test', 'a..test', '.a.test', '*.',
 ];
 const b64 = (s) => Buffer.from(s).toString('base64');
 const browser = await chromium.launch(getDeterministicLaunchOptions());

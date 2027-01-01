@@ -65,4 +65,9 @@ fn one_a_script_puts_in_counts_and_stays_when_it_goes() {
     m.remove_from_parent();
     assert_eq!(doc.meta_policies(), ["frame-src a"]);
     assert!(other.meta_policies().is_empty(), "another document's");
+    for _ in 0..3 {
+        doc.head().unwrap().append_child(m.clone());
+        m.remove_from_parent();
+    }
+    assert_eq!(doc.meta_policies(), ["frame-src a"], "one it has already is not another one");
 }

@@ -171,3 +171,29 @@ async fn conditional_etag_304_revalidates_stale_entry_without_redownloading_body
     assert!(third.from_cache);
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 }
+
+/// What a 304 repeats is stored whole: a header of several lines stays one.
+#[tokio::test]
+async fn several_lines_of_a_header_stay_several_after_a_304() {
+    let server = MockServer::start().await;
+    let policies = |response: ResponseTemplate| {
+        response.append_header("content-security-policy", "frame-ancestors 'none'").append_header("content-security-policy", "img-src *")
+    };
+    let answer = policies(ResponseTemplate::new(304)).insert_header("cache-control", "max-age=600");
+    Mock::given(method("GET")).and(header("if-none-match", "\"v1\"")).respond_with(answer).expect(1).mount(&server).await;
+    let first = policies(ResponseTemplate::new(200)).insert_header("etag", "\"v1\"").insert_header("cache-control", "max-age=1");
+    Mock::given(method("GET")).respond_with(first).expect(1).mount(&server).await;
+
+    let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+    let url = Url::parse(&format!("{}/page", server.uri())).unwrap();
+    // The first answer, the 304, and what was stored with it.
+    for (round, cached) in [("first", false), ("asked again", true), ("stored", true)] {
+        let response = loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.unwrap();
+        let lines: Vec<_> = response.headers.get_all("content-security-policy").iter().collect();
+        assert_eq!(lines, ["frame-ancestors 'none'", "img-src *"], "{round}");
+        assert_eq!(response.from_cache, cached, "{round}");
+        if !cached {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+    }
+}
