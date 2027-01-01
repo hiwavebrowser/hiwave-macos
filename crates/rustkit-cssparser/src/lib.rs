@@ -879,6 +879,11 @@ pub fn parse_stylesheet(css: &str) -> Result<StylesheetAst, ParseError> {
                 }
             } else {
                 let selector = nest_selector(&parent, prelude);
+                // A nested rule that names its parent more than once grows at each level; past the bound the
+                // rule and what is nested in it are left out, so a small sheet cannot cost an unbounded one.
+                if selector.len() > MAX_NESTED_SELECTOR_BYTES {
+                    continue;
+                }
                 (format!("{selector}{{{body}}}"), None, None, None)
             };
             let inner = parse_stylesheet(&css)?;
@@ -1026,6 +1031,11 @@ fn split_selector_list(list: &str) -> Vec<&str> {
 /// Past this many selectors, a nested rule's parent list is kept as one
 /// `:is(...)` instead of being expanded (see `nest_selector`).
 const MAX_NESTED_EXPANSION: usize = 64;
+
+/// The longest selector a nested rule may expand to, in bytes. `&` is replaced by the parent's selector text, so
+/// `&&` nested n deep is the parent 2^n times over; the longest selector on the real-site board's sheets is a few
+/// kilobytes.
+const MAX_NESTED_SELECTOR_BYTES: usize = 64 * 1024;
 
 /// The selector a nested style rule matches (CSS Nesting 1 §3): `&` stands
 /// for the parent's selector list, and a nested selector without `&` is
