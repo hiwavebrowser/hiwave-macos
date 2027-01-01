@@ -1657,6 +1657,19 @@ pub(crate) enum StatePseudo {
     Indeterminate,
 }
 
+impl StatePseudo {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "checked" => StatePseudo::Checked,
+            "default" => StatePseudo::Default,
+            "indeterminate" => StatePseudo::Indeterminate,
+            "disabled" => StatePseudo::Disabled,
+            "enabled" => StatePseudo::Enabled,
+            _ => return None,
+        })
+    }
+}
+
 /// What [`AncestorCompound::matches_carried`] leaves open of a compound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Undecided {
@@ -1818,24 +1831,8 @@ impl AncestorCompound {
                             // Form state is decidable for a sibling
                             // (wikipedia's dropdowns: `.checkbox:checked ~
                             // .content`).
-                            ("checked", None) => {
-                                out.state.push(StatePseudo::Checked);
-                                out.undecided = Undecided::Open;
-                            }
-                            ("default", None) => {
-                                out.state.push(StatePseudo::Default);
-                                out.undecided = Undecided::Open;
-                            }
-                            ("indeterminate", None) => {
-                                out.state.push(StatePseudo::Indeterminate);
-                                out.undecided = Undecided::Open;
-                            }
-                            ("disabled", None) => {
-                                out.state.push(StatePseudo::Disabled);
-                                out.undecided = Undecided::Open;
-                            }
-                            ("enabled", None) => {
-                                out.state.push(StatePseudo::Enabled);
+                            (n, None) if StatePseudo::named(n).is_some() => {
+                                out.state.extend(StatePseudo::named(n));
                                 out.undecided = Undecided::Open;
                             }
                             ("is" | "where" | "matches" | "-webkit-any", Some(a)) => {
@@ -1865,14 +1862,8 @@ impl AncestorCompound {
                             }
                             ("not", Some(a)) => {
                                 for member in SelectorMatcher::split_top_level_commas(a) {
-                                    let lone_state = match member.trim().to_ascii_lowercase().as_str() {
-                                        ":checked" => Some(StatePseudo::Checked),
-                                        ":default" => Some(StatePseudo::Default),
-                                        ":indeterminate" => Some(StatePseudo::Indeterminate),
-                                        ":disabled" => Some(StatePseudo::Disabled),
-                                        ":enabled" => Some(StatePseudo::Enabled),
-                                        _ => None,
-                                    };
+                                    let lone_state =
+                                        member.trim().strip_prefix(':').and_then(|n| StatePseudo::named(&n.to_ascii_lowercase()));
                                     if let Some(s) = lone_state {
                                         out.not_state.push(s);
                                         out.undecided = Undecided::Open;
