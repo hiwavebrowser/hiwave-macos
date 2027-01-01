@@ -450,7 +450,9 @@ impl<S: Store> Vm<S> {
         }
         let name = self.store.intern(&utf16(&f.name))?;
         self.store.pin_atom(name);
-        let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
+        // One more where the function has places past its last slot: what they have seen, all in one.
+        let shared = usize::from(f.feedback == sg_bytecode::SHARED_FEEDBACK);
+        let feedback = (0..usize::from(f.feedback) + shared).map(|_| Cell::new(0)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
         self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(self.jit_head_start.get()), name, origin: origin.clone(), id: 0 })
     }

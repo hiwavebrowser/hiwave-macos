@@ -85,7 +85,10 @@ impl Assembler {
 
     pub fn feedback(&mut self) -> Result<u16, AsmError> {
         let slot = self.function.feedback;
-        self.function.feedback = slot.checked_add(1).ok_or(AsmError::TooLarge)?;
+        if slot == crate::SHARED_FEEDBACK {
+            return Ok(slot);
+        }
+        self.function.feedback = slot + 1;
         Ok(slot)
     }
 
