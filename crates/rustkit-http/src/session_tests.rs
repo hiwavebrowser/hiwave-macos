@@ -147,9 +147,9 @@ enum First {
 #[derive(Clone, Copy, PartialEq)]
 enum Pong {
     Nothing,
-    /// Another frame at once, and the answer never.
+    /// Another frame in time, and the answer never.
     OtherBytes,
-    /// Another frame at once, and the answer when the client no longer waits for it.
+    /// Another frame in time, and the answer when the client no longer waits for it.
     Late,
 }
 
@@ -196,9 +196,10 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                             if pings > 1 {
                                 continue;
                             }
+                            rest(300).await;
                             socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
                             if pong == Pong::Late {
-                                rest(900).await;
+                                rest(600).await;
                                 socket.write_all(&frame(6, 1, 0, &payload)).await.unwrap();
                             }
                         }
