@@ -81,3 +81,22 @@ fn a_descriptor_is_read_as_in_chrome() {
 fn random_objects_list_their_properties_as_in_chrome() {
     as_chrome("LISTED_RANDOM", helped(&random_programs()));
 }
+
+/// What `for-in` asks a proxy further up the chain, as it was before objects were listed by their shape.
+const LISTED_GAPS: &[Gap] = &[
+    Gap {
+        program: r"var o = Object.create(new Proxy({a: 1}, {ownKeys: function () { print('ownKeys'); return ['b', 'a']; }, getOwnPropertyDescriptor: function (t, k) { print('desc', k); return Reflect.getOwnPropertyDescriptor(t, k); }, getPrototypeOf: function () { print('proto'); return {z: 1}; }})), s = []; o.own = 1; for (var k in o) s.push(k); print(J(s));",
+        engine: Ok("ownKeys\nproto\ndesc b\nproto\ndesc a\ndesc z\nproto\n[\"own\",\"a\",\"z\"]\n# ok\n"),
+        why: "Chrome lists no names from above a proxy that is itself a prototype; the engine does, as the specification's own sketch has it",
+    },
+    Gap {
+        program: r"var o = {a: 1, b: 2, c: 3}, s = []; for (var k in o) { s.push(k); if (k === 'a') { delete o.b; delete o.c; Object.setPrototypeOf(o, new Proxy({c: 1}, {has: function (t, k) { print('has', k); return k in t; }, getOwnPropertyDescriptor: function (t, k) { print('desc', k); return Reflect.getOwnPropertyDescriptor(t, k); }})); } } print(J(s));",
+        engine: Ok("has b\nhas c\n[\"a\",\"c\"]\n# ok\n"),
+        why: "a proxy that comes into the chain during the loop is asked with its `has`; Chrome asks for the property's descriptor",
+    },
+];
+
+#[test]
+fn a_proxy_further_up_the_chain_is_a_known_gap() {
+    known_gaps("LISTED_GAPS", HELP, LISTED_GAPS);
+}
