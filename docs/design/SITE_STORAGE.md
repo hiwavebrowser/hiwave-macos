@@ -9,7 +9,7 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
 ## Design
 
 - **Crate `rustkit-storage`** holds site data on disk for every storage API. It uses SQLite through the workspace's `rusqlite`. Its only new dependency is `psl`, which `rustkit-http` already uses.
-- **Partition.** Every area is keyed by (top-level site, origin), the way Chrome partitions storage. The top-level site is the scheme plus the registrable domain, for example `https://example.com` for `https://www.example.com:8443/`. A frame of one origin under two sites gets two stores. A document with an opaque origin (`data:`, `about:blank`, sandboxed) gets no stored data. Today only top-level documents use web storage, so their partition is (their own site, their own origin). Frames will pass their top-level site once iframes get storage.
+- **Partition.** Every area is keyed by (top-level site, origin), the way Chrome partitions storage. The top-level site is the scheme plus the registrable domain, for example `https://example.com` for `https://www.example.com:8443/`. A frame of one origin under two sites gets two stores. A document with an opaque origin (`data:`, a top-level `about:blank`, sandboxed) gets no stored data. A top-level document's partition is (its own site, its own origin); a frame's is (the page's site, its own origin), and an `about:` frame has that of the document it is in (`frame_site_data.rs`).
 - **localStorage.**
   - The in-memory area in `web_storage.rs` is still what script reads and writes.
   - The first time a document of a partition asks for its area, it is read from `local_storage.sqlite`, in the order the items were first set (`key(n)`).
