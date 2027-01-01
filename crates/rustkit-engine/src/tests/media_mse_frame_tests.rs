@@ -25,9 +25,9 @@ const AV: &str = "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"";
 /// The largest per-channel difference from Chrome's pixel a point may have.
 const TOLERANCE: i32 = 8;
 
-fn fixture(name: &str) -> Vec<u8> {
+fn fixture(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(format!(
-        "{}/../../fixtures/media/mse/av/{name}",
+        "{}/../../fixtures/media/mse/{dir}/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("fixture")
@@ -50,8 +50,10 @@ impl Page {
                 .to_vec(),
         )];
         for name in ["init.mp4", "seg1.m4s", "seg2.m4s"] {
-            let path: &'static str = Box::leak(format!("/av/{name}").into_boxed_str());
-            routes.push((path, "application/octet-stream", fixture(name)));
+            for dir in ["av", "m128"] {
+                let path: &'static str = Box::leak(format!("/{dir}/{name}").into_boxed_str());
+                routes.push((path, "application/octet-stream", fixture(dir, name)));
+            }
         }
         let server = serve_media(routes);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -96,21 +98,20 @@ impl Page {
     }
 
     /// Run the oracle's case script to its result, pumping the live loop for up to 10 s.
-    /// `again`: seg1 is appended there after the seek.
-    fn case(&mut self, style: &str, segments: &[String], seek: Option<f64>, again: Option<f64>) -> serde_json::Value {
+    /// `then`: script run after the seek.
+    fn case(&mut self, style: &str, segments: &[String], seek: Option<f64>, then: &str) -> serde_json::Value {
         let body = format!(
             "const rig = new Rig(); window.__rig = rig; rig.v.style.cssText = {style:?};\
              await rig.open(); rig.add(AV); await rig.append(0, '/av/init.mp4');\
              for (const s of {segments:?}) await rig.append(0, `/av/${{s}}.m4s`);\
              const seek = {seek};\
              if (seek !== null) {{ const seeked = rig.until('seeked', 3000); rig.v.currentTime = seek; await seeked; }}\
-             const again = {again};\
-             if (again !== null) {{ rig.sbs[0].timestampOffset = again; await rig.append(0, '/av/seg1.m4s'); }}\
+             const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\
+             await (async () => {{ {then} }})();\
              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));\
              const r = rig.v.getBoundingClientRect();\
              return {{ rs: rig.v.readyState, t: rig.v.currentTime, box: [r.x, r.y, r.width, r.height] }};",
             seek = seek.map_or("null".to_string(), |s| s.to_string()),
-            again = again.map_or("null".to_string(), |s| s.to_string()),
         );
         self.run(&body)
     }
@@ -191,11 +192,13 @@ fn check(label: &str) {
         case["style"].as_str().unwrap(),
         &segments,
         case["seek"].as_f64(),
-        case["again"].as_f64(),
+        case["then"].as_str().unwrap_or(""),
     );
     let mut failures = Vec::new();
+    // Where a play stops is not the same twice.
+    let played = case["then"].as_str().is_some_and(|then| then.contains("play()"));
     for key in ["t", "box"] {
-        if ours[key] != case[key] {
+        if ours[key] != case[key] && !(played && key == "t") {
             failures.push(format!("{key}: ours {}, Chrome {}", ours[key], case[key]));
         }
     }
@@ -235,6 +238,17 @@ fn a_seek_paints_the_frame_at_the_new_position() {
 fn other_data_at_the_position_leaves_the_picture_shown() {
     check("seg1-seek-0.55-replaced");
     check("seg1-seek-0.55-replaced-later");
+}
+
+#[test]
+fn data_that_comes_later_is_shown_at_the_position() {
+    check("seek-1.55-before-the-data");
+    check("stopped-at-the-end-of-the-data");
+}
+
+#[test]
+fn another_source_shows_its_own_picture_at_the_same_position() {
+    check("another-source");
 }
 
 #[test]
