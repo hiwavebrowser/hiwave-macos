@@ -21,7 +21,7 @@ fn is_deep(selector: &str) -> bool {
 #[test]
 fn a_query_throws_for_every_selector_chrome_throws_for() {
     let cases = cases();
-    assert!(cases.len() > 2600, "{}", cases.len());
+    assert!(cases.len() > 3600, "{}", cases.len());
     let taken: Vec<_> = cases.iter().filter(|(s, valid)| !valid && SelectorMatcher::query_selector_prepared(s).valid).map(|(s, _)| s).collect();
     assert!(taken.is_empty(), "{} taken: {taken:#?}", taken.len());
 }
@@ -69,4 +69,28 @@ fn a_text_has_no_more_tokens_than_characters() {
         is_selector_list(&text);
         is_selector_list(&format!(":is({text}"));
     }
+}
+
+/// What a page's querySelectorAll finds, where the white space around a selector or an escape in it decides that.
+#[test]
+fn a_query_finds_what_chrome_finds() {
+    let record: serde_json::Value = serde_json::from_str(RECORD).unwrap();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    engine.load_html(view, "<!doctype html><body></body>").expect("loads");
+    let script = format!(
+        "var box = document.createElement('div'); box.innerHTML = {}; \
+         encodeURIComponent(JSON.stringify({}.map(function (q) {{ var s = q[0]; \
+         try {{ return [s, [].map.call(box.querySelectorAll(s), function (e) {{ return e.getAttribute('n'); }}).join()]; }} \
+         catch (e) {{ return [s, e.name]; }} }})))",
+        record["fixture"], record["finds"]
+    );
+    let answer = engine.execute_script(view, &script).expect("script runs");
+    let text = answer.trim_start_matches("String(\"").trim_end_matches("\")");
+    let pair = format!("v={text}");
+    let (_, text) = url::form_urlencoded::parse(pair.as_bytes()).next().expect("a value");
+    let ours: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let theirs = record["finds"].as_array().unwrap();
+    let wrong: Vec<_> = ours.as_array().unwrap().iter().zip(theirs).filter(|(ours, theirs)| ours != theirs).collect();
+    assert!(wrong.is_empty() && theirs.len() > 35, "ours, Chrome's: {wrong:#?}");
 }

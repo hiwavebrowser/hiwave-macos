@@ -276,6 +276,40 @@ impl Tokenizer {
         self.state = state;
     }
 
+    pub(crate) fn state(&self) -> TextState {
+        self.state
+    }
+
+    pub(crate) fn last_start_tag(&self) -> &str {
+        &self.last_start_tag
+    }
+
+    /// The input not read yet: of `borrowed` when that is the input (`next_from`).
+    pub(crate) fn unread<'a>(&'a self, borrowed: Option<&'a str>) -> &'a str {
+        borrowed.unwrap_or(&self.input).get(self.pos..).unwrap_or("")
+    }
+
+    /// Nothing of a token has been read, not half a line end either.
+    pub(crate) fn is_between_tokens(&self) -> bool {
+        !self.after_cr && (self.pos >= self.input.len())
+    }
+
+    /// Take off the input not read yet, and whether it ends in a CR.
+    pub(crate) fn take_unread(&mut self) -> (String, bool, bool) {
+        let text = self.input.split_off(self.pos);
+        self.input.clear();
+        self.pos = 0;
+        (text, std::mem::take(&mut self.after_cr), std::mem::take(&mut self.ended))
+    }
+
+    /// Put what `take_unread` gave behind the input there is now. Its line ends are normalized.
+    pub(crate) fn put_back(&mut self, text: &str, after_cr: bool) {
+        let text = if self.after_cr { text.strip_prefix('\n').unwrap_or(text) } else { text };
+        self.input.push_str(text);
+        // With nothing behind it, a CR at the end of what was written meanwhile is still the last character.
+        self.after_cr = after_cr || (self.after_cr && text.is_empty());
+    }
+
     /// The tag name that ends RCDATA, RAWTEXT or script data.
     pub fn set_last_start_tag(&mut self, name: &str) {
         self.last_start_tag.clear();
@@ -595,11 +629,31 @@ impl Tokenizer {
         let len = match end {
             Some(at) => at,
             None if self.ended => rest.len(),
-            None => return (0, Read::Partial),
+            None => match self.sure_text(rest) {
+                0 => return (0, Read::Partial),
+                len => len,
+            },
         };
         let text = no_nulls(&rest[..len]);
         let text = if self.state == TextState::RcData { entities::decode(&text) } else { text.into_owned() };
         (len, Read::Token(Token::Characters(text)))
+    }
+
+    /// How much of `rest`, which has no end tag, is text whatever comes after it: not the beginning of the end tag, or
+    /// of a reference. A script's text waits for its end tag: where that is depends on all of it.
+    fn sure_text(&self, rest: &str) -> usize {
+        if self.state == TextState::ScriptData {
+            return 0;
+        }
+        // In bytes: what follows the `<` may be a character of several.
+        let begins_end_tag = |tail: &[u8]| match tail {
+            [b'<'] => true,
+            [b'<', b'/', name @ ..] => starts_with_ignore_case(self.last_start_tag.as_bytes(), name),
+            _ => false,
+        };
+        let sure = rest.rfind('<').filter(|at| begins_end_tag(&rest.as_bytes()[*at..])).unwrap_or(rest.len());
+        let reference = rest[..sure].rfind('&').filter(|_| self.state == TextState::RcData);
+        reference.filter(|at| rest[at + 1..sure].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'#')).unwrap_or(sure)
     }
 
     /// Where `</name` for the last start tag is in `rest`.

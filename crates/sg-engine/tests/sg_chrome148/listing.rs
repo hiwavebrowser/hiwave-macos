@@ -84,21 +84,40 @@ fn random_objects_list_their_properties_as_in_chrome() {
     as_chrome("LISTED_RANDOM", helped(&random_programs()));
 }
 
-/// What `for-in` asks a proxy further up the chain, as it was before objects were listed by their shape.
-const LISTED_GAPS: &[Gap] = &[
-    Gap {
-        program: r"var o = Object.create(new Proxy({a: 1}, {ownKeys: function () { print('ownKeys'); return ['b', 'a']; }, getOwnPropertyDescriptor: function (t, k) { print('desc', k); return Reflect.getOwnPropertyDescriptor(t, k); }, getPrototypeOf: function () { print('proto'); return {z: 1}; }})), s = []; o.own = 1; for (var k in o) s.push(k); print(J(s));",
-        engine: Ok("ownKeys\nproto\ndesc b\nproto\ndesc a\ndesc z\nproto\n[\"own\",\"a\",\"z\"]\n# ok\n"),
-        why: "Chrome lists no names from above a proxy that is itself a prototype; the engine does, as the specification's own sketch has it",
-    },
-    Gap {
-        program: r"var o = {a: 1, b: 2, c: 3}, s = []; for (var k in o) { s.push(k); if (k === 'a') { delete o.b; delete o.c; Object.setPrototypeOf(o, new Proxy({c: 1}, {has: function (t, k) { print('has', k); return k in t; }, getOwnPropertyDescriptor: function (t, k) { print('desc', k); return Reflect.getOwnPropertyDescriptor(t, k); }})); } } print(J(s));",
-        engine: Ok("has b\nhas c\n[\"a\",\"c\"]\n# ok\n"),
-        why: "a proxy that comes into the chain during the loop is asked with its `has`; Chrome asks for the property's descriptor",
-    },
+/// Before [`PROXIED`]: `P` makes a proxy that notes what it is asked, `F` runs a loop over an object and prints its names
+/// and the notes, and `change` can change the object at each round.
+const PROXIED_HELP: &str = r"var log = []; function P(name, target, extra) { var h = {ownKeys: function (t) { log.push(name + '.keys'); return Reflect.ownKeys(t); }, getOwnPropertyDescriptor: function (t, k) { log.push(name + '.desc ' + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); }, getPrototypeOf: function (t) { log.push(name + '.proto'); return Reflect.getPrototypeOf(t); }, has: function (t, k) { log.push(name + '.has ' + String(k)); return Reflect.has(t, k); }, get: function (t, k) { log.push(name + '.get ' + String(k)); return Reflect.get(t, k); }}; return new Proxy(target, Object.assign(h, extra)); }
+function up(proto, own) { return Object.assign(Object.create(proto), own); }
+function F(label, o, change) { log = []; var s = [], n = 0; try { for (var k in o) { s.push(k); if (change) change(o, k, n++); } } catch (e) { s.push(e.name); } print(label, s.join(), '|', log.join(' ')); }
+";
+
+/// `for-in` over proxies and over objects that inherit from one. Names from above a proxy are listed only when the loop
+/// is over a proxy itself.
+const PROXIED: &[&str] = &[
+    r"var hid = function (t, k) { Object.defineProperty(t, k, {value: 1, enumerable: false, configurable: true}); return t; };
+F('receiver', P('p', {a: 1, b: 2})); F('receiver over plain', P('p', up({z: 1, a: 9}, {a: 1}))); F('receiver over proxy', P('p', up(P('q', up({y: 1}, {z: 1})), {a: 1})));
+F('receiver over plain over proxy', P('p', up(up(P('q', up({y: 1}, {z: 1})), {m: 1}), {a: 1})));
+F('in chain', up(P('p', up({z: 1}, {a: 1})), {o: 1})); F('two up', up(up(P('p', up({z: 1}, {a: 1})), {m: 1}), {o: 1})); F('chain proxy over proxy', up(P('p', up(P('q', {z: 1}), {a: 1})), {o: 1})); F('empty proxy in chain', up(P('p', up({z: 1}, {})), {o: 1}));
+F('hidden in receiver', P('p', hid({a: 1}, 'b'))); F('hidden in receiver, shown above', P('p', hid(up({b: 1}, {a: 1}), 'b'))); F('hidden in chain', up(P('p', hid({a: 1}, 'b')), {o: 1})); F('hidden own hides the proxy', hid(up(P('p', {a: 1, b: 1}), {o: 1}), 'a')); F('shown own hides the proxy', up(P('p', {a: 1, b: 1}), {a: 1}));
+F('hidden between', up(hid(up(P('p', {a: 1, b: 1}), {}), 'a'), {o: 1})); F('array over proxy', Object.setPrototypeOf([1, 2], P('p', {a: 1, 0: 3, 5: 1}))); F('symbols', P('p', {[Symbol('s')]: 1, a: 1, 3: 1, 1: 1}));
+F('no proto', P('p', Object.create(null, {a: {value: 1, enumerable: true}}))); F('absent', P('p', {a: 1}, {ownKeys: function () { return ['x', 'a']; }})); F('absent found above', P('p', up({x: 1}, {a: 1}), {ownKeys: function () { return ['x', 'a']; }}));",
+    r"var hid = function (t, k) { Object.defineProperty(t, k, {value: 1, enumerable: false, configurable: true}); return t; };
+F('deleted', up(P('p', {a: 1, b: 1}), {o: 1}), function (o, k, n) { if (n === 0) { delete Object.getPrototypeOf(o).a; } });
+F('own hidden midway', up(P('p', {a: 1}), {o: 1, q: 1}), function (o, k, n) { if (n === 0) hid(o, 'q'); });
+F('plain hidden midway', up({a: 1}, {o: 1, q: 1}), function (o, k, n) { if (n === 0) hid(o, 'q'); });
+F('proxy hides midway', P('p', {a: 1, b: 1}), function (o, k, n) { if (n === 0) hid(o, 'b'); });
+F('proxy hides midway, shown above', P('p', up({b: 1}, {a: 1, b: 1})), function (o, k, n) { if (n === 0) hid(o, 'b'); });
+F('proxy in chain hides midway', up(P('p', {a: 1, b: 1}), {o: 1}), function (o, k, n) { if (n === 0) hid(Object.getPrototypeOf(o), 'b'); });
+F('comes in', {a: 1, b: 2, c: 3}, function (o, k, n) { if (n === 0) { delete o.b; delete o.c; Object.setPrototypeOf(o, P('p', up({b: 1}, {c: 1}))); } });
+F('comes in, own stays', {a: 1, b: 2}, function (o, k, n) { if (n === 0) Object.setPrototypeOf(o, P('p', {c: 1})); });
+F('comes in hidden', {a: 1, b: 2, c: 3}, function (o, k, n) { if (n === 0) { delete o.b; Object.setPrototypeOf(o, P('p', hid(up({b: 1}, {}), 'b'))); } });
+F('goes out', up(P('p', {b: 1}), {a: 1, c: 1}), function (o, k, n) { if (n === 0) Object.setPrototypeOf(o, {b: 2}); });
+F('throws', P('p', {a: 1}, {ownKeys: function () { throw new RangeError('k'); }})); F('throws desc', P('p', {a: 1, b: 1}, {getOwnPropertyDescriptor: function (t, k) { if (k === 'b') throw new RangeError('d'); return Reflect.getOwnPropertyDescriptor(t, k); }})); F('throws proto', up(P('p', {a: 1}, {getPrototypeOf: function () { throw new RangeError('p'); }}), {o: 1}));
+var r = Proxy.revocable({a: 1, b: 1}, {}); F('revoked', r.proxy, function () { r.revoke(); }); r = Proxy.revocable({a: 1, b: 1}, {}); F('revoked in chain', up(r.proxy, {o: 1}), function () { r.revoke(); });
+F('typed', Object.setPrototypeOf(new Uint8Array(2), P('p', {a: 1}))); F('string', Object.setPrototypeOf(Object('ab'), P('p', {a: 1}))); F('array shrinks', Object.setPrototypeOf([1, 2, 3], P('p', {1: 1})), function (o) { o.length = 1; });",
 ];
 
 #[test]
-fn a_proxy_further_up_the_chain_is_a_known_gap() {
-    known_gaps("LISTED_GAPS", HELP, LISTED_GAPS);
+fn proxies_in_the_chain_are_asked_as_in_chrome() {
+    as_chrome("PROXIED", PROXIED.iter().map(|program| format!("{PROXIED_HELP}{program}")).collect());
 }

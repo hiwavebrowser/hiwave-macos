@@ -684,6 +684,40 @@ fn current_time_moves_between_events() {
     );
 }
 
+/// An element that plays on tells its position and no state. Where an event of the turn carries an older one,
+/// or the page has none to put it in, it tells the whole state.
+#[test]
+fn a_position_that_moved_is_told_without_the_state() {
+    use crate::media::Quiet;
+    let mut page = playing();
+    page.at(0.32);
+    let host = page.host.clone().unwrap();
+    let media = &mut page.engine.views.get_mut(&page.view).unwrap().media;
+    let told = |media: &mut crate::media::MediaElements, times: &[f64]| {
+        for t in times {
+            host.at(*t);
+            media.tick_host();
+        }
+        let mut quiet = media.take_quiet_updates();
+        let events = media.take_events();
+        assert_eq!(quiet.len(), 1, "one element plays");
+        (quiet.remove(0), events.last().map(|e| e.state.clone()))
+    };
+    let position = |state: &str| serde_json::from_str::<serde_json::Value>(state).unwrap()["t"].as_f64().unwrap();
+    for t in [0.34, 0.36] {
+        let ((node, change), _) = told(media, &[t]);
+        assert!(matches!(change, Quiet::Position(at) if at == t), "{t}");
+        media.untold(node);
+        let (_, change) = media.take_quiet_updates().remove(0);
+        assert!(matches!(change, Quiet::State(state) if position(&state) == t), "untold at {t}");
+    }
+    let ((_, change), event) = told(media, &[0.7, 0.72]);
+    assert_eq!(event.as_deref().map(position), Some(0.7), "a timeupdate");
+    assert!(matches!(change, Quiet::State(state) if position(&state) == 0.72), "after the event");
+    let ((_, change), _) = told(media, &[0.74]);
+    assert!(matches!(change, Quiet::Position(at) if at == 0.74), "after the state");
+}
+
 /// With no player host (the headless `EngineBuilder` default), play() rejects as before
 /// step 4 and nothing fires.
 #[test]
@@ -878,7 +912,7 @@ fn calls_that_wait_for_a_load_go_with_a_freed_element() {
     let host = page.host.as_ref().unwrap();
     let before = host.commands().len();
     let media = &mut view.media;
-    media.apply_calls(vec![(node, MediaCall::Load), (node, MediaCall::Play(true))], true);
+    media.apply_calls(vec![(node, MediaCall::Load { again: true, unheard: None }), (node, MediaCall::Play(true))], true);
     assert!(media.awaits_load());
     let gone = Document::new();
     media.sync(&gone, &[node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
@@ -888,6 +922,41 @@ fn calls_that_wait_for_a_load_go_with_a_freed_element() {
     assert!(!media.audible());
     let commands = &host.commands()[before..];
     assert!(!commands.iter().any(|c| c == "play") && commands.ends_with(&["destroy".into()]), "{commands:?}");
+}
+
+/// Two loads of an element that never had a source: nothing of them waits, and the play() after them has run.
+#[test]
+fn loads_with_no_source_do_not_wait() {
+    let mut page = Page::open(true);
+    page.run("document.body.appendChild(document.createElement('video'));");
+    page.settle();
+    let view = page.engine.views.get_mut(&page.view).unwrap();
+    let document = view.document.clone().unwrap();
+    let node = document.get_elements_by_tag_name("video")[0].id.raw();
+    let mut media = crate::media::MediaElements::default();
+    let load = |again| (node, MediaCall::Load { again, unheard: None });
+    media.apply_calls(vec![load(false), load(true), (node, MediaCall::Play(true))], true);
+    assert!(media.awaits_load());
+    media.sync(&document, &[node, node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
+    assert!(!media.awaits_load());
+    let kinds: Vec<&str> = media.take_events().iter().map(|e| e.kind).collect();
+    let at = |kind| kinds.iter().position(|k| *k == kind);
+    assert!(at("emptied").is_some() && at("emptied") < at("play"), "{kinds:?}");
+}
+
+/// Script's calls stay counted while many other videos come and go: another source after that is played.
+#[test]
+fn a_removed_video_is_played_again_after_many_others() {
+    let mut page = playing();
+    page.run("v.remove(); var others = []; for (var i = 0; i < 300; i++) { others.push(document.createElement('video')); document.body.appendChild(others[i]); }");
+    page.settle();
+    page.run("others.forEach(function (o) { o.remove(); });");
+    page.settle();
+    page.run("v.src = '/color-steps.mp4#2'; document.body.appendChild(v); log.play();");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+    assert_eq!(page.promises(), ["resolved", "resolved"]);
 }
 
 /// A page whose video plays, at 0.3 s.
