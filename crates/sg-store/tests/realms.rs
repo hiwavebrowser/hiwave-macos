@@ -154,3 +154,50 @@ fn realms_run_out() {
     }
     assert_eq!(store.new_realm(), None);
 }
+
+/// A method of one realm given an expression of another works as the language says: what the other realm changed
+/// counts, what this one changed does not, and what it makes is of the method's own realm. Chrome 148 answers the
+/// same with a frame's `RegExp`.
+#[test]
+fn a_regexp_of_another_realm_answers_to_its_own_prototype() {
+    for stress in [0, 1] {
+        let vm = Vm::new(HeapStore::new(8192, stress)).unwrap();
+        sg_builtins::install(&vm).unwrap();
+        let other = vm.new_realm().unwrap();
+        vm.with_realm(other, || sg_builtins::install(&vm)).unwrap();
+        vm.run_in_realm(other, vm.load(&compile_ok("function make(p, f) { return new RegExp(p, f); }")).unwrap()).unwrap();
+        {
+            let cx = vm.scope();
+            let (main, child) = (cx.at(intrinsic::GLOBAL), cx.realm_global(other).unwrap());
+            cx.define(main, cx.key("other").unwrap(), child, Attrs::DATA).unwrap();
+        }
+        let source = r"var log = [];
+            function all(r) {
+                return [r[Symbol.replace]('abcb', '[$1]'), 'abcb'.replace(r, function (m, b, at) { return at; }), 'abcb'.split(r), 'abcb'.match(r), 'abcb'.search(r)].join('|');
+            }
+            function use(name) { log.push(name + ' ' + all(/(b)/g) + ' ' + all(other.make('(b)', 'g'))); }
+            use('as made');
+            var made = 'abcb'.split(other.make('b')), theirs = other.make('b')[Symbol.split]('abcb');
+            log.push(made instanceof Array, theirs instanceof other.Array, theirs instanceof Array);
+            RegExp.prototype[Symbol.replace].call(other.make('(c)'), 'abcb', '');
+            log.push(RegExp.$1 + '/' + other.RegExp.$1);
+            var ours = RegExp.prototype.exec, exec = other.RegExp.prototype.exec;
+            other.RegExp.prototype.exec = function (s) { return null; };
+            use('their exec');
+            other.RegExp.prototype.exec = exec;
+            RegExp.prototype.exec = function (s) { return null; };
+            use('our exec');
+            RegExp.prototype.exec = ours;
+            Object.defineProperty(other.RegExp.prototype, 'flags', {get: function () { return ''; }, configurable: true});
+            use('their flags');
+            print(log.join('\n'));";
+        vm.run(vm.load(&compile_ok(source)).unwrap()).unwrap();
+        let (found, none) = ("a[b]c[b]|a1c3|a,b,c,b,|b,b|1", "abcb|abcb|abcb||-1");
+        // Without a `g` in the flags `replace` and `match` go on from `lastIndex`; `split` makes its own expression.
+        let first = "a[b]cb|abc3|a,b,c,b,||1";
+        let want = format!(
+            "as made {found} {found}\nfalse\ntrue\nfalse\nb/c\ntheir exec {found} {none}\nour exec {none} {found}\ntheir flags {found} {first}"
+        );
+        assert_eq!(vm.output().join("\n"), want, "stress {stress}");
+    }
+}
