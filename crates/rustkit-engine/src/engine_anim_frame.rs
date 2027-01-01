@@ -1228,6 +1228,8 @@ impl Engine {
                 }
             }
         }
+        // This build may have started a transition, and what it built of a moving element holds the value of now.
+        view.lay.note_kept_moving();
         *view.lay.script_unlaid.borrow_mut() = unlaid;
         view.lay.script_last_cooldown.set(None);
         let patched = if colors.len() == boxed.len() {
@@ -1331,10 +1333,12 @@ impl Engine {
             return miss("layout moved boxes");
         }
         copy_all_paint(Rc::make_mut(&mut laid), &fresh);
-        // Kept as `lay_out_document` keeps a build's tree: nothing animates (checked above).
+        // Kept as `lay_out_document` keeps a build's tree. Nothing animated before this build (checked above), which may
+        // have started transitions.
         if view.lay.want_script_unlaid.get() {
             view.lay.script_unlaid_animated.borrow_mut().clear();
             view.lay.script_unlaid_svg_moved.set(false);
+            view.lay.note_kept_moving();
             view.lay.script_unlaid_images.set(images);
             *view.lay.script_unlaid_around.borrow_mut() = Some(around);
             view.lay.script_unlaid_serial.set(view.lay.script_unlaid_serial.get() + 1);

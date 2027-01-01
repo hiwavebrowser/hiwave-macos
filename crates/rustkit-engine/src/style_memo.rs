@@ -545,7 +545,8 @@ pub(crate) fn note_retained_animating(node: rustkit_dom::NodeId, laid_over: u64)
     STYLE_MEMO.with(|m| {
         if let Some(memo) = m.borrow_mut().as_mut() {
             if memo.retained && memo.in_build.is_some() && laid_over != 0 {
-                memo.unsteady.insert(node, laid_over);
+                // Beside what it inherited from another's animation.
+                *memo.unsteady.entry(node).or_insert(0) |= laid_over;
             }
             if memo.retained && matches!(memo.in_build, Some(MemoUse::Replay | MemoUse::Verify)) {
                 memo.changed.insert(node);

@@ -927,6 +927,21 @@ impl ViewLayout {
         nodes
     }
 
+    /// What animates now has a box in the kept tree with a value of its way: added to what a build of a part builds
+    /// again. For a path that puts boxes into the kept tree and is not `LayoutCtx::lay_out_document`.
+    pub(crate) fn note_kept_moving(&self) {
+        let now = self.animated_now();
+        if !now.is_empty() {
+            let mut kept = self.script_unlaid_animated.borrow_mut();
+            kept.extend(now);
+            kept.sort_unstable();
+            kept.dedup();
+        }
+        if self.animations.borrow().svg_moving() {
+            self.script_unlaid_svg_moved.set(true);
+        }
+    }
+
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {
