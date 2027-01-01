@@ -727,6 +727,9 @@ impl<S: Store> Vm<S> {
         }
         let cx = Scope::open(self);
         let object = cx.root(self.to_object(value)?)?;
+        if let Some(state) = self.plain_for_in(&cx, object)? {
+            return Ok(state);
+        }
         let holder = cx.root(cx.peek(object))?;
         let (mut out_keys, mut pairs, mut prev_keys): (Vec<Key>, Vec<(Key, bool)>, Vec<Vec<Key>>) = Default::default();
         let mut seen: Option<HashSet<Key>> = None;
@@ -815,12 +818,7 @@ impl<S: Store> Vm<S> {
                 each.define(list, Key::Index(n as u32), rooted, Attrs::DATA)?;
             }
         }
-        let state = cx.object_with(cx.null(), Class::Ordinary, 4)?;
-        self.store.set_slot(cx.peek(state), 0, cx.peek(object));
-        self.store.set_slot(cx.peek(state), 1, cx.peek(list));
-        self.store.set_slot(cx.peek(state), 2, S::V::int32(0));
-        self.store.set_slot(cx.peek(state), 3, S::V::bool(has_proxy));
-        Ok(cx.peek(state))
+        self.for_in_state(&cx, object, list, has_proxy, None)
     }
 
     /// The next key of a `for-in` loop, or `None` at the end.
@@ -828,6 +826,9 @@ impl<S: Store> Vm<S> {
     pub(crate) fn for_in_next(&self, state: &Cell<S::V>) -> R<Option<S::V>> {
         if !state.get().is_object() {
             return Ok(None);
+        }
+        if let Some(name) = self.plain_for_in_next(state.get())? {
+            return Ok(Some(name));
         }
         let has_proxy = self.store.slot(state.get(), 3).as_bool().unwrap_or(false);
         loop {

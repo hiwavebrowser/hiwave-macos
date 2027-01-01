@@ -2,7 +2,9 @@
 use crate::iterator::Iteration;
 use crate::message::{complain, complain_after, key_text, nearest_in, refuse, register, unworded, wrong_value};
 use crate::{built, constructor, create_from, is_absent, kept, link, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Property, Refusal, Scope, Store, Word};
+use sg_vm::{
+    intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Property, Refusal, Scope, Store, Word, DESCRIPTOR_FIELDS,
+};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -118,7 +120,11 @@ pub(crate) fn to_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local<'s
     }
     let store = cx.store();
     let ordinary = cx.class(object) == Class::Ordinary;
+    let plain = cx.descriptor_fields(object)?;
     let field = |key: Key| -> Result<Option<Local<'s>>, Halt> {
+        if let Some(fields) = &plain {
+            return Ok(DESCRIPTOR_FIELDS.iter().position(|&field| field == key).and_then(|place| fields[place]));
+        }
         if ordinary {
             let o = cx.peek(object);
             if let Some((attrs, val, _)) = cx.own(object, key)? {
@@ -310,16 +316,29 @@ fn assign<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
         let scope = cx.child();
         let from = scope.to_object(source)?;
-        for key in scope.own_keys(from)? {
+        let listing = scope.listing(from, sg_vm::Listed::Copy);
+        let keys = match &listing {
+            Some(listing) => listing.keys().collect(),
+            None => scope.own_keys(from)?,
+        };
+        for (place, key) in keys.into_iter().enumerate() {
             let each = scope.child();
             each.charge(1)?;
-            let Some((attrs, value, _)) = each.own(from, key)? else { continue };
-            if attrs.enumerable() {
-                let v = own_value(&each, from, key, attrs, value)?;
-                let length = is_length(&each, to, key)? && is_writable(&each, to, key)?;
-                if !each.set_as(to, key, v, to)? {
-                    return Err(refused_assignment(&each, to, key, length));
-                }
+            // A setter of `to` may have changed `from` since it was listed: then it is asked, as one is that cannot be.
+            let listed = match &listing {
+                Some(listing) => each.listed(from, listing, place)?,
+                None => None,
+            };
+            let v = match listed {
+                Some(v) => v,
+                None => match each.own(from, key)? {
+                    Some((attrs, value, _)) if attrs.enumerable() => own_value(&each, from, key, attrs, value)?,
+                    _ => continue,
+                },
+            };
+            let length = is_length(&each, to, key)? && is_writable(&each, to, key)?;
+            if !each.set_as(to, key, v, to)? {
+                return Err(refused_assignment(&each, to, key, length));
             }
         }
     }
@@ -375,6 +394,20 @@ fn own_value<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, attrs:
 /// `EnumerableOwnProperties`.
 fn enumerable_own<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, listed: Listed) -> Out<'s> {
     let object = cx.to_object(value)?;
+    let (names, values) = (sg_vm::Listed::Names, sg_vm::Listed::Values);
+    match listed {
+        Listed::Keys => {
+            if let Some(listing) = cx.listing(object, names) {
+                return cx.array_of_names(&listing);
+            }
+        }
+        Listed::Values => {
+            if let Some(listing) = cx.listing(object, values) {
+                return cx.array_of_values(object, &listing);
+            }
+        }
+        Listed::Entries => {}
+    }
     let keys = cx.own_keys(object)?;
     let out = cx.array()?;
     let mut n = 0;
