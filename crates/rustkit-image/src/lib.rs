@@ -1207,6 +1207,18 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
 mod tests {
     use super::*;
 
+    /// A colour whose text after `#` has the length of a hex colour in bytes but not in characters is no hex
+    /// colour: it is read as any unknown colour is, and slicing it by bytes must not cut a character.
+    #[test]
+    fn a_hex_colour_that_is_not_ascii_is_an_unknown_colour() {
+        let unknown = parse_svg_color("nonsense");
+        for text in ["#\u{e9}1", "#a\u{e9}\u{e9}b", "%23a\u{e9}\u{e9}b", "#\u{e9}\u{e9}\u{e9}"] {
+            assert_eq!(parse_svg_color(text), unknown, "{text}");
+        }
+        assert_eq!(parse_svg_color("#f00"), (255, 0, 0, 255));
+        assert_eq!(parse_svg_color("#00ff00"), (0, 255, 0, 255));
+    }
+
     /// A PNG of a few bytes whose header declares `width` x `height`.
     fn png_that_says(width: u32, height: u32) -> Vec<u8> {
         fn crc(bytes: &[u8]) -> u32 {
