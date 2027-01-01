@@ -18,29 +18,31 @@ pub enum FocusChange {
     Of { rules: Vec<usize>, outline: Vec<usize> },
 }
 
-/// Tells the engine where the focus is now (a raw NodeId) and answers what that can restyle.
-pub type FocusMoves = Rc<dyn Fn(Option<usize>) -> FocusChange>;
+/// Tells the engine where the focus is now (a raw NodeId), or while it is nowhere, where it goes next, and answers what
+/// that can restyle.
+pub type FocusMoves = Rc<dyn Fn(Option<usize>, Option<usize>) -> FocusChange>;
 
 /// The attribute name in a [`MutationKind::FormValue`] record of an element the move can restyle.
 pub const FOCUS_RULES: &str = "focus";
 /// ... and of one that only gains or loses its outline.
 pub const FOCUS_OUTLINE: &str = "focus-outline";
 
-/// `focus(gen, id, ofEngine)`, null for nothing. Of a move of the engine's own only the place is noted.
+/// `focus(gen, id, ofEngine, nextGen, nextId)`, null for nothing. Of a move of the engine's own only the place is noted.
 pub(super) fn moved(h: &SharedDomHost, d: &DirtyMark, m: &RefCell<ScriptMutations>, l: &RefCell<MutationLog>, args: &[JsValue]) -> JsValue {
     let target = h.borrow().node(args).map(|n| n.id.raw());
     h.borrow_mut().focus_at = target;
     if !matches!(args.get(2), Some(JsValue::Boolean(true))) {
-        tell(h, d, Some(m), l, target);
+        let next = args.get(3..).and_then(|args| h.borrow().node(args).map(|n| n.id.raw()));
+        tell(h, d, Some(m), l, (target, next));
     }
     JsValue::Null
 }
 
-fn tell(h: &SharedDomHost, d: &DirtyMark, m: Option<&RefCell<ScriptMutations>>, l: &RefCell<MutationLog>, target: Option<usize>) {
+fn tell(h: &SharedDomHost, d: &DirtyMark, m: Option<&RefCell<ScriptMutations>>, l: &RefCell<MutationLog>, to: (Option<usize>, Option<usize>)) {
     let Some(moves) = h.borrow().focus_moves.clone() else {
         return;
     };
-    let (rules, outline) = match moves(target) {
+    let (rules, outline) = match moves(to.0, to.1) {
         FocusChange::Anything => {
             d.mark(DomDirty::Style, "focus", Logged::No);
             return;
@@ -94,7 +96,7 @@ impl DomHost {
         };
         host.borrow_mut().focus_at = None;
         if let Some(log) = log {
-            tell(host, dirty, None, &log, None);
+            tell(host, dirty, None, &log, (None, None));
         }
     }
 }

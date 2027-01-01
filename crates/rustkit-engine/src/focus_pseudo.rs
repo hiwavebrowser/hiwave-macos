@@ -17,6 +17,10 @@
 
 use super::*;
 
+/// First in a [`layout_ctx::ViewLayout::focus_chain`] without a focused element: while the old one hears `blur`, the
+/// focus is nowhere, and what holds the old one and the next keeps `:focus-within` (Chrome 148).
+const NOBODY: usize = usize::MAX;
+
 impl Engine {
     /// The page's focus moved to `target` (raw NodeId), or away (`None`):
     /// the chain the focus pseudo-classes match, and whether the focused
@@ -57,12 +61,17 @@ impl Engine {
         let view = self.views.get(&id)?;
         let (document, lay) = (view.document.clone()?, view.lay.clone());
         let nothing = || FocusChange::Of { rules: Vec::new(), outline: Vec::new() };
-        Some(Rc::new(move |target| {
+        Some(Rc::new(move |target, next| {
             // The sheets of shadow trees are not in the index asked here: the restyle after the task covers them.
             if document.has_shadow_roots() {
                 return nothing();
             }
-            let (chain, visible) = Self::focus_at(&lay, Some(&document), target);
+            let (mut chain, visible) = Self::focus_at(&lay, Some(&document), target);
+            if target.is_none() && next.is_some() {
+                let to = Self::focus_at(&lay, Some(&document), next).0;
+                let both = |raw: &usize| *raw != NOBODY && to.contains(raw);
+                chain = std::iter::once(NOBODY).chain(lay.focus_chain.borrow().iter().copied().filter(both)).collect();
+            }
             let before = (lay.focus_chain.replace(chain.clone()), lay.focus_visible.replace(visible));
             // The keys go with it, and the first focus of a text control gives it an edit state of what it shows.
             let keys = (lay.focused_node.get().map(|n| n.raw()), target.and_then(|raw| Self::keys_control(&document, raw)));
@@ -142,10 +151,11 @@ impl Engine {
         now: (&[usize], bool),
     ) -> Vec<(usize, usize)> {
         let mut changes = Vec::new();
-        for raw in Self::in_one_chain(before.0, now.0) {
+        for raw in Self::in_one_chain(before.0, now.0).into_iter().filter(|raw| *raw != NOBODY) {
             changes.extend(Self::pointer_changes(document, &reads.focus_within, raw));
         }
-        let (was, is) = (before.0.first().copied(), now.0.first().copied());
+        let focused = |chain: &[usize]| chain.first().copied().filter(|raw| *raw != NOBODY);
+        let (was, is) = (focused(before.0), focused(now.0));
         if was != is {
             for raw in [was, is].into_iter().flatten() {
                 changes.extend(Self::pointer_changes(document, &reads.focus, raw));

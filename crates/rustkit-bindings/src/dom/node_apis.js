@@ -427,17 +427,16 @@
     }
     // Every move goes through here. The engine hears of it at once, so a read in the same task sees the style it
     // brings; of a move of its own it restyles after its turn.
-    function hold(el, ofEngine) {
+    // `next`: what takes the focus after the events of the old element. What holds both keeps `:focus-within`.
+    function hold(el, ofEngine, next) {
         focused = el;
         moved = true;
-        var s = el && I.slotOf(el);
-        if (s) TELL(s.gen, s.id, ofEngine);
-        else TELL(null, null, ofEngine);
+        var s = el && I.slotOf(el), n = next && I.slotOf(next);
+        TELL(s ? s.gen : null, s ? s.id : null, ofEngine, n ? n.gen : null, n ? n.id : null);
     }
     function take(el, ofEngine) {
         var old = current();
-        hold(null, ofEngine);
-        if (old) { finishComposing(old); commit(old); fire(old, 'blur', el); fire(old, 'focusout', el); }
+        if (old) { hold(null, ofEngine, el); finishComposing(old); commit(old); fire(old, 'blur', el); fire(old, 'focusout', el); }
         hold(el, ofEngine);
         fire(el, 'focus', old);
         fire(el, 'focusin', old);
