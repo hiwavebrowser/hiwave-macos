@@ -425,21 +425,26 @@ impl ScriptFeed {
         let mut based = self.frozen_base.as_ref().is_some_and(|(first, _)| *first <= after);
         let mut under_way: Vec<(External, bool)> = self.ahead.iter().map(|(e, module, _)| (e.clone(), *module)).collect();
         let mut found = Vec::new();
-        document.traverse(|node| {
+        let mut nodes = vec![document.root().clone()];
+        while let Some(node) = nodes.pop() {
+            // What is in a template does not run, and Chrome does not fetch it ahead.
+            if node.tag_name() != Some("template") {
+                nodes.extend(node.children().into_iter().rev());
+            }
             if let (false, Some("base"), Some(href)) = (based, node.tag_name(), node.get_attribute("href")) {
                 base = base.join(href.trim()).unwrap_or_else(|_| base.clone());
                 based = true;
             }
             if node.tag_name() != Some("script") || node.get_attribute("src").is_none() {
-                return;
+                continue;
             }
-            let Some(entry) = ScriptEntry::of(node, &base, 0) else { return };
-            let Some(external) = entry.external() else { return };
+            let Some(entry) = ScriptEntry::of(&node, &base, 0) else { continue };
+            let Some(external) = entry.external() else { continue };
             match under_way.iter().position(|(e, module)| e == external && *module == entry.is_module) {
                 Some(at) => drop(under_way.swap_remove(at)),
                 None => found.push(entry),
             }
-        });
+        }
         self.fetcher.referrer = referrer;
         for entry in found {
             if self.ahead.len() >= MAX_CONCURRENT_SCRIPT_LOADS {

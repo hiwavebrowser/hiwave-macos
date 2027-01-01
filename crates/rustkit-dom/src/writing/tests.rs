@@ -202,6 +202,81 @@ fn what_a_script_did_to_the_page_stays() {
     assert_eq!(tree, format!("<html>(<head>() <body>(<hr>(<p id=a>(\"b\")) {text} <div>(\"x\" <p id=e>(\"new\" <!--own-->) <p id=g>(\"h\"))))"));
 }
 
+/// A script of the page that took a node from its parent: the node stays, whatever becomes of the parent.
+#[test]
+fn a_node_whose_parent_is_gone_stays_where_a_script_put_it() {
+    for written in ["<div>", "<!--"] {
+        let mut page = page("<body><hr>", "<ul><li id=a>b</ul><ol><li id=c>d<b>e</b></ol>--><p>f");
+        let id = |id: &str| page.doc.get_element_by_id(id).unwrap();
+        let (a, c) = (id("a"), id("c"));
+        let (list, other) = (a.parent().unwrap(), c.parent().unwrap());
+        a.remove_from_parent();
+        page.doc.body().unwrap().first_child().unwrap().append_child(a);
+        // This one is freed.
+        c.remove_from_parent();
+        other.remove_from_parent();
+        page.doc.body().unwrap().first_child().unwrap().append_child(c);
+        let freed = other.id;
+        drop((list, other));
+        assert!(page.doc.get_node(freed).is_none());
+        let tree = page.writes(&[written]).ends();
+        assert!(tree.contains("<hr>(<li id=a>(\"b\") <li id=c>(\"d\" <b>(\"e\")))"), "{written} {tree}");
+        assert_eq!(tree.matches("<li").count(), 2, "{written} {tree}");
+    }
+}
+
+fn dump_shadow(node: &Rc<Node>) -> String {
+    let inner = node.children().iter().map(dump_shadow).collect::<Vec<_>>().join(" ");
+    let shadow = node.shadow_root().map(|root| format!("#{}", dump_shadow(&root))).unwrap_or_default();
+    match &node.node_type {
+        NodeType::Element { tag_name, .. } => format!("<{tag_name}>{shadow}({inner})"),
+        NodeType::Text(text) => format!("{text:?}"),
+        NodeType::Comment(text) => format!("<!--{text}-->"),
+        _ => format!("({inner})"),
+    }
+}
+
+/// What the page has in a `<template shadowrootmode>` is in the shadow root, before the rest is read again and after.
+#[test]
+fn shadow_roots_of_the_page_keep_their_nodes() {
+    const ROOT: &str = "<template shadowrootmode=open>";
+    let rests = [
+        format!("<x-a>{ROOT}<p>b</p><slot></slot></template><i>c</i></x-a>d"),
+        format!("<x-a>{ROOT}b<x-b>{ROOT}<p>c<b>d</b></p><!--e--></template>f</x-b>g</template></x-a>h"),
+        format!("<x-a>{ROOT}<p>b</p>--><p>c</p></template></x-a>d"),
+        format!("<x-a>{ROOT}<table><tr><td>b</table>c</template>{ROOT}d</template></x-a>"),
+        format!("<x-a>{ROOT}<b><p>b</b>c</p></template>d</b>e</x-a>"),
+    ];
+    let whole = |text: &str| dump_shadow(Document::parse_html_scripted(text, true).unwrap().root());
+    for rest in &rests {
+        for text in ["", "x", "<div>", "<b>", "<p>", "<ul><li>", "</body>", "<i><b><p>"] {
+            let mut page = page("<body>", rest);
+            page.writes(&[text]).ends();
+            assert_eq!(dump_shadow(page.doc.root()), whole(&format!("<body><script>1</script>{text}{rest}")), "{text:?} {rest}");
+        }
+    }
+    // The comment takes in the host, and what is behind the comment stands in the page.
+    let mut page = page("<body>", &rests[2]);
+    page.writes(&["<!--"]).ends();
+    assert_eq!(dump_shadow(page.doc.root()), whole(&format!("<body><script>1</script><!--{}", rests[2])));
+}
+
+/// An open element that a script took out holds the scripts behind it. (Templates: the recorded pages.)
+#[test]
+fn a_script_in_an_element_that_was_taken_out_is_not_in_the_document() {
+    let mut page = page("<body>", "<script>2</script></div><script>3</script>");
+    let level = page.writing.enter(page.script);
+    page.writing.write("<div>");
+    page.writing.go_on();
+    let written = page.doc.body().unwrap().children()[1].clone();
+    assert_eq!(written.tag_name(), Some("div"));
+    written.remove_from_parent();
+    page.writing.leave(level);
+    assert!(page.writing.read_rest());
+    let places: Vec<bool> = (0..2).map(|_| matches!(page.writing.go_on(), Stop::Script(_)) && page.writing.place_is_connected()).collect();
+    assert_eq!(places, [false, true]);
+}
+
 /// A comment left open: the page has no such script any more, and says so.
 #[test]
 fn a_script_in_a_comment_is_swallowed() {

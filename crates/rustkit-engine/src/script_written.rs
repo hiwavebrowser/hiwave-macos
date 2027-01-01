@@ -121,7 +121,7 @@ impl Engine {
         }
         loop {
             let next = run.rest.pop_front()?;
-            if !bindings.is_script_swallowed(feed.node(next)) {
+            if !bindings.is_script_passed(feed.node(next)) {
                 return Some(next);
             }
             if let Some(view) = self.views.get(&id) {

@@ -9,6 +9,7 @@ use rustkit_dom::script_kind::{is_import_map, script_kind, ScriptKind};
 use rustkit_dom::writing::{Contents, Stop, Writing, Written as Change};
 use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_js::JsValue;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// What one document may write, whatever the time it takes: a script that writes without an end is stopped by the work.
@@ -55,6 +56,10 @@ pub(crate) struct Written {
     module_runs: bool,
     /// Topmost nodes that came and that the scripts have not been told of.
     came: Vec<usize>,
+    /// Scripts that the parser came to outside the document: they do not run unless a script puts them into it. The
+    /// scripts have not been told of `held`.
+    held: Vec<usize>,
+    outside: HashSet<usize>,
     changes: Vec<Change>,
     has_frames: bool,
     /// One of them listens to the wheel by an attribute.
@@ -73,6 +78,8 @@ impl Written {
             stopped: false,
             module_runs: false,
             came: Vec::new(),
+            held: Vec::new(),
+            outside: HashSet::new(),
             changes: Vec::new(),
             has_frames: false,
             hears_wheel: false,
@@ -119,8 +126,12 @@ impl Written {
             if !self.writing.has_place() {
                 self.writing.settle(false);
             }
-            // One in a template, or in a tree that a script took out, does not run.
-            let Some(node) = document.get_node(script).filter(|n| in_document(n, document)) else { continue };
+            if !self.writing.place_is_connected() {
+                self.held.push(script.raw());
+                self.outside.insert(script.raw());
+                continue;
+            }
+            let Some(node) = document.get_node(script) else { continue };
             let kind = script_kind(&node);
             let classic = matches!(kind, Some(ScriptKind::Classic { .. }));
             if self.writing.of_page(script) {
@@ -198,19 +209,12 @@ impl Written {
         let told = serde_json::json!({
             "script": script.map(|s| s.raw()),
             "came": std::mem::take(&mut self.came),
+            "held": std::mem::take(&mut self.held),
             "frames": std::mem::take(&mut self.has_frames),
             "changes": changes,
         });
         told.to_string()
     }
-}
-
-fn in_document(node: &Rc<Node>, document: &Document) -> bool {
-    let mut top = node.clone();
-    while let Some(parent) = top.parent() {
-        top = parent;
-    }
-    top.id == document.root().id
 }
 
 /// `writing(op, a)`, for `js/10_document_write.js`.
@@ -324,9 +328,11 @@ impl DomBindings {
         self.with_written(|written| std::mem::take(&mut written.waits_for_sheet)).unwrap_or(false)
     }
 
-    /// Whether the page's script `node` is no longer there: what was written before it took its text in.
-    pub fn is_script_swallowed(&self, node: usize) -> bool {
-        self.with_written(|written| written.writing.is_swallowed(NodeId::new(node))).unwrap_or(false)
+    /// Whether the page's script `node` does not run where the parser is now: what was written before it took its text in,
+    /// or it was not in the document when the parser came to it.
+    pub fn is_script_passed(&self, node: usize) -> bool {
+        let passed = |written: &mut Written| written.outside.contains(&node) || written.writing.is_swallowed(NodeId::new(node));
+        self.with_written(passed).unwrap_or(false)
     }
 
     /// While a module runs, a write is ignored as it is from an external script that the parser did not wait for.

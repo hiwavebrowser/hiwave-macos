@@ -227,7 +227,8 @@ impl Live {
     }
 
     fn node(&mut self, id: usize) -> Rc<Node> {
-        if let Some(node) = self.doc.get_node(NodeId::new(id)) {
+        let page = self.before.as_ref().map(|before| &before.doc);
+        if let Some(node) = self.doc.get_node(NodeId::new(id)).or_else(|| shadow_root_of(&self.doc, page?, id)) {
             return node;
         }
         let doc = &self.doc;
@@ -333,9 +334,23 @@ impl Live {
     /// Whether node `id` of the page is where the parse put it. If not a script took it from there, and it stays where that
     /// script put it.
     fn is_as_parsed(&self, id: usize, node: &Rc<Node>) -> bool {
-        let was = self.before.as_ref().and_then(|b| b.doc.get_node(NodeId::new(id))?.parent()).map(|p| p.id.raw());
-        let was = was.and_then(|was| self.doc.get_node(NodeId::new(was))).map(|was| self.home(was));
-        node.parent().is_some_and(|now| was.is_none_or(|was| was.id == now.id))
+        let Some(now) = node.parent() else { return false };
+        let Some(page) = self.before.as_ref().map(|before| &before.doc) else { return true };
+        let Some(was) = page.get_node(NodeId::new(id)).and_then(|n| n.parent()) else { return true };
+        let was = self.doc.get_node(was.id).map(|was| self.home(was)).or_else(|| shadow_root_of(&self.doc, page, was.id.raw()));
+        // No longer there: a script freed it, and has put the node where it is.
+        was.is_some_and(|was| was.id == now.id)
+    }
+
+    /// Whether `parent` is in the document, or in a shadow tree of it.
+    pub fn is_connected(&mut self, parent: Option<usize>) -> bool {
+        let Some(parent) = parent else { return true };
+        let parent = self.node(parent);
+        let mut top = self.home(parent);
+        while let Some(above) = top.parent().or_else(|| top.shadow_host()) {
+            top = above;
+        }
+        top.id == self.doc.root.id
     }
 
     /// Whether node `id` of the rest, which the parser just came to, is to go to `parent` before `next`: not if it is there.
@@ -449,7 +464,8 @@ impl Live {
             if was.is_some_and(|was| self.dropped.contains(&was)) {
                 continue;
             }
-            let was = was.map(|was| self.node(was)).map(|was| self.home(was));
+            let was = was.and_then(|was| self.doc.get_node(NodeId::new(was)).or_else(|| shadow_root_of(&self.doc, &before.doc, was)));
+            let was = was.map(|was| self.home(was));
             if let (Some(node), Some(was)) = (self.doc.get_node(*id), was) {
                 if is_child(&node, &was) {
                     node.remove_from_parent();
@@ -500,6 +516,14 @@ impl Live {
         }
         Some(self.meet(part.id.raw()))
     }
+}
+
+/// The shadow root in `doc` that template `id` of `page` became (`shadow::attach_declarative`): the template is gone, and
+/// what the page has in it is there.
+fn shadow_root_of(doc: &Document, page: &Document, id: usize) -> Option<Rc<Node>> {
+    let template = page.get_node(NodeId::new(id))?;
+    template.get_attribute("shadowrootmode").filter(|_| template.tag_name() == Some("template"))?;
+    doc.get_node(template.parent()?.id)?.shadow_root()
 }
 
 fn is_child(node: &Rc<Node>, parent: &Rc<Node>) -> bool {

@@ -8,6 +8,7 @@ export const files = {
   'writes.js': "document.write('<b id=w>w</b>'); log('wrote ' + !!document.getElementById('w'))",
   'slowtwo.js': "document.write('<S src=/geo.js?300></S><S src=/app.js?300></S>'); log('two')",
   'nest.js': "document.write('<S src=/two.js></S><i>'); log('nest')",
+  'back.js': "log('back'); document.body.append(kept)",
   'mod.js': "log('mod ' + document.readyState)",
 };
 const s = (code) => `<script>${code}</script>`;
@@ -99,6 +100,24 @@ export const cases = [
   ['a long text in many writes', '<body>' + s("document.write('<pre id=w>'); for (let i = 0; i < 20000; i++) document.write('0123456\u{1f600}9'); log([...w.childNodes].map((t) => t.data.length)); document.write('<b>'); w.textContent = ''") + '<i>i</i>'],
   ['a long text in a few writes', '<body>' + s("document.write('<pre id=w>'); for (const n of [60000, 10000, 200000, 3]) document.write('x'.repeat(n)); log([...w.childNodes].map((t) => t.data.length)); w.textContent = ''") + '<i>i</i>'],
   ['a long text in a style and a textarea', '<body>' + s("for (const t of ['style', 'textarea', 'title']) { document.write(`<${t}>`); for (let i = 0; i < 9000; i++) document.write('0123456789'); const e = document.querySelector(t); log([...e.childNodes].map((t) => t.data.length)); document.write(`</${t}>`); e.textContent = '' }") + '<i>i</i>'],
+  // Whether a script runs is decided when the parser comes to it.
+  ['a script of the page in a written template', '<body>' + s("document.write('<template id=w>')") + s("log('held')") + '<p>x</p></template>' + s("log('next ' + w.content.childNodes.length)")],
+  ['a deferred script of the page in a written template', '<body>' + s("document.write('<template id=w>')") + '<S defer src=/geo.js></S></template><S defer src=/tail.js></S>' + s("log('next ' + w.content.childNodes.length)")],
+  ['an async script of the page in a written template', '<body>' + s("document.write('<template id=w>')") + '<S async src=/geo.js></S></template><S src=/slow.js?200></S>' + s("log('next ' + w.content.childNodes.length)")],
+  ['a module of the page in a written template', '<body>' + s("document.write('<template id=w>')") + '<S type=module src=/mod.js></S><S type=module>log("m")</S></template>' + s("log('next ' + w.content.childNodes.length)")],
+  ['a written template that no end tag closes', '<body>' + s("document.write('<template id=w>')") + '<p>x</p>' + s("log('held')") + '<S src=/geo.js></S><S defer src=/tail.js></S><p>y'],
+  ['an open element that was taken out holds scripts', '<body><div id=a>' + s("document.write('<section id=w>'); w.remove()") + s("log('held')") + '<S defer src=/geo.js></S><S async src=/app.js></S><p>b</p></section>' + s("log('next ' + a.children.length)")],
+  ['held scripts are put into the page', '<body>' + s("document.write('<template id=w>')") + s("log('held')") + '<S src=/geo.js></S><S defer src=/tail.js></S></template>' + s("log('before'); document.body.append(w.content); log('after')") + s("log('next')")],
+  ['the element that holds scripts is put back', '<body>' + s("document.write('<section id=w>'); window.kept = w; kept.remove()") + s("log('held')") + '<S src=/geo.js></S></section>' + s("log('before'); document.body.append(kept); log('after')") + s("log('next')")],
+  ['the element that holds scripts is put back by a deferred script', '<body><S defer src=/back.js></S>' + s("document.write('<section id=w>'); window.kept = w; kept.remove()") + '<S defer src=/geo.js></S></section>' + s("log('next')")],
+  ['a written template in an open element', '<body>' + s("document.write('<div id=a>')") + s("document.write('<template id=w>')") + s("log('held')") + '</template>' + s("log('next ' + w.parentNode.id)") + '</div>' + s("log('last')")],
+  ['a declarative shadow root behind an open element', '<body>' + s("document.write('<div id=w>')") + '<x-a id=x><template shadowrootmode=open><p>hi</p><slot></slot></template><i>l</i></x-a>' + s("log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.innerHTML)")],
+  ['a shadow root in a shadow root behind an open element', '<body>' + s("document.write('<div id=w>')") + '<x-a id=x><template shadowrootmode=open>t<x-b><template shadowrootmode=open><p>hi<b>b</b></p><!--c--></template>m</x-b>u</template></x-a><p>c</p>' + s("log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.shadowRoot.querySelector('x-b').shadowRoot.innerHTML)")],
+  ['the template of a page behind an open element', '<body>' + s("document.write('<div id=w>')") + '<template id=t><p>hi</p><!--c--></template><i>i</i>' + s("log(t.parentNode.id + t.innerHTML)")],
+  ['scripts in a template are not fetched ahead', '<body>' + s("document.write('<S src=/slow.js?300></S><template id=w><S src=/geo.js></S><template><S src=/two.js></S></template><S src=/inl.js></S></template><S src=/app.js></S>'); log('w')") + s("log(w.content.childNodes.length)")],
+  ['a connectedCallback that writes', '<body>' + s("customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b id=w>' + this.id + '</b>'); log(!!document.getElementById('w')) } }); document.write('<p>1</p><x-a id=a></x-a><i>i</i>'); log('wrote')") + 'x'],
+  ['a connectedCallback that writes before a script', '<body>' + s("customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b>' + this.id + '</b><S>log(\"of the element\")</S>') } }); document.write('<x-a id=a></x-a><S>log(\"s\")</S><i>i</i>'); log('wrote')") + 'x'],
+  ['a constructor that writes', '<body>' + s("onerror = (m) => { log(m); return true }; customElements.define('x-a', class extends HTMLElement { constructor() { super(); document.write('<b>b</b>') } }); document.write('<x-a id=a>t</x-a><i>i</i>'); log('wrote ' + a.constructor.name)") + 'x'],
   ['an xml page', null],
 ];
 const tags = (t) => t.replace(/<S(?=[ >])/g, '<script').replace(/<\/S>/g, '</script>').replace(/createElement\('S'\)/g, "createElement('script')");

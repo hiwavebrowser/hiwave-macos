@@ -192,6 +192,14 @@ impl Writing {
         }
     }
 
+    /// Whether the script of the last stop is in the document for the parser. One in a template, or in an open element that a
+    /// script took out, is not, and does not run.
+    pub fn place_is_connected(&mut self) -> bool {
+        let Some(live) = &mut self.live else { return true };
+        let parent = live.current();
+        live.sink_mut().is_connected(parent)
+    }
+
     /// The parser waits for `script`, which was the last stop.
     pub fn block(&mut self, script: NodeId) {
         self.blocked = Some(script);

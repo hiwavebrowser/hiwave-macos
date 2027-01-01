@@ -4,7 +4,7 @@ What a script of the page writes goes into the parser at the place of that scrip
 script's next statement, and it is parsed as if the page's text had contained it: a tag cut in the middle goes on with the next
 call, an element left open holds what the page has behind the script, a comment left open swallows it.
 
-The recording of Chrome for Testing 148.0.7778.216 is `docs/diagnostics/2026-12-31/document_write` (`record.mjs`, 71 pages);
+The recording of Chrome for Testing 148.0.7778.216 is `docs/diagnostics/2026-12-31/document_write` (`record.mjs`; its pages are in `cases.mjs`);
 `document_write_tests.rs` in rustkit-engine loads each of them but the XHTML one, compares the log, the tree and the requests, and names those that differ (`GAPS`).
 
 ## The problem
@@ -25,8 +25,16 @@ HiWave parses a page as a whole and runs its scripts on the finished tree. So wh
    again. Where it makes the node that is already there, that node stays, with the text, attributes, listeners and the
    requests that it has; it only moves when its parent is another. What the second reading does not come across is taken out.
 
+Scripts of the page run when the parser comes to them, if they are in the document then. When the rest is read again, one that is
+then in a template, or in an open element that a script took out, does not run, and neither does it later: not with `defer`, not with
+`async`. It runs when a script puts it into the document (`HOOKS.scripts.created`), as in Chrome.
+
+A `<template shadowrootmode>` of the page is gone after the parse: for the second reading its place is the shadow root it became
+(`shadow_root_of`). Where a parent is gone for another reason, a script took the node from it, and the node stays.
+
 A page that writes nothing keeps its text until its last parser script has run, and pays for nothing else.
-The text is let go at `end_parser`: behind the last parser script, and when the load is cancelled or stopped.
+The bindings get the text when the page's scripts begin, and let it go at `end_parser`: behind the last parser script, and when the
+load is cancelled or stopped.
 
 ## Who runs a written script
 
@@ -41,7 +49,10 @@ The text is let go at `end_parser`: behind the last parser script, and when the 
 The engine's loop (`script_written.rs`) asks before each script of the page whether the parser is still behind something that
 was written. Written external scripts go through the page's own script fetch (`script_fetch.rs`): the same loader, shield,
 referrer, CORS and integrity checks. While the parser waits, the text that is not read is looked through for more scripts, and
-they are fetched at the same time.
+they are fetched at the same time, but for those in a template.
+
+A custom element's callbacks run before the script that stands behind it. What one of them writes goes behind all that is there
+already, and is read at once: a script that stands before it runs first.
 
 ## Limits
 
@@ -66,7 +77,8 @@ passed.
 - A write to the document of another window, `load_html` pages: `unsupported` too. Frames have their own `write`.
 - A node that a script appended to an element that was still open stands behind the page's rest, not in front of it.
 - Async scripts run after the others here, so one never runs while the parser waits.
-- Chrome calls a custom element's `connectedCallback` at its start tag; here it comes when the text is read up to the next script.
+- Chrome calls a custom element's constructor and `connectedCallback` at its start tag; here they come when the text is read up to the
+  next script, so a constructor can write, which throws in Chrome.
 - Chrome's parser stops at a stylesheet that is written in the body; here it goes on to the next script, which waits.
 - A written `<iframe>` has no `contentWindow` before the script is over, and `srcdoc` is not loaded.
 - `<template shadowrootmode>` in written text makes a plain template.

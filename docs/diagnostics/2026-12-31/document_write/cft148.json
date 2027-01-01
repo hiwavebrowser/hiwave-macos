@@ -11,6 +11,7 @@
   "writes.js": "document.write('<b id=w>w</b>'); log('wrote ' + !!document.getElementById('w'))",
   "slowtwo.js": "document.write('<script src=/geo.js?300><\\/script><script src=/app.js?300><\\/script>'); log('two')",
   "nest.js": "document.write('<script src=/two.js><\\/script><i>'); log('nest')",
+  "back.js": "log('back'); document.body.append(kept)",
   "mod.js": "log('mod ' + document.readyState)"
  },
  "pages": [
@@ -944,6 +945,205 @@
     "65530,24470"
    ],
    "tree": "…</head><body><script>for (const t of ['style', 'textarea', 'title']) { document.write(`<${t}>`); for (let i = 0; i < 9000; i++) document.write('0123456789'); const e = document.querySelector(t); log([...e.childNodes].map((t) => t.data.length)); document.write(`</${t}>`); e.textContent = '' }</script><style></style><textarea></textarea><title></title><i>i</i></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a script of the page in a written template",
+   "page": "<body><script>document.write('<template id=w>')</script><script>log('held')</script><p>x</p></template><script>log('next ' + w.content.childNodes.length)</script>",
+   "log": [
+    "next 2"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"><script>log('held')</script><p>x</p></template><script>log('next ' + w.content.childNodes.length)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a deferred script of the page in a written template",
+   "page": "<body><script>document.write('<template id=w>')</script><script defer src=/geo.js></script></template><script defer src=/tail.js></script><script>log('next ' + w.content.childNodes.length)</script>",
+   "log": [
+    "next 1",
+    "tail"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"><script defer=\"\" src=\"/geo.js\"></script></template><script defer=\"\" src=\"/tail.js\"></script><script>log('next ' + w.content.childNodes.length)</script></body></html>",
+   "asked": [
+    "/geo.js",
+    "/tail.js"
+   ]
+  },
+  {
+   "name": "an async script of the page in a written template",
+   "page": "<body><script>document.write('<template id=w>')</script><script async src=/geo.js></script></template><script src=/slow.js?200></script><script>log('next ' + w.content.childNodes.length)</script>",
+   "log": [
+    "slow",
+    "next 1"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"><script async=\"\" src=\"/geo.js\"></script></template><script src=\"/slow.js?200\"></script><script>log('next ' + w.content.childNodes.length)</script></body></html>",
+   "asked": [
+    "/slow.js?200",
+    "/geo.js"
+   ]
+  },
+  {
+   "name": "a module of the page in a written template",
+   "page": "<body><script>document.write('<template id=w>')</script><script type=module src=/mod.js></script><script type=module>log(\"m\")</script></template><script>log('next ' + w.content.childNodes.length)</script>",
+   "log": [
+    "next 2"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"><script type=\"module\" src=\"/mod.js\"></script><script type=\"module\">log(\"m\")</script></template><script>log('next ' + w.content.childNodes.length)</script></body></html>",
+   "asked": [
+    "/mod.js"
+   ]
+  },
+  {
+   "name": "a written template that no end tag closes",
+   "page": "<body><script>document.write('<template id=w>')</script><p>x</p><script>log('held')</script><script src=/geo.js></script><script defer src=/tail.js></script><p>y",
+   "log": [],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"><p>x</p><script>log('held')</script><script src=\"/geo.js\"></script><script defer=\"\" src=\"/tail.js\"></script><p>y</p></template></body></html>",
+   "asked": [
+    "/geo.js",
+    "/tail.js"
+   ]
+  },
+  {
+   "name": "an open element that was taken out holds scripts",
+   "page": "<body><div id=a><script>document.write('<section id=w>'); w.remove()</script><script>log('held')</script><script defer src=/geo.js></script><script async src=/app.js></script><p>b</p></section><script>log('next ' + a.children.length)</script>",
+   "log": [
+    "next 2"
+   ],
+   "tree": "…</head><body><div id=\"a\"><script>document.write('<section id=w>'); w.remove()</script><script>log('next ' + a.children.length)</script></div></body></html>",
+   "asked": [
+    "/geo.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "held scripts are put into the page",
+   "page": "<body><script>document.write('<template id=w>')</script><script>log('held')</script><script src=/geo.js></script><script defer src=/tail.js></script></template><script>log('before'); document.body.append(w.content); log('after')</script><script>log('next')</script>",
+   "log": [
+    "before",
+    "held",
+    "after",
+    "next",
+    "tail",
+    "geo"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w>')</script><template id=\"w\"></template><script>log('before'); document.body.append(w.content); log('after')</script><script>log('held')</script><script src=\"/geo.js\"></script><script defer=\"\" src=\"/tail.js\"></script><script>log('next')</script></body></html>",
+   "asked": [
+    "/geo.js",
+    "/tail.js"
+   ]
+  },
+  {
+   "name": "the element that holds scripts is put back",
+   "page": "<body><script>document.write('<section id=w>'); window.kept = w; kept.remove()</script><script>log('held')</script><script src=/geo.js></script></section><script>log('before'); document.body.append(kept); log('after')</script><script>log('next')</script>",
+   "log": [
+    "before",
+    "held",
+    "after",
+    "next",
+    "geo"
+   ],
+   "tree": "…</head><body><script>document.write('<section id=w>'); window.kept = w; kept.remove()</script><script>log('before'); document.body.append(kept); log('after')</script><section id=\"w\"><script>log('held')</script><script src=\"/geo.js\"></script></section><script>log('next')</script></body></html>",
+   "asked": [
+    "/geo.js"
+   ]
+  },
+  {
+   "name": "the element that holds scripts is put back by a deferred script",
+   "page": "<body><script defer src=/back.js></script><script>document.write('<section id=w>'); window.kept = w; kept.remove()</script><script defer src=/geo.js></script></section><script>log('next')</script>",
+   "log": [
+    "next",
+    "back",
+    "geo"
+   ],
+   "tree": "…</head><body><script defer=\"\" src=\"/back.js\"></script><script>document.write('<section id=w>'); window.kept = w; kept.remove()</script><script>log('next')</script><section id=\"w\"><script defer=\"\" src=\"/geo.js\"></script></section></body></html>",
+   "asked": [
+    "/back.js",
+    "/geo.js"
+   ]
+  },
+  {
+   "name": "a written template in an open element",
+   "page": "<body><script>document.write('<div id=a>')</script><script>document.write('<template id=w>')</script><script>log('held')</script></template><script>log('next ' + w.parentNode.id)</script></div><script>log('last')</script>",
+   "log": [
+    "next a",
+    "last"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=a>')</script><div id=\"a\"><script>document.write('<template id=w>')</script><template id=\"w\"><script>log('held')</script></template><script>log('next ' + w.parentNode.id)</script></div><script>log('last')</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a declarative shadow root behind an open element",
+   "page": "<body><script>document.write('<div id=w>')</script><x-a id=x><template shadowrootmode=open><p>hi</p><slot></slot></template><i>l</i></x-a><script>log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.innerHTML)</script>",
+   "log": [
+    "w<p>hi</p><slot></slot>|<i>l</i>"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=w>')</script><div id=\"w\"><x-a id=\"x\"><i>l</i></x-a><script>log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.innerHTML)</script></div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a shadow root in a shadow root behind an open element",
+   "page": "<body><script>document.write('<div id=w>')</script><x-a id=x><template shadowrootmode=open>t<x-b><template shadowrootmode=open><p>hi<b>b</b></p><!--c--></template>m</x-b>u</template></x-a><p>c</p><script>log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.shadowRoot.querySelector('x-b').shadowRoot.innerHTML)</script>",
+   "log": [
+    "wt<x-b>m</x-b>u|<p>hi<b>b</b></p><!--c-->"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=w>')</script><div id=\"w\"><x-a id=\"x\"></x-a><p>c</p><script>log(x.parentNode.id + x.shadowRoot.innerHTML + '|' + x.shadowRoot.querySelector('x-b').shadowRoot.innerHTML)</script></div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "the template of a page behind an open element",
+   "page": "<body><script>document.write('<div id=w>')</script><template id=t><p>hi</p><!--c--></template><i>i</i><script>log(t.parentNode.id + t.innerHTML)</script>",
+   "log": [
+    "w<p>hi</p><!--c-->"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=w>')</script><div id=\"w\"><template id=\"t\"><p>hi</p><!--c--></template><i>i</i><script>log(t.parentNode.id + t.innerHTML)</script></div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "scripts in a template are not fetched ahead",
+   "page": "<body><script>document.write('<scr\\ipt src=/slow.js?300><\\/script><template id=w><scr\\ipt src=/geo.js><\\/script><template><scr\\ipt src=/two.js><\\/script></template><scr\\ipt src=/inl.js><\\/script></template><scr\\ipt src=/app.js><\\/script>'); log('w')</script><script>log(w.content.childNodes.length)</script>",
+   "log": [
+    "w",
+    "slow",
+    "app",
+    "3"
+   ],
+   "tree": "…</head><body><script>document.write('<scr\\ipt src=/slow.js?300><\\/script><template id=w><scr\\ipt src=/geo.js><\\/script><template><scr\\ipt src=/two.js><\\/script></template><scr\\ipt src=/inl.js><\\/script></template><scr\\ipt src=/app.js><\\/script>'); log('w')</script><script src=\"/slow.js?300\"></script><template id=\"w\"><script src=\"/geo.js\"></script><template><script src=\"/two.js\"></script></template><script src=\"/inl.js\"></script></template><script src=\"/app.js\"></script><script>log(w.content.childNodes.length)</script></body></html>",
+   "asked": [
+    "/slow.js?300",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "a connectedCallback that writes",
+   "page": "<body><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b id=w>' + this.id + '</b>'); log(!!document.getElementById('w')) } }); document.write('<p>1</p><x-a id=a></x-a><i>i</i>'); log('wrote')</script>x",
+   "log": [
+    "in a",
+    "true",
+    "wrote"
+   ],
+   "tree": "…</head><body><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b id=w>' + this.id + '</b>'); log(!!document.getElementById('w')) } }); document.write('<p>1</p><x-a id=a></x-a><i>i</i>'); log('wrote')</script><p>1</p><x-a id=\"a\"></x-a><i>i</i><b id=\"w\">a</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a connectedCallback that writes before a script",
+   "page": "<body><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b>' + this.id + '</b><scr\\ipt>log(\"of the element\")<\\/script>') } }); document.write('<x-a id=a></x-a><scr\\ipt>log(\"s\")<\\/script><i>i</i>'); log('wrote')</script>x",
+   "log": [
+    "in a",
+    "s",
+    "of the element",
+    "wrote"
+   ],
+   "tree": "…</head><body><script>customElements.define('x-a', class extends HTMLElement { connectedCallback() { log('in ' + this.id); document.write('<b>' + this.id + '</b><scr\\ipt>log(\"of the element\")<\\/script>') } }); document.write('<x-a id=a></x-a><scr\\ipt>log(\"s\")<\\/script><i>i</i>'); log('wrote')</script><x-a id=\"a\"></x-a><script>log(\"s\")</script><i>i</i><b>a</b><script>log(\"of the element\")</script>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a constructor that writes",
+   "page": "<body><script>onerror = (m) => { log(m); return true }; customElements.define('x-a', class extends HTMLElement { constructor() { super(); document.write('<b>b</b>') } }); document.write('<x-a id=a>t</x-a><i>i</i>'); log('wrote ' + a.constructor.name)</script>x",
+   "log": [
+    "Uncaught ",
+    "wrote HTMLUnknownElement"
+   ],
+   "tree": "…</head><body><script>onerror = (m) => { log(m); return true }; customElements.define('x-a', class extends HTMLElement { constructor() { super(); document.write('<b>b</b>') } }); document.write('<x-a id=a>t</x-a><i>i</i>'); log('wrote ' + a.constructor.name)</script><x-a id=\"a\">t</x-a><i>i</i>x</body></html>",
    "asked": []
   },
   {

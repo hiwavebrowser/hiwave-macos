@@ -1226,7 +1226,6 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
-            bindings.set_page_text(html);
             // A film or a song they asked for plays, with its sound.
             if by_user && shown == DocumentType::Media {
                 bindings.notify_user_activation();
@@ -1447,6 +1446,10 @@ impl Engine {
         // took, including a fetch that outlasted the subresources, does
         // not spend it.
         if let Some(feed) = scripts {
+            // Not before: a load that was left has no use for its text.
+            if let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) {
+                bindings.set_page_text(html);
+            }
             let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
             self.run_page_scripts(
                 id,

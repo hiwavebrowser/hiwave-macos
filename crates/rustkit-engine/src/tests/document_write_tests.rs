@@ -26,6 +26,7 @@ const GAPS: &[(&str, &str)] = &[
     ("a custom element", "its callbacks come when the text is read up to the next script"),
     ("a frame", "`srcdoc` is not loaded here, and a frame's window is there once the script is over"),
     ("prefers the base", "Chrome also fetches a wrong address, looking ahead from the one the page then changes"),
+    ("a constructor that writes", "the element is there before its constructor runs, which may write then"),
     ("a timer while a script is out", DOCUMENT_IS_PARSED),
     ("a listener of DOMContentLoaded", DOCUMENT_IS_PARSED),
     ("a listener of load", DOCUMENT_IS_PARSED),
