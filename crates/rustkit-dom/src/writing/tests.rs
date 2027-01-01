@@ -328,3 +328,20 @@ fn long_pages_take_no_longer_than_they_are_long() {
     assert_eq!(all(&page.doc).iter().filter(|n| n.tag_name() == Some("li")).count(), 60_000);
     assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
 }
+
+/// As Chrome cuts it, so that many small writes do not copy all that was written before each time.
+#[test]
+fn long_text_is_cut_into_nodes() {
+    let lengths = |writes: &[&str]| {
+        let mut page = page("<body>", "<i>");
+        page.writes(writes);
+        let body = page.doc.body().unwrap();
+        let texts = body.children().into_iter().filter_map(|n| match &n.node_type {
+            NodeType::Text(text) => Some(text.encode_utf16().count()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>()
+    };
+    assert_eq!(lengths(&["0123456\u{1f600}9"; 20_000]), [65_530, 65_530, 65_530, 3_410]);
+    assert_eq!(lengths(&[&"x".repeat(60_000), &"x".repeat(10_000), &"x".repeat(200_000), "xxx"]), [60_000, 10_000, 65_536, 65_536, 65_536, 3_395]);
+}

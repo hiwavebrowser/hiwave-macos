@@ -202,6 +202,18 @@ fn written_scripts_are_fetched_side_by_side() {
     assert!((400..790).contains(&took), "the two took {took} ms");
 }
 
+/// The rest of the page is read again inside the element that was written: its nodes stay, and what they asked for.
+#[test]
+fn nothing_is_asked_for_twice_when_the_rest_of_the_page_moves() {
+    let mut page = load(
+        "<body><img id=before src=/0.png><script>var was = [before]</script><script src=/w.js></script><img id=i src=/i.png>\
+         <link rel=stylesheet href=/s.css><script src=/a.js></script>",
+        &[("w.js", "was.push(i); i.title = 't'; document.write('<div id=w>')"), ("a.js", "log(i.parentNode.id + (i === was[1]) + i.title)")],
+    );
+    assert_eq!(page.log(), "wtruet");
+    assert_eq!(page.asked(), ["/0.png", "/a.js", "/i.png", "/s.css", "/w.js"]);
+}
+
 /// A written `<meta name=referrer>` and a written `<base>` hold for the scripts written behind them.
 #[test]
 fn a_written_referrer_policy_holds_for_written_scripts() {
