@@ -107,7 +107,7 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[(&str, u64)]) -> (String, u
         }
     }
     let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
-    let read = engine.execute_script(view, "var s = getComputedStyle(a); s.opacity + s.color + s.backgroundColor + s.fill").expect("read");
+    let read = engine.execute_script(view, "var s = getComputedStyle(a); s.opacity + s.color + s.backgroundColor + s.fill + getComputedStyle(a, '::before').color + getComputedStyle(a, '::after').color").expect("read");
     let spliced = splices_for_test().0 - before;
     set_retained_styles_for_test(None);
     (format!("{read}\n{}", painted.join("\n")), spliced)
@@ -182,4 +182,24 @@ fn an_element_without_a_box_reads_the_frame() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A pseudo-element that takes its element's colour reads what a frame made of it, in every mode. One with a colour of
+/// its own keeps it.
+#[test]
+fn a_pseudo_element_reads_the_frame_of_its_element() {
+    let page = "<style>#a{transition:color .2s}#a::before{content:'b'}#a::after{content:'c';color:rgb(0,0,7)}</style><div id=a>menu</div>";
+    for mode in [RetainedStyles::Off, RetainedStyles::Boxes] {
+        let (read, _) = end_of(mode, page, &[("a.style.color = 'rgb(200,0,0)'", 320)]);
+        let read = read.lines().next().unwrap_or_default();
+        assert!(read.ends_with("rgb(200, 0, 0)rgb(0, 0, 7)\")"), "{mode:?}: {read}");
+    }
+}
+
+/// The last frame of a transition paints the value itself, not one that a rounding made of it.
+#[test]
+fn a_transition_ends_at_its_very_end_value() {
+    let page = "<style>#a{transition:opacity .2s linear}</style><div id=a>menu</div>";
+    let (shown, _) = end_of(RetainedStyles::Off, page, &[("a.style.opacity = '0.4'", 320)]);
+    assert!(shown.contains("PushOpacity(0.4)"), "{shown}");
 }
