@@ -43,7 +43,7 @@ fn the_library_is_built_while_the_heap_moves() {
     });
     against_recorded_at("GLOBAL", "GLOBAL", with_help(GLOBAL), equal, &[1], |stress| {
         let engine = SgEngine::over(HeapStore::with_seed(REGISTERS, stress, 1));
-        BUILT[1].fetch_add(usize::from(collections_of_browsers(&engine) > 1000), Ordering::Relaxed);
+        BUILT[1].fetch_add(usize::from(collections_of_browsers(engine.store()) > 1000), Ordering::Relaxed);
         engine
     });
     if std::env::var("SG_CORPUS_DIR").is_err() {

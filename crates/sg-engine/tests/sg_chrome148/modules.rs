@@ -29,7 +29,10 @@ fn modules_as_chrome(list: &'static str, programs: Vec<String>) {
             for stress in [0, 1] {
                 let model = in_simple_store(stress).try_run_modules(&files(source));
                 let browsers = in_browsers_store(stress * NOW_AND_THEN).try_run_modules(&files(source));
-                for (store, got) in [("Model", model), ("HeapStore", browsers)] {
+                let compiled = (MACHINE_CODE && stress == 0)
+                    .then(|| in_browsers_store(0).compiling_at_first_call().try_run_modules(&files(source)));
+                let all = [("Model", Some(model)), ("HeapStore", Some(browsers)), ("HeapStore, compiled at the first call", compiled)];
+                for (store, got) in all.into_iter().filter_map(|(store, got)| Some((store, got?))) {
                     if got.as_ref() != Ok(&want) {
                         bad.push(format!("--- {store}, stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
                     }

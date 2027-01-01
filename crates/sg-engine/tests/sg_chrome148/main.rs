@@ -166,11 +166,12 @@ fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&st
     against_recorded_in_browsers_store(list, file, programs, agree, stresses);
 }
 
-/// On the store of the browser. Where there is machine code, a list about a short way runs a second time with each
-/// function compiled at its first call: most programs are too short to come to that by themselves.
+/// On the store of the browser. Where there is machine code, each list runs a second time with every function compiled at
+/// its first call: most programs are too short to come to that by themselves. Only a list about a short way collects then.
 fn against_recorded_in_browsers_store(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
     against_recorded_at(list, file, programs.clone(), agree, stresses, in_browsers_store);
-    if MACHINE_CODE && about_a_short_way(list) {
+    if MACHINE_CODE {
+        let stresses = if about_a_short_way(list) { stresses } else { &[0] };
         against_recorded_at(list, file, programs, agree, stresses, |stress| in_browsers_store(stress).compiling_at_first_call());
     }
 }
@@ -223,8 +224,8 @@ fn in_simple_store(stress: u32) -> SgEngine {
 }
 
 /// How often each store has collected so far.
-fn collections_of_browsers(engine: &SgEngine<HeapStore>) -> u64 {
-    let counted = engine.store().counters();
+fn collections_of_browsers(store: &HeapStore) -> u64 {
+    let counted = store.counters();
     counted.collections_young + counted.collections_old
 }
 
@@ -233,10 +234,13 @@ fn collections_begin_with_the_program() {
     on_script_thread(|| {
         let program = [("m.js", "var a = []; for (var i = 0; i < 50; i++) a.push({ i }); print(a.length);")];
         let (simple, browsers) = (in_simple_store(1), in_browsers_store(1));
-        assert_eq!((simple.store().collections(), collections_of_browsers(&browsers)), (0, 0), "while the library was built");
+        let bare = (Model::new(REGISTERS, 1).collections(), collections_of_browsers(&HeapStore::with_seed(REGISTERS, 1, 1)));
+        let built = (simple.store().collections(), collections_of_browsers(browsers.store()));
+        assert_eq!(built, bare, "the library was built without any");
         assert_eq!(simple.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
         assert_eq!(browsers.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
-        assert!(simple.store().collections() > 50 && collections_of_browsers(&browsers) > 50, "one at every allocation");
+        let ran = (simple.store().collections(), collections_of_browsers(browsers.store()));
+        assert!(ran.0 > built.0 + 50 && ran.1 > built.1 + 50, "one at every allocation: {built:?}, then {ran:?}");
     });
 }
 
