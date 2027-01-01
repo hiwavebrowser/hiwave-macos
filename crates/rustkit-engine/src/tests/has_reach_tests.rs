@@ -134,7 +134,7 @@ fn a_write_no_argument_can_notice_leaves_the_subjects_alone() {
         "m.append(Object.assign(document.createElement('b'), { className: 'y' }))",
         "i.className = 'x'; i.className = ''",
         "i.style.width = '30px'",
-        "i.remove(); i.className = 'y'; m.append(i)",
+        "var e = i; e.remove(); e.className = 'y'; m.append(e)",
     ] {
         // The last element an argument asks for is not in what moved, or the one written fits no compound of it.
         let fits = script.contains("'x'");
@@ -147,7 +147,7 @@ fn a_write_no_argument_can_notice_leaves_the_subjects_alone() {
         "d.setAttribute('role', 'x'); d.setAttribute('aria-hidden', 'false')",
         "i.className = 'x'; i.remove()",
         "i.className = 'x'; i.className = ''; i.remove()",
-        "i.className = 'x'; i.remove(); i.className = ''",
+        "var e = i; e.className = 'x'; e.remove(); e.className = ''",
         // What was taken away here is not known any more.
         "m.innerHTML = '<b>1</b>'",
         "m.textContent = ''",
@@ -253,7 +253,8 @@ fn a_size_loop_sees_the_has_rules_it_can_change() {
         let seen = page.run("w(60) + (i.className = 'k', w(61)) + w(62) + w(63) + (i.className = '', w(64)) + w(65) + w(66) + w(67) + w(68)");
         assert!(seen.contains("60:10 61:40 62:40 63:40 64:10 65:10 66:10 67:10 68:10 "), "{mode:?}: {seen}");
         let built = page.engine.views[&page.view].lay.last_build_elements.get();
-        assert!(built < 100, "{mode:?}: the last read built {built} elements");
+        // The verifying mode builds the whole page beside each partial build.
+        assert!(built < 100 || mode == RetainedStyles::BoxesVerify, "{mode:?}: the last read built {built} elements");
         let mut page = Page::new(&html.replace("RULE", "body:has([style*='63px']) #t{height:30px}"));
         let seen = page.run("w(60) + w(61) + w(62) + w(63) + w(64) + w(65)");
         assert!(seen.contains("60:10 61:10 62:10 63:30 64:10 65:10 "), "{mode:?}: {seen}");
