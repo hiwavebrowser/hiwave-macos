@@ -104,6 +104,7 @@ impl<S: Store> Vm<S> {
         for id in populated.drain(..) {
             self.functions.get(id).clear_ic(epoch);
         }
+        self.keyed_ways.clear();
         self.ic_epoch.set(epoch);
     }
 
@@ -265,8 +266,17 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
+            let awake = self.keyed_ways.awake();
+            if awake {
+                if let Some(v) = self.keyed_way_get(r[usize::from(o)].get(), &r[usize::from(k)]) {
+                    return Ok(v);
+                }
+            }
             let v = self.get_elem_noted(op, r, at, o, k)?;
             self.sync_all_ics();
+            if awake {
+                self.keyed_way_note_get(r[usize::from(o)].get(), &r[usize::from(k)]);
+            }
             if let Some(plan) = self.store.ic_plan_keyed_get(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
@@ -317,8 +327,19 @@ impl<S: Store> Vm<S> {
                     }
                 }
             }
+            let awake = self.keyed_ways.awake();
+            if awake && self.keyed_way_set(r[usize::from(o)].get(), &r[usize::from(k)], r[usize::from(a)].get()) {
+                return Ok(());
+            }
+            let before = if awake { self.keyed_way_before_set(r[usize::from(o)].get(), &r[usize::from(k)]) } else { None };
+            let epoch_before = self.store.shape_epoch();
             self.set_elem_noted(op, r, at, o, k, a, strict)?;
             self.sync_all_ics();
+            match before.filter(|_| self.store.shape_epoch() == epoch_before) {
+                Some(before) => self.keyed_way_note_set(r[usize::from(o)].get(), before),
+                None if awake => self.keyed_ways.spent_one(),
+                None => {}
+            }
             if let Some(plan) = self.store.ic_plan_keyed_set(r[usize::from(o)].get(), r[usize::from(k)].get()) {
                 if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                     let mut bucket = cell.get();
