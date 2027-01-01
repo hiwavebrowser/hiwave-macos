@@ -1331,6 +1331,9 @@ mod media_mse_start_gap_tests;
 #[path = "tests/media_mse_switch_tests.rs"]
 mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/root_and_rect_tests.rs"]
+mod root_and_rect_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
