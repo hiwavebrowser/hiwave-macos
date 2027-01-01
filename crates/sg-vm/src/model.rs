@@ -209,7 +209,10 @@ pub struct Model {
     top: Cell<usize>,
     pending: Cell<Value>,
     heap: RefCell<Heap>,
-    stress: u32,
+    stress: Cell<u32>,
+    /// What `hold_stress` put aside.
+    #[cfg(feature = "hold-stress")]
+    held_stress: Cell<u32>,
     /// Objects made so far: the next one's `identity`.
     made: Cell<u64>,
     table_most: u32,
@@ -235,7 +238,9 @@ impl Model {
                 bytes_limit: 1 << 26,
                 ..Heap::default()
             }),
-            stress,
+            stress: Cell::new(stress),
+            #[cfg(feature = "hold-stress")]
+            held_stress: Cell::new(stress),
             made: Cell::new(0),
             table_most: Room::MOST,
             lent: Cell::new(0),
@@ -258,6 +263,17 @@ impl Model {
     /// Lets `put_element` do what its contract allows. It is off at first, so that a test can run a program both ways.
     pub fn put_elements(&self, puts: bool) {
         self.puts_elements.set(puts);
+    }
+
+    /// Forces no collection until [`Model::begin_stress`], so that a test need not build the library under them.
+    #[cfg(feature = "hold-stress")]
+    pub fn hold_stress(&self) {
+        self.held_stress.set(self.stress.replace(0));
+    }
+
+    #[cfg(feature = "hold-stress")]
+    pub fn begin_stress(&self) {
+        self.stress.set(self.held_stress.get());
     }
 
     pub fn collections(&self) -> u64 {
@@ -288,7 +304,7 @@ impl Model {
         let due = {
             let mut heap = self.heap.borrow_mut();
             heap.allocations += 1;
-            self.stress > 0 && heap.allocations % u64::from(self.stress) == 0 || heap.objects.len() >= heap.limit
+            self.stress.get() > 0 && heap.allocations % u64::from(self.stress.get()) == 0 || heap.objects.len() >= heap.limit
         };
         if due {
             self.collect();
@@ -328,7 +344,7 @@ impl Model {
     /// For a method that may allocate in another store: whoever keeps a value across it without a root is found here.
     fn collect_if_stressed(&self) {
         debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
-        if self.stress > 0 {
+        if self.stress.get() > 0 {
             self.collect();
         }
     }
