@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const NEAR: f64 = 0.25;
 
 /// What is still asked back, or waits to be, is not left to the output when it is so near to what is heard:
-/// it would be heard before the answer.
+/// it would be heard before the answer. In seconds of the clock on the wall.
 const LATE: f64 = 0.25;
 
 /// An output that does not answer for so long is given up, for a new one.
@@ -77,8 +77,8 @@ pub(crate) struct SoundQueue {
 
 impl SoundQueue {
     /// The start of each step. `cut`: sound from there on is not the page's any more; `t`: the position;
-    /// `fed_to`: where the queue ends; `plays`: the output is heard.
-    pub(crate) fn step(&mut self, out: &impl Output, cut: Option<f64>, t: f64, fed_to: &mut f64, plays: bool) -> Queue {
+    /// `fed_to`: where the queue ends; `rate`: how fast the output is heard, 0 if it is not.
+    pub(crate) fn step(&mut self, out: &impl Output, cut: Option<f64>, t: f64, fed_to: &mut f64, rate: f64) -> Queue {
         while self.buffers.front().is_some_and(|b| b.1 < t - 0.5) {
             self.buffers.pop_front();
         }
@@ -89,7 +89,8 @@ impl SoundQueue {
                 None if asked.since.elapsed() > ANSWER => return Queue::Lost,
                 None => {
                     let gone = self.gone.filter(|at| at < fed_to);
-                    let soon = gone.into_iter().chain((!asked.emptied).then_some(asked.at)).any(|at| at < heard + LATE);
+                    let late = heard + LATE * rate.max(1.0);
+                    let soon = gone.into_iter().chain((!asked.emptied).then_some(asked.at)).any(|at| at < late);
                     return if soon { Queue::Refill } else { Queue::Goes };
                 }
                 Some(went) => {
@@ -106,7 +107,7 @@ impl SoundQueue {
         };
         // The buffer that plays there goes as a whole; what of it is still the page's is queued again.
         let at = self.buffers.iter().find(|b| b.1 > gone + 1e-6).map_or(gone, |b| b.0);
-        if !plays || at < heard + NEAR {
+        if rate == 0.0 || at < heard + NEAR {
             return Queue::Refill;
         }
         self.asked = Some(Asked { answer: out.cut_from(at), at, since: Instant::now(), emptied: false });

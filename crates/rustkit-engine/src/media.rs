@@ -979,7 +979,7 @@ impl MediaElements {
             let cut = cut(*id, t);
             let queue = audio.as_mut().map(|a| {
                 let plays = a.running && a.starting.is_none() && !a.unheard && a.out.rendering();
-                a.queue.step(&*a.out, cut, t, &mut a.fed_to, plays)
+                a.queue.step(&*a.out, cut, t, &mut a.fed_to, if plays { f64::from(a.rate) } else { 0.0 })
             });
             if queue == Some(Queue::Lost) {
                 *audio = None;
