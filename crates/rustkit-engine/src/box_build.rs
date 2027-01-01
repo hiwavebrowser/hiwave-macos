@@ -119,7 +119,7 @@ impl layout_ctx::LayoutCtx {
                     // Transitions: start what this cascade's changes call for
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
-                    let may_animate = self.animate_style_layout(node.id.raw(), &mut style, stylesheets);
+                    let may_animate = self.animate_style_layout(node, &mut style, stylesheets);
                     // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
@@ -173,6 +173,7 @@ impl layout_ctx::LayoutCtx {
                     return LayoutBox::new(BoxType::Block, style_memo::display_none_box_style());
                 }
 
+                self.note_shown(node);
                 // CSS Display 3 §2.7 / CSS 2.1 §9.7: blockify flex/grid items, floats, abspos, and root.
                 let (out_of_flow, floated, is_item) =
                     style_memo::blockify_box_style(&mut style, parent_style, &tag_lower);
@@ -447,8 +448,12 @@ impl layout_ctx::LayoutCtx {
                     } else if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
                         // #1840 R2: a restyle keeps the notes it does not walk, and these may be
                         // stale under the svg it built. Forgotten, a read finds paint rows alone and
-                        // asks for the walk again.
-                        self.forget_hidden_notes(node);
+                        // asks for the walk again. Only a read leaves any.
+                        self.with_building_lay(|lay| {
+                            if lay.hidden_styles.held.get() {
+                                lay.forget_hidden_notes(node);
+                            }
+                        });
                     }
                     let attr_px = |name: &str| {
                         attributes
@@ -975,7 +980,7 @@ impl layout_ctx::LayoutCtx {
                 // as the element's are.
                 let key = animations::pseudo_key(node.id.raw(), "::before");
                 if let Some(style) = before_style.as_mut() {
-                    self.animate_style(key, style, stylesheets);
+                    self.animate_style(node, key, style, stylesheets);
                 }
                 self.note_pseudo_style(node.id.raw(), "::before", before_style.as_ref(), &layout_box.style);
                 if let Some(before_box) = before_style
@@ -1395,7 +1400,7 @@ impl layout_ctx::LayoutCtx {
                 // as the element's are.
                 let key = animations::pseudo_key(node.id.raw(), "::after");
                 if let Some(style) = after_style.as_mut() {
-                    self.animate_style(key, style, stylesheets);
+                    self.animate_style(node, key, style, stylesheets);
                 }
                 self.note_pseudo_style(node.id.raw(), "::after", after_style.as_ref(), &layout_box.style);
                 if let Some(after_box) = after_style

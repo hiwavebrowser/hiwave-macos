@@ -598,20 +598,25 @@ pub struct IpcMessage {
 /// IPC callback type for handling messages from JavaScript.
 pub type IpcCallback = Box<dyn Fn(IpcMessage) + Send + Sync>;
 
-/// YAHOO-Y1: a view's flags for the styles of elements with no box under
-/// a `display: none` ancestor or in `<head>`, shared by the engine and the
-/// bindings. A build styles those subtrees only when the page reads them.
+/// A computed read of an element in a hidden part of the page that no build styled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HiddenRead {
+    /// The topmost element of the hidden part (raw NodeId): the `display: none` element, or `<head>`.
+    pub root: usize,
+    /// The element read. `<head>` itself is its own root.
+    pub node: usize,
+}
+
+/// YAHOO-Y1: what the engine and the bindings share of the styles of a view's elements with no box
+/// under a `display: none` ancestor or in `<head>`. No build styles those by itself: a read has the
+/// elements from the top of the hidden part down to the one read styled
+/// (`docs/layout/HIDDEN_STYLES.md`).
 #[derive(Debug, Default)]
 pub struct HiddenStyles {
-    /// Set by a computed read of such an element that no build styled:
-    /// the next build styles the hidden subtrees (and clears it).
-    pub wanted: std::cell::Cell<bool>,
-    /// Whether the last build styled them. A read that still finds no
-    /// style after such a build answers from the fallback and forces
-    /// nothing: no build would style it.
-    pub walked: std::cell::Cell<bool>,
-    /// Whether the view holds any hidden subtree's style note, from this
-    /// build or an earlier walk a restyle kept. A write inside a hidden
+    /// The reads the next build styles (and takes).
+    pub wanted: std::cell::RefCell<Vec<HiddenRead>>,
+    /// Whether the view holds any hidden element's style note, from this
+    /// build or an earlier read a restyle kept. A write inside a hidden
     /// subtree is then not unseen: a read could find the old note.
     pub held: std::cell::Cell<bool>,
     /// SVG-CHILD-COMPUTED-STYLE: the inline `<svg>` elements (raw NodeIds) whose content a read
@@ -683,8 +688,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
@@ -1481,6 +1486,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // Ms until the earliest timer is due (0 when overdue), -1 with none set.
     // The virtual clock as it stands: the engine's animation clock.
     __rk.now = function () { return Q.now; };
+    // The clock a playing element's position goes by: in a real turn how far the turn has got.
+    // The media's step comes after the turn's scripts, and its sound did not wait for them.
+    __rk.mediaNow = function () { return Q.realTurn ? turnNow() : Q.now; };
     // `document.timeline.currentTime` (TIMELINE1, as Chrome's, `timeline_probe_cft148.json`): in a
     // frame its callbacks' stamp; in a task the stamp of the frame of the task's time, the latest
     // grid point at or before it, carried on the grid from the last frame's stamp (no clock read,
@@ -1950,6 +1958,10 @@ pub struct ForcedLayoutReport {
     /// without a layout pass. Not in `count`.
     pub styled: u64,
     pub styled_ms: f64,
+    /// Reads of an element in a hidden part of the page that had it styled with no build of the page
+    /// (`DomHost::style_hidden_in_place`). Not in `count`.
+    pub hidden: u64,
+    pub hidden_ms: f64,
 }
 
 impl ForcedLayoutReport {
@@ -4563,17 +4575,17 @@ impl DomBindings {
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
         let mut host = self.dom_host.borrow_mut();
         host.computed_lines = lines;
-        host.hidden_retried = false;
+        host.hidden_refused.clear();
     }
 
-    /// YAHOO-Y1: the engine's flags for styling the subtrees under
-    /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
-    /// read of such an element that no build styled sets `wanted` and
-    /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    /// YAHOO-Y1: what the engine and the bindings share of the styles under
+    /// `display: none` elements and `<head>` (`HiddenStyles`), and whether an
+    /// element (raw NodeId) has a style there already. A computed read of one
+    /// that has none asks for it (`DomHost::style_hidden_if_unstyled`).
     // Always comes with a publish (`set_geometry_source`, `set_computed_styles` or a forced layout):
     // the observer tick's key (`observer_key`) moves with those, not here.
-    pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
-        self.dom_host.borrow_mut().hidden_styles = flags;
+    pub fn set_hidden_styles(&self, shared: std::rc::Rc<HiddenStyles>, styled: std::rc::Rc<dyn Fn(usize) -> bool>) {
+        self.dom_host.borrow_mut().hidden_styles = Some((shared, styled));
     }
 
     /// Set the document.
@@ -5711,11 +5723,16 @@ impl DomBindings {
     }
 
     pub fn clock_now_ms(&self) -> f64 {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_bookkeeping("return __rk.now()")
-        {
+        self.clock_ms("return __rk.now()")
+    }
+
+    /// The clock a playing element's position goes by: past a long task in the turn that runs.
+    pub fn media_now_ms(&self) -> f64 {
+        self.clock_ms("return __rk.mediaNow()")
+    }
+
+    fn clock_ms(&self, read: &str) -> f64 {
+        match self.runtime.borrow_mut().evaluate_host_bookkeeping(read) {
             Ok(JsValue::Number(n)) if n.is_finite() => n,
             _ => 0.0,
         }

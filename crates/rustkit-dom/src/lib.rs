@@ -128,6 +128,18 @@ pub(crate) fn note_mutation() {
     MUTATION_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
 }
 
+/// The next number for an insertion, a removal or a change of a child list. One sequence for all documents of the
+/// thread (nodes never leave it): a node can go from one to another.
+fn next_event() -> u64 {
+    thread_local! {
+        static LAST: Cell<u64> = const { Cell::new(0) };
+    }
+    LAST.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    })
+}
+
 thread_local! {
     /// How deep in [`QueryScope`]s this thread is, and the outermost one's number.
     static QUERY_SCOPE: Cell<(u32, u64)> = const { Cell::new((0, 0)) };
@@ -300,16 +312,16 @@ pub struct Node {
     /// and are not applied. The cascade reads this; it is not a `<style>`
     /// element, so it does not change the child count.
     adopted_styles: RefCell<Vec<String>>,
-    /// How many times this node's child list changed: one of the events
+    /// When this node's child list last changed (`next_event`): one of the events
     /// that end the sheet a `<style>` element owns (CSSOM "update a style
     /// block": Chromium makes a new, enabled `CSSStyleSheet` each time).
     /// Kept on every node, since a child list does not know its parent is
     /// a `<style>`. See [`Node::sheet_generation`].
     sheet_generation: Cell<u64>,
-    /// How many times this node was inserted or removed. A connection
+    /// When this node was last inserted or removed (`next_event`). A connection
     /// change anywhere above a `<style>` ends its sheet too (a container
     /// detached and reinserted, or moved), so [`Node::sheet_generation`]
-    /// sums this count over the element and every ancestor instead of
+    /// takes the latest over the element and every ancestor instead of
     /// walking the subtree at every mutation.
     connection_generation: Cell<u64>,
     /// How many times `adoptedStyleSheets` was set on this document or
@@ -489,27 +501,38 @@ impl Node {
     /// The current lifetime of this element's sheet: changes whenever the
     /// element's children change or it, or any ancestor, is inserted or
     /// removed. Two reads of one element are the same sheet iff they are
-    /// equal: every event adds one to a count on the chain, so the sum
-    /// only grows (a `wrapping_add` that never wraps in practice; script
-    /// reads it as a JS number, exact below 2^53, which no page reaches).
+    /// equal: every event on the chain is newer than all before it, also
+    /// than those of a chain the element has left (script reads it as a
+    /// JS number, exact below 2^53, which no page reaches).
     /// A `<style>`'s `sheet.disabled` is recorded against this number
     /// ([`Document::set_style_sheet_disabled`]) and dies with the sheet.
     pub fn sheet_generation(&self) -> u64 {
-        let mut generation = self.sheet_generation.get().wrapping_add(self.connection_generation.get());
+        let mut generation = self.sheet_generation.get().max(self.connection_generation.get());
         let mut node = self.parent();
         while let Some(ancestor) = node {
-            generation = generation.wrapping_add(ancestor.connection_generation.get());
+            generation = generation.max(ancestor.connection_generation.get());
             node = ancestor.parent();
         }
         generation
     }
 
+    /// Changes when this node or anything it is in, shadow hosts too, is inserted or removed.
+    pub fn place_generation(&self) -> u64 {
+        let mut generation = self.connection_generation.get();
+        let mut node = self.parent();
+        while let Some(ancestor) = node {
+            generation = generation.max(ancestor.connection_generation.get());
+            node = ancestor.parent().or_else(|| ancestor.shadow_host());
+        }
+        generation
+    }
+
     fn end_sheet(&self) {
-        self.sheet_generation.set(self.sheet_generation.get().wrapping_add(1));
+        self.sheet_generation.set(next_event());
     }
 
     fn moved(&self) {
-        self.connection_generation.set(self.connection_generation.get().wrapping_add(1));
+        self.connection_generation.set(next_event());
     }
 
     /// Replace the CSS text adopted by this document or shadow root.
@@ -2684,6 +2707,31 @@ mod node_write_tests {
             !doc.style_sheet_disabled(&style),
             "a moved style's sheet is a new, enabled sheet"
         );
+    }
+
+    /// Out of a parent that was itself moved, into one that never was: another place, and another sheet.
+    #[test]
+    fn a_move_is_seen_whatever_the_parents_went_through() {
+        let html = "<html><body><div id=p><div id=q><style id=s>p{}</style></div></div><div id=o></div></body></html>";
+        for (parent_moves, moved) in [(0, "s"), (1, "s"), (2, "s"), (3, "s"), (1, "q"), (2, "q")] {
+            let doc = Document::parse_html(html).unwrap();
+            let node = |id| doc.get_element_by_id(id).unwrap();
+            let (style, parent, moving) = (node("s"), node("p"), node(moved));
+            for _ in 0..parent_moves {
+                parent.remove_from_parent();
+                doc.body().unwrap().append_child(parent.clone());
+            }
+            let mut seen = vec![(style.place_generation(), style.sheet_generation())];
+            moving.remove_from_parent();
+            seen.push((style.place_generation(), style.sheet_generation()));
+            node("o").append_child(moving);
+            seen.push((style.place_generation(), style.sheet_generation()));
+            for (i, now) in seen.iter().enumerate() {
+                for before in &seen[..i] {
+                    assert!(now.0 != before.0 && now.1 != before.1, "{moved} after {parent_moves}: {seen:?}");
+                }
+            }
+        }
     }
 
     #[test]
