@@ -1413,7 +1413,7 @@ impl Engine {
             visible: view.lay.focus_visible.get(),
         };
         let index = view.lay.rule_reads.borrow();
-        let (Some(reads), Some(document)) = (index.as_ref().map(|index| &index.reads), view.document.as_deref()) else {
+        let Some(reads) = index.as_ref().map(|index| &index.reads) else {
             return miss("no rule index");
         };
         if reads.hover.anywhere || reads.active.anywhere {
