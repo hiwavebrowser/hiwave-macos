@@ -1081,7 +1081,7 @@ impl Engine {
         // published box, even before a second pre-layout tree exists.
         let mut unlaid = view.lay.script_unlaid.borrow_mut().take();
         if unlaid.is_none() && (written.len() != 1 || !background_patch::eligible(view)
-            || document.has_shadow_roots() || view.lay.hidden_styles.wanted.get()
+            || document.has_shadow_roots() || !view.lay.hidden_styles.wanted.borrow().is_empty()
             || !view.lay.hidden_styles.svg_wanted.borrow().is_empty())
         {
             return miss("no kept tree");
@@ -1313,7 +1313,7 @@ impl Engine {
             return miss("no published kept tree");
         };
         let compare_started = std::time::Instant::now();
-        let differs = declared_restyle_needs_layout(&kept, &fresh);
+        let differs = script_restyle_needs_layout(&kept, &fresh);
         let compare_ms = compare_started.elapsed().as_secs_f64() * 1000.0;
         crate::frame_stages::add_paint_compare(compare_ms);
         {

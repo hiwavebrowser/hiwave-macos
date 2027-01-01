@@ -270,14 +270,37 @@ pub(crate) fn is_defined(tag: &str) -> bool {
     DEFINED.with(|d| d.borrow().contains(tag)) || SETTLED.with(|s| s.borrow().contains(tag))
 }
 
-/// Alive for one box-tree build: installs the document's defined custom
-/// element names, its settled names (for this build's cascade only) and,
+/// `:defined` for an element of this tag.
+pub(crate) fn tag_is_defined(tag: &str) -> bool {
+    !rustkit_dom::is_valid_custom_element_name(tag) || is_defined(tag)
+}
+
+/// Alive while rules are matched for the cascade: the document's defined custom
+/// element names, which stay for script, and its settled names, which do not.
+pub(crate) struct NameScope {
+    settled_before: HashSet<String>,
+}
+
+impl NameScope {
+    pub(crate) fn install(document: &Document) -> Self {
+        DEFINED.with(|d| *d.borrow_mut() = document.defined_custom_elements());
+        NameScope { settled_before: SETTLED.with(|s| s.replace(document.settled_custom_elements())) }
+    }
+}
+
+impl Drop for NameScope {
+    fn drop(&mut self) {
+        SETTLED.with(|s| *s.borrow_mut() = std::mem::take(&mut self.settled_before));
+    }
+}
+
+/// Alive for one box-tree build: installs the document's names ([`NameScope`]) and,
 /// when the document has shadow roots, the scope stack with the document's
 /// sheets at the bottom. Restores the settled names and the scope stack
 /// installed before when dropped; the defined names stay for script.
 pub(crate) struct BuildScope {
     previous: Option<(bool, Option<BuildState>)>,
-    settled_before: HashSet<String>,
+    _names: NameScope,
 }
 
 impl BuildScope {
@@ -288,12 +311,11 @@ impl BuildScope {
         javascript_enabled: bool,
         view: Option<Rc<RefCell<ViewTreeStyles>>>,
     ) -> Self {
-        DEFINED.with(|d| *d.borrow_mut() = document.defined_custom_elements());
-        let settled_before = SETTLED.with(|s| s.replace(document.settled_custom_elements()));
+        let _names = NameScope::install(document);
         if !document.has_shadow_roots() {
             return BuildScope {
                 previous: None,
-                settled_before,
+                _names,
             };
         }
         let state = BuildState {
@@ -316,14 +338,13 @@ impl BuildScope {
         let was_active = ACTIVE.replace(true);
         BuildScope {
             previous: Some((was_active, previous)),
-            settled_before,
+            _names,
         }
     }
 }
 
 impl Drop for BuildScope {
     fn drop(&mut self) {
-        SETTLED.with(|s| *s.borrow_mut() = std::mem::take(&mut self.settled_before));
         if let Some((was_active, previous)) = self.previous.take() {
             BUILD.with(|b| *b.borrow_mut() = previous);
             ACTIVE.set(was_active);

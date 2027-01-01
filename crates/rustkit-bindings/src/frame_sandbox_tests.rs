@@ -320,7 +320,7 @@ fn a_frame_replaced_by_inner_html_has_left() {
     let node = doc.get_element_by_id("f").unwrap().id.raw();
     let _ = b.take_frame_requests();
     run(&b, "document.getElementById('p').innerHTML = '<b>x</b>';");
-    assert_eq!(b.take_frame_requests(), vec![FrameRequest { node, url: None, sandbox: None, initial: false, quiet: false, prebuilt: false }]);
+    assert_eq!(b.take_frame_requests(), vec![FrameRequest { node, url: None, sandbox: None, referrer_policy: None, initial: false, quiet: false, prebuilt: false }]);
 }
 
 /// A request that was not kept (too many are parked) does not spend the attribute as parsed.
@@ -349,4 +349,26 @@ fn known_difference_document_write_makes_no_frame() {
     assert!(chrome_has_document("inserted", "write_none") && !chrome_has_document("inserted", "write_empty"));
     assert!(matches!(b.evaluate("made"), Ok(JsValue::String(s)) if s == "null"), "document.write made an element: ask for its frame");
     assert_eq!(b.take_frame_requests(), vec![]);
+}
+
+/// The `referrerpolicy` of each request with a URL, in the order made.
+fn referrers(b: &DomBindings) -> Vec<Option<String>> {
+    b.take_frame_requests().into_iter().filter(|r| r.url.is_some()).map(|r| r.referrer_policy).collect()
+}
+
+/// `referrerpolicy` counts as it was when the navigation began (Chrome 148, `referrer:` rows of
+/// `tools/parity_oracle/frame_load_cases.json`).
+#[test]
+fn a_request_carries_the_referrer_policy_of_its_start() {
+    let (b, _) = page("<iframe src=/a referrerpolicy=origin></iframe><iframe src=/b></iframe>");
+    run(
+        &b,
+        "var f = document.querySelectorAll('iframe'); f[0].removeAttribute('referrerpolicy'); f[1].setAttribute('referrerpolicy', 'origin');",
+    );
+    b.scan_frames().unwrap();
+    assert_eq!(referrers(&b), vec![some("origin"), None], "the parser's");
+    run(&b, "f[1].src = '/c'; f[1].removeAttribute('referrerpolicy');");
+    assert_eq!(referrers(&b), vec![some("origin")], "as it was when src was set");
+    run(&b, "var g = document.createElement('iframe'); g.src = '/d'; g.referrerPolicy = 'no-referrer'; document.body.append(g); g.referrerPolicy = '';");
+    assert_eq!(referrers(&b), vec![some("no-referrer")], "as it was when the frame went in");
 }

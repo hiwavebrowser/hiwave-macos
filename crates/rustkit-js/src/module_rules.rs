@@ -53,12 +53,10 @@ pub struct DynamicImportFailure {
     pub reason: String,
 }
 
-/// A module the embedder started ([`crate::JsRuntime::begin_module`]).
+/// A module the embedder started ([`crate::JsRuntime::begin_module`]): its URL, its realm, and the runtime, which
+/// alone knows it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ModuleHandle(pub(crate) String, pub(crate) usize);
-
-impl ModuleHandle {
-}
+pub struct ModuleHandle(pub(crate) String, pub(crate) usize, pub(crate) u64);
 
 /// Where a started module is.
 #[derive(Debug, Clone, PartialEq, Eq)]

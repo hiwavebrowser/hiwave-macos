@@ -18,8 +18,11 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod autofocus;
+mod meta_csp;
+pub mod script_kind;
 pub mod slot_changes;
 mod svg_track;
+pub mod writing;
 pub mod xml;
 
 pub use events::{
@@ -38,7 +41,7 @@ pub use images::{
 pub use attr_map::{value_ignores_case, AttrMap};
 pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
-pub use svg_track::{style_generation, svg_generation};
+pub use svg_track::{follow_names, style_generation, svg_generation, unnamed_generation, written_since};
 
 use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
@@ -50,11 +53,11 @@ use tracing::debug;
 
 thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
-    /// META-REFERRER-STICKY: whether a `<meta name=referrer>` node was made on this thread (a page's
-    /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
-    /// one is, an insertion skips the walk for one.
-    static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
-    /// Whether an element with `autofocus` was made on this thread, as `META_REFERRER_SEEN`. From then on each subtree
+    /// Whether a `<meta name=referrer>` or a `<meta http-equiv=Content-Security-Policy>` was made on this
+    /// thread (a page's nodes are all made on its engine thread; an attribute write makes a new node too).
+    /// Until one is, an insertion skips the walk for one.
+    static META_POLICY_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an element with `autofocus` was made on this thread, as `META_POLICY_SEEN`. From then on each subtree
     /// that goes into a document is looked through, once per insertion.
     static AUTOFOCUS_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
@@ -126,6 +129,18 @@ fn note_form_data_change(old: &NodeType, new: &NodeType) {
 
 pub(crate) fn note_mutation() {
     MUTATION_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+/// The next number for an insertion, a removal or a change of a child list. One sequence for all documents of the
+/// thread (nodes never leave it): a node can go from one to another.
+fn next_event() -> u64 {
+    thread_local! {
+        static LAST: Cell<u64> = const { Cell::new(0) };
+    }
+    LAST.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    })
 }
 
 thread_local! {
@@ -300,16 +315,16 @@ pub struct Node {
     /// and are not applied. The cascade reads this; it is not a `<style>`
     /// element, so it does not change the child count.
     adopted_styles: RefCell<Vec<String>>,
-    /// How many times this node's child list changed: one of the events
+    /// When this node's child list last changed (`next_event`): one of the events
     /// that end the sheet a `<style>` element owns (CSSOM "update a style
     /// block": Chromium makes a new, enabled `CSSStyleSheet` each time).
     /// Kept on every node, since a child list does not know its parent is
     /// a `<style>`. See [`Node::sheet_generation`].
     sheet_generation: Cell<u64>,
-    /// How many times this node was inserted or removed. A connection
+    /// When this node was last inserted or removed (`next_event`). A connection
     /// change anywhere above a `<style>` ends its sheet too (a container
     /// detached and reinserted, or moved), so [`Node::sheet_generation`]
-    /// sums this count over the element and every ancestor instead of
+    /// takes the latest over the element and every ancestor instead of
     /// walking the subtree at every mutation.
     connection_generation: Cell<u64>,
     /// How many times `adoptedStyleSheets` was set on this document or
@@ -427,12 +442,13 @@ impl Node {
 
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
-        if !META_REFERRER_SEEN.with(Cell::get)
+        if !META_POLICY_SEEN.with(Cell::get)
             && matches!(&node_type, NodeType::Element { tag_name, attributes, .. }
                 if tag_name.eq_ignore_ascii_case("meta")
-                    && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")))
+                    && (attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer"))
+                        || meta_csp::policy_of(&node_type).is_some()))
         {
-            META_REFERRER_SEEN.with(|seen| seen.set(true));
+            META_POLICY_SEEN.with(|seen| seen.set(true));
         }
         if !AUTOFOCUS_SEEN.with(Cell::get) && has_autofocus(&node_type) {
             AUTOFOCUS_SEEN.with(|seen| seen.set(true));
@@ -489,27 +505,38 @@ impl Node {
     /// The current lifetime of this element's sheet: changes whenever the
     /// element's children change or it, or any ancestor, is inserted or
     /// removed. Two reads of one element are the same sheet iff they are
-    /// equal: every event adds one to a count on the chain, so the sum
-    /// only grows (a `wrapping_add` that never wraps in practice; script
-    /// reads it as a JS number, exact below 2^53, which no page reaches).
+    /// equal: every event on the chain is newer than all before it, also
+    /// than those of a chain the element has left (script reads it as a
+    /// JS number, exact below 2^53, which no page reaches).
     /// A `<style>`'s `sheet.disabled` is recorded against this number
     /// ([`Document::set_style_sheet_disabled`]) and dies with the sheet.
     pub fn sheet_generation(&self) -> u64 {
-        let mut generation = self.sheet_generation.get().wrapping_add(self.connection_generation.get());
+        let mut generation = self.sheet_generation.get().max(self.connection_generation.get());
         let mut node = self.parent();
         while let Some(ancestor) = node {
-            generation = generation.wrapping_add(ancestor.connection_generation.get());
+            generation = generation.max(ancestor.connection_generation.get());
             node = ancestor.parent();
         }
         generation
     }
 
+    /// Changes when this node or anything it is in, shadow hosts too, is inserted or removed.
+    pub fn place_generation(&self) -> u64 {
+        let mut generation = self.connection_generation.get();
+        let mut node = self.parent();
+        while let Some(ancestor) = node {
+            generation = generation.max(ancestor.connection_generation.get());
+            node = ancestor.parent().or_else(|| ancestor.shadow_host());
+        }
+        generation
+    }
+
     fn end_sheet(&self) {
-        self.sheet_generation.set(self.sheet_generation.get().wrapping_add(1));
+        self.sheet_generation.set(next_event());
     }
 
     fn moved(&self) {
-        self.connection_generation.set(self.connection_generation.get().wrapping_add(1));
+        self.connection_generation.set(next_event());
     }
 
     /// Replace the CSS text adopted by this document or shadow root.
@@ -692,7 +719,7 @@ impl Node {
         children.push(child.clone());
         drop(children);
         svg_track::on_insert(self, &child);
-        self.note_meta_referrer(&child);
+        self.note_meta_policies(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
     }
@@ -732,25 +759,26 @@ impl Node {
     /// if it is, or holds, a valid `<meta name=referrer>` and the tree it joined is a document's
     /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
     /// as they are inserted in tree order). Nothing is cleared on removal.
-    fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
-        // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
+    /// Each Content Security Policy `<meta>` in it gives the document its policy (`meta_csp`).
+    fn note_meta_policies(self: &Rc<Self>, inserted: &Rc<Node>) {
+        // No such <meta> made on this thread yet: no subtree can hold one (the common
         // insert pays one flag read, not a walk).
-        if !META_REFERRER_SEEN.with(Cell::get) {
+        if !META_POLICY_SEEN.with(Cell::get) {
             return;
         }
-        let mut last = None;
+        let document = std::cell::LazyCell::new(|| self.document_node().filter(|_| !meta_csp::in_contents(self)));
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             // Any node may hold one (a fragment inserted whole); only an element is one.
             if let Some(token) = meta_referrer_token(&node) {
-                last = Some(token);
+                document.iter().for_each(|document| document.set_meta_referrer(token));
             }
-            // Children in reverse so the stack visits them in tree order.
-            pending.extend(node.children.borrow().iter().rev().cloned());
-        }
-        if let Some(token) = last {
-            if let Some(document) = self.document_node() {
-                document.set_meta_referrer(token);
+            if meta_csp::policy_of(&node.node_type).is_some() {
+                document.iter().for_each(|document| meta_csp::note(document, &node));
+            }
+            if !meta_csp::holds_contents(&node) {
+                // Children in reverse so the stack visits them in tree order.
+                pending.extend(node.children.borrow().iter().rev().cloned());
             }
         }
     }
@@ -853,13 +881,15 @@ impl Node {
                 *prev.next_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
             }
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
+            // Many can go before one node: it is found at once.
+            reference.child_index.set(idx + 1);
 
             // Insert into children
             new_child.child_index.set(idx);
             children.insert(idx, new_child.clone());
             drop(children);
             svg_track::on_insert(self, &new_child);
-            self.note_meta_referrer(&new_child);
+            self.note_meta_policies(&new_child);
             slot_changes::note_inserted(self, &new_child);
             self.note_autofocus(&new_child);
         } else {
@@ -991,6 +1021,8 @@ pub struct Document {
     by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
+    /// The parser made the nodes below this id, in the order of its text (`writing`).
+    parsed_until: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
@@ -1202,12 +1234,12 @@ impl rustkit_html::TreeSink for DocumentSink {
     }
 
     fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
-        parent.append_child(child);
+        meta_csp::by_parser(|| parent.append_child(child));
     }
 
     fn insert_before(&mut self, sibling: &Rc<Node>, child: Rc<Node>) {
         if let Some(parent) = sibling.parent() {
-            parent.insert_before(child, sibling.clone());
+            meta_csp::by_parser(|| parent.insert_before(child, sibling.clone()));
         }
     }
 
@@ -1242,7 +1274,7 @@ impl rustkit_html::TreeSink for DocumentSink {
             child.remove_from_parent();
         }
         for child in children {
-            to.append_child(child);
+            meta_csp::by_parser(|| to.append_child(child));
         }
     }
 
@@ -1272,6 +1304,7 @@ impl Document {
             elements_by_id: RefCell::new(HashMap::new()),
             by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
+            parsed_until: Cell::new(0),
             shadow_roots: Cell::new(0),
             has_svg: Cell::new(false),
             scripting: Cell::new(false),
@@ -1431,6 +1464,7 @@ impl Document {
 
         let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
+        sink.doc.parsed_until.set(sink.doc.next_id.get());
         sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
@@ -1446,6 +1480,11 @@ impl Document {
     /// Get the document root.
     pub fn root(&self) -> &Rc<Node> {
         &self.root
+    }
+
+    /// Whether the parser made `node` from the document's own text, and not a script.
+    pub fn is_parsed(&self, node: NodeId) -> bool {
+        node.raw() < self.parsed_until.get()
     }
 
     /// Get the document element (<html>).
@@ -1725,6 +1764,11 @@ impl Document {
         self.root.meta_referrer_policy()
     }
 
+    /// The Content Security Policies of the document's `<meta>`s, in the order they came into force.
+    pub fn meta_policies(&self) -> Vec<String> {
+        meta_csp::of(&self.root)
+    }
+
     /// The elements with `autofocus` inserted into this document since the last call, in the order they were.
     pub fn take_autofocus_candidates(&self) -> Vec<NodeId> {
         autofocus::take(&self.root)
@@ -1836,7 +1880,13 @@ impl Document {
         if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
-        self.nursery.borrow_mut().push(new.clone());
+        // A node that is written again and again has one entry, not one for each text it had.
+        let mut nursery = self.nursery.borrow_mut();
+        match nursery.last_mut().filter(|last| last.id == id) {
+            Some(last) => *last = new.clone(),
+            None => nursery.push(new.clone()),
+        }
+        drop(nursery);
         // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
         // and new id can name it.
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
@@ -1870,6 +1920,10 @@ impl Document {
                     self.root.set_meta_referrer(token);
                 }
             }
+        }
+        let policy = meta_csp::policy_of(&new.node_type);
+        if policy.is_some() && policy != meta_csp::policy_of(&old.node_type) && new.document_node().is_some_and(|d| Rc::ptr_eq(&d, &self.root)) {
+            meta_csp::note(&self.root, &new);
         }
         new
     }
@@ -2449,6 +2503,8 @@ mod form_generation_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
 #[cfg(test)]
+mod named_write_tests;
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod attr_cost_bench;
@@ -2684,6 +2740,31 @@ mod node_write_tests {
             !doc.style_sheet_disabled(&style),
             "a moved style's sheet is a new, enabled sheet"
         );
+    }
+
+    /// Out of a parent that was itself moved, into one that never was: another place, and another sheet.
+    #[test]
+    fn a_move_is_seen_whatever_the_parents_went_through() {
+        let html = "<html><body><div id=p><div id=q><style id=s>p{}</style></div></div><div id=o></div></body></html>";
+        for (parent_moves, moved) in [(0, "s"), (1, "s"), (2, "s"), (3, "s"), (1, "q"), (2, "q")] {
+            let doc = Document::parse_html(html).unwrap();
+            let node = |id| doc.get_element_by_id(id).unwrap();
+            let (style, parent, moving) = (node("s"), node("p"), node(moved));
+            for _ in 0..parent_moves {
+                parent.remove_from_parent();
+                doc.body().unwrap().append_child(parent.clone());
+            }
+            let mut seen = vec![(style.place_generation(), style.sheet_generation())];
+            moving.remove_from_parent();
+            seen.push((style.place_generation(), style.sheet_generation()));
+            node("o").append_child(moving);
+            seen.push((style.place_generation(), style.sheet_generation()));
+            for (i, now) in seen.iter().enumerate() {
+                for before in &seen[..i] {
+                    assert!(now.0 != before.0 && now.1 != before.1, "{moved} after {parent_moves}: {seen:?}");
+                }
+            }
+        }
     }
 
     #[test]

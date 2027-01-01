@@ -257,6 +257,11 @@ impl Dictionary {
     }
 }
 
+/// Whether a `for-in` loop lists the key. A shared shape has no array indices.
+fn is_listed(key: PropertyKey, attributes: Attributes) -> bool {
+    attributes.contains(Attributes::ENUMERABLE) && !key.is_symbol() && !key.is_private()
+}
+
 /// How a shape was made from its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Step {
@@ -270,6 +275,8 @@ struct Shape {
     root: Root,
     extensible: bool,
     count: u32,
+    /// How many of its keys a `for-in` loop lists (`is_listed`). Not kept for a dictionary.
+    listed: u32,
     keys: Rc<RefCell<Keys>>,
     /// In place of `count` and `keys`, which then stay empty.
     dictionary: Option<Box<Dictionary>>,
@@ -320,6 +327,7 @@ impl ShapeTable {
             root,
             extensible: true,
             count: 0,
+            listed: 0,
             keys: Rc::default(),
             dictionary: None,
             made: None,
@@ -392,6 +400,7 @@ impl ShapeTable {
             root,
             extensible,
             count: 0,
+            listed: 0,
             keys: Rc::default(),
             dictionary: Some(dictionary),
             made: None,
@@ -404,6 +413,26 @@ impl ShapeTable {
         let shape = self.get(id);
         let places = shape.dictionary.as_ref().map_or(shape.count, |dictionary| dictionary.places);
         shape.root.overflow_capacity(places)
+    }
+
+    /// How many enumerable string keys it has. `None` for a dictionary, which would have to count them.
+    #[inline]
+    pub fn listed_count(&self, id: ShapeId) -> Option<u32> {
+        let shape = self.get(id);
+        shape.dictionary.is_none().then_some(shape.listed)
+    }
+
+    /// Shows `f` the properties in the order they were added, as `properties` does, until it answers `false`.
+    /// `false` when it did, and for a dictionary, of which it is shown nothing. The table must not change meanwhile.
+    #[inline]
+    pub fn each_shared(&self, id: ShapeId, mut f: impl FnMut(PropertyKey, Property) -> bool) -> bool {
+        let shape = self.get(id);
+        let keys = shape.keys.borrow();
+        shape.dictionary.is_none()
+            && keys.list[..shape.count as usize]
+                .iter()
+                .zip(0..)
+                .all(|(&(key, attributes), place)| f(key, Property { slot: shape.root.slot(place), attributes }))
     }
 
     #[inline]
@@ -456,7 +485,8 @@ impl ShapeTable {
             // Looked up only when the step is new: a step that is there was checked when it was made, and
             // following one is what an object literal does every time it runs.
             assert!(parent.keys.borrow().find(key, parent.count).is_none(), "the shape has this key");
-            Shape { count: count + 1, keys: parent.keys_with(key, attributes), ..parent.copy() }
+            let listed = parent.listed + u32::from(is_listed(key, attributes));
+            Shape { count: count + 1, listed, keys: parent.keys_with(key, attributes), ..parent.copy() }
         });
         let grows = root.overflow_capacity(count) != root.overflow_capacity(count + 1);
         Some(Added { to, slot: root.slot(count), grows })
@@ -485,7 +515,8 @@ impl ShapeTable {
         self.child(id, Step::Reconfigure(key, attributes), |parent| {
             let mut keys = parent.keys.borrow().first(parent.count);
             keys.list[place].1 = attributes;
-            Shape { keys: Rc::new(RefCell::new(keys)), ..parent.copy() }
+            let listed = keys.list.iter().filter(|&&(key, attributes)| is_listed(key, attributes)).count() as u32;
+            Shape { listed, keys: Rc::new(RefCell::new(keys)), ..parent.copy() }
         })
     }
 
@@ -618,6 +649,7 @@ impl Shape {
             root: self.root,
             extensible: self.extensible,
             count: self.count,
+            listed: self.listed,
             keys: Rc::clone(&self.keys),
             dictionary: None,
             made: None,

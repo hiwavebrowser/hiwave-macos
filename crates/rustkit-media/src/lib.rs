@@ -26,6 +26,8 @@
 //!            └── VideoDecoder (TODO)
 //! ```
 
+/// Packets by the buffer, and taking queued sound back.
+pub mod audio_queue;
 /// AAC output under the media clock for MediaSource (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod audio_sync;

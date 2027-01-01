@@ -43,7 +43,7 @@ impl layout_ctx::LayoutCtx {
                 ix.main.file(key, g);
             }
             ix.keys.push(keys);
-            let members = SelectorMatcher.list_member_specificity(rule.selector.trim());
+            let members = SelectorMatcher.list_member_specificity(selector_syntax::trim(&rule.selector));
             // `selector_specificity` splits a list with the same
             // `split_top_level_commas` and takes its members' max, so a
             // list's specificity is the max of the members just computed.
@@ -54,14 +54,14 @@ impl layout_ctx::LayoutCtx {
             };
             ix.specificity.push(whole);
             ix.member_specificity.push(members);
-            let prepared = SelectorMatcher.prepared_selector(rule.selector.trim());
-            ix.reads.hover.note(rule.selector.trim(), ":hover", HOVER_MARK);
-            ix.reads.active.note(rule.selector.trim(), ":active", ACTIVE_MARK);
-            ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
-            ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
-            ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
+            let prepared = SelectorMatcher.prepared_selector(selector_syntax::trim(&rule.selector));
+            ix.reads.hover.note(selector_syntax::trim(&rule.selector), ":hover", HOVER_MARK);
+            ix.reads.active.note(selector_syntax::trim(&rule.selector), ":active", ACTIVE_MARK);
+            ix.reads.focus.note(selector_syntax::trim(&rule.selector), ":focus", FOCUS_MARK);
+            ix.reads.focus_within.note(selector_syntax::trim(&rule.selector), ":focus-within", FOCUS_WITHIN_MARK);
+            ix.reads.focus_visible.note(selector_syntax::trim(&rule.selector), ":focus-visible", FOCUS_VISIBLE_MARK);
             ix.reads.invalidation
-                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
+                .note_rule(selector_syntax::trim(&rule.selector), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
             if rule.selector.contains(":defined") {
                 ix.reads.invalidation.defined = true;
             }
@@ -590,7 +590,7 @@ impl layout_ctx::LayoutCtx {
                 css_ident(&r[..end]).into_owned()
             });
             let mut key = SubjectKey {
-                tag: (!tag_part.is_empty()).then(|| tag_part.to_ascii_lowercase()),
+                tag: (!tag_part.is_empty()).then(|| css_ident(tag_part).to_ascii_lowercase()),
                 class,
                 ..Default::default()
             };
@@ -614,7 +614,7 @@ impl layout_ctx::LayoutCtx {
                             // the universal bucket).
                             for member in SelectorMatcher::split_top_level_commas(&arg) {
                                 if SelectorMatcher::selector_has_combinator(member) {
-                                    keys_for(engine, &SelectorMatcher.prepared_selector(member.trim()), out);
+                                    keys_for(engine, &SelectorMatcher.prepared_selector(selector_syntax::trim(member)), out);
                                 } else {
                                     keys_for_compound(engine, member, out);
                                 }
@@ -653,7 +653,7 @@ impl layout_ctx::LayoutCtx {
                 return k.clone();
             }
             let mut v = Vec::new();
-            keys_for(self, &SelectorMatcher.prepared_selector(selector.trim()), &mut v);
+            keys_for(self, &SelectorMatcher.prepared_selector(selector_syntax::trim(selector)), &mut v);
             let v = Rc::new(v);
             let mut cache = cache.borrow_mut();
             // Selectors are page-controlled; keep a runaway page from
@@ -937,7 +937,7 @@ pub(crate) fn pseudo_list_base(
     let mut specs: PseudoMemberSpecificity = Vec::new();
     let mut bare = false;
     for member in SelectorMatcher::split_top_level_commas(selector) {
-        let member = member.trim();
+        let member = selector_syntax::trim(member);
         if !member.ends_with(single_colon) {
             continue;
         }

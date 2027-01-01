@@ -98,6 +98,45 @@ fn a_load_hold_names_where_its_time_went() {
     assert!(stages.other_ms(total) <= total - stages.in_bucket(HoldBucket::Script), "{stages}");
 }
 
+/// The time `bucket` has in the first of up to 20 live turns that spends 60 ms or more in it.
+fn in_a_live_turn(script: &str, bucket: HoldBucket) -> wgate::HoldMs {
+    let (mut engine, view, _server, rt) = load();
+    engine.execute_script(view, script).expect("script");
+    for _ in 0..20 {
+        wgate::clear_last();
+        rt.block_on(engine.pump_live(view, 16));
+        let stages = wgate::last_stages();
+        if stages.in_bucket(bucket) >= 60.0 {
+            assert_eq!(wgate::last_entry(), Some("live_turn"));
+            return stages;
+        }
+    }
+    panic!("no live turn spent 60 ms in {bucket:?}");
+}
+
+/// What a media event's handler runs is script (it was `other_ms`: a page that plays a video looked idle).
+#[test]
+fn a_media_events_handler_is_a_script_turn_in_its_hold() {
+    let script = format!(
+        "var v = document.createElement('video'); document.body.append(v); \
+         v.onvolumechange = function () {{ {} }}; v.volume = 0.5;",
+        spin(90)
+    );
+    let stages = in_a_live_turn(&script, HoldBucket::Script);
+    assert!(stages.turns().0 >= 1, "{stages}");
+}
+
+/// The observers' tick after a layout, with the callback it runs, has a name.
+#[test]
+fn the_observers_tick_is_named_in_its_hold() {
+    let script = format!(
+        "new ResizeObserver(function () {{ {} }}).observe(document.getElementById('a')); \
+         setTimeout(function () {{ document.getElementById('a').style.height = '90px'; }}, 0);",
+        spin(90)
+    );
+    in_a_live_turn(&script, HoldBucket::Observers);
+}
+
 /// The relayout that flushes the script's DOM writes is nested in the
 /// script's entry: one line, named for the script, with the layout in its
 /// breakdown.

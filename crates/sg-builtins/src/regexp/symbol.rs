@@ -1,8 +1,8 @@
 //! `RegExp.prototype` symbol methods (`[Symbol.match]`, `[Symbol.matchAll]`, `[Symbol.replace]`,
 //! `[Symbol.search]`, `[Symbol.split]`), `%RegExpStringIteratorPrototype%`, and the `RegExpCreate`
 //! fallback used by `String.prototype.{match, matchAll, search}`.
-use super::run::regexp_exec;
-use super::{checked, set_last, set_last_value};
+use super::run::{executed, program, regexp_exec, Executed};
+use super::{checked, plain, set_last, set_last_value};
 use crate::buffer::species_constructor;
 use crate::iterator::{result as iter_result, wrong_receiver};
 use crate::message::wrong_value;
@@ -65,7 +65,7 @@ fn has_flag<S: Store>(cx: &Scope<'_, S>, flags: Local, letter: u8) -> bool {
 }
 
 /// `AdvanceStringIndex(S, index, unicode)`.
-fn advance_string_index<S: Store>(cx: &Scope<'_, S>, text: Local, index: u64, unicode: bool) -> u64 {
+pub(super) fn advance_string_index<S: Store>(cx: &Scope<'_, S>, text: Local, index: u64, unicode: bool) -> u64 {
     if !unicode {
         return index + 1;
     }
@@ -90,6 +90,13 @@ fn match_<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let rx = args.this();
     require_object(cx, rx, "RegExp.prototype.@@match")?;
     let s = cx.to_string(args.get(0))?;
+    if plain::is_plain(cx, rx, false) {
+        let program = program(cx, rx)?;
+        if program.flags.global() {
+            return plain::match_global(cx, rx, s, program);
+        }
+        return Ok(regexp_exec(cx, rx, s)?.unwrap_or_else(|| cx.null()));
+    }
     let flags = cx.to_string(cx.get(rx, names::FLAGS)?)?;
     if !has_flag(cx, flags, b'g') {
         return Ok(regexp_exec(cx, rx, s)?.unwrap_or_else(|| cx.null()));
@@ -176,6 +183,9 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let replace_value = args.get(1);
     let functional = cx.is_callable(replace_value);
     let replace_str = if functional { replace_value } else { cx.to_string(replace_value)? };
+    if plain::is_plain(cx, rx, false) {
+        return plain::replace(cx, rx, s, replace_str, program(cx, rx)?);
+    }
     let flags = cx.to_string(cx.get(rx, names::FLAGS)?)?;
     let global = has_flag(cx, flags, b'g');
     let full_unicode = global && (has_flag(cx, flags, b'u') || has_flag(cx, flags, b'v'));
@@ -483,15 +493,16 @@ fn search<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !cx.same_value(prev_last, cx.int(0))? {
         set_last_value(cx, rx, cx.int(0))?;
     }
-    let result = regexp_exec(cx, rx, s)?;
+    let result = executed(cx, rx, s)?;
     let curr_last = cx.get(rx, names::LAST_INDEX)?;
     if !cx.same_value(curr_last, prev_last)? {
         set_last_value(cx, rx, prev_last)?;
     }
-    let Some(result) = result else {
-        return Ok(cx.int(-1));
-    };
-    cx.get(result, names::INDEX)
+    match result {
+        Some(Executed::Object(result)) => cx.get(result, names::INDEX),
+        Some(Executed::Match(range, _)) => Ok(cx.number(range.start as f64)),
+        None => Ok(cx.int(-1)),
+    }
 }
 
 // ---- [Symbol.split] ----
@@ -500,6 +511,12 @@ fn split<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let rx = args.this();
     require_object(cx, rx, "RegExp.prototype.@@split")?;
     let s = cx.to_string(args.get(0))?;
+    // A limit that is an object runs code after the splitter was made, and before the splitter's `exec` is read.
+    if !cx.is_object(args.get(1)) && plain::is_plain(cx, rx, true) {
+        let program = program(cx, rx)?;
+        let limit = if cx.is_undefined(args.get(1)) { u32::MAX } else { cx.to_uint32(args.get(1))? };
+        return plain::split(cx, s, program, limit);
+    }
     let ctor = species_constructor(cx, rx)?.unwrap_or_else(|| cx.at(kept::REGEXP_CONSTRUCTOR));
     let flags = cx.to_string(cx.get(rx, names::FLAGS)?)?;
     let unicode_matching = has_flag(cx, flags, b'u') || has_flag(cx, flags, b'v');

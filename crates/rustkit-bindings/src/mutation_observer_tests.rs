@@ -410,3 +410,23 @@ fn a_document_with_no_observer_is_unchanged() {
     ));
     assert_eq!(ev(&b, "String(calls)"), "0");
 }
+
+/// An empty fragment brings nothing: no record, no child, no dirty page. Chrome 148's answers.
+#[test]
+fn an_empty_fragment_changes_nothing() {
+    let b = bound();
+    b.take_dirty();
+    let answer = ev(
+        &b,
+        r#"var q = document.getElementById('root'), had = q.childNodes.length, f = document.createDocumentFragment();
+        var m = new MutationObserver(function () {});
+        m.observe(document.body, { childList: true, subtree: true }); m.observe(f, { childList: true });
+        q.insertBefore(f, q.firstChild); q.append(f);
+        [q.appendChild(f) === f, m.takeRecords().length, q.childNodes.length === had].join()"#,
+    );
+    assert_eq!(answer, "true,0,true");
+    assert_eq!(b.take_dirty(), DomDirty::Clean);
+    let replaced = ev(&b, "q.replaceChild(f, q.firstChild); [m.takeRecords().length, q.childNodes.length - had].join()");
+    assert_eq!(replaced, "1,-1");
+    assert_ne!(b.take_dirty(), DomDirty::Clean);
+}

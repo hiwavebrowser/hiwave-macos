@@ -24,9 +24,8 @@ impl SelectorMatcher {
         checked: &HashMap<usize, bool>,
         focus_lay: Option<&Rc<layout_ctx::ViewLayout>>,
     ) -> Option<bool> {
-        let selector = selector.trim();
         let query = Self::query_selector_prepared(selector);
-        if selector.is_empty() || !query.valid {
+        if !query.valid {
             return None;
         }
         let _focus = focus_lay
@@ -83,7 +82,11 @@ impl SelectorMatcher {
         }) {
             return hit;
         }
-        let valid = !selector.is_empty() && Self::selector_list_is_valid(selector);
+        let text = selector;
+        // The matcher reads a selector as the style sheet parser leaves it. White space goes last: `#a\ ` ends in an escape.
+        let encoded = rustkit_css::encode_selector_escapes(text);
+        let selector = encoded.trim_matches([' ', '\t', '\n', '\r', '\u{c}']);
+        let valid = Self::selector_list_is_valid(selector) && crate::selector_syntax::is_selector_list(text);
         let prepared = SelectorMatcher.prepared_selector(selector);
         let has_focus = selector.contains(":focus");
         let form_state = mentions_form_state(selector);
@@ -102,7 +105,7 @@ impl SelectorMatcher {
             reads_siblings,
             reads_node,
         });
-        LAST.with(|l| *l.borrow_mut() = Some((selector.to_string(), query.clone())));
+        LAST.with(|l| *l.borrow_mut() = Some((text.to_string(), query.clone())));
         query
     }
 }

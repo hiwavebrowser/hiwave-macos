@@ -148,7 +148,7 @@
         // the first read). Not for a sandboxed frame (the engine leaves it
         // blank: the floor). Only once the engine kept the request: a
         // refused one (past the bound) leaves the spare with the document.
-        var kept = request(id, url, mode) === true;
+        var kept = request(id, url, parsed ? mode + 8 : mode) === true;
         if (kept && (inserted || parsed) && url === 'about:blank' && getAttr(el, 'sandbox') === null) {
             frames[id].lazy = true;
         }
@@ -168,12 +168,14 @@
         }
         return r;
     }
-    // The window of a frame that left: closed, with no parent (Chrome 148).
+    // The window of a frame that left: closed, with no parent and no storage (Chrome 148).
     function left(r) {
         if (!r.win) return;
         try {
             defineOwn(r.win, 'closed', { value: true, enumerable: true, configurable: true });
             defineOwn(r.win, 'parent', { value: null, writable: true, enumerable: true, configurable: true });
+            defineOwn(r.win, 'localStorage', { value: null, enumerable: true, configurable: true });
+            defineOwn(r.win, 'sessionStorage', { value: null, enumerable: true, configurable: true });
         } catch (e) {}
     }
     function gone(el) {
@@ -214,6 +216,10 @@
             if (!HOOKS.hasMatcher()) return true;
             var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
             return list.length === 0 ? null : list;
+        },
+        // The parser put `node` in (js/10_document_write.js).
+        parsed: function (node) {
+            each(node, function (f) { if (!frames[HOOKS.nodeId(f)] && isConnected(f)) navigate(f, false, true); });
         },
         // `parent`: where `node` went. A fragment's children are under it by now, the fragment empty;
         // `inside` is what `before` found in it.

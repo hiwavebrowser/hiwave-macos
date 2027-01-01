@@ -1,6 +1,7 @@
 //! `RegExp` and `RegExp.prototype`: the constructor, what an object says of itself, `exec` and `test`. The matching is in
 //! [`run`], and the symbol methods (`match`, `matchAll`, `replace`, `search`, `split`) are in [`symbol`].
 mod last;
+mod plain;
 mod run;
 mod symbol;
 
@@ -52,7 +53,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     }
     let methods = [built("compile", 2, compile::<S>), built("toString", 0, to_string::<S>), built("test", 1, run::test::<S>)];
     members(&cx, proto, &methods)?;
-    symbol::install(&cx, proto)
+    symbol::install(&cx, proto)?;
+    plain::install(&cx, proto, regexp)
 }
 
 fn is_ours<S: Store>(cx: &Scope<'_, S>, value: Local) -> bool {
