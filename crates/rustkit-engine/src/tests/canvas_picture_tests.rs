@@ -76,6 +76,8 @@ fn shown(engine: &Engine, view: EngineViewId) -> (u64, u64, usize) {
 
 #[test]
 fn pictures_are_told() {
+    // The bitmap, not a texture: its pixels can be read here.
+    rustkit_bindings::canvas::set_gpu_canvas(Some(false));
     let mut out = String::new();
     for seed in 1..=400u64 {
         let mut r = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
