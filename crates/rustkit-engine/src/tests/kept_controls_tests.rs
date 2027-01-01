@@ -4,8 +4,8 @@
 use super::*;
 use crate::restyle_plan::{set_retained_styles_for_test, splices_for_test, RetainedStyles, HOLD_SCRIPT_FLUSH};
 
-const CSS: &str = "body{margin:0;font:10px/10px monospace}#l{width:50px}#n{width:70px}\
-                   #b:checked~#l{width:90px}#f:placeholder-shown~#n{width:30px}";
+const CSS: &str = "body{margin:0;font:10px/10px monospace}#l{width:50px}#f{box-sizing:border-box;width:70px}\
+                   #b:checked~#l{width:90px}#f:placeholder-shown{width:30px}";
 
 struct Page {
     engine: Engine,
@@ -17,14 +17,14 @@ impl Page {
         set_retained_styles_for_test(Some(mode));
         let html = format!(
             "<!doctype html><style>{CSS}</style><body><input type=checkbox id=b><input id=f placeholder=x>\
-             <p id=l>label</p><p id=n>note</p><main>{}</main></body>",
+             <p id=l>label</p><main>{}</main></body>",
             "<span>rest </span>".repeat(300)
         );
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         engine.load_html(view, &html).expect("load");
         let mut page = Page { engine, view };
-        page.run("window.B = document.getElementById('b'); window.ask = function () { return ['l', 'n'].map(function (i) { \
+        page.run("window.B = document.getElementById('b'); window.ask = function () { return ['l', 'f'].map(function (i) { \
                   return document.getElementById(i).offsetWidth; }).join(); }; ask()");
         page
     }
