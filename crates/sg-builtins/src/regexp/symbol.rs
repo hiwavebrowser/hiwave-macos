@@ -511,8 +511,8 @@ fn split<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let rx = args.this();
     require_object(cx, rx, "RegExp.prototype.@@split")?;
     let s = cx.to_string(args.get(0))?;
-    if plain::is_plain(cx, rx, true) {
-        // The limit may be an object, whose code may make `rx` another regular expression: that comes too late.
+    // A limit that is an object runs code after the splitter was made, and before the splitter's `exec` is read.
+    if !cx.is_object(args.get(1)) && plain::is_plain(cx, rx, true) {
         let program = program(cx, rx)?;
         let limit = if cx.is_undefined(args.get(1)) { u32::MAX } else { cx.to_uint32(args.get(1))? };
         return plain::split(cx, s, program, limit);
