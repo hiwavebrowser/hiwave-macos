@@ -999,4 +999,61 @@ pub trait Store {
     fn script_function_tag(&self, _realm: u32) -> u32 {
         0
     }
+
+    /// Which own properties `object` has, and where: the same answer twice means that none was added, removed or
+    /// given other attributes in between. `None` when the store cannot tell.
+    fn shape_now(&self, _object: Self::V) -> Option<ShapeNow> {
+        None
+    }
+
+    /// The enumerable own properties of `object` in the order a script sees them, each with the place
+    /// [`Store::listed_value`] reads. `None`, whatever `out` got, when it has elements, runs code to answer, or has
+    /// something `what` cannot take from the places: the caller then goes key by key.
+    fn listing(&self, _object: Self::V, _what: Listed, _out: &mut Vec<(Key, u32)>) -> Option<ShapeNow> {
+        None
+    }
+
+    /// Whether no object `object` inherits from adds a key to a `for-in` loop over it. `false` if it is not known.
+    fn inherits_no_names(&self, _object: Self::V) -> bool {
+        false
+    }
+
+    /// The value at a place that [`Store::listing`] gave, while `object` still has the shape it answered with.
+    fn listed_value(&self, _object: Self::V, _place: u32) -> Self::V {
+        unreachable!("this store lists nothing")
+    }
+
+    /// The [`DESCRIPTOR_FIELDS`] of an ordinary object that inherits at most from `object_proto`, when no code can
+    /// run to read them: all its own, and data. `None` when that is not so.
+    fn descriptor_fields(&self, _object: Self::V, _object_proto: Self::V) -> Option<[Option<Self::V>; 6]> {
+        None
+    }
+
+    /// An array of `values`, if there is room for one without a collection. It never collects.
+    fn packed_array(&self, _proto: &Cell<Self::V>, _values: &[Cell<Self::V>]) -> Option<Self::V> {
+        None
+    }
 }
+
+/// See [`Store::shape_now`]. The number of a shape is used again after it was swept, so the count of sweeps is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeNow {
+    pub shape: i32,
+    pub sweeps: i32,
+}
+
+/// What a [`Store::listing`] is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// The string keys alone.
+    Names,
+    /// Their values: a getter cannot be listed.
+    Values,
+    /// Everything `Object.assign` copies: neither can a symbol, nor what is not enumerable, which a setter of the target
+    /// may make enumerable before its turn.
+    Copy,
+}
+
+/// The fields of a property descriptor in the order `ToPropertyDescriptor` reads them.
+pub const DESCRIPTOR_FIELDS: [Key; 6] =
+    [names::ENUMERABLE, names::CONFIGURABLE, names::VALUE, names::WRITABLE, names::GET, names::SET];

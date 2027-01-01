@@ -1,8 +1,10 @@
 //! Requests do not depend on the thread that asked: an HTTP/2 server on this machine, and pages' threads
 //! that are held, or end. The limits are wide: a held thread is held for three times the client's limit.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use tokio::runtime::{Builder, Runtime};
@@ -14,9 +16,9 @@ use tokio_rustls::rustls::{DigitallySignedStruct, SignatureAlgorithm, SignatureS
 
 use super::*;
 
-const LIMIT: Duration = Duration::from_secs(1);
+pub(crate) const LIMIT: Duration = Duration::from_secs(1);
 const HELD: Duration = Duration::from_secs(3);
-const BIG: usize = 8 << 20;
+pub(crate) const BIG: usize = 8 << 20;
 
 /// TLS without a certificate: the server signs with nothing and the client believes it. What is tested
 /// here is who drives a connection, and the repository needs no key for that.
@@ -73,17 +75,20 @@ impl ServerCertVerifier for Unsigned {
 
 /// What the server saw, in order.
 #[derive(Clone, Default)]
-struct Seen(Arc<Mutex<Vec<String>>>);
+pub(crate) struct Seen(Arc<Mutex<Vec<String>>>);
 
 impl Seen {
-    fn note(&self, what: String) {
+    pub(crate) fn note(&self, what: String) {
         self.0.lock().unwrap().push(what);
     }
     fn has(&self, what: &str) -> bool {
-        self.0.lock().unwrap().iter().any(|seen| seen == what)
+        self.times(what) > 0
+    }
+    pub(crate) fn times(&self, what: &str) -> usize {
+        self.0.lock().unwrap().iter().filter(|seen| *seen == what).count()
     }
     /// Waits for it with this thread alone: no page runs meanwhile.
-    fn wait(&self, what: &str) {
+    pub(crate) fn wait(&self, what: &str) {
         let end = Instant::now() + Duration::from_secs(10);
         while !self.has(what) {
             assert!(Instant::now() < end, "no {what:?} in {:?}", self.0.lock().unwrap());
@@ -93,36 +98,80 @@ impl Seen {
 }
 
 /// An HTTP/2 server on threads of its own.
-struct Server {
-    base: String,
-    seen: Seen,
+pub(crate) struct Server {
+    pub(crate) base: String,
+    pub(crate) seen: Seen,
+    /// The connections so far: true, and the server neither reads nor writes on it any more.
+    dead: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
     _threads: Runtime,
 }
 
-fn server() -> Server {
-    let threads = Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+impl Server {
+    /// The other side is gone, and nothing says so.
+    pub(crate) fn die(&self) {
+        self.dead.lock().unwrap().iter().for_each(|dead| dead.store(true, Ordering::SeqCst));
+    }
+}
+
+/// A socket that can go dead.
+struct Socket(tokio::net::TcpStream, Arc<AtomicBool>);
+
+impl tokio::io::AsyncRead for Socket {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<io::Result<()>> {
+        if self.1.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for Socket {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        if self.1.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// TLS for a server that speaks `protocol`.
+pub(crate) fn tls(protocol: &[u8]) -> tokio_rustls::TlsAcceptor {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut config = rustls::ServerConfig::builder().with_no_client_auth().with_cert_resolver(Arc::new(Unsigned));
-    config.alpn_protocols = vec![b"h2".to_vec()];
-    let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    config.alpn_protocols = vec![protocol.to_vec()];
+    tokio_rustls::TlsAcceptor::from(Arc::new(config))
+}
+
+pub(crate) fn server() -> Server {
+    let threads = Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let tls = tls(b"h2");
     let listener = threads.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let base = format!("https://localhost:{}", listener.local_addr().unwrap().port());
     let seen = Seen::default();
-    let noted = seen.clone();
+    let dead = Arc::new(Mutex::new(Vec::new()));
+    let (noted, sockets) = (seen.clone(), dead.clone());
     threads.spawn(async move {
         let connections = AtomicUsize::new(0);
         loop {
             let (socket, _) = listener.accept().await.unwrap();
+            let dead = Arc::new(AtomicBool::new(false));
+            sockets.lock().unwrap().push(dead.clone());
             let (tls, seen, id) = (tls.clone(), noted.clone(), connections.fetch_add(1, Ordering::SeqCst) + 1);
             tokio::spawn(async move {
-                let mut connection = h2::server::handshake(tls.accept(socket).await.unwrap()).await.unwrap();
+                let mut connection = h2::server::handshake(tls.accept(Socket(socket, dead)).await.unwrap()).await.unwrap();
                 while let Some(Ok((request, answer))) = connection.accept().await {
                     tokio::spawn(serve(request, answer, seen.clone(), id));
                 }
             });
         }
     });
-    Server { base, seen, _threads: threads }
+    Server { base, seen, dead, _threads: threads }
 }
 
 async fn serve(request: http::Request<h2::RecvStream>, mut answer: h2::server::SendResponse<Bytes>, seen: Seen, id: usize) {
@@ -138,6 +187,7 @@ async fn serve(request: http::Request<h2::RecvStream>, mut answer: h2::server::S
             tokio::time::sleep(LIMIT / 2).await;
             Bytes::from_static(b"late")
         }
+        "/refused" if id == 1 => return answer.send_reset(h2::Reason::REFUSED_STREAM),
         "/big" => Bytes::from(vec![b'x'; BIG]),
         _ => Bytes::from(format!("c{id}")),
     };
@@ -146,7 +196,7 @@ async fn serve(request: http::Request<h2::RecvStream>, mut answer: h2::server::S
     }
 }
 
-fn client() -> Client {
+pub(crate) fn client() -> Client {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
@@ -159,11 +209,11 @@ fn client() -> Client {
 }
 
 /// A page's thread, as the app has one: it runs only while this test lets it.
-fn page() -> Runtime {
+pub(crate) fn page() -> Runtime {
     Builder::new_current_thread().enable_all().build().unwrap()
 }
 
-fn text(answer: Result<Response, HttpError>) -> String {
+pub(crate) fn text(answer: Result<Response, HttpError>) -> String {
     answer.expect("an answer").text().unwrap()
 }
 
@@ -309,4 +359,12 @@ fn a_panic_goes_on_in_the_caller() {
     let request = page.spawn(async move { client.get("http://name.test/").await });
     let end = page.block_on(request).unwrap_err();
     assert_eq!(end.into_panic().downcast_ref::<&str>(), Some(&"a fault in the resolver"));
+}
+
+/// Whoever waits for a request holds its future, and has it inside its own.
+#[test]
+fn a_requests_future_is_small() {
+    let client = client();
+    let size = std::mem::size_of_val(&client.request(Method::GET, "http://localhost/", HeaderMap::new(), None));
+    assert!(size < 12 * 1024, "{size} bytes");
 }
