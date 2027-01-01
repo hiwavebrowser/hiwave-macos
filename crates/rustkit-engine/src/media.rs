@@ -578,8 +578,8 @@ enum Stage {
         /// the duration.
         source_ended: bool,
         /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
-        /// while playing; None when it does not move (paused, seeking, waiting).
-        clock: Option<f64>,
+        /// while playing, and the rate then; None when it does not move (paused, seeking, waiting).
+        clock: Option<(f64, f64)>,
         /// How long before buffered data a position still plays it (`mse::range_at`).
         near: f64,
     },
@@ -1397,8 +1397,9 @@ impl MediaElements {
             }
             let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
             // A turn counts whole milliseconds: it can begin a part of one before the last one's end.
-            let now = clock.map_or(now, |at| now.max(at));
-            let Some(at) = clock.replace(now) else {
+            let now = clock.map_or(now, |(at, _)| now.max(at));
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
+            let Some((at, rate)) = clock.replace((now, rate)) else {
                 // Started (or resumed) now: `timeupdate` counts from here.
                 e.play.last_update = now;
                 continue;
@@ -1412,9 +1413,9 @@ impl MediaElements {
                 AudioStart::Heard(heard) => Some(heard),
             };
             let (source_ended, near) = (*source_ended, *near);
-            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
-            // While sound is heard, the position is the output's; without it, the page's clock counts.
+            // While sound is heard, the position is the output's; without it, the page's clock counts, at the
+            // rate there was: a new one counts from now on.
             let next = match heard.or_else(|| audio.as_mut().and_then(|a| a.heard_at(t, now))) {
                 Some(heard) => heard.max(t),
                 None => (t + (now - at) * rate).max(0.0),
@@ -1449,6 +1450,8 @@ impl MediaElements {
                         e.state.current_time = end;
                     }
                     e.play.stalled = true;
+                    // The next turn may bring data, and have taken long.
+                    *clock = None;
                     e.state.ready_state = 2;
                     e.play.last_update = now;
                     self.queue(node, "timeupdate");
