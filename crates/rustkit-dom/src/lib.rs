@@ -1872,7 +1872,13 @@ impl Document {
         if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
-        self.nursery.borrow_mut().push(new.clone());
+        // A node that is written again and again has one entry, not one for each text it had.
+        let mut nursery = self.nursery.borrow_mut();
+        match nursery.last_mut().filter(|last| last.id == id) {
+            Some(last) => *last = new.clone(),
+            None => nursery.push(new.clone()),
+        }
+        drop(nursery);
         // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
         // and new id can name it.
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
