@@ -72,7 +72,7 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
-    let argument = crate::has_reach::PlainArgument::read(".j");
+    let argument = crate::has_reach::PlainArgument::read("> .j");
     assert!(argument.is_some());
     assert_eq!(
         ix.has_subjects,
@@ -1289,7 +1289,7 @@ fn a_child_list_full_names_the_path_that_caused_it() {
     let page = |css: &str| {
         format!("<!DOCTYPE html><html><head><style>{css}</style></head><body><p id=\"p1\">a</p></body></html>")
     };
-    let add = "var x = document.createElement('div'); document.body.appendChild(x);";
+    let add = "var x = document.createElement('div'); x.className = 'modal'; document.body.appendChild(x);";
     let (set, _) = check(&page("body:has(.modal){overflow:hidden}"), add);
     assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("a")), "{set:?}");
     let (set, _) = check("<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>",

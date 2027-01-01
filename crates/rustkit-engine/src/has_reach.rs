@@ -12,8 +12,9 @@
 //!   compound, and the element fits what else the compound asks.
 //!
 //! "Fits" means before the flush or after it. The flush is asked once, at its end, so what it wrote
-//! in between is not seen: an attribute written at any time in the flush counts as fitting whatever
-//! a compound asks of it, and a part holds what was taken out of it in the same flush as well.
+//! in between is not seen: a class or id written in the flush counts with every value it had since,
+//! any other attribute written as fitting whatever a compound asks of it, and a part holds what was
+//! taken out of it in the same flush as well.
 //! What is not known (every child replaced, a node that is gone) counts as fitting. So two writes
 //! whose values hide each other still restyle the subject.
 
@@ -52,6 +53,9 @@ pub(crate) fn reads_one_element(compound: &str) -> bool {
     bare.split(['(', ',', ')']).all(|part| !part.trim().contains(|c: char| c.is_whitespace() || matches!(c, '>' | '+' | '~')))
 }
 
+/// The attributes written on one node (names lowercased), with the values of a class or an id before each write.
+type Written = HashMap<String, Vec<Option<String>>>;
+
 /// A compound of a plain argument: what an element must carry of its own, and every name it reads.
 struct Compound {
     /// Tag, classes, id and attribute selectors; pseudo-classes dropped (a wider match).
@@ -61,20 +65,21 @@ struct Compound {
 }
 
 impl Compound {
-    /// Whether `node` fits, when each attribute in `written` may have had any value.
-    fn fits(&self, node: &Rc<Node>, written: Option<&HashSet<String>>) -> bool {
+    /// Whether `node` fits now or fitted at any time in the flush, as far as `written` tells.
+    fn fits(&self, node: &Rc<Node>, written: Option<&Written>) -> bool {
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return false;
         };
-        let wrote = |name: &str| written.is_some_and(|w| w.contains(name));
+        let wrote = |name: &str| written.is_some_and(|w| w.contains_key(name));
+        let had = |name: &str, fits: &dyn Fn(&str) -> bool| {
+            let before = written.and_then(|w| w.get(name)).into_iter().flatten().flatten();
+            attributes.get(name).into_iter().chain(before).any(|value| fits(value))
+        };
         let c = &self.carried;
         c.tag.as_deref().is_none_or(|t| t.eq_ignore_ascii_case(tag_name))
-            && (c.id.is_none() || wrote("id") || attributes.get("id") == c.id.as_ref())
+            && c.id.as_ref().is_none_or(|want| had("id", &|id| id == want))
             && (c.classes.is_empty()
-                || wrote("class")
-                || attributes
-                    .get("class")
-                    .is_some_and(|own| c.classes.iter().all(|want| own.split_ascii_whitespace().any(|o| o == want))))
+                || had("class", &|own| c.classes.iter().all(|want| own.split_ascii_whitespace().any(|o| o == want))))
             && c.attrs.iter().all(|test| {
                 wrote(&SelectorMatcher::attr_selector_name(test).to_ascii_lowercase())
                     || SelectorMatcher.match_attribute_selector(test, attributes)
@@ -130,7 +135,7 @@ impl PlainArgument {
     }
 
     /// Whether a write of `token` on `node` can change the answer.
-    fn answers_differently(&self, node: &Rc<Node>, token: (char, &str), written: Option<&HashSet<String>>) -> bool {
+    fn answers_differently(&self, node: &Rc<Node>, token: (char, &str), written: Option<&Written>) -> bool {
         self.compounds
             .iter()
             .any(|c| c.tokens.iter().any(|(k, n)| *k == token.0 && n == token.1) && c.fits(node, written))
@@ -140,8 +145,7 @@ impl PlainArgument {
 /// What one flush wrote, as far as a plain argument reads it.
 #[derive(Default)]
 struct Journal {
-    /// The attribute names (lowercased) written on each node.
-    written: HashMap<usize, HashSet<String>>,
+    written: HashMap<usize, Written>,
     /// The nodes taken out of each node.
     left: HashMap<usize, Vec<usize>>,
     /// The nodes whose element children were all replaced: what they were is not known.
@@ -194,7 +198,10 @@ impl<'a> Turn<'a> {
                 match record.kind {
                     MutationKind::Attribute | MutationKind::Style => {
                         let name = record.attr.as_deref().unwrap_or("style").to_ascii_lowercase();
-                        journal.written.entry(record.node).or_default().insert(name);
+                        let before = journal.written.entry(record.node).or_default().entry(name).or_default();
+                        if record.old.is_some() && !before.contains(&record.old) {
+                            before.push(record.old.clone());
+                        }
                     }
                     MutationKind::ChildList => match (record.child, record.gap) {
                         (Some(child), Some(_)) => journal.left.entry(record.node).or_default().push(child),
