@@ -49,6 +49,12 @@ impl<S: Store> Vm<S> {
         self.jit_enabled.get()
     }
 
+    /// Has every function loaded from now on compiled at its first call, so that a test's short programs run as machine
+    /// code too.
+    pub fn compile_at_first_call(&self) {
+        self.jit_head_start.set(JIT_TIER_THRESHOLD);
+    }
+
     /// Gives machine code `bytes` of memory at most. Functions compiled before keep what they have.
     pub fn set_jit_memory_limit(&self, bytes: usize) {
         self.jit.replace(sg_jit::JitArena::with_limit(bytes));
