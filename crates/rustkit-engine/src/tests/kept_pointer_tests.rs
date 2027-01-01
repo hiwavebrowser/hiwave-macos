@@ -10,11 +10,14 @@ enum Step {
     Pointer(f32, f32),
     Press(f32, f32),
     Release(f32, f32),
-    Resize(u32, u32),
+    /// The window is dragged to a new size: the page is laid out at the next turn of the loop, and scripts can come first.
+    Bounds(u32, u32),
+    /// The user types into `a`.
+    Type(&'static str),
     Zoom(f32),
     Wait(u64),
 }
-use Step::{Pointer, Press, Release, Resize, Script, Wait, Zoom};
+use Step::{Pointer, Press, Release, Script, Type, Wait, Zoom};
 
 const ON: Step = Pointer(10.0, 10.0);
 const OFF: Step = Pointer(300.0, 250.0);
@@ -44,7 +47,13 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[Step]) -> (String, bool) {
                 engine.mouse_down_at_point(view, *x, *y);
             }
             Release(x, y) => engine.release_at_point(view, *x, *y),
-            Resize(width, height) => engine.resize_view(view, Bounds { x: 0, y: 0, width: *width, height: *height }).expect("resize"),
+            Step::Bounds(width, height) => engine.set_view_bounds(view, Bounds { x: 0, y: 0, width: *width, height: *height }).expect("bounds"),
+            Type(text) => {
+                let view = &engine.views[&view];
+                let field = view.document.as_ref().unwrap().get_element_by_id("a").unwrap().id.raw();
+                let mut states = view.lay.edit_states.borrow_mut();
+                states.entry(field).or_insert_with(|| rustkit_dom::forms::TextEditState::with_value("")).insert_text(text);
+            }
             Zoom(zoom) => drop(engine.set_view_zoom(view, *zoom).expect("zoom")),
             Wait(ms) => animation_test_support::pump(&mut engine, view, *ms, 16),
         }
@@ -52,7 +61,7 @@ fn end_of(mode: RetainedStyles, page: &str, steps: &[Step]) -> (String, bool) {
     }
     let spliced = splices_for_test().0 > before;
     let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
-    let ask = "[a, window.b || a].map(function (e) { var s = getComputedStyle(e); return s.backgroundColor + s.color; }).join()";
+    let ask = "[a, window.b || a].map(function (e) { var s = getComputedStyle(e); return s.backgroundColor + s.color; }).join() + window.got";
     let read = engine.execute_script(view, ask).expect("read");
     set_retained_styles_for_test(None);
     eprintln!("KEPT-POINTER {mode:?} {page} last spliced {spliced}, {}, misses {short}", splices_for_test().1);
@@ -98,36 +107,43 @@ fn a_state_that_came_and_went_leaves_nothing_in_the_kept_tree() {
 #[test]
 fn without_any_one_check_a_page_comes_out_wrong() {
     const DOWN: Step = Press(10.0, 10.0);
-    const UP: Step = Release(10.0, 10.0);
+    const MOVING: &str = "<style>circle{fill:black;transition:fill .2s linear}</style><svg id=a><circle id=c cx=9 cy=9 r=9 /></svg>";
+    const TURNS_RED: Step = Script("c.style.fill = 'rgb(200,0,0)'");
     let cases: Vec<(&'static str, &str, Vec<Step>)> = vec![
         ("miss:hover", "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, W2]),
         ("miss:active", "<style>#a:active{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![ON, W1, DOWN, W2]),
         ("miss:focus", "<style>#a:focus{background-color:rgb(9,0,0)}</style><div id=a tabindex=0></div>", vec![W1, Script("a.focus()"), W2]),
-        ("miss:controls", "<style>#a:checked{outline:3px solid red}</style><input id=a type=checkbox>", vec![W1, Script("a.checked = true; w.style.paddingLeft = '20px'; w.offsetWidth")]),
+        ("miss:controls", "<input id=a>", vec![W1, Type("typed"), W2]),
+        ("miss:viewport", "<style>#a{width:50vw;background-color:red}</style><div id=a></div>", vec![W1, Step::Bounds(300, 300), W2]),
+        // A frame hears of the zoom before the page around it is laid out.
+        (
+            "miss:dpr",
+            "<style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a></div><iframe id=f></iframe>",
+            vec![
+                Script("f.contentWindow.onresize = function () { w.style.paddingLeft = '20px'; window.got = w.offsetWidth + getComputedStyle(a).backgroundColor; }"),
+                W1,
+                Zoom(2.0),
+            ],
+        ),
         (PATCHED, "<style>#a:hover{background-color:rgb(9,0,0)}</style><div id=a></div>", vec![OFF, W1, ON, Script("a.style.outlineColor = 'blue'"), OFF, W2]),
         (MOVED, "<style>#a{transition:background-color .2s}</style><div id=a></div>", vec![Script("a.style.backgroundColor = 'rgb(200,0,0)'"), Wait(320), W2]),
-        (SVG_MOVES, "<style>@keyframes k{from{fill:red}to{fill:blue}}circle{animation:k 10s linear}</style><svg id=a><circle r=9 /></svg>", vec![W1, Wait(500), Script("document.getAnimations()[0].cancel(); w.style.paddingLeft = '20px'; w.offsetWidth")]),
+        (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(96), W2]),
+        (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(320), W2]),
         (
             FLOATS_MOVED,
             "<style>.c{container-type:inline-size}@container (min-width:10px){#b{color:red}}</style><div><i id=a>f</i><div class=c><b id=b>b</b></div></div>",
             vec![W1, Script("a.style.float = 'left'; w.style.paddingLeft = '20px'; w.offsetWidth")],
         ),
     ];
-    // Nothing needs these two today: the relayout of a new size or zoom builds the page whole, and keeps that tree.
-    let spare: Vec<(&'static str, &str, Vec<Step>)> = vec![
-        ("miss:viewport", "<style>#a{width:50vw;background-color:red}</style><div id=a></div>", vec![W1, Resize(300, 300), W2]),
-        ("miss:dpr", "<style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a></div>", vec![W1, Zoom(2.0), W2]),
-    ];
     let mut wrong = Vec::new();
-    let needed = cases.len();
-    for (at, (check, page, steps)) in cases.into_iter().chain(spare).enumerate() {
+    for (check, page, steps) in cases {
         let whole = end_of(RetainedStyles::Off, page, &steps).0;
         let kept = end_of(RetainedStyles::Boxes, page, &steps).0;
         IGNORED.with(|ignored| ignored.set(check));
         let (without, spliced) = end_of(RetainedStyles::Boxes, page, &steps);
         IGNORED.with(|ignored| ignored.set(""));
         eprintln!("KEPT-CHECK {check}: right with it {}, without it {}, the last write built alone then {spliced}", kept == whole, without == whole);
-        if kept != whole || (without == whole) == (at < needed) {
+        if kept != whole || without == whole {
             wrong.push(check);
         }
     }
