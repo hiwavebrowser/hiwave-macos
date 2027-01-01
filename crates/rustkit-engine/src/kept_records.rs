@@ -31,8 +31,12 @@ pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, mut memo: Option<&mu
 pub(crate) const FLOATS_MOVED: &str = "a float came or went beside containers";
 
 /// Why the kept box tree cannot take in a build of some elements only, if it cannot: something no write is on record
-/// for changed since it was built (`Surroundings`), or a float did (`BuildFacts::floats_moved`).
+/// for changed since it was built (`Surroundings`), a float did (`BuildFacts::floats_moved`), or the sizes of containers
+/// had not settled.
 pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surroundings) -> Option<&'static str> {
+    if lay.script_unlaid_unsettled.get() {
+        return Some("container sizes had not settled");
+    }
     let moved = lay.container_facts.borrow().floats_moved.then_some(FLOATS_MOVED);
     let before = lay.script_unlaid_around.borrow();
     let other = before.as_ref().filter(|before| *before != around);

@@ -812,8 +812,9 @@ pub(crate) struct ViewLayout {
     /// - An inline svg's `use`, `url(#…)` and inherited paint: each build of a part compares the markup that was drawn.
     /// - Form groups (`:default`, `:indeterminate`), sheets in the page, `define()` under a `:defined` rule: the write
     ///   makes the set of writes `full`, and the page is built whole.
-    /// - Container sizes: they change in a layout only, and its tree is kept. A float beside a container:
-    ///   `container_facts`, asked by each build of a part.
+    /// - Container sizes: they change in a layout only, and another pass follows where that changes an answer. Where the
+    ///   cap stops it, `script_unlaid_unsettled`, and the page is built whole. A float beside a container:
+    ///   `container_facts`. Each build of a part asks both.
     /// - The root's font size and properties: a write to the root is built whole or by (2).
     /// - Counters are numbered again over the whole tree, scrollbar marks go on the copy that is laid out.
     /// - `:target`, `:visited`, `:fullscreen`, `:modal`, `:popover-open`, `:autofill`, `:user-valid`, `:playing` match
@@ -838,6 +839,9 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
+    /// The layout of the kept tree stopped at the cap of container passes: the sizes it stored are not those the tree's
+    /// `@container` rules were answered with.
+    pub(crate) script_unlaid_unsettled: Cell<bool>,
     /// What else the build of the kept tree read that no write is on record for.
     pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
     /// Set while a forced layout saves a pre-layout tree for later edits. Unless

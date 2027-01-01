@@ -645,6 +645,7 @@ impl layout_ctx::LayoutCtx {
                 }
                 if pass == 2 {
                     lay.container_unsettled.set(lay.container_unsettled.get() + 1);
+                    lay.script_unlaid_unsettled.set(true);
                     debug!("container query sizes still moving after the pass cap");
                     break;
                 }
@@ -1090,6 +1091,7 @@ impl layout_ctx::LayoutCtx {
             *lay.script_unlaid_around.borrow_mut() = around;
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
+            lay.script_unlaid_unsettled.set(false);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
                 && !lay.container_rules.get() && !lay.cq_units_seen.get()
                 && incremental_layout::mode() == incremental_layout::Mode::Off

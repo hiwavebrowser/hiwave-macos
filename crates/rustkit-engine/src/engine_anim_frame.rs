@@ -1346,6 +1346,7 @@ impl Engine {
             view.lay.script_unlaid_images.set(images);
             *view.lay.script_unlaid_around.borrow_mut() = Some(around);
             view.lay.script_unlaid_serial.set(view.lay.script_unlaid_serial.get() + 1);
+            view.lay.script_unlaid_unsettled.set(false);
             *view.lay.script_unlaid.borrow_mut() = Some(fresh);
         }
         laid.forget_hit_overflow();
