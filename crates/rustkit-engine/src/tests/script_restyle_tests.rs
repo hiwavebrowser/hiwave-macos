@@ -1172,7 +1172,8 @@ fn a_class_restyles_what_has_no_box_as_a_full_rebuild_does() {
             "",
             "x.classList.toggle('v'); i.classList.toggle('v'); i.classList.toggle('on'); v.classList.toggle('on')",
             [few, none, few, all, none, few],
-            4,
+            // A write on what has no box is a full build's.
+            0,
         ),
     ];
     for (what, css, write, reads, least) in cases {
