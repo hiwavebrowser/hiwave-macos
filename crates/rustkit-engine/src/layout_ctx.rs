@@ -795,6 +795,29 @@ pub(crate) struct ViewLayout {
     /// change only paint (`want_script_unlaid`), so a relayout for such writes builds only the
     /// written elements and compares them with their boxes here; patched along with the laid-out
     /// tree. `None` after any full build that was not asked to keep it.
+    ///
+    /// A build of a part takes every other box from here, so each thing a box's style depends on beside the writes to
+    /// its element needs a check that finds what is out of date. Two paths put boxes here and lay nothing out: (1)
+    /// `repaint_script_restyled` puts in the written elements' boxes, (2) `repaint_declared_paint` a whole new tree, with
+    /// new notes of all that is listed. After any other relayout the tree is a new one or none, but for the pointer's
+    /// restyle and an animation's frame, which leave it as it is.
+    ///
+    /// - Animations and transitions: `script_unlaid_animated`, which (1) adds to (`note_kept_moving`).
+    /// - An svg's moving paint: `script_unlaid_svg_moved`, the same.
+    /// - Hover, active and focus chains, `:focus-visible`, the focused control, what controls hold, the sheets, web fonts,
+    ///   the page's url, the viewport and the zoom, a video's size: `script_unlaid_around`, compared by each build of a
+    ///   part. What (1) puts in while they differ is built again (`kept_records::note_patched`).
+    /// - Images: `script_unlaid_images`, a count that only grows, so a tree from before an image never passes for a
+    ///   present one, with boxes of (1) in it or not.
+    /// - An inline svg's `use`, `url(#…)` and inherited paint: each build of a part compares the markup that was drawn.
+    /// - Form groups (`:default`, `:indeterminate`), sheets in the page, `define()` under a `:defined` rule: the write
+    ///   makes the set of writes `full`, and the page is built whole.
+    /// - Container sizes: they change in a layout only, and its tree is kept. A float beside a container:
+    ///   `container_facts`, asked by each build of a part.
+    /// - The root's font size and properties: a write to the root is built whole or by (2).
+    /// - Counters are numbered again over the whole tree, scrollbar marks go on the copy that is laid out.
+    /// - `:target`, `:visited`, `:fullscreen`, `:modal`, `:popover-open`, `:autofill`, `:user-valid`, `:playing` match
+    ///   nothing, `:paused` every media element. One that gets a state belongs into `Surroundings`.
     pub(crate) script_unlaid: RefCell<Option<rustkit_layout::LayoutBox>>,
     pub(crate) want_script_unlaid: Cell<bool>,
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
@@ -805,7 +828,8 @@ pub(crate) struct ViewLayout {
     /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
     pub(crate) splice_identity: RefCell<Vec<usize>>,
     /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
-    /// a value of that time. A splice builds them again, and those that animate at its own time.
+    /// a value of that time. A splice builds them again, and those that animate at its own time. Also those whose boxes
+    /// a restyle without a layout put there in other surroundings than the tree's (`kept_records::note_patched`).
     pub(crate) script_unlaid_animated: RefCell<Vec<usize>>,
     /// An svg paint transition ran then. A splice cannot build that again.
     pub(crate) script_unlaid_svg_moved: Cell<bool>,
@@ -927,16 +951,18 @@ impl ViewLayout {
         nodes
     }
 
+    /// Adds elements whose boxes in the kept tree the next build of a part builds again.
+    pub(crate) fn build_again(&self, nodes: impl IntoIterator<Item = usize>) {
+        let mut again = self.script_unlaid_animated.borrow_mut();
+        again.extend(nodes);
+        again.sort_unstable();
+        again.dedup();
+    }
+
     /// What animates now has a box in the kept tree with a value of its way: added to what a build of a part builds
     /// again. For a path that puts boxes into the kept tree and is not `LayoutCtx::lay_out_document`.
     pub(crate) fn note_kept_moving(&self) {
-        let now = self.animated_now();
-        if !now.is_empty() {
-            let mut kept = self.script_unlaid_animated.borrow_mut();
-            kept.extend(now);
-            kept.sort_unstable();
-            kept.dedup();
-        }
+        self.build_again(self.animated_now());
         if self.animations.borrow().svg_moving() {
             self.script_unlaid_svg_moved.set(true);
         }

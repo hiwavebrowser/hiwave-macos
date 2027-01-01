@@ -39,6 +39,24 @@ pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surr
     other.map(|before| before.first_difference(around)).or(moved)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`note_patched`] had something to note.
+    pub(crate) static PATCHED_ELSEWHERE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The boxes of `patched` were put into the kept tree as they are in `around`. Where that is not what the tree was kept
+/// in, the next build of a part builds them again: by then the pointer may be back where it was, and nothing else would
+/// tell that these boxes are of another time. What the tree says it was kept in stays, as the rest of it is from then.
+pub(crate) fn note_patched(lay: &layout_ctx::ViewLayout, patched: &[usize], around: &forced_reuse::Surroundings) {
+    if lay.script_unlaid_around.borrow().as_ref() == Some(around) {
+        return;
+    }
+    #[cfg(test)]
+    PATCHED_ELSEWHERE.with(|c| c.set(c.get() + 1));
+    lay.build_again(patched.iter().copied());
+}
+
 /// Parts of a table stand in boxes that no element has: whether `fresh` would stand in others than `kept` did.
 pub(crate) fn other_table_part(kept: &LayoutBox, fresh: &LayoutBox) -> bool {
     let (was, is) = (kept.style.display, fresh.style.display);

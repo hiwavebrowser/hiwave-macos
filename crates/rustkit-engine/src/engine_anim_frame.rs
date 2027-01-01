@@ -1094,6 +1094,7 @@ impl Engine {
                 return miss(why);
             }
         };
+        let around = forced_reuse::Surroundings::take(&view.lay, &self.build_view(id));
         let started = std::time::Instant::now();
         let (found, walked) = {
             let _build_time = time_stage(Stage::Build);
@@ -1230,6 +1231,9 @@ impl Engine {
         }
         // This build may have started a transition, and what it built of a moving element holds the value of now.
         view.lay.note_kept_moving();
+        if unlaid.is_some() {
+            kept_records::note_patched(&view.lay, &boxed, &around);
+        }
         *view.lay.script_unlaid.borrow_mut() = unlaid;
         view.lay.script_last_cooldown.set(None);
         let patched = if colors.len() == boxed.len() {

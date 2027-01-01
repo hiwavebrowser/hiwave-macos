@@ -441,8 +441,11 @@ fn check_parts(page: usize, seeds: u64) {
         }
         compare(&html, seed, 9, kinds, None, &mut partial)
     };
+    let elsewhere = || crate::kept_records::PATCHED_ELSEWHERE.with(std::cell::Cell::get);
+    let before = elsewhere();
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
-    eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
+    let elsewhere = elsewhere() - before;
+    eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {elsewhere} restyles in other surroundings, {} runs differ", wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     assert!(partial > seeds as usize, "only {partial} layouts were of a part");
 }
