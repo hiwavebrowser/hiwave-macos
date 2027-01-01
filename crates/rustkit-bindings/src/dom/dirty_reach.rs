@@ -205,6 +205,17 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
     Some(declarations)
 }
 
+/// The names an inline style write adds, removes or changes, sorted; `None` when the text cannot be read
+/// this simply. For the logs.
+pub fn inline_style_changes(old: Option<&str>, new: Option<&str>) -> Option<Vec<String>> {
+    let (old, new) = (plain_declarations(old.unwrap_or(""))?, plain_declarations(new.unwrap_or(""))?);
+    let mut names: Vec<String> =
+        old.keys().chain(new.keys()).filter(|name| old.get(*name) != new.get(*name)).cloned().collect();
+    names.sort();
+    names.dedup();
+    Some(names)
+}
+
 /// Cheap admission check for keeping a layout after repeated measurements.
 /// The engine still checks selector dependencies and the computed styles.
 pub fn inline_size_change(old: Option<&str>, new: Option<&str>) -> bool {

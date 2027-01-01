@@ -95,3 +95,39 @@ fn a_live_childs_event_stays_real_in_the_parent_after_another_child_is_dropped()
         .unwrap();
     assert!(matches!(got, JsValue::String(ref s) if s == "true:true"), "{got:?}");
 }
+
+/// The frame tree's listeners are in one registry, by target: a dropped child's windows and nodes go from it, whoever
+/// put the listeners there.
+#[test]
+fn a_dropped_childs_listeners_do_not_hold_it() {
+    let parent = parent();
+    parent.evaluate("var n = 0; function heard() { n++; }").unwrap();
+    let probes: Vec<Weak<Document>> = (0..5)
+        .map(|_| {
+            let (child, probe) = child_of(&parent);
+            parent.expose_window("child", &child).unwrap();
+            child.expose_window("page", &parent).unwrap();
+            child
+                .evaluate(
+                    "var own = 0; function mine() { own++; } addEventListener('a', mine);\
+                     addEventListener('a', page.heard); page.addEventListener.call(window, 'a', mine, true);",
+                )
+                .unwrap();
+            let got = parent
+                .evaluate(
+                    "addEventListener.call(child, 'a', heard); addEventListener.call(child.document.body, 'a', heard);\
+                     child.addEventListener.call(window, 'b', heard); child.addEventListener.call(window, 'stays', heard); n = 0;\
+                     child.dispatchEvent(new child.Event('a')); child.document.body.dispatchEvent(new child.Event('a'));\
+                     dispatchEvent(new Event('b')); removeEventListener('b', heard); var all = n + ':' + child.own; child = null; all",
+                )
+                .unwrap();
+            // `heard` twice at the child's window is one listener; `mine` captures the second event too.
+            assert!(matches!(got, JsValue::String(ref s) if s == "3:3"), "{got:?}");
+            assert!(parent.drop_child(child));
+            probe
+        })
+        .collect();
+    collect();
+    let live = probes.iter().filter(|p| p.strong_count() > 0).count();
+    assert_eq!(live, 0, "{live} of 5 dropped child documents are still held");
+}

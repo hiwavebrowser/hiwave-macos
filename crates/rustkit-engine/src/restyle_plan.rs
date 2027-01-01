@@ -359,6 +359,11 @@ pub(crate) struct ForcedBuildCost {
     pub(crate) passes: u32,
 }
 
+/// Whether [`forced_read_probe`] writes its line.
+pub(crate) fn forced_read_is_logged() -> bool {
+    tracing::enabled!(tracing::Level::INFO)
+}
+
 /// LAT22 probe: one info line for a read that builds the tree, and the
 /// view's count of the reason. Shapes only: the reason, the read and write
 /// kinds, the names of the properties Web Animations' layer holds (those of
@@ -366,13 +371,15 @@ pub(crate) struct ForcedBuildCost {
 /// any other key as `other`), and whether the animated elements and the
 /// element read are inside shadow trees. No text, no URLs, no values.
 ///
-/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`).
+/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`) and what was written
+/// before it (`forced_read_log::after`).
 pub(crate) fn forced_read_probe(
     id: EngineViewId,
     lay: &layout_ctx::ViewLayout,
     document: &Document,
     probe: &rustkit_bindings::ForcedReadProbe,
     why: &str,
+    after: &str,
     cost: &ForcedBuildCost,
 ) {
     let in_shadow = |raw: usize| {
@@ -411,6 +418,7 @@ pub(crate) fn forced_read_probe(
     info!(
         ?id,
         why = %why,
+        after = %after,
         read = probe.read,
         cause = probe.cause,
         other_write_pending = probe.other_write_pending,
@@ -1599,14 +1607,14 @@ pub(crate) fn keeps_what_it_establishes(kept: &ComputedStyle, fresh: &ComputedSt
 /// RESTYLE-CHECK-CLONES: compared in place, box by box; nothing is copied unless a box's style
 /// needs layout, and then only to name the property on the way to a full build.
 pub(crate) fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
-    if !built_alike(kept, fresh) {
+    // The boxes' identities name the classes of the element and of those around it (`body > div.on`),
+    // for the oracle joins; layout reads none of it, and `copy_all_paint` takes the new one.
+    if !built_alike_with(kept, fresh, false) {
         return Some("boxes".to_string());
     }
-    if !script_paint_only(&kept.style, &fresh.style) {
+    // Most boxes of a page keep their style: compared in place, with no copy.
+    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
         return Some(script_restyle_reason(kept, fresh));
-    }
-    if kept.children.len() != fresh.children.len() {
-        return Some("boxes".to_string());
     }
     kept.children
         .iter()
@@ -1675,6 +1683,7 @@ pub(crate) fn script_restyle_reason(kept: &LayoutBox, fresh: &LayoutBox) -> Stri
     note_boxes_cloned(kept);
     let mut shallow = kept.clone();
     shallow.children.clear();
+    masked.identity = shallow.identity.clone();
     restyle_needs_layout(&shallow, &masked).unwrap_or_else(|| "style".to_string())
 }
 
@@ -1689,7 +1698,7 @@ pub(crate) fn copy_all_paint(laid: &mut LayoutBox, fresh: &LayoutBox) {
         }
     }
     laid.style.copy_paint_only(&fresh.style);
-    // The class list in the identity's selector (#1825 R1, `declared_restyle_needs_layout`).
+    // The class list in the identity's selector (#1825 R1, `script_restyle_needs_layout`).
     if laid.identity != fresh.identity {
         laid.identity = fresh.identity.clone();
     }
@@ -1732,24 +1741,6 @@ pub(crate) fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
 
 pub(crate) fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
     built_alike_with(a, b, true)
-}
-
-/// #1825 R1: [`script_restyle_needs_layout`] for the whole-page paint path of a class written on
-/// the root element or body. The boxes' identities name their classes (`html > body.dark`) for
-/// the oracle joins; layout reads none of it, so only the element and the tag must agree
-/// (`copy_all_paint` takes the new identity).
-pub(crate) fn declared_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
-    if !built_alike_with(kept, fresh, false) {
-        return Some("boxes".to_string());
-    }
-    // Most boxes of a page keep their style: compared in place, with no copy.
-    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
-        return Some(script_restyle_reason(kept, fresh));
-    }
-    kept.children
-        .iter()
-        .zip(&fresh.children)
-        .find_map(|(kept, fresh)| declared_restyle_needs_layout(kept, fresh))
 }
 
 /// [`built_alike`]; with `identity_exact` false the identities' selectors may differ.

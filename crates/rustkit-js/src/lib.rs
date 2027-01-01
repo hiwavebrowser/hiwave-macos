@@ -61,6 +61,8 @@ use types::{next_runtime_id, PendingTimer};
 pub struct JsRuntime {
     /// Striped Gorilla backend.
     sg: sg_backend::SgRuntime,
+    /// This runtime's own, in every handle it gives out.
+    id: u64,
     /// The realm evaluation and host-function registration act in.
     current_realm: RealmId,
     config: JsRuntimeConfig,
@@ -109,14 +111,14 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
 #[derive(Clone)]
 pub struct BlobUrls {
     blobs: sg_backend::convert::Blobs,
-    realm: RealmId,
+    realm: usize,
 }
 
 impl BlobUrls {
     /// Whether something is behind `url` (its fragment is not part of the name).
     pub fn has(&self, url: &str) -> bool {
         {
-            self.blobs.borrow().get(self.realm.0, url.split('#').next().unwrap_or(url)).is_some()
+            self.blobs.borrow().get(self.realm, url.split('#').next().unwrap_or(url)).is_some()
         }
     }
 
@@ -124,7 +126,7 @@ impl BlobUrls {
     pub fn record(&self, url: &str) -> Option<(Vec<u8>, String)> {
         {
             let store = self.blobs.borrow();
-            let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
+            let record = store.get(self.realm, url.split('#').next().unwrap_or(url))?;
             Some((record.bytes.clone(), record.mime.clone()))
         }
     }
@@ -149,11 +151,12 @@ impl JsRuntime {
         let modal = Modal::default();
         let script_filter = ScriptFilter::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
-        let kept_owner = next_runtime_id();
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
+        let id = next_runtime_id();
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), id, &config)?;
         let mut runtime = Self {
             sg,
-            current_realm: RealmId::MAIN,
+            id,
+            current_realm: RealmId::of(id, 0),
             config,
             armed_job_cap: 0,
             loop_limit: (u64::MAX, u64::MAX),
@@ -185,17 +188,19 @@ impl JsRuntime {
         return self.sg.create_realm();
     }
 
+    /// The realm this runtime was created with.
+    pub fn main_realm(&self) -> RealmId {
+        RealmId::of(self.id, 0)
+    }
+
     /// Make `realm` the one evaluation and host-function registration act
-    /// in, and return the one that was. A dropped or unknown realm leaves
-    /// things as they are. Only between evaluations: a script that is
+    /// in, and return the one that was. While a dropped realm or one of
+    /// another runtime is entered, nothing runs: each call is an error.
+    /// Only between evaluations: a script that is
     /// running keeps the realm it was started in.
     pub fn enter_realm(&mut self, realm: RealmId) -> RealmId {
-        let outer = self.current_realm;
-        {
-            self.sg.enter_realm(realm);
-            self.current_realm = realm;
-        }
-        outer
+        self.sg.enter_realm(realm.within(self.id));
+        std::mem::replace(&mut self.current_realm, realm)
     }
 
     /// The realm entered is one that was dropped: nothing may run in it,
@@ -214,17 +219,14 @@ impl JsRuntime {
     /// object: how one document reaches another's `window` (a frame's
     /// `contentWindow`, a child's `parent`).
     pub fn expose_realm_global(&mut self, holder: RealmId, name: &str, target: RealmId) -> Result<(), JsError> {
-        return self.sg.expose_realm_global(holder, name, target);
+        return self.sg.expose_realm_global(holder.within(self.id), name, target.within(self.id));
     }
 
     /// Forget a realm this runtime made (never the main one, never the
     /// current one). Objects of it that other realms still hold stay alive
     /// and usable, as any object does; nothing can be evaluated in it again.
     pub fn drop_realm(&mut self, realm: RealmId) -> bool {
-        if realm == RealmId::MAIN || realm == self.current_realm {
-            return false;
-        }
-        self.sg.drop_realm(realm)
+        self.sg.drop_realm(realm.within(self.id))
     }
 
     /// Get the runtime configuration.
@@ -897,14 +899,14 @@ impl JsRuntime {
     /// behind it or it belongs to another origin. Reads the host's store:
     /// no script runs.
     pub fn blob_bytes(&self, realm: RealmId, url: &str) -> Option<Vec<u8>> {
-        return self.sg.blobs.borrow().get(realm.0, url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
+        return self.sg.blobs.borrow().get(realm.within(self.id), url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
     }
 
     /// The blob URLs the document in `realm` may read, as a handle of their own.
     pub fn blob_urls(&self, realm: RealmId) -> BlobUrls {
         BlobUrls {
             blobs: self.sg.blobs.clone(),
-            realm,
+            realm: realm.within(self.id),
         }
     }
 
@@ -912,7 +914,10 @@ impl JsRuntime {
     /// as the embedder knows it. Blob URLs made there carry it, and only
     /// documents of it reach them. A realm never told is opaque.
     pub fn set_realm_origin(&mut self, realm: RealmId, origin: &str) {
-        self.sg.blobs.borrow_mut().set_origin(realm.0, origin.to_owned());
+        let realm = realm.within(self.id);
+        if realm != RealmId::NONE {
+            self.sg.blobs.borrow_mut().set_origin(realm, origin.to_owned());
+        }
     }
 
     /// Where the random part of a blob URL comes from: `n` bytes of the
