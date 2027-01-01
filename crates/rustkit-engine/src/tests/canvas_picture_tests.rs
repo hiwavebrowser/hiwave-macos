@@ -79,7 +79,7 @@ fn pictures_are_told() {
     // The bitmap, not a texture: its pixels can be read here.
     rustkit_bindings::canvas::set_gpu_canvas(Some(false));
     let mut out = String::new();
-    for seed in 1..=400u64 {
+    for seed in [11u64, 36, 90, 168, 176, 182, 187, 247, 299, 308, 398] {
         let mut r = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("view");
@@ -93,7 +93,12 @@ fn pictures_are_told() {
             let script: String = (0..1 + r.below(5)).map(|_| call(&mut r)).collect();
             engine.execute_script(view, &script).expect("script");
             let (pixels, over, reached) = shown(&engine, view);
-            out.push_str(&format!("PICTURE {seed} {step} {pixels:x} {over:x} {reached}\n"));
+            let read = engine.execute_script(view, "(function () { var d = new Uint32Array(x.getImageData(0, 0, 300, 150).data.buffer), h = 7; \
+                for (var i = 0; i < d.length; i++) h = (Math.imul(h, 31) + d[i]) | 0; return h; })()").expect("read");
+            let after = shown(&engine, view).0;
+            engine.relayout(view).expect("relayout");
+            let laid = shown(&engine, view).0;
+            out.push_str(&format!("PICTURE {seed} {step} {pixels:x} {after:x} {laid:x} {over:x} {reached} {read}\n"));
         }
     }
     panic!("{out}");
