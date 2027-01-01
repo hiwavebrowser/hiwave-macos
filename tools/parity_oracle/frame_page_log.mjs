@@ -36,6 +36,12 @@ for (const c of cases.cases) {
   routes = { ...(cases.routes || {}), ...(c.routes || {}), [c.path || '/']: c.page };
   referers = !!c.referers;
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  // Cookies as a response sets them, for what a script may not.
+  for (const text of c.cookies || []) {
+    const [pair, ...attributes] = text.split('; ');
+    const at = pair.indexOf('=');
+    await context.addCookies([{ name: pair.slice(0, at), value: pair.slice(at + 1), domain: '127.0.0.1', path: '/', httpOnly: attributes.includes('HttpOnly'), sameSite: attributes.find((a) => a.startsWith('SameSite='))?.slice(9) }]);
+  }
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}${c.path || '/'}`, { waitUntil: 'load' });
   // One script, or several with the page's reaction in between.
