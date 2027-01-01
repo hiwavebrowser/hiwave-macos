@@ -1283,10 +1283,13 @@ impl<'r, Input: InputIndexer<Position = IndexPosition<'static>>> BacktrackExecut
         let units = if once || matches!(re.first_unit, FirstUnit::Any) { None } else { input.units() };
         let found = loop {
             if let Some(units) = units {
-                let next = matcher.next_start(units, input.pos_to_offset(pos));
-                match next.and_then(|at| input.try_move_right(input.left_end(), at)) {
-                    Some(at) => pos = at,
-                    None => break None,
+                let here = input.pos_to_offset(pos);
+                if !re.first_unit.starts_at(units, here) {
+                    let next = matcher.next_start(units, here);
+                    match next.and_then(|at| input.try_move_right(input.left_end(), at)) {
+                        Some(at) => pos = at,
+                        None => break None,
+                    }
                 }
             }
             if matcher.stopped.is_some() {

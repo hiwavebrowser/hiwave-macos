@@ -32,6 +32,19 @@ const BLOCK: usize = 32;
 type Range = (u16, u16);
 
 impl FirstUnit {
+    /// Whether a match can start at `at`. Asked before a scan: where most places can start one, the scan costs more than
+    /// the attempt it saves.
+    #[inline]
+    pub fn starts_at(&self, units: &[u16], at: usize) -> bool {
+        let Some(&unit) = units.get(at) else { return false };
+        match self {
+            FirstUnit::Any => true,
+            FirstUnit::OneOf(few) => few.contains(&unit),
+            FirstUnit::Text(text) => unit == text[0] && units[at..].starts_with(text),
+            FirstUnit::Set(low, high) => in_set(low, high, unit),
+        }
+    }
+
     /// The first place from `from` on, and before `to`, where a match can start.
     pub fn find_in(&self, units: &[u16], from: usize, to: usize) -> Option<usize> {
         match self {
@@ -48,13 +61,17 @@ impl FirstUnit {
                 }
             }
             FirstUnit::Set(low, high) => {
-                let has = |unit: u16| match u8::try_from(unit) {
-                    Ok(byte) => low.contains(byte),
-                    Err(_) => high.iter().any(|&(first, last)| first <= unit && unit <= last),
-                };
-                units[from..to].iter().position(|&unit| has(unit)).map(|at| from + at)
+                units[from..to].iter().position(|&unit| in_set(low, high, unit)).map(|at| from + at)
             }
         }
+    }
+}
+
+#[inline]
+fn in_set(low: &ByteBitmap, high: &[Range], unit: u16) -> bool {
+    match u8::try_from(unit) {
+        Ok(byte) => low.contains(byte),
+        Err(_) => high.iter().any(|&(first, last)| first <= unit && unit <= last),
     }
 }
 
