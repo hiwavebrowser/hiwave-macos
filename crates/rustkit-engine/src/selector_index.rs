@@ -1727,8 +1727,8 @@ pub(crate) struct AncestorCompound {
     /// left permissive), as written: the pointer index reads the
     /// pseudo-classes in them (`PointerReads::note_compound`).
     pub(crate) not_dropped: Vec<String>,
-    /// Those of them the named element decides ([`Undecided::ByPlace`]): matched like the complex `:is()` members.
-    pub(crate) not_placed: Vec<Rc<PreparedSelector>>,
+    /// Those of them the named element decides ([`Undecided::ByPlace`]), as `AnyOf::placed`.
+    pub(crate) not_placed: Vec<AncestorCompound>,
     /// Some part of the compound is left permissive (a structural or other
     /// pseudo-class, form state, a dropped `:is()` or `:not()` member), so
     /// a match is "maybe". Inside `:not()` a maybe must exclude nothing.
@@ -1851,9 +1851,7 @@ impl AncestorCompound {
                                         out.relational |= parsed.relational;
                                         out.placed |= parsed.placed;
                                         match parsed.undecided {
-                                            Undecided::ByPlace => {
-                                                alternatives.complex.push(SelectorMatcher.prepared_selector(m.trim()))
-                                            }
+                                            Undecided::ByPlace => alternatives.placed.push(parsed),
                                             _ => alternatives.compounds.push(parsed),
                                         }
                                     }
@@ -1892,7 +1890,7 @@ impl AncestorCompound {
                                             out.relational |= m.relational;
                                             out.placed = true;
                                             out.undecided = out.undecided.max(Undecided::ByPlace);
-                                            out.not_placed.push(SelectorMatcher.prepared_selector(member.trim()));
+                                            out.not_placed.push(m);
                                             out.not_dropped.push(member.trim().to_string());
                                         }
                                         _ => {
@@ -2049,6 +2047,8 @@ impl AncestorCompound {
     ///   stand-in is `SiblingContext::SOLE` (an only child with no
     ///   children) and those read as for one;
     /// - read as true: `:not([attr])` where attributes are not carried.
+    /// A member with no combinator that reads the element's place needs none
+    /// of the stand-in: `holds_in_place` asks it of the element itself.
     /// Only a compound with such a member pays for this: the others return
     /// at the first check.
     pub(crate) fn complex_alternatives_hold(
@@ -2073,6 +2073,22 @@ impl AncestorCompound {
             _ => None,
         };
         let carried = attributes.or(own);
+        let in_place = |a: &AncestorCompound| a.holds_in_place(node.as_ref(), tag, classes, id, own.or(attributes));
+        if node.is_some() && self.not_placed.iter().any(in_place) {
+            return false;
+        }
+        let left: Vec<&AnyOf> = self
+            .any_of
+            .iter()
+            .filter(|alts| {
+                alts.undecidable()
+                    && !alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, carried))
+                    && !alts.placed.iter().any(in_place)
+            })
+            .collect();
+        if left.is_empty() || left.iter().any(|alts| alts.complex.is_empty()) {
+            return left.is_empty();
+        }
         // The complex members' subject reads `class` and `id` from the map.
         // A carried map holds only the attributes some rule's ancestor
         // compound reads (`ancestor_entry_attributes`), never the classes
@@ -2103,7 +2119,7 @@ impl AncestorCompound {
             Some(node) => dom_sibling_context(node, tag, Engine::node_has_children(node)),
             None => SiblingContext::SOLE,
         };
-        let mut members = self.any_of.iter().flat_map(|alts| &alts.complex);
+        let mut members = left.iter().flat_map(|alts| &alts.complex);
         let reads_siblings = members.any(|p| p.has_sibling_combinator());
         let siblings: Vec<SiblingKey> = match reads_siblings {
             true => node
@@ -2124,17 +2140,12 @@ impl AncestorCompound {
         let matches = |p: &Rc<PreparedSelector>| {
             SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &siblings, place)
         };
-        self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
-            alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, carried)) || alts.complex.iter().any(matches)
-        }) && (node.is_none() || !self.not_placed.iter().any(matches))
+        left.iter().all(|alts| alts.complex.iter().any(matches))
     }
 
     pub(crate) fn matches(&self, tag_name: &str, classes: &[String], id: Option<&String>) -> bool {
-        !self.never
+        self.names_fit(tag_name, classes, id)
             && (!self.defined || shadow_tree::tag_is_defined(tag_name))
-            && self.tag.as_deref().is_none_or(|t| t.eq_ignore_ascii_case(tag_name))
-            && self.classes.iter().all(|req| classes.iter().any(|c| c == req))
-            && self.id.as_deref().is_none_or(|req| id.is_some_and(|el| el == req))
             && self
                 .any_of
                 .iter()
@@ -2171,6 +2182,34 @@ impl AncestorCompound {
     /// `:is()` member's own walk reads its DOM siblings.
     pub(crate) fn needs_node(&self) -> bool {
         self.relational || self.placed || self.any_of.iter().any(|alts| !alts.complex.is_empty())
+    }
+
+    /// Whether the element's own tag, classes and id allow a match: asked before the element is looked up in the
+    /// tree for the parts that need it, as most rules end here for most ancestors.
+    pub(crate) fn names_fit(&self, tag_name: &str, classes: &[String], id: Option<&String>) -> bool {
+        !self.never
+            && self.tag.as_deref().is_none_or(|t| t.eq_ignore_ascii_case(tag_name))
+            && self.classes.iter().all(|req| classes.iter().any(|c| c == req))
+            && self.id.as_deref().is_none_or(|req| id.is_some_and(|el| el == req))
+    }
+
+    /// The compound as a member of `:is()` or `:not()` that reads the element's place ([`Undecided::ByPlace`]), for the
+    /// element the walk names. Such a member holds no combinator, here or deeper.
+    fn holds_in_place(
+        &self,
+        node: Option<&Rc<Node>>,
+        tag: &str,
+        classes: &[String],
+        id: Option<&String>,
+        attributes: Option<&rustkit_dom::AttrMap>,
+    ) -> bool {
+        self.matches_carried(tag, classes, id, attributes)
+            && node.is_none_or(|node| self.structural_holds_for(node))
+            && self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
+                alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, attributes))
+                    || alts.placed.iter().any(|a| a.holds_in_place(node, tag, classes, id, attributes))
+            })
+            && !self.not_placed.iter().any(|a| a.holds_in_place(node, tag, classes, id, attributes))
     }
 
     /// The structural pseudo-classes against the DOM element the walk
@@ -2255,8 +2294,10 @@ impl AncestorCompound {
 pub(crate) struct AnyOf {
     /// The compound members, decided from the key tuple.
     pub(crate) compounds: Vec<AncestorCompound>,
-    /// The members with a combinator, and those that read the element's place
-    /// ([`Undecided::ByPlace`]), prepared like a rule's selector and matched with the ancestor or sibling as subject against its chain
+    /// The members without one that read the element's place ([`Undecided::ByPlace`]), decided for the element the
+    /// walk names (`AncestorCompound::holds_in_place`).
+    pub(crate) placed: Vec<AncestorCompound>,
+    /// The members with a combinator, prepared like a rule's selector and matched with the ancestor or sibling as subject against its chain
     /// (`AncestorCompound::complex_alternatives_hold`). Tailwind v4's
     /// `.dark\:divide-x:is(.dark *) > :not(:last-child)` puts one left of
     /// a child combinator.
@@ -2267,7 +2308,7 @@ impl AnyOf {
     /// Not decidable from the key tuple alone: some member needs the chain.
     /// Where only the tuple is known the `:is()` is taken as matching.
     pub(crate) fn undecidable(&self) -> bool {
-        !self.complex.is_empty()
+        !self.complex.is_empty() || !self.placed.is_empty()
     }
 }
 

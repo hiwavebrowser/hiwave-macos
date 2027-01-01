@@ -193,6 +193,9 @@ impl SelectorMatcher {
         // in `RELATIONAL_NODE`: each scope below ends with its test).
         let subject_node = || RELATIONAL_NODE.with(|n| n.borrow().clone());
         let at_ancestor = |compound: &AncestorCompound, idx: usize, anc: &AncestorKey| {
+            if compound.needs_node() && !compound.names_fit(&anc.0, &anc.1, anc.2.as_ref()) {
+                return false;
+            }
             let _relational = compound.needs_node().then(|| {
                 #[cfg(test)]
                 ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
@@ -201,6 +204,9 @@ impl SelectorMatcher {
             compound.matches_ancestor_in_chain(ancestors, idx)
         };
         let at_sibling = |compound: &AncestorCompound, idx: usize, prev: &SiblingKey| {
+            if compound.needs_node_as_sibling() && !compound.names_fit(&prev.0, &prev.1, prev.2.as_ref()) {
+                return false;
+            }
             let _relational = compound.needs_node_as_sibling().then(|| {
                 #[cfg(test)]
                 ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
