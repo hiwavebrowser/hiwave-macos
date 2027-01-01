@@ -1452,6 +1452,7 @@ mod selector_match;
 mod selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
+mod selector_place;
 use selector_index::*;
 mod rule_index;
 mod scrollbar_rules;
@@ -1550,6 +1551,9 @@ mod cq_units_tests;
 #[cfg(test)]
 #[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
+#[cfg(test)]
+#[path = "tests/defined_empty_tests.rs"]
+mod defined_empty_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/nav_forms2_tests.rs"]
 mod nav_forms2_tests;
@@ -5626,6 +5630,8 @@ thread_local! {
     static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
+    /// How many times a match looked up the element of an ancestor or an earlier sibling in the tree.
+    static ELEMENTS_LOOKED_UP: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
