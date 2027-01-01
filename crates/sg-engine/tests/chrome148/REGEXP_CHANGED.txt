@@ -1155,3 +1155,10 @@ ab+b+ 0
 ["a","-","b","-","c"] /b/ ["a-b-c","-","-","a-b","c","-","",""]
 RangeError: limit
 # ok
+==== sg-case 012b1079066a278c
+["a","b","c"] true
+# ok
+==== sg-case f2fe897e89913f6a
+["a-b-c"]
+["a","b"] [] ["a","b","c"] TypeError: Cannot convert a Symbol value to a number TypeError: Cannot convert a BigInt value to a number
+# ok
