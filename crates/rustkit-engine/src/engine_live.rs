@@ -853,6 +853,14 @@ impl Engine {
                 child.set_view_control(Some(control));
             }
             self.attach_editing(fid, &child);
+            let storage = if was_adopted {
+                self.views.get_mut(&id).and_then(|page| page.doc.spare_storage.take())
+            } else {
+                self.share_site_data(id, &child, &target)
+            };
+            if let Some((storage, frame)) = storage.zip(self.views.get(&fid)) {
+                storage.belongs_to(frame.storage_key());
+            }
             let page = self.views.get(&id).map(|view| (view.inspector.clone(), Rc::new(view.script_sizes.for_frame(&view.inspector))));
             if let Some(frame) = self.views.get_mut(&fid) {
                 if let Some((_, sizes)) = &page {
@@ -1135,8 +1143,13 @@ impl Engine {
             return;
         }
         child.inherit_origin_from(parent);
+        // Script uses the spare inside the insertion, before it is a frame of ours.
+        let storage = self.share_site_data(id, &child, &blank);
         match parent.offer_spare(child) {
             Ok(true) => {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.doc.spare_storage = storage;
+                }
                 debug!(target: "frames_spare", outcome = "built");
                 use std::sync::atomic::Ordering::Relaxed;
                 let built = SPARES_BUILT.fetch_add(1, Relaxed) + 1;
@@ -1480,8 +1493,8 @@ impl Engine {
         }
     }
 
-    /// A frame request the page made during this turn, or a frame whose box this turn resized, asks for
-    /// the next turn at once (see [`Self::pump_live`]).
+    /// A frame request the page made during this turn, a frame whose box this turn resized, or a `storage` event
+    /// that came after its document's delivery, asks for the next turn at once (see [`Self::pump_live`]).
     pub(crate) fn frame_requests_wake(&mut self, id: EngineViewId, mut out: LivePump) -> LivePump {
         self.follow_frame_boxes(id);
         let resized = self
@@ -1493,7 +1506,7 @@ impl Engine {
             .get(&id)
             .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
-        if asked || resized {
+        if asked || resized || self.storage_events_wait(id) {
             out.next_timer_ms = Some(0);
         }
         out

@@ -23,3 +23,6 @@
 undefined
 0
 # ok
+==== sg-case 825f7139578af671
+0
+# ok

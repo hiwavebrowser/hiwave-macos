@@ -69,6 +69,8 @@ const PROMISE_LONG: &[&str] = &[
     "var n = 0; (function more() { if (++n < 200000) Promise.resolve().then(more); else print(n); })();",
     "var p = Promise.resolve(1), n = 0; for (var i = 0; i < 200000; i++) p.then(() => { n++; }); p.then(() => print(n));",
     "function f(n) { return n ? new Promise((g) => g(f(n - 1))) : 0; } f(100).then(print, (e) => print(e.message)); t(() => { f(100000); });",
+    // Ten times as deep, which Chrome still runs: room past the first case in every kind of build.
+    "function f(n) { return n ? new Promise((g) => g(f(n - 1))) : 0; } f(1000).then(print, (e) => print(e.message));",
 ];
 
 /// Random trees of promises, thenables and handlers. Each is a program's worth of random numbers; the program prints a

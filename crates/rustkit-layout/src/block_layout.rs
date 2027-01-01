@@ -1,7 +1,7 @@
 use crate::inline_layout::SeamEdge;
 use crate::positioned::{ContainingBlockWalk, RootWalks};
 use crate::{
-    count_layout_visit, count_margin_walk, establishes_bfc, flex, grid, incremental,
+    count_layout_visit, count_margin_walk, flex, grid, incremental,
     is_inline_level_oof, is_margin_collapsible_through, layout_memo, line_advance, multicol,
     open_line_advance, should_collapse_with_first_child, should_collapse_with_last_child, table,
     BoxType, Dimensions, FloatContext, FloatExclusion, InlineFlow, LayoutBox,
@@ -326,7 +326,7 @@ impl LayoutBox {
         let in_flow = !matches!(self.position, Position::Absolute | Position::Fixed)
             && self.float == Float::None;
         let is_formatting_root = margin_context.children_are_formatting_roots
-            || establishes_bfc(&self.style, self.float);
+            || self.formats_its_content();
         // Whether a float is already placed in this box's formatting
         // context: a `clear` inside it may then take clearance and give it
         // height (see `collapses_through`). Read before the children take
@@ -624,7 +624,7 @@ impl LayoutBox {
         count_margin_walk();
         for c in &self.children {
             sides.add(c.float);
-            if c.float == Float::None && !establishes_bfc(&c.style, c.float) {
+            if c.float == Float::None && !c.formats_its_content() {
                 c.holds_float(sides);
             }
         }
@@ -732,7 +732,7 @@ impl LayoutBox {
             chain.push(child.length_to_px(&child.style.margin_top, width));
             // A child that is itself a formatting root still adjoins its own
             // margin, but nothing collapses through IT.
-            if establishes_bfc(&child.style, child.float) {
+            if child.formats_its_content() {
                 break;
             }
             node = child;
@@ -941,7 +941,7 @@ impl LayoutBox {
         let shares = hands_floats_down
             && matches!(child.box_type, BoxType::Block | BoxType::AnonymousBlock)
             && !child.style.display.is_atomic_inline()
-            && !crate::margin_collapse::establishes_bfc(&child.style, child.float);
+            && !child.formats_its_content();
         shares.then(|| floats.translated(parent.content.x, parent.content.y))
     }
 
@@ -2098,12 +2098,13 @@ impl LayoutBox {
         // or an `overflow:hidden` row of floated items). Other boxes let
         // them overflow; a clearfix clears them above.
         if !floats.is_empty()
-            && (self.formatting_root || crate::margin_collapse::establishes_bfc(&self.style, self.float))
+            && (self.formatting_root || self.formats_its_content())
         {
             cursor_y = cursor_y.max(floats.clear_all());
         }
 
         self.dimensions.content.height = cursor_y;
+        self.note_content_height(cursor_y);
         if shares_context {
             self.context_floats =
                 Some(floats.translated(self.dimensions.content.x, self.dimensions.content.y));
