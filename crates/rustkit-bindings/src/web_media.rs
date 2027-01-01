@@ -51,8 +51,9 @@ pub enum MediaCall {
         /// Script has not heard of the resource of the load before it: the one it still reads.
         unheard: Option<String>,
     },
-    /// `currentTime = t`.
-    Seek(f64),
+    /// `currentTime = t`, and whether script held `t` to the resource's end: not before it has heard of the
+    /// metadata.
+    Seek(f64, bool),
     /// `playbackRate = r`.
     Rate(f64),
     /// `defaultPlaybackRate = r`: what the load algorithm sets `playbackRate` back to.
@@ -461,7 +462,7 @@ pub(crate) fn install(
                             MediaCall::Play(flag(3))
                         }
                         "pause" => MediaCall::Pause,
-                        "seek" => MediaCall::Seek(num(3)),
+                        "seek" => MediaCall::Seek(num(3), flag(4)),
                         "rate" => MediaCall::Rate(num(3)),
                         "defaultRate" => MediaCall::DefaultRate(num(3)),
                         "volume" => MediaCall::Volume(num(3), flag(4)),
@@ -477,7 +478,7 @@ pub(crate) fn install(
                     };
                     if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
                         match call {
-                            MediaCall::Pause | MediaCall::Seek(_) => sound.stop_now(),
+                            MediaCall::Pause | MediaCall::Seek(..) => sound.stop_now(),
                             MediaCall::Volume(_, true) => sound.mute_now(),
                             _ => {}
                         }

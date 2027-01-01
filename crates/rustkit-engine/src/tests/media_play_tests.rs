@@ -910,6 +910,21 @@ fn loads_with_no_source_do_not_wait() {
     assert!(at("emptied").is_some() && at("emptied") < at("play"), "{kinds:?}");
 }
 
+/// Script's calls stay counted while many other videos come and go: another source after that is played.
+#[test]
+fn a_removed_video_is_played_again_after_many_others() {
+    let mut page = playing();
+    page.run("v.remove(); var others = []; for (var i = 0; i < 300; i++) { others.push(document.createElement('video')); document.body.appendChild(others[i]); }");
+    page.settle();
+    page.run("others.forEach(function (o) { o.remove(); });");
+    page.settle();
+    page.run("v.src = '/color-steps.mp4?2'; document.body.appendChild(v); log.play();");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+    assert_eq!(page.promises(), ["resolved", "resolved"]);
+}
+
 /// A page whose video plays, at 0.3 s.
 fn playing() -> Page {
     let mut page = Page::open(true);

@@ -59,7 +59,8 @@ window.NEW_SOURCE_CASES = (() => {
   const load = (v) => v.load();
   // A position set before the metadata: where the element starts, and in what order it says so.
   // `length`: the MediaSource's duration, set when it opens; without it, it is endless.
-  const start = async (set, length = 3, end = false) => {
+  // `after_init`: a position set when the init segment is in, before script can have heard of its metadata.
+  const start = async (set, length = 3, end = false, after_init = null) => {
     const r = new Rig();
     window.__rig = r;
     const v = r.v, open = new Promise((done) => r.ms.addEventListener('sourceopen', done, { once: true }));
@@ -67,8 +68,9 @@ window.NEW_SOURCE_CASES = (() => {
     document.body.appendChild(v);
     await set(v, url, open);
     await open;
-    r.add(AV);
+    const sb = r.add(AV);
     if (length) r.ms.duration = length;
+    if (after_init !== null) sb.addEventListener('updateend', () => { v.currentTime = after_init; }, { once: true });
     await fill(r);
     if (end) r.ms.endOfStream();
     await sleep(300);
@@ -113,7 +115,55 @@ window.NEW_SOURCE_CASES = (() => {
     v.src = filled('first');
     return { at_once, later, ...await settled(v, order, done) };
   };
+  // A video of a document that is not the page's: what loads there, and when it comes into the page. `make`
+  // gives the video with its `src`.
+  const elsewhere = async (make) => {
+    const v = make(), { order } = told(v), out = {};
+    const say = async (name) => { await sleep(300); out[name] = { order: order.splice(0), rs: v.readyState, ns: v.networkState, requests: (await (await fetch('/requests')).json()).length }; };
+    await say('there');
+    v.src = FILE + '?2';
+    await say('another_source');
+    v.load();
+    await say('a_load');
+    document.adoptNode(v);
+    await say('adopted');
+    document.body.appendChild(v);
+    await say('in_the_page');
+    return out;
+  };
+  const MARKUP = `<video muted preload="auto" src="${FILE}?1"></video>`;
+  const written = (doc) => { const v = doc.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = FILE + '?1'; return v; };
+  const template = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content; };
+  // The same, put in the page at once.
+  const moved = async (v) => {
+    const { order } = told(v);
+    document.body.appendChild(v);
+    await sleep(300);
+    return { order, rs: v.readyState, requests: (await (await fetch('/requests')).json()).length };
+  };
   return {
+    a_video_in_a_template: () => elsewhere(() => template(MARKUP).querySelector('video')),
+    a_video_made_for_a_template: () => elsewhere(() => written(template('').ownerDocument)),
+    a_video_of_createHTMLDocument: () => elsewhere(() => written(document.implementation.createHTMLDocument(''))),
+    a_video_in_createHTMLDocument: () => elsewhere(() => { const d = document.implementation.createHTMLDocument(''), v = written(d); d.body.appendChild(v); return v; }),
+    a_video_of_DOMParser: () => elsewhere(() => new DOMParser().parseFromString(MARKUP, 'text/html').querySelector('video')),
+    a_video_of_a_template_moved: () => moved(template(MARKUP).querySelector('video')),
+    a_video_of_createHTMLDocument_moved: () => moved(written(document.implementation.createHTMLDocument(''))),
+    a_source_taken_back_then_another: async () => {
+      const v = document.createElement('video');
+      v.muted = true;
+      document.body.appendChild(v);
+      await sleep(100);
+      const { order } = told(v);
+      v.src = blob('first');
+      v.removeAttribute('src');
+      const at_once = read(v);
+      await sleep(200);
+      const later = read(v);
+      order.push('another');
+      v.src = filled('second');
+      return { at_once, later, ...await settled(v, order, (l) => l.startsWith('canplaythrough')) };
+    },
     two_loads_of_nothing: () => nothing(() => {}, (l) => l.startsWith('canplaythrough')),
     two_loads_of_nothing_and_a_play: () => nothing((v, play) => play('p'), (l) => l.startsWith('p ')),
     another_source_when_it_aborts: async () => { const v = await attached(); return again(v, 'abort', () => { v.src = blob('second'); }); },
@@ -201,6 +251,8 @@ window.NEW_SOURCE_CASES = (() => {
     start_set_with_another_source: () => start(async (v, url) => { v.src = blob('empty'); await sleep(100); v.src = url; v.currentTime = 1.5; v.play(); }),
     start_set_before_another_source: () => start(async (v, url) => { v.src = blob('empty'); await sleep(100); v.currentTime = 1.5; v.src = url; }),
     start_set_past_the_end: () => start((v, url) => { v.src = url; v.currentTime = 60; }, 3, true),
+    start_set_past_the_end_after_the_init: () => start((v, url) => { v.src = url; }, 3, true, 60),
+    start_set_after_the_init_of_an_endless_source: () => start((v, url) => { v.src = url; }, 0, false, 1.5),
     start_set_with_an_endless_source: () => start((v, url) => { v.src = url; v.currentTime = 1.5; }, 0),
     play_after_the_source_was_removed: () => start(async (v, url) => {
       v.src = blob('empty');

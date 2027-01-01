@@ -1,6 +1,328 @@
 {
  "chrome": "148.0.7778.216",
  "cases": {
+  "a_video_in_a_template": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_made_for_a_template": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_createHTMLDocument": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_in_createHTMLDocument": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_DOMParser": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_a_template_moved": {
+   "order": [
+    "emptied of none",
+    "loadstart of none",
+    "loadedmetadata of none",
+    "loadeddata of none",
+    "canplay of none",
+    "canplaythrough of none"
+   ],
+   "rs": 4,
+   "requests": 1
+  },
+  "a_video_of_createHTMLDocument_moved": {
+   "order": [
+    "emptied of none",
+    "loadstart of none",
+    "loadedmetadata of none",
+    "loadeddata of none",
+    "canplay of none",
+    "canplaythrough of none"
+   ],
+   "rs": 4,
+   "requests": 1
+  },
+  "a_source_taken_back_then_another": {
+   "at_once": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "order": [
+    "another",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": true
+  },
   "two_loads_of_nothing": {
    "at_once": {
     "at": 0,
@@ -1513,6 +1835,32 @@
     "canplay"
    ],
    "at": 3,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_past_the_end_after_the_init": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 3,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_after_the_init_of_an_endless_source": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 0,
    "seeking": false,
    "rs": 4,
    "paused": true

@@ -312,7 +312,7 @@ const DECODE: u16 = 3;
 /// `timeupdate` while playing: every 250 ms of media time (HTML: 15 to 250 ms; Chrome
 /// 148 fires about every 250 ms, docs/diagnostics/2026-12-07/media_play_cft148.json).
 const TIMEUPDATE_EVERY: f64 = 0.25;
-/// How many departed elements' [`Departed`] records are kept.
+/// From this many [`Departed`] records on, those whose node was freed are dropped.
 const DEPARTED_KEEP: usize = 256;
 
 /// What an element that left the document keeps for when it comes back: its resource
@@ -320,7 +320,6 @@ const DEPARTED_KEEP: usize = 256;
 /// did not.
 #[derive(Clone, Copy)]
 struct Departed {
-    order: u64,
     seq: u64,
     position: f64,
     rate: Option<f64>,
@@ -627,6 +626,8 @@ pub(crate) struct MediaElement {
     /// `play()` or `load()`) loads and plays detached, as in Chrome 148 (`detached_play`);
     /// one that leaves the document pauses (HTML §4.8.11.8).
     connected: bool,
+    /// Its last load was in a document that is not the page's, where nothing is loaded.
+    elsewhere: bool,
 }
 
 /// An element's playback bookkeeping (M1.4).
@@ -681,6 +682,7 @@ impl MediaElement {
             state: MediaState::initial(),
             play: Playback::default(),
             connected: false,
+            elsewhere: false,
         }
     }
 
@@ -797,8 +799,6 @@ pub(crate) struct MediaElements {
     clock: Option<Arc<dyn MediaBackend>>,
     /// The engine's own clock, when the host has none.
     epoch: Option<std::time::Instant>,
-    /// Departures from the document so far.
-    departures: u64,
     /// Elements that left the document, for when they come back (#1766 R1: their
     /// `seq` must not restart, or script's overrides never clear).
     departed: HashMap<usize, Departed>,
@@ -1684,7 +1684,9 @@ impl MediaElements {
             }
             // A resource that goes on without its `src` or <source>: taking them away starts no load.
             let kept = selected.is_none() && entry.selected.is_some();
-            let changed = (entry.selected != selected && !kept) || entry.serial == 0;
+            // A `<template>`'s contents and the documents script makes share the page's node table.
+            let elsewhere = node.owner_document_id() != document.root().id.raw();
+            let changed = (entry.selected != selected && !kept) || entry.serial == 0 || entry.elsewhere && !elsewhere;
             if !(changed || reload.contains(&raw)) {
                 continue;
             }
@@ -1727,6 +1729,7 @@ impl MediaElements {
                 _ => None,
             };
             entry.serial += 1;
+            entry.elsewhere = false;
             entry.selected = selected.clone();
             entry.stage = Stage::Idle;
             // A first load keeps what a play() before it did (Chrome 148: `play` and
@@ -1807,6 +1810,14 @@ impl MediaElements {
             }
             if !url.is_empty() {
                 entry.state.current_src = url.clone();
+            }
+            if elsewhere {
+                // Chrome 148, media_new_source_cft148 a_video_in_a_template: an error, and no request.
+                entry.elsewhere = true;
+                entry.state.network_state = 2;
+                self.queue(raw, "loadstart");
+                self.fail(raw, SRC_NOT_SUPPORTED);
+                continue;
             }
             if preload == Preload::None {
                 // Chrome 148: `loadstart` already at NETWORK_IDLE, then `suspend`.
@@ -1896,11 +1907,9 @@ impl MediaElements {
                     state: String::new(),
                 });
             }
-            self.departures += 1;
             self.departed.insert(
                 node,
                 Departed {
-                    order: self.departures,
                     seq: e.state.seq,
                     position: e.state.current_time,
                     rate: e.play.rate,
@@ -1911,13 +1920,9 @@ impl MediaElements {
             );
         }
         self.enforce_autoplay();
+        // One that script still has keeps its record: without `seq` it would hear of nothing any more.
         if self.departed.len() > DEPARTED_KEEP {
-            let mut order: Vec<(u64, usize)> =
-                self.departed.iter().map(|(n, d)| (d.order, *n)).collect();
-            order.sort_unstable();
-            for (_, node) in &order[..order.len() - DEPARTED_KEEP] {
-                self.departed.remove(node);
-            }
+            self.departed.retain(|n, _| document.get_node(rustkit_dom::NodeId::new(*n)).is_some());
         }
     }
 
@@ -2310,9 +2315,9 @@ impl MediaElements {
                 }
             }
             MediaCall::Pause => self.pause(node),
-            MediaCall::Seek(t) => {
-                // The write held it to the MediaSource's end of that time, which may not be here yet.
-                if self.elements.get(&node).is_some_and(|e| matches!(e.stage, Stage::Mse { .. })) {
+            MediaCall::Seek(t, held) => {
+                // A held time is in the MediaSource as it was then, whose end may not be here yet.
+                if held && matches!(e.stage, Stage::Mse { .. }) {
                     self.seek_to(node, t);
                 } else {
                     self.seek(node, t);
@@ -2499,6 +2504,10 @@ impl MediaElements {
             // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
             // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
             end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
+            if end == 0.0 {
+                // As for a position set before the metadata: an endless source with no data starts at 0.
+                return;
+            }
         }
         self.seek_to(node, time.min(end));
     }

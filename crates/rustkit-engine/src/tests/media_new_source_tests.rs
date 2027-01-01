@@ -11,6 +11,15 @@ use std::sync::Arc;
 const RECEIPT: &str = include_str!("../../../../docs/diagnostics/2026-12-31/media_new_source_cft148.json");
 const CASES: &str = include_str!("../../../../tools/parity_oracle/media_new_source_cases.js");
 
+/// `case` in the engine.
+fn ours(case: &str) -> serde_json::Value {
+    let mut page = Page::open_with(Some(Arc::new(SilentHost)));
+    page.engine.execute_script(page.view, CASES).expect("cases");
+    let ours = page.case(&format!("return await NEW_SOURCE_CASES.{case}();"));
+    assert!(ours["failed"].is_null(), "{case}: {ours}");
+    ours
+}
+
 /// The cases whose answers differ from Chrome's, each with both answers where they differ.
 fn differences(cases: &[&str]) -> Vec<String> {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
@@ -18,10 +27,7 @@ fn differences(cases: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for case in cases {
         let want = receipt["cases"][case].as_object().unwrap_or_else(|| panic!("{case} is not in the receipt"));
-        let mut page = Page::open_with(Some(Arc::new(SilentHost)));
-        page.engine.execute_script(page.view, CASES).expect("cases");
-        let ours = page.case(&format!("return await NEW_SOURCE_CASES.{case}();"));
-        assert!(ours["failed"].is_null(), "{case}: {ours}");
+        let ours = ours(case);
         // The silent player never says that a file's seek is done, so `before` differs there.
         let file = want.get("before").is_some_and(|b| b["source"] == "/color-steps.mp4");
         for (step, want) in want.iter().filter(|(step, _)| !(file && *step == "before")) {
@@ -80,7 +86,35 @@ fn another_source_before_the_first_is_taken_ends_its_play() {
 /// The calls after such a load run although none of it comes, and the source is a first one.
 #[test]
 fn loads_with_no_source_leave_nothing_behind() {
-    same_as_chrome(&["two_loads_of_nothing", "two_loads_of_nothing_and_a_play"]);
+    same_as_chrome(&["two_loads_of_nothing", "two_loads_of_nothing_and_a_play", "a_source_taken_back_then_another"]);
+}
+
+/// A video of a document that is not the page's asks for nothing; in the page it is loaded. Two differences
+/// from Chrome: one that is only adopted is loaded when it is inserted, and of a source that markup gave it
+/// there nothing is heard.
+#[test]
+fn a_video_of_another_document_is_loaded_in_the_page() {
+    let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    for (case, markup) in [
+        ("a_video_in_a_template", true), ("a_video_of_DOMParser", true), ("a_video_made_for_a_template", false),
+        ("a_video_of_createHTMLDocument", false), ("a_video_in_createHTMLDocument", false),
+    ] {
+        let (ours, want) = (ours(case), &receipt["cases"][case]);
+        assert_eq!(ours["there"]["requests"], 0, "{case}: {ours}");
+        for step in ["there", "another_source", "a_load"].into_iter().skip(usize::from(markup)) {
+            let mut want = want[step].clone();
+            if markup && step == "another_source" {
+                // The source before it was not taken up: no `emptied`.
+                want["order"].as_array_mut().unwrap().remove(0);
+            }
+            assert_eq!(ours[step], want, "{case} {step}");
+        }
+        assert_eq!(ours["in_the_page"], want["adopted"], "{case}: {ours}");
+    }
+    for case in ["a_video_of_a_template_moved", "a_video_of_createHTMLDocument_moved"] {
+        let (ours, want) = (ours(case), &receipt["cases"][case]);
+        assert_eq!((&ours["rs"], &ours["requests"]), (&want["rs"], &want["requests"]), "{case}: {ours}");
+    }
 }
 
 #[test]
@@ -98,7 +132,8 @@ fn a_position_set_before_the_metadata_is_where_it_starts() {
     same_as_chrome(&[
         "a_position_after_the_source", "start_set_with_the_source", "start_set_when_open",
         "start_set_with_the_source_and_play", "start_set_with_another_source", "start_set_before_another_source",
-        "start_set_past_the_end", "start_set_with_an_endless_source",
+        "start_set_past_the_end", "start_set_past_the_end_after_the_init",
+        "start_set_after_the_init_of_an_endless_source", "start_set_with_an_endless_source",
     ]);
 }
 

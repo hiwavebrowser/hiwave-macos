@@ -261,9 +261,13 @@
         }
         // No load of it has begun, here or in the engine.
         function isFirst(el) { return !mstate(el).src && mval(el, 'ns') === 0; }
-        // Script set `src`: a load, whatever the URL. The first one in the document the engine finds by itself.
-        __rk.mediaSourceWritten = function (el) {
-            if (isFirst(el) && el.isConnected) mover(el, { ns: 3 }); else loadOwed(el);
+        // Script set `src`: a load, whatever the URL. The first one in the page's document the engine finds by
+        // itself, and when it is taken back before that (`removed`), a load of nothing ends it.
+        __rk.mediaSourceWritten = function (el, removed) {
+            var l = mediaLocal.get(el);
+            if (!removed) {
+                if (isFirst(el) && el.isConnected && el.ownerDocument === document) mover(el, { ns: 3 }); else loadOwed(el);
+            } else if (l && l.over && l.over.ns === 3 && !l.owed && !mstate(el).src) mcall(el, 'load', false);
         };
         // The MediaSource the element is attached to, or null.
         function sourceOf(el) {
@@ -314,7 +318,7 @@
             var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, !none);
             var end = live ? (live.length ? live[0][1] : 0) : mval(this, 'duration');
             var to = Math.max(0, !none && end !== null && end < v ? end : v);
-            if (mcall(this, 'seek', none ? v : to) !== 'ok') return;
+            if (mcall(this, 'seek', none ? v : to, !none) !== 'ok') return;
             // Before metadata it is the default playback start position (Chrome 148:
             // the getter reads it, and the element seeks there once metadata is in).
             mover(this, none ? { t: to } : { t: to, seeking: true, ended: false, rs: 1 });
@@ -381,7 +385,7 @@
         }, function (v) { this.setAttribute('preload', String(v)); });
         // AUDIO-CTOR: the `Audio` named constructor (HTML §4.8.10.1): a new <audio> of the
         // window's document, not inserted, with preload="auto" and, when given, the `src`
-        // attribute. Nothing loads or plays here (the element is an ordinary audio element).
+        // attribute, whose write starts the load. It is an ordinary audio element.
         function Audio() {
             if (!new.target) {
                 throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, " +
