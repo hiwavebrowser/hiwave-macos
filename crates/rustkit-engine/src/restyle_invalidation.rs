@@ -692,10 +692,13 @@ pub(crate) fn plain_compound(compound: &str) -> String {
 
 /// `text` without its quoted strings, for counting brackets.
 pub(crate) fn unquoted(text: &str) -> String {
-    let mut quote = None;
+    let (mut quote, mut escaped) = (None, false);
     text.chars()
         .filter(|&c| match quote {
+            // An escaped quote is part of the string.
+            Some(_) if std::mem::take(&mut escaped) => false,
             Some(q) => {
+                escaped = c == '\\';
                 if c == q {
                     quote = None;
                 }
@@ -1154,7 +1157,7 @@ impl DirtySet {
             let record = &log.records[at];
             let kind = format!("{:?}", record.kind).to_ascii_lowercase();
             let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
-            set.root_write = Some(format!("{tag}:{kind}:{attr}"));
+            set.root_write = Some(format!("{tag}:{kind}:{}", crate::forced_read_log::known_attribute(attr)));
         }
         set
     }

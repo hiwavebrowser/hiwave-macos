@@ -1,8 +1,8 @@
 //! What a forced read was asked for after, for its log line: why only a whole build would cover the writes
 //! since the last forced build, and which inline style properties they changed.
 //!
-//! Shapes only: kinds, tag and attribute names as the relayout line has them, and property names the engine
-//! knows itself. No value, no selector, no class or id, no text of the page.
+//! Shapes only: kinds, and tag, attribute and property names the engine knows itself. No value, no selector,
+//! no class or id, no text of the page.
 
 use crate::restyle_invalidation::DirtySet;
 use rustkit_bindings::{MutationKind, MutationLog};
@@ -23,10 +23,32 @@ fn known(name: &str) -> &str {
     }
 }
 
-/// The inline style properties `log` changed: the first, and how many more there are.
+/// The attributes the log may name, sorted.
+const ATTRIBUTES: [&str; 42] = [
+    "-", "align", "alink", "alt", "background", "bgcolor", "checked", "class", "color", "cols", "colspan",
+    "contenteditable", "dir", "disabled", "draggable", "height", "hidden", "href", "id", "inert", "lang", "link", "name",
+    "open", "part", "popover", "rel", "role", "rows", "rowspan", "selected", "size", "slot", "src", "style", "tabindex",
+    "text", "title", "translate", "type", "vlink", "width",
+];
+
+/// The name of a written attribute as the log may print it.
+pub(crate) fn known_attribute(name: &str) -> &str {
+    match name {
+        name if ATTRIBUTES.binary_search(&name).is_ok() => name,
+        data if data.starts_with("data-") => "data-*",
+        aria if aria.starts_with("aria-") => "aria-*",
+        _ => "other",
+    }
+}
+
+/// How many style writes a log line looks at.
+const MAX_STYLE_WRITES: usize = 8;
+
+/// The inline style properties the first writes of `log` changed: the first, and how many more there are.
 fn style_names(log: &MutationLog, document: &Document) -> Option<String> {
     let mut names: Vec<String> = Vec::new();
-    for record in log.records.iter().filter(|r| r.kind == MutationKind::Style && r.attr.is_some()) {
+    let styles = log.records.iter().filter(|r| r.kind == MutationKind::Style && r.attr.is_some());
+    for record in styles.take(MAX_STYLE_WRITES) {
         let now = document
             .get_node(NodeId::new(record.node))
             .and_then(|node| node.get_attribute("style").map(|style| style.to_string()));
@@ -78,6 +100,13 @@ mod tests {
         }
         assert_eq!(known("--page-words"), "--*");
         assert_eq!(known("page-words"), "other");
+        assert!(ATTRIBUTES.is_sorted());
+        for (name, printed) in [
+            ("class", "class"), ("width", "width"), ("data-page-words", "data-*"), ("aria-hidden", "aria-*"),
+            ("page-words", "other"), ("", "other"), ("-", "-"),
+        ] {
+            assert_eq!(known_attribute(name), printed);
+        }
     }
 
     /// The line has the kinds of the writes and the engine's own names for them, and nothing of the page.

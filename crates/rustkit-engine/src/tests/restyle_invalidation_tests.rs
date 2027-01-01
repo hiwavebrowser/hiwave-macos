@@ -1182,6 +1182,12 @@ fn a_root_or_body_full_names_the_write_that_caused_it() {
     let (set, _) = check(PAGE, "document.documentElement.style.color = 'red';");
     assert_eq!(set.full, Some("root_or_body"));
     assert_eq!(set.root_write.as_deref(), Some("html:style:style"), "{set:?}");
+    // A name the page made up is not written down.
+    for (name, printed) in [("jane-doe", "other"), ("data-jane", "data-*"), ("aria-label", "aria-*")] {
+        let css = "<!DOCTYPE html><html><head><style>body[NAME]{width:9px}</style></head><body><p>a</p></body></html>";
+        let (set, _) = check(&css.replace("NAME", name), &format!("document.body.setAttribute('{name}', '')"));
+        assert_eq!(set.root_write, Some(format!("body:attribute:{printed}")), "{set:?}");
+    }
     // No root write, no name.
     let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
     assert_eq!(set.root_write, None);

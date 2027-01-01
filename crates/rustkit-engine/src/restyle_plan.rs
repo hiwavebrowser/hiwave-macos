@@ -359,6 +359,11 @@ pub(crate) struct ForcedBuildCost {
     pub(crate) passes: u32,
 }
 
+/// Whether [`forced_read_probe`] writes its line.
+pub(crate) fn forced_read_is_logged() -> bool {
+    tracing::enabled!(tracing::Level::INFO)
+}
+
 /// LAT22 probe: one info line for a read that builds the tree, and the
 /// view's count of the reason. Shapes only: the reason, the read and write
 /// kinds, the names of the properties Web Animations' layer holds (those of

@@ -51,13 +51,9 @@ fn cases() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../../tools/parity_oracle/has_reach_cases.json")).expect("cases")
 }
 
-/// What the matcher itself answers otherwise than Chrome, whatever is restyled.
-fn elsewhere(selector: &str, turn: &str) -> bool {
-    selector.ends_with("(b:not(.y b))") || selector.ends_with("(.y:empty)") && turn.ends_with(".data = ''")
-}
-
 /// Chrome 148's answers: after each turn of writes, the elements with the rule's style are the ones it has there.
-/// Read in the task that wrote, and in a later one.
+/// Read in the task that wrote, and in a later one. A case with `ours` is a known difference: there the matcher
+/// itself answers otherwise, whatever is restyled; who repairs it takes `ours` out.
 #[test]
 fn has_rules_follow_every_turn_of_writes_as_in_chrome() {
     let _kept = Kept::new(RetainedStyles::Boxes);
@@ -72,9 +68,11 @@ fn has_rules_follow_every_turn_of_writes_as_in_chrome() {
             text(&cases["body"]),
             text(&cases["prelude"]),
         );
+        let expected = case["ours"].as_array().or(case["chrome"].as_array()).expect("answers");
+        assert_ne!(case["ours"], case["chrome"], "{selector}: no difference any more");
         for in_task in [true, false] {
             let mut page = Page::new(&html);
-            for (turn, want) in turns.iter().zip(case["chrome"].as_array().expect("answers")) {
+            for (at, (turn, want)) in turns.iter().zip(expected).enumerate() {
                 let ask = "'<' + styled() + '>'";
                 let got = match in_task {
                     true => page.run(&format!("{turn}; {ask}")),
@@ -83,8 +81,9 @@ fn has_rules_follow_every_turn_of_writes_as_in_chrome() {
                         page.run(ask)
                     }
                 };
-                if !got.contains(&format!("<{}>", text(want))) && !elsewhere(&selector, turn) {
-                    wrong.push(format!("{selector} | {turn} | in the task: {in_task} | {got}, Chrome {want}"));
+                if !got.contains(&format!("<{}>", text(want))) {
+                    let chrome = &case["chrome"][at];
+                    wrong.push(format!("{selector} | {turn} | in the task: {in_task} | {got}, expected {want}, Chrome {chrome}"));
                 }
             }
         }
@@ -98,6 +97,7 @@ fn an_argument_is_plain_when_its_elements_alone_decide_it() {
     for argument in [
         ".x", "> .x", "#q", "b", "*", "[data-v=b i]", "[lang|=en]", ".y .x", "> [role=dialog]:not([aria-hidden=true]) .x",
         ":is(.x, .y)", ":not(.x, [hidden])", ".x:hover", ":focus-visible", "a:link", ".a\\:b", "[title='a b > c']",
+        "[title='Don\\'t save']", "[data-k=\"\\\"[a]\\\"\"]", "[title='it\\'s'] > i:not([title=\"\\\" b\"])",
     ] {
         assert!(plain(argument), "{argument}");
     }
@@ -168,14 +168,17 @@ impl Random {
     }
 
     fn write(&mut self) -> String {
-        let (n, m, k) = (self.below(9), self.below(9), self.below(4));
+        let (n, m, k, v) = (self.below(9), self.below(9), self.below(4), self.below(8));
         let class = ["x", "y", "w", "x y"][k];
-        let (name, value) = [("role", "dialog"), ("aria-hidden", "true"), ("data-v", "b"), ("data-v", "B")][k];
+        let (name, value) = [
+            ("role", "dialog"), ("aria-hidden", "true"), ("data-v", "b"), ("data-v", "B"),
+            ("title", "Don't save"), ("title", "it's"), ("data-k", "\"[a]\""), ("title", "Don't ask"),
+        ][v];
         let write = match self.below(13) {
             0 | 1 => format!("E[{n}].className = '{class}'"),
             2 => format!("E[{n}].className = ''"),
             3 => format!("E[{n}].classList.toggle('x')"),
-            4 => format!("E[{n}].setAttribute('{name}', '{value}')"),
+            4 => format!("E[{n}].setAttribute('{name}', {value:?})"),
             5 => format!("E[{n}].removeAttribute('{name}')"),
             6 => format!("E[{n}].id = '{}'", ["q", "r"][k % 2]),
             7 | 8 => format!("E[{n}].append(E[{m}])"),

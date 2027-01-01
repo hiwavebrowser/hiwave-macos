@@ -844,7 +844,8 @@ impl Engine {
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
             let log = writes.log_since.take().filter(|log| !log.full);
-            let set = log.as_ref().map(|log| {
+            let logged = restyle_plan::forced_read_is_logged();
+            let set = log.as_ref().filter(|_| boxes || splice || logged).map(|log| {
                 let index = lay.rule_reads.borrow();
                 let trees = lay.tree_styles.borrow();
                 restyle_invalidation::DirtySet::compute_in_trees(
@@ -854,7 +855,10 @@ impl Engine {
                     Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
                 )
             });
-            let after = forced_read_log::after(log.as_ref(), set.as_ref(), writes.probe.unlogged, &document);
+            let after = match logged {
+                true => forced_read_log::after(log.as_ref(), set.as_ref(), writes.probe.unlogged, &document),
+                false => String::new(),
+            };
             if boxes || splice {
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the

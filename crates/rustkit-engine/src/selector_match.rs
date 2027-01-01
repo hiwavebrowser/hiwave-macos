@@ -425,7 +425,10 @@ impl SelectorMatcher {
         while let Some(c) = chars.next() {
             if in_quotes {
                 current.push(c);
-                if c == quote_char {
+                if c == '\\' {
+                    // An escaped quote is part of the string.
+                    current.extend(chars.next());
+                } else if c == quote_char {
                     in_quotes = false;
                 }
                 continue;
