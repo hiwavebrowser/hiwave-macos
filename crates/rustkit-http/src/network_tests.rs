@@ -360,3 +360,11 @@ fn a_panic_goes_on_in_the_caller() {
     let end = page.block_on(request).unwrap_err();
     assert_eq!(end.into_panic().downcast_ref::<&str>(), Some(&"a fault in the resolver"));
 }
+
+/// Whoever waits for a request holds its future, and has it inside its own.
+#[test]
+fn a_requests_future_is_small() {
+    let client = client();
+    let size = std::mem::size_of_val(&client.request(Method::GET, "http://localhost/", HeaderMap::new(), None));
+    assert!(size < 12 * 1024, "{size} bytes");
+}

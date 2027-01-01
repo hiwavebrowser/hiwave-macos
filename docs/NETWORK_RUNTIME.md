@@ -33,6 +33,9 @@ the bytes.
 Address policy, resolver, cookie jar, limits and user agent are fields of the `Client`, which goes along
 whole. A new thread-local that this code reads has to be added in `network::run`.
 
+`network::run` boxes the work. A future is as large as all that is inside it, and those of a page's load, which
+have a request inside, are made anew for each of its scripts.
+
 ## Ends
 
 - Dropping the caller's future aborts the work: an HTTP/2 stream is reset, an HTTP/1.1 connection closed.
@@ -48,8 +51,10 @@ whole. A new thread-local that this code reads has to be added in `network::run`
 
 - A request on an HTTP/2 connection on which nothing came in for 10 s goes out with a PING, as in Chrome.
   Nothing at all within 10 s more, and the connection is closed. A GET, HEAD or OPTIONS goes out with the
-  PING; any other method waits for a sign of life first, so it is never written to a dead connection.
-  A socket that was full and takes bytes again is a sign of life too: a PING waits behind an upload.
+  PING; any other method waits for the first sign of life, so it is not written to a dead connection.
+  A socket that was full and takes bytes again is a sign of life too: a PING waits behind an upload. Linux
+  says so only when about a third of the socket's buffer is free. With a large buffer, on a slow line, to a
+  server that says nothing while it reads, that can be longer than 10 s, and the connection is closed.
 - A connection takes no new requests once a request on it waited for its whole limit and nothing came in
   for about as long, on any stream.
 - A connection on which nothing came in for two minutes gets no new requests. A request on it does not

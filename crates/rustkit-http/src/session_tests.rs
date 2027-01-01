@@ -399,8 +399,9 @@ fn driven(session: &Session, check: Check) -> (Arc<ConnectionPool>, Driven) {
 #[test]
 fn a_server_that_reads_an_upload_slowly_is_alive() {
     in_time(|| block_on(async {
-        // The PING is behind more than the server reads within the time for an answer.
-        let check = Check { after: Duration::ZERO, within: Duration::from_millis(1000) };
+        // The PING is behind more than the server reads within the time for an answer: 4 MiB take it 25 s. On Linux the
+        // full socket takes bytes again every 1.4 s.
+        let check = Check { after: Duration::ZERO, within: Duration::from_secs(4) };
         let (session, connection) = slow(100, check).await;
         let driven = driven(&session, check).1;
         let driver = tokio::spawn(async move { crate::session::drive(connection, &driven.line).await });
