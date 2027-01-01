@@ -358,13 +358,133 @@ impl Entry {
     }
 }
 
+/// The DOM's write counts at one time.
+#[derive(Clone, Copy)]
+pub(crate) struct Moment {
+    all: u64,
+    svg: u64,
+    unnamed: u64,
+}
+
+impl Moment {
+    pub(crate) fn now() -> Self {
+        Moment {
+            all: rustkit_dom::mutation_generation(),
+            svg: rustkit_dom::svg_generation(),
+            unnamed: rustkit_dom::unnamed_generation(),
+        }
+    }
+}
+
+/// The writes that can change a paint map.
+#[derive(Clone)]
+pub(crate) enum Follows {
+    /// Those in an svg or at an element around one: the rules read nothing else.
+    Svgs,
+    /// Those, every change of the tree, and these names (`selector_reads`) anywhere: some rules read siblings
+    /// or other parts of the page, and this is what they name there.
+    Names(Rc<HashSet<String>>),
+    Everything,
+}
+
+impl Follows {
+    /// What a map made with rules of these `selectors` follows.
+    pub(crate) fn of<'a>(mut selectors: impl Iterator<Item = &'a str>) -> Self {
+        let mut names = HashSet::new();
+        match selectors.find(|selector| !selector_reads(selector, &mut names)) {
+            Some(selector) => {
+                tracing::debug!(selector, "The svg paint map follows every write");
+                Follows::Everything
+            }
+            None => {
+                let names = Rc::new(names);
+                match rustkit_dom::follow_names(&names) {
+                    true => Follows::Names(names),
+                    false => Follows::Everything,
+                }
+            }
+        }
+    }
+}
+
+/// The attributes and classes `selector` reads (as `rustkit_dom::written_since` names them), added to `names`.
+/// `false`: it has a pseudo-class whose answer hangs on something else. The tree itself is not named, nor the
+/// states of `SvgElementState`.
+pub(crate) fn selector_reads(selector: &str, names: &mut HashSet<String>) -> bool {
+    fn ident<'a>(text: &'a str, at: &mut usize) -> &'a str {
+        let from = *at;
+        let len = text[from..].find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_' || !c.is_ascii()));
+        *at = len.map_or(text.len(), |len| from + len);
+        &text[from..*at]
+    }
+    // An escaped name is not read here: any class, any id.
+    if selector.contains('\\') {
+        names.insert("class".into());
+    }
+    let mut at = 0;
+    while let Some(c) = selector[at..].chars().next() {
+        at += c.len_utf8();
+        match c {
+            '.' => {
+                let class = ident(selector, &mut at);
+                names.insert(format!(".{}", class.to_ascii_lowercase()));
+            }
+            '#' => {
+                names.insert("id".into());
+            }
+            '[' => {
+                at += selector[at..].len() - selector[at..].trim_start().len();
+                let name = ident(selector, &mut at);
+                if name.is_empty() || selector[at..].starts_with(['|', '\\']) {
+                    return false;
+                }
+                names.insert(name.to_ascii_lowercase());
+                // The value, in which nothing is a selector.
+                let mut quote = None;
+                loop {
+                    let Some(c) = selector[at..].chars().next() else { return false };
+                    at += c.len_utf8();
+                    match (c, quote) {
+                        ('\\', _) => at += selector[at..].chars().next().map_or(0, char::len_utf8),
+                        ('"' | '\'', None) => quote = Some(c),
+                        (c, Some(q)) if c == q => quote = None,
+                        (']', None) => break,
+                        _ => {}
+                    }
+                }
+            }
+            ':' => {
+                if selector[at..].starts_with(':') {
+                    // A pseudo-element.
+                    at += 1;
+                    ident(selector, &mut at);
+                    continue;
+                }
+                let pseudo = ident(selector, &mut at).to_ascii_lowercase();
+                let reads: &[&str] = match pseudo.as_str() {
+                    "not" | "is" | "where" | "has" | "root" | "empty" | "defined" | "before" | "after" | "hover" | "active"
+                    | "focus" | "focus-within" | "focus-visible" | "first-child" | "last-child" | "only-child"
+                    | "first-of-type" | "last-of-type" | "only-of-type" | "nth-child" | "nth-last-child"
+                    | "nth-of-type" | "nth-last-of-type" => &[],
+                    "disabled" | "enabled" => &["disabled"],
+                    "checked" => &["checked", "selected", "type"],
+                    "link" | "any-link" | "visited" => &["href"],
+                    "required" | "optional" => &["required"],
+                    _ => return false,
+                };
+                names.extend(reads.iter().map(|name| name.to_string()));
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 /// The author paint map's inputs besides the document's own tree.
 pub(crate) struct PaintKey {
-    pub(crate) gen: u64,
-    /// True when the paint rules only read `<svg>` subtrees and their ancestors
-    /// (`rules.local && rules.vars_local && !rules.reads_below`), so `gen` is
-    /// `rustkit_dom::svg_generation()` instead of `mutation_generation()`.
-    pub(crate) svg_gen_only: bool,
+    /// When the map was worked out, and which writes since then it has to follow.
+    pub(crate) at: Moment,
+    pub(crate) follows: Follows,
     pub(crate) external: Weak<Vec<Stylesheet>>,
     /// Width, height and page zoom, as bits.
     pub(crate) viewport: Option<(u32, u32, u32)>,
@@ -375,29 +495,51 @@ pub(crate) struct PaintKey {
 }
 
 impl PaintKey {
+    /// Whether the map this key is for is the one `other`, made now, asks for.
     fn same(&self, other: &PaintKey) -> bool {
         self.same_but_state(other) && self.state == other.state
     }
 
     fn same_but_state(&self, other: &PaintKey) -> bool {
-        self.gen == other.gen
-            && self.svg_gen_only == other.svg_gen_only
+        let (was, now) = (self.at, other.at);
+        let unwritten = match &self.follows {
+            Follows::Svgs => was.svg == now.svg,
+            Follows::Names(names) => {
+                was.svg == now.svg
+                    && was.unnamed == now.unnamed
+                    && (was.all == now.all || !names.iter().any(|name| rustkit_dom::written_since(name, was.all)))
+            }
+            Follows::Everything => was.all == now.all,
+        };
+        unwritten
             && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
             && self.viewport == other.viewport
             && self.javascript_enabled == other.javascript_enabled
     }
+}
 
-    fn same_at(&self, other: &PaintKey, svg_gen: u64, mut_gen: u64) -> bool {
-        self.same_but_state_at(other, svg_gen, mut_gen) && self.state == other.state
-    }
+#[cfg(test)]
+thread_local! {
+    /// Tests: `Some((checked, wrong))` has every kept paint map compared with one worked out from nothing.
+    pub(crate) static KEPT_CHECKED: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+}
 
-    fn same_but_state_at(&self, other: &PaintKey, svg_gen: u64, mut_gen: u64) -> bool {
-        let expected = if self.svg_gen_only { svg_gen } else { mut_gen };
-        self.gen == expected
-            && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
-            && self.viewport == other.viewport
-            && self.javascript_enabled == other.javascript_enabled
+#[cfg(test)]
+pub(crate) fn check_kept(lctx: &crate::layout_ctx::LayoutCtx, kept: &PaintMap, fresh: impl FnOnce() -> PaintMap) {
+    let Some((checked, wrong)) = KEPT_CHECKED.with(std::cell::Cell::get) else { return };
+    let maps = crate::SVG_PAINT_MAPS.with(std::cell::Cell::get);
+    let prepass = lctx.svg_prepass.replace(Default::default());
+    clear_custom();
+    let fresh = fresh();
+    lctx.svg_prepass.replace(prepass);
+    crate::SVG_PAINT_MAPS.with(|n| n.set(maps));
+    // An entry that says nothing is as good as none.
+    let empty = SvgPaintStyle::default();
+    let differ = kept.keys().chain(fresh.keys()).find(|k| kept.get(k).unwrap_or(&empty) != fresh.get(k).unwrap_or(&empty));
+    if let Some(node) = differ {
+        eprintln!("SVG-MAP-DIFF node {node}: kept {:?}, now {:?}", kept.get(node), fresh.get(node));
     }
+    KEPT_CHECKED.with(|c| c.set(Some((checked + 1, wrong + usize::from(differ.is_some())))));
 }
 
 /// SVG-PAINT-TWO-STATES: how many paint maps a document keeps. A pointer restyle reads the state
@@ -551,12 +693,10 @@ impl SvgPrepass {
         &mut self,
         document_root: &Rc<Node>,
         key: &PaintKey,
-        svg_gen: u64,
-        mut_gen: u64,
     ) -> Option<Rc<PaintMap>> {
-        self.at_generation(svg_gen);
+        self.at_generation(key.at.svg);
         let (_, kept) = self.paint.get_mut(&(Rc::as_ptr(document_root) as usize))?;
-        let at = kept.iter().position(|(was, _)| was.same_at(key, svg_gen, mut_gen))?;
+        let at = kept.iter().position(|(was, _)| was.same(key))?;
         let used = kept.remove(at);
         let map = used.1.clone();
         kept.push(used);
@@ -569,12 +709,10 @@ impl SvgPrepass {
         &self,
         document_root: &Rc<Node>,
         key: &PaintKey,
-        svg_gen: u64,
-        mut_gen: u64,
     ) -> Option<(crate::SvgElementState, Rc<PaintMap>)> {
         key.state.as_ref()?;
         let (_, kept) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state_at(key, svg_gen, mut_gen))?;
+        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state(key))?;
         Some((was.state.clone()?, map.clone()))
     }
 
@@ -944,12 +1082,31 @@ mod tests {
     //! LAT4b pure helpers: id index referability and `<use>` part collection.
     //! The headless cost/correctness suite is `inline_svg_prepass_tests`.
 
-    use super::{id_index, svg_parts, tree_root, REFERABLE};
+    use super::{id_index, selector_reads, svg_parts, tree_root, REFERABLE};
     use rustkit_dom::Document;
+    use std::collections::HashSet;
     use std::rc::Rc;
 
     fn doc(html: &str) -> rustkit_dom::Document {
         Document::parse_html(html).unwrap()
+    }
+
+    #[test]
+    fn a_selector_names_the_attributes_and_classes_it_reads() {
+        let reads = |selector: &str| {
+            let mut names = HashSet::new();
+            let told = selector_reads(selector, &mut names);
+            let mut names: Vec<String> = names.into_iter().collect();
+            names.sort();
+            told.then(|| names.join(" "))
+        };
+        assert_eq!(reads(".A:first-child > svg path").as_deref(), Some(".a"));
+        assert_eq!(reads("#x + [Data-y='.z]:lang(q)' i]~p::before").as_deref(), Some("data-y id"));
+        assert_eq!(reads("a:link:not(.b, :disabled):nth-child(2n+1 of .c)").as_deref(), Some(".b .c disabled href"));
+        assert_eq!(reads(".a:hover:has(> .b:checked) *").as_deref(), Some(".a .b checked selected type"));
+        for selector in ["[data\\-x] + p", "[\\64 ata] + p", ":lang(en) + p", "p:valid", ".a\\:b + p", "[*|x] + p", "[lang|=en] + p", ":target ~ svg", "[x='"] {
+            assert_eq!(reads(selector), None, "{selector}");
+        }
     }
 
     #[test]
