@@ -152,11 +152,11 @@ fn a_pause_after_another_source_and_a_play_holds() {
     early_play("pause_after_another_source_and_play");
 }
 
-/// Chrome's second `load()` finds the first one waiting for a source and fires `emptied`; here they are one.
+/// A second `load()` finds the first one waiting for a source and fires `emptied`.
 #[test]
 fn an_empty_element_given_a_source_and_played_in_one_task_plays() {
     early_play("the_source_and_play_on_an_empty_element");
-    early_play_but("load_then_the_source_and_play", &["emptied"]);
+    early_play("load_then_the_source_and_play");
 }
 
 /// A load that comes after the play() ends it: the video stays paused when its data is there. The first

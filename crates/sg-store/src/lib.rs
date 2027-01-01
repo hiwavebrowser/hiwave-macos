@@ -18,8 +18,8 @@ pub use sg_heap::{BorrowedGuard, BorrowedSpan};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
 use sg_vm::{
-    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own,
-    PropIc, Put, Room, Store, Word, MOST_BYTES,
+    intrinsic, is_agent_register, names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, Listed, OutOfMemory,
+    Own, PropIc, Put, Room, ShapeNow, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -28,6 +28,7 @@ use std::rc::Rc;
 
 mod buffer_source;
 mod ic;
+mod listing;
 mod metadata;
 mod weak;
 pub use weak::CollectHandle;
@@ -293,6 +294,17 @@ impl HeapStore {
 
     pub fn counters(&self) -> Counters {
         self.heap.counters()
+    }
+
+    /// Forces no collection until [`HeapStore::begin_stress`], so that a test need not build the library under them.
+    #[cfg(feature = "hold-stress")]
+    pub fn hold_stress(&self) {
+        self.heap.hold_stress();
+    }
+
+    #[cfg(feature = "hold-stress")]
+    pub fn begin_stress(&self) {
+        self.heap.begin_stress();
     }
 
     /// How many keys and element slots have been walked so far, for tests that bound the work of an operation. It
@@ -1167,4 +1179,12 @@ impl Store for HeapStore {
     fn string_key(&self, string: &Cell<Value>) -> Result<Key, OutOfMemory> { self.string_key_impl(string) }
     #[inline(always)]
     fn script_function_tag(&self, realm: u32) -> u32 { self.script_function_tag_impl(realm) }
+    #[inline]
+    fn shape_now(&self, object: Value) -> Option<ShapeNow> { self.shape_now_impl(object) }
+    fn listing(&self, object: Value, what: Listed, out: &mut Vec<(Key, u32)>) -> Option<ShapeNow> { self.listing_impl(object, what, out) }
+    fn inherits_no_names(&self, object: Value) -> bool { self.inherits_no_names_impl(object) }
+    #[inline]
+    fn listed_value(&self, object: Value, place: u32) -> Value { self.listed_value_impl(object, place) }
+    fn descriptor_fields(&self, object: Value, object_proto: Value) -> Option<[Option<Value>; 6]> { self.descriptor_fields_impl(object, object_proto) }
+    fn packed_array(&self, proto: &Cell<Value>, values: &[Cell<Value>]) -> Option<Value> { self.packed_array_impl(proto, values) }
 }

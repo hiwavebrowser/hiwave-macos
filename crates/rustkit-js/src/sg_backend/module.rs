@@ -333,10 +333,10 @@ impl SgModuleHost {
         url: &str,
         served: &str,
         source: &str,
-    ) -> Result<ModuleHandle, String> {
+    ) -> Result<(), String> {
         let key = (realm, url.to_owned());
         if self.modules.contains_key(&key) && self.roots.contains_key(&key) {
-            return Ok(ModuleHandle(url.to_owned(), realm));
+            return Ok(());
         }
         match self.load_source(vm, realm, url, served, source) {
             Err(LoadError::Syntax(err)) => return Err(err),
@@ -345,7 +345,7 @@ impl SgModuleHost {
             Ok(_) => {}
         }
         self.roots.insert(key, RootEntry::Loading);
-        Ok(ModuleHandle(url.to_owned(), realm))
+        Ok(())
     }
 
     fn record_supply(

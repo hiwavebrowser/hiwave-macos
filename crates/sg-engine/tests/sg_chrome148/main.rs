@@ -4,7 +4,14 @@
 //!
 //! One file per family of lists, each with its programs and tests; a new family adds its file and one `mod` line
 //! here, in alphabetical order. Every part of the library has its file already. This file has what they share.
-use sg_engine::{SgEngine};
+//!
+//! **Which store a test runs on.** The browser keeps its objects in `sg_store::HeapStore`. Only that store has shapes,
+//! inline caches, packed arrays, lists made from a shape, and machine code. [`SgEngine::new`] and
+//! [`SgEngine::with_stress`] use `sg_vm::model::Model`, which has none of these: a test of its own on them says nothing
+//! of the browser's short ways. The recorded lists run on both stores, through [`as_chrome`] and the functions beside it.
+use sg_engine::{SgEngine, REGISTERS};
+use sg_store::HeapStore;
+use sg_vm::{model::Model, Store};
 
 mod arguments;
 mod array;
@@ -33,6 +40,7 @@ mod iteration;
 mod iterator;
 mod json;
 mod limits;
+mod listing;
 mod map;
 mod math;
 mod modules;
@@ -66,7 +74,7 @@ fn same(programs: Vec<String>) {
         let mut bad = Vec::new();
         for source in programs {
             let want = SgEngine::with_stress(0).try_run(&source).expect("generated program").render();
-            let got = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            let got = in_simple_store(1).try_run(&source).map(|o| o.render());
             if got.as_deref() != Ok(&want) {
                 bad.push(format!("--- program\n{source}\n--- ordinary\n{want}--- stress\n{got:?}\n"));
             }
@@ -102,7 +110,8 @@ fn recorded_path(file: &str) -> String {
     format!("{}/tests/chrome148/{file}.txt", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
+/// The engine's answer must be Chrome's on both stores, with the heap moving never and at every allocation, or on the
+/// browser's store at some where the list is not one of [`SHORT_WAYS`]. With `SG_CORPUS_DIR`
 /// set the programs are written there instead, for the recorder.
 fn as_chrome(list: &str, programs: Vec<String>) {
     against_chrome(list, programs, |want, got| want == got);
@@ -152,25 +161,126 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
-    against_recorded_at(list, file, programs, agree, &[0, 1], SgEngine::with_stress);
+    against_recorded_at(list, file, programs.clone(), agree, &[0, 1], in_simple_store);
+    let stresses = if about_a_short_way(list) { &[0, 1] } else { &[0, NOW_AND_THEN] };
+    against_recorded_in_browsers_store(list, file, programs, agree, stresses);
+}
+
+/// On the store of the browser. Where there is machine code, each list runs a second time with every function compiled at
+/// its first call: most programs are too short to come to that by themselves. Only a list about a short way collects then.
+fn against_recorded_in_browsers_store(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
+    against_recorded_at(list, file, programs.clone(), agree, stresses, in_browsers_store);
+    if MACHINE_CODE {
+        let stresses = if about_a_short_way(list) { stresses } else { &[0] };
+        against_recorded_at(list, file, programs, agree, stresses, |stress| in_browsers_store(stress).compiling_at_first_call());
+    }
+}
+
+const MACHINE_CODE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+#[test]
+fn a_short_program_can_run_as_machine_code() {
+    let made = on_script_thread(|| {
+        [false, true].map(|at_first_call| {
+            let engine = if at_first_call { in_browsers_store(0).compiling_at_first_call() } else { in_browsers_store(0) };
+            let program = "function first(a) { return a[0]; } print(first([1]), first(new Uint8Array(1)));";
+            assert_eq!(engine.try_run_modules(&[("m.js", program)]).as_deref(), Ok("1 0\n# ok\n"));
+            engine.machine_code() > 0
+        })
+    });
+    assert_eq!(made, [false, MACHINE_CODE]);
+}
+
+fn about_a_short_way(list: &str) -> bool {
+    SHORT_WAYS.iter().any(|start| list.starts_with(start))
+}
+
+/// How the lists start that are about a short way of the browser's store, or about what one of them has to know: those
+/// run there with a collection at every allocation too.
+const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "LISTED", "PROXIED", "REGEXP", "TYPED"];
+
+/// The other lists collect at each allocation of this number there: every one would take most of the suite's time.
+const NOW_AND_THEN: u32 = 17;
+
+/// The engine on the store of the browser, which moves the heap before each `stress`th allocation, and with 0 when it
+/// has grown. It does so from the program's start on: the library is built the same way each time, and building it under
+/// collections would take longer than most programs. `global.rs` has the list that builds it so. What the library builds
+/// only when a program asks for it is built under them here too.
+fn in_browsers_store(stress: u32) -> SgEngine<HeapStore> {
+    let store = HeapStore::with_seed(REGISTERS, stress, 1);
+    store.hold_stress();
+    let engine = SgEngine::over(store);
+    engine.store().begin_stress();
+    engine
+}
+
+/// The same on the simple store.
+fn in_simple_store(stress: u32) -> SgEngine {
+    let store = Model::new(REGISTERS, stress);
+    store.hold_stress();
+    let engine = SgEngine::over(store);
+    engine.store().begin_stress();
+    engine
+}
+
+/// How often each store has collected so far.
+fn collections_of_browsers(store: &HeapStore) -> u64 {
+    let counted = store.counters();
+    counted.collections_young + counted.collections_old
+}
+
+#[test]
+fn collections_begin_with_the_program() {
+    on_script_thread(|| {
+        let program = [("m.js", "var a = []; for (var i = 0; i < 50; i++) a.push({ i }); print(a.length);")];
+        let (simple, browsers) = (in_simple_store(1), in_browsers_store(1));
+        let bare = (Model::new(REGISTERS, 1).collections(), collections_of_browsers(&HeapStore::with_seed(REGISTERS, 1, 1)));
+        let built = (simple.store().collections(), collections_of_browsers(browsers.store()));
+        assert_eq!(built, bare, "the library was built without any");
+        assert_eq!(simple.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
+        assert_eq!(browsers.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
+        let ran = (simple.store().collections(), collections_of_browsers(browsers.store()));
+        assert!(ran.0 > built.0 + 50 && ran.1 > built.1 + 50, "one at every allocation: {built:?}, then {ran:?}");
+    });
 }
 
 /// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
-    against_recorded_at(list, list, programs, |want, got| want == got, &[0], SgEngine::with_stress);
+    against_recorded_at(list, list, programs.clone(), |want, got| want == got, &[0], in_simple_store);
+    against_recorded_in_browsers_store(list, list, programs, |want, got| want == got, &[0]);
+}
+
+/// What a list needs from its host, on either store.
+trait Prepared: Clone + Send + 'static {
+    fn prepare<S: Store>(&self, engine: &mut SgEngine<S>);
+}
+
+/// As [`as_chrome`], with the engines prepared by `how`.
+fn as_chrome_prepared(list: &str, programs: Vec<String>, how: impl Prepared) {
+    let browsers = how.clone();
+    as_chrome_in(list, programs.clone(), move |stress| {
+        let mut engine = in_simple_store(stress);
+        how.prepare(&mut engine);
+        engine
+    });
+    as_chrome_in(list, programs, move |stress| {
+        let mut engine = in_browsers_store(stress);
+        browsers.prepare(&mut engine);
+        engine
+    });
 }
 
 /// As [`as_chrome`], in the engines `engine` makes, told how often the heap is to move.
-fn as_chrome_in(list: &str, programs: Vec<String>, engine: impl Fn(u32) -> SgEngine + Send + 'static) {
+fn as_chrome_in<S: Store + 'static>(list: &str, programs: Vec<String>, engine: impl Fn(u32) -> SgEngine<S> + Send + 'static) {
     against_recorded_at(list, list, programs, |want, got| want == got, &[0, 1], engine);
 }
 
 /// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation. `engine`
 /// makes an engine for one of them.
-fn against_recorded_at(
+fn against_recorded_at<S: Store + 'static>(
     list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32],
-    engine: impl Fn(u32) -> SgEngine + Send + 'static,
+    engine: impl Fn(u32) -> SgEngine<S> + Send + 'static,
 ) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
@@ -196,7 +306,47 @@ fn against_recorded_at(
         }
         bad
     });
-    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+    let store = store_name::<S>();
+    assert!(bad.is_empty(), "{list}: {} differ on {store}; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+fn store_name<S>() -> &'static str {
+    std::any::type_name::<S>().rsplit("::").next().unwrap_or_default()
+}
+
+/// A program this engine does not answer as Chrome does, for a reason a list does not go into.
+struct Gap {
+    program: &'static str,
+    /// What it answers instead, as `render` gives it, or the reason it stops for.
+    engine: Result<&'static str, &'static str>,
+    why: &'static str,
+}
+
+/// Each of `gaps` after `help`: the engine must answer what the gap says, and Chrome's recorded answer must be another
+/// one. A gap that was closed fails here, and its program then belongs in a list that is [`as_chrome`].
+fn known_gaps(list: &str, help: &str, gaps: &'static [Gap]) {
+    let programs: Vec<String> = gaps.iter().map(|gap| format!("{help}{}", gap.program)).collect();
+    if std::env::var("SG_CORPUS_DIR").is_ok() {
+        return as_chrome(list, programs);
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    on_script_thread(move || {
+        for ((gap, source), (hash, chrome)) in gaps.iter().zip(programs).zip(cases) {
+            assert_eq!(fnv64(&source), hash, "changed since it was recorded: {source}");
+            assert_ne!(gap.engine, Ok(chrome.as_str()), "no gap: {}", gap.why);
+            for stress in [0, 1] {
+                let simple = in_simple_store(stress).try_run(&source);
+                let browsers = in_browsers_store(stress).try_run(&source);
+                let compiled = in_browsers_store(stress).compiling_at_first_call().try_run(&source);
+                for (store, got) in [("Model", simple), ("HeapStore", browsers), ("HeapStore, compiled at the first call", compiled)] {
+                    let got = got.map(|o| o.render());
+                    let got = got.as_deref().map_err(String::as_str);
+                    assert_eq!(got, gap.engine, "{store}, stress {stress}, {}\n{source}\n--- chrome\n{chrome}", gap.why);
+                }
+            }
+        }
+    });
 }
 
 /// As [`as_chrome`], for a list the engine does not answer in full yet: a program may stop as unsupported, with
@@ -207,6 +357,12 @@ fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
         as_chrome(list, programs);
         return 0;
     }
+    let answered = as_chrome_or_stopped_in(list, programs.clone(), in_simple_store);
+    assert_eq!(as_chrome_or_stopped_in(list, programs, in_browsers_store), answered, "{list}: the stores answer different numbers of programs");
+    answered
+}
+
+fn as_chrome_or_stopped_in<S: Store + 'static>(list: &str, programs: Vec<String>, engine: fn(u32) -> SgEngine<S>) -> usize {
     let cases = recorded(list);
     assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
     let name = list.to_owned();
@@ -217,8 +373,8 @@ fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
                 bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
                 continue;
             }
-            let still = SgEngine::with_stress(0).try_run(&source).map(|o| o.render());
-            let moving = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            let still = engine(0).try_run(&source).map(|o| o.render());
+            let moving = engine(1).try_run(&source).map(|o| o.render());
             match (&still, &moving) {
                 (Ok(a), Ok(b)) if *a == want && *b == want => answered += 1,
                 (Err(_), Err(_)) => {}
@@ -227,7 +383,8 @@ fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
         }
         (answered, bad)
     });
-    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+    let store = store_name::<S>();
+    assert!(bad.is_empty(), "{list}: {} differ on {store}; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
     answered
 }
 
@@ -259,7 +416,7 @@ fn must_stop(programs: &'static [&'static str]) {
         let mut bad = Vec::new();
         for source in programs {
             for stress in [0, 1] {
-                if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
+                if let Ok(outcome) = in_simple_store(stress).try_run(source) {
                     bad.push(format!("--- stress {stress}: answered\n{source}\n--- sg\n{}", outcome.render()));
                 }
             }

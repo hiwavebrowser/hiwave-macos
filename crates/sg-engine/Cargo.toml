@@ -19,3 +19,5 @@ path = "src/bin/sg-shell.rs"
 
 [dev-dependencies]
 serde_json = "1.0"
+sg-store = { path = "../sg-store", features = ["hold-stress"] }
+sg-vm = { path = "../sg-vm", features = ["hold-stress"] }

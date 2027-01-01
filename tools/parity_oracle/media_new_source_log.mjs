@@ -17,8 +17,12 @@ const browser = await chromium.launch({ ...getDeterministicLaunchOptions(), head
 if (browser.version() !== PIN) throw new Error(`expected ${PIN}, got ${browser.version()}`);
 const open = async () => {
   const page = await browser.newPage({ viewport: { width: 200, height: 200 } });
+  const requests = [];
   await page.route('http://media.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
+    // What was asked for of the file, for the cases that count it.
+    if (path === '/requests') return route.fulfill({ contentType: 'application/json', body: JSON.stringify([...new Set(requests)]) });
+    if (path === '/color-steps.mp4') requests.push(route.request().url());
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><body><script>${script}</script></body>` });
     const file = join(ROOT, path === '/color-steps.mp4' ? 'fixtures/media' : 'fixtures/media/mse', path);
     if (!existsSync(file)) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'none' });

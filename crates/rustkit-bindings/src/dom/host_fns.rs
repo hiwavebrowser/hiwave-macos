@@ -12,7 +12,7 @@ use super::query::{
 };
 use super::serialize::is_descendant;
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
-use super::{node_apis, shadow, wrappers_js};
+use super::{node_apis, shadow, written, wrappers_js};
 use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
@@ -441,7 +441,7 @@ pub(crate) fn install(
                 (Some("offsetWidth" | "offsetHeight"), _) | (Some("geom"), Some("offset")) => Some("offset"),
                 (Some("geom"), Some("client")) => Some("client"),
                 (Some("geom"), Some("scroll_size")) => Some("scroll_size"),
-                (Some("geom" | "observed"), _) => Some("rect"),
+                (Some("geom" | "observed" | "rect"), _) => Some("rect"),
                 (Some("laidout"), _) => Some("laid_out"),
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
@@ -518,6 +518,7 @@ pub(crate) fn install(
                     JsValue::String(if laid { "1".into() } else { String::new() })
                 }
                 (Some(node), Some("observed")) => JsValue::String(host.observed_box(&node)),
+                (Some(node), Some("rect")) => JsValue::String(host.client_rect(&node)),
                 (Some(node), Some("cstyle")) => JsValue::String(host.style_of(fresh, node.id.raw()).unwrap_or_default()),
                 (Some(_), Some("laidout")) => {
                     JsValue::String(if host.geometry.is_empty() { String::new() } else { "1".into() })
@@ -844,8 +845,9 @@ pub(crate) fn install(
         let records = mutate_records(&host, args);
         let (reach, cause) = mutate_reach(&host, args, d);
         match mutate(&host, args) {
+            // A fragment without children: nothing came and nothing went.
+            Ok(no_frames) if records.is_empty() => JsValue::Boolean(no_frames),
             Ok(no_frames) => {
-                let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
                 let mut log = l.borrow_mut();
                 for record in records {
                     log.push(record);
@@ -856,7 +858,7 @@ pub(crate) fn install(
                     node_label(&host, args, 2)
                 });
                 // Pin §3.3: a structure insert/remove/move restyles.
-                reach.mark(d, DomDirty::Style, cause, logged);
+                reach.mark(d, DomDirty::Style, cause, crate::Logged::Yes);
                 JsValue::Boolean(no_frames)
             }
             Err(name) => JsValue::String(name.to_string()),
@@ -1147,6 +1149,8 @@ pub(crate) fn install(
         d.mark(DomDirty::Style, "sheet", crate::Logged::No);
         JsValue::Null
     })?;
+
+    reg.with_host_dirty("__rustkit_dom_writing", 2, |h, d, args| written::call(&mut h.borrow_mut(), d, args))?;
 
     // Its listener and handler errors go to the host natives (`__rk`).
     reg.runtime.install_with_host(wrappers_js())?;

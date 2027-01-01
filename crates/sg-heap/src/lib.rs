@@ -475,6 +475,18 @@ impl<W: Word> Heap<W> {
         self.old.borrow().mapped_bytes().saturating_add(large) > self.config.max_old_bytes
     }
 
+    /// Forces no collection until [`Heap::begin_stress`]. The fast paths stay closed, as `Config::stress` is not zero.
+    #[cfg(feature = "hold-stress")]
+    pub fn hold_stress(&self) {
+        self.until_stress.set(u32::MAX);
+    }
+
+    /// Forces the next collection at the `Config::stress`th allocation from here.
+    #[cfg(feature = "hold-stress")]
+    pub fn begin_stress(&self) {
+        self.until_stress.set(self.config.stress);
+    }
+
     fn stress_due(&self) -> bool {
         if self.config.stress == 0 {
             return false;

@@ -138,6 +138,13 @@ pub(super) fn node_info(
             }
         },
         "parent" => node_id(node.parent()),
+        "root" => {
+            let mut root = node.clone();
+            while let Some(up) = root.parent() {
+                root = up;
+            }
+            node_id(Some(root))
+        }
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" if page.is_some_and(|d| d.sheet_waits_for_parser(node.id) || d.link_sheet_needs_refresh(node)) => {

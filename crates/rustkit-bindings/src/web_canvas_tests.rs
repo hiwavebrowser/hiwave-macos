@@ -194,18 +194,18 @@ fn measure_text_has_a_width() {
     );
 }
 
-/// What the engine reads: the recording, cleared by a clear of the whole
+/// What the engine reads: the text's recording, cleared by a clear of the whole
 /// bitmap and by a resize.
 #[test]
 fn draws_are_recorded_for_the_engine() {
     let document = Rc::new(Document::parse_html(PAGE).unwrap());
     let b = bound_with(document.clone());
-    b.evaluate("var x = document.getElementById('c').getContext('2d'); x.fillRect(1, 2, 3, 4); x.fillText('hi', 5, 6);").unwrap();
+    b.evaluate("var x = document.getElementById('c').getContext('2d'); x.fillRect(1, 2, 3, 4); x.fillText('hi', 5, 6); x.fillText('ho', 50, 60);").unwrap();
     let node = document.get_element_by_id("c").unwrap().id.raw();
     let snap = b.canvas_snapshot(node).expect("a context");
     assert_eq!((snap.width, snap.height, snap.commands.len()), (300, 150, 2));
     assert!(b.take_canvas_painted());
-    b.evaluate("x.clearRect(0, 0, 300, 150); x.fillRect(0, 0, 1, 1);").unwrap();
+    b.evaluate("x.clearRect(0, 0, 300, 150); x.fillRect(0, 0, 1, 1); x.fillText('hi', 5, 6);").unwrap();
     assert_eq!(b.canvas_snapshot(node).unwrap().commands.len(), 1);
     b.evaluate("x.canvas.width = 10;").unwrap();
     let snap = b.canvas_snapshot(node).unwrap();
@@ -243,17 +243,13 @@ fn ten_thousand_frames_of_gradients_hold_one_frame() {
     .unwrap();
     let node = document.get_element_by_id("c").unwrap().id.raw();
     let source = b.canvas_source();
-    assert_eq!(b.canvas_snapshot(node).unwrap().commands.len(), 1);
+    assert_eq!(b.canvas_snapshot(node).unwrap().commands.len(), 0);
     // The recording, plus the 300x150 bitmap now counted with it.
     assert!(source.retained_bytes() <= 4096 + 300 * 150 * 4, "{} bytes after 10k frames", source.retained_bytes());
-    b.evaluate("x.clearRect(0, 0, 300, 150); x.fillStyle = kept; x.fillRect(0, 0, 10, 10);").unwrap();
-    let snap = b.canvas_snapshot(node).unwrap();
-    match &snap.commands[..] {
-        [crate::canvas::DrawCommand::FillRect { style: crate::canvas::CanvasStyle::LinearGradient(g), .. }] => {
-            assert_eq!((g.y1, g.stops.len()), (150.0, 2), "{g:?}");
-        }
-        other => panic!("{other:?}"),
-    }
+    b.evaluate("x.clearRect(0, 0, 300, 150); x.fillStyle = kept; x.fillRect(0, 0, 10, 150);").unwrap();
+    let ends = "var top = x.getImageData(5, 1, 1, 1).data, bottom = x.getImageData(5, 148, 1, 1).data; \
+                [top[0] > 200, top[2] < 50, bottom[0] < 50, bottom[2] > 200].join()";
+    assert_eq!(ev(&b, ends), "true,true,true,true");
 }
 
 /// Canvas size checks, Chrome 148 (tools/parity_oracle/canvas_taint_cases.json

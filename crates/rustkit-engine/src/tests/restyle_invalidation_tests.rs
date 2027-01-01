@@ -72,9 +72,11 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
+    let argument = crate::has_reach::PlainArgument::read("> .j");
+    assert!(argument.is_some());
     assert_eq!(
         ix.has_subjects,
-        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None }]
+        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None, argument }]
     );
     assert!(!ix.has_anywhere);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
@@ -1180,6 +1182,12 @@ fn a_root_or_body_full_names_the_write_that_caused_it() {
     let (set, _) = check(PAGE, "document.documentElement.style.color = 'red';");
     assert_eq!(set.full, Some("root_or_body"));
     assert_eq!(set.root_write.as_deref(), Some("html:style:style"), "{set:?}");
+    // A name the page made up is not written down.
+    for (name, printed) in [("jane-doe", "other"), ("data-jane", "data-*"), ("aria-label", "aria-*")] {
+        let css = "<!DOCTYPE html><html><head><style>body[NAME]{width:9px}</style></head><body><p>a</p></body></html>";
+        let (set, _) = check(&css.replace("NAME", name), &format!("document.body.setAttribute('{name}', '')"));
+        assert_eq!(set.root_write, Some(format!("body:attribute:{printed}")), "{set:?}");
+    }
     // No root write, no name.
     let (set, _) = check(PAGE, "document.getElementById('p1').textContent = 'x';");
     assert_eq!(set.root_write, None);
@@ -1287,7 +1295,7 @@ fn a_child_list_full_names_the_path_that_caused_it() {
     let page = |css: &str| {
         format!("<!DOCTYPE html><html><head><style>{css}</style></head><body><p id=\"p1\">a</p></body></html>")
     };
-    let add = "var x = document.createElement('div'); document.body.appendChild(x);";
+    let add = "document.body.insertAdjacentHTML('beforeend', '<div class=modal></div>');";
     let (set, _) = check(&page("body:has(.modal){overflow:hidden}"), add);
     assert_eq!((set.full, set.full_path), (Some("root_or_body"), Some("a")), "{set:?}");
     let (set, _) = check("<!DOCTYPE html><html><head><style>body:empty{display:none}</style></head><body></body></html>",

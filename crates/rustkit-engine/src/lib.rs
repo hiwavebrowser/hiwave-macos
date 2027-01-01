@@ -110,6 +110,8 @@ pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod load_schedule;
+mod frame_checks;
+use frame_checks::FrameAnswer;
 mod svg_computed;
 mod media;
 mod console_log;
@@ -159,6 +161,11 @@ mod validity_bubble_tests;
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod has_reach;
+mod forced_read_log;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/has_reach_tests.rs"]
+mod has_reach_tests;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
@@ -291,6 +298,7 @@ pub fn storage_tab_session_areas(app_tab: u64) -> usize {
 }
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
+mod frame_site_data;
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
@@ -377,6 +385,9 @@ pub use inspector::{
     InspectorSnapshot, InspectorSummary, SourceLocation, UnsupportedApiCount, FailureStage, ResourceType,
 };
 pub use rustkit_bindings::MutationKind;
+mod script_fetch;
+use script_fetch::ScriptFeed;
+mod script_written;
 mod script_net;
 mod script_sizes;
 pub use script_sizes::ScriptSizeLimits;
@@ -402,6 +413,12 @@ mod script_net_body_size_tests;
 #[cfg(test)]
 #[path = "tests/frame_size_tests.rs"]
 mod frame_size_tests;
+#[cfg(test)]
+#[path = "tests/frame_load_tests.rs"]
+mod frame_load_tests;
+#[cfg(test)]
+#[path = "tests/frame_site_data_tests.rs"]
+mod frame_site_data_tests;
 #[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
@@ -505,6 +522,9 @@ use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[path = "tests/load_cancel_tests.rs"]
 mod load_cancel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/requests_go_on_tests.rs"]
+mod requests_go_on_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/load_turns_tests.rs"]
 mod load_turns_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -519,6 +539,9 @@ mod live_clock_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_write_tests.rs"]
+mod document_write_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
@@ -1027,6 +1050,9 @@ mod style_string_brace_tests;
 #[path = "tests/canvas_context_tests.rs"]
 mod canvas_context_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/canvas_shown_tests.rs"]
+mod canvas_shown_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/canvas_path2d_tests.rs"]
 mod canvas_path2d_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1305,6 +1331,9 @@ mod media_mse_start_gap_tests;
 #[path = "tests/media_mse_switch_tests.rs"]
 mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/root_and_rect_tests.rs"]
+mod root_and_rect_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_play_tests.rs"]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1426,6 +1455,7 @@ mod selector_match;
 mod selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
+mod selector_place;
 use selector_index::*;
 mod rule_index;
 mod scrollbar_rules;
@@ -1461,7 +1491,10 @@ mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
 mod engine_teardown;
+mod mse_audio;
 mod mse_decode;
+#[cfg(any(target_os = "macos", test))]
+mod mse_sound_queue;
 use engine_script_flush::*;
 mod engine_nav;
 mod engine_resources;
@@ -1495,6 +1528,9 @@ mod ancestor_attribute_tests;
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
 #[cfg(test)]
+#[path = "tests/query_escape_tests.rs"]
+mod query_escape_tests;
+#[cfg(test)]
 #[path = "tests/query_syntax_tests.rs"]
 mod query_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1518,6 +1554,9 @@ mod cq_units_tests;
 #[cfg(test)]
 #[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
+#[cfg(test)]
+#[path = "tests/defined_empty_tests.rs"]
+mod defined_empty_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/nav_forms2_tests.rs"]
 mod nav_forms2_tests;
@@ -2336,6 +2375,8 @@ impl DocState {
 
 struct DocState {
     url: Option<Url>,
+    /// The site data of the spare frame document this one holds ([`Engine::refill_spare`]).
+    spare_storage: Option<frame_site_data::FrameStorage>,
     /// The document base URL as last worked out ([`DocState::base_url`]), with the
     /// DOM generation and document URL it was worked out for.
     base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
@@ -2438,6 +2479,9 @@ struct DocState {
     /// requests and the live loop's go through the same one, so its request
     /// counters cover both.
     script_policy: Option<Arc<FetchPolicy>>,
+    /// What the policies of a frame's document say of the frames in it, without its `<meta>`s
+    /// (`Engine::frame_src`). `None`: a page, whose own are with its `script_policy`.
+    frame_src: Option<Arc<rustkit_net::FrameSrc>>,
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
@@ -3497,91 +3541,6 @@ pub const HTML_LOAD_RUNS_INLINE_CLASSIC_ONLY: &str = "an inline HTML load runs i
 /// from (`inline#n` for an inline one).
 type FetchedScript = (String, usize, Result<(ScriptTiming, String), ScriptOutcome>, bool, ScriptFetched);
 
-/// The page's `<script>`s as they arrive (LAT17). Each fetch fills its
-/// document-order slot when it lands, so the run can start a script as soon
-/// as it and the scripts before it are in, instead of after every fetch.
-///
-/// The driver owns the fetches. Whoever awaits on the load polls it: the
-/// subresource phase ([`ScriptFeed::alongside`]), and the script run while
-/// it waits for a slot or awaits anything else. Dropping the feed drops
-/// every fetch still out.
-struct ScriptFeed {
-    /// Per script, in document order: its label before any fetch, its
-    /// Inspector kind, and its pass (0 classic or not runnable, 1 `defer`
-    /// and module, 2 `async`).
-    entries: Vec<(String, &'static str, u8)>,
-    parser_sheets: Rc<rustkit_dom::ParserSheets>,
-    slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
-    driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
-    prefetch: module_prefetch::ModulePrefetch,
-    rules: Rc<module_prefetch::ModuleRules>,
-}
-
-impl ScriptFeed {
-    /// Poll the fetches once. `true` once they are all in.
-    fn poll_driver(&mut self, cx: &mut std::task::Context<'_>) -> bool {
-        if let Some(driver) = self.driver.as_mut() {
-            if std::future::Future::poll(driver.as_mut(), cx).is_ready() {
-                self.driver = None;
-            }
-        }
-        self.driver.is_none()
-    }
-
-    /// Script `index`, if it has arrived. A script whose fetch was lost
-    /// (the driver ended without it) is reported as skipped.
-    fn take(&mut self, index: usize) -> Option<FetchedScript> {
-        // The borrow ends with this statement: none is held across a poll.
-        let arrived = self.slots.borrow_mut()[index].take();
-        if arrived.is_some() {
-            return arrived;
-        }
-        if self.driver.is_some() {
-            return None;
-        }
-        let (label, kind, _) = &self.entries[index];
-        Some((
-            label.clone(),
-            0,
-            Err(ScriptOutcome::Skipped("script fetch lost")),
-            false,
-            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
-        ))
-    }
-
-    fn arrived(&self, index: usize) -> bool {
-        self.slots.borrow()[index].is_some()
-    }
-
-    /// Wait until script `index` arrives (`true`) or `tick` ends (`false`),
-    /// driving every fetch meanwhile.
-    async fn wait_for(&mut self, index: usize, tick: impl std::future::Future<Output = ()>) -> bool {
-        let mut tick = std::pin::pin!(tick);
-        std::future::poll_fn(|cx| {
-            let done = self.poll_driver(cx);
-            if done || self.arrived(index) {
-                return std::task::Poll::Ready(true);
-            }
-            if std::future::Future::poll(tick.as_mut(), cx).is_ready() {
-                return std::task::Poll::Ready(false);
-            }
-            std::task::Poll::Pending
-        })
-        .await
-    }
-
-    /// Await `fut`, driving the fetches alongside it, so the network does
-    /// not stall while the load awaits something else.
-    async fn alongside<F: std::future::Future>(&mut self, fut: F) -> F::Output {
-        let mut fut = std::pin::pin!(fut);
-        std::future::poll_fn(|cx| {
-            self.poll_driver(cx);
-            std::future::Future::poll(fut.as_mut(), cx)
-        })
-        .await
-    }
-}
-
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).
 #[derive(Debug, Clone)]
@@ -3821,11 +3780,6 @@ pub struct LivePump {
     /// set it (`None` otherwise): a timer set in a real turn is due at a fraction of a
     /// millisecond, and the content loop aims its wake at that instant.
     pub next_timer_exact_us: Option<u64>,
-}
-
-/// The bindings of view `id`'s document (the drain's `parent_of`, outside it).
-fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-    engine.views.get(&id).and_then(|v| v.doc.live_bindings())
 }
 
 /// How many frames deep a page may nest (JETSTREAM-IFRAME-SYNC phase 2a: a
@@ -4701,6 +4655,7 @@ impl Engine {
                 stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
+                frame_src: None,
                 live_requests: Vec::new(),
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),
@@ -4727,6 +4682,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 script_sizes: Rc::new(script_sizes::ScriptSizes::new(self.config.script_size_limits)),
                 load_tail: None,
+                spare_storage: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 load_by: std::cell::Cell::new(None),
@@ -5618,6 +5574,9 @@ mod element_identity_tests;
 #[path = "tests/scroll_wiring_tests.rs"]
 mod scroll_wiring_tests;
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_centre_tests.rs"]
+mod button_centre_tests;
 #[cfg(test)]
 #[path = "tests/button_children_tests.rs"]
 mod button_children_tests;
@@ -5674,6 +5633,8 @@ thread_local! {
     static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
+    /// How many times a match looked up the element of an ancestor or an earlier sibling in the tree.
+    static ELEMENTS_LOOKED_UP: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
