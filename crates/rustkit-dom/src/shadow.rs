@@ -499,7 +499,11 @@ pub(crate) fn attach_declarative(doc: &Document) {
                 by_id.entry(id.to_string()).or_insert_with(|| std::rc::Rc::downgrade(n));
             }
         });
-        *doc.elements_by_id.borrow_mut() = by_id;
+        let before = std::mem::replace(&mut *doc.elements_by_id.borrow_mut(), by_id);
+        // Who is in the shadow tree with one finds it still (`first_element_with_id_beside`).
+        for (id, node) in before.iter().filter_map(|(id, node)| Some((id, node.upgrade()?))) {
+            doc.note_shared_id(id, &node);
+        }
     }
 }
 

@@ -12,7 +12,7 @@ pub(crate) type SharedIds = HashMap<String, HashSet<NodeId>>;
 const FEW: usize = 16;
 
 impl Document {
-    /// `node` got the id `key`, which another element holds in the id table.
+    /// `node` has the id `key`, and the id table does not say so.
     pub(crate) fn note_shared_id(&self, key: &str, node: &Rc<Node>) {
         let mut shared = self.shared_ids.borrow_mut();
         let Some(others) = shared.get_mut(key) else {
