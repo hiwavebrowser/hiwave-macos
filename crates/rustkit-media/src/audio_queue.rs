@@ -27,6 +27,7 @@ mod output {
     use crate::audio_sync::AacOutput;
     use crate::mse::CodedFrame;
     use crate::vt::{block_buffer, cm_time, VtError};
+    use objc2_av_foundation::AVQueuedSampleBufferRendering as _;
     use objc2_core_audio_types::AudioStreamPacketDescription;
     use objc2_core_foundation::CFRetained;
     use objc2_core_media::{CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMSampleBuffer};

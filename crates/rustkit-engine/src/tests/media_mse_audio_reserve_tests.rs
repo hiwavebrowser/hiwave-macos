@@ -245,10 +245,21 @@ fn removed_sound_is_not_heard() {
     run(&mut page, 100);
     assert_eq!(flushes(), 0, "the sound before the position went");
     script(&mut page, "window.cut = r.v.currentTime + 1.2; r.sbs[0].remove(cut, 100)");
-    run(&mut page, 60);
-    let (cut, (queued, ..)) = (number(&mut page, "cut"), queue(&page).expect("an output"));
+    let (cut, start) = (number(&mut page, "cut"), Instant::now());
+    // The output gives the sound back or is emptied, whichever, and well before it gets there.
+    while start.elapsed() < Duration::from_secs(5) {
+        run(&mut page, 1);
+        if queue(&page).unwrap().0 < cut + 0.05 && page.engine.views[&page.view].media.mse_audio_settled() {
+            break;
+        }
+    }
+    let ((clock, _), (queued, ..)) = (page.engine.views[&page.view].media.mse_audio().unwrap(), queue(&page).unwrap());
+    assert!(clock < cut - 0.1, "cut at {cut}: still in the output at {clock}");
     assert!(queued < cut + 0.05, "cut at {cut}, queued up to {queued}");
-    assert_eq!(flushes(), 1);
+    // And nothing plays on from there.
+    run(&mut page, 1700);
+    let (position, (queued, runs, _)) = (number(&mut page, "r.v.currentTime"), queue(&page).expect("an output"));
+    assert!(!runs && queued < cut + 0.05 && (position - cut).abs() < 0.1, "cut at {cut}: at {position}, queued up to {queued}, runs {runs}");
 }
 
 #[test]
