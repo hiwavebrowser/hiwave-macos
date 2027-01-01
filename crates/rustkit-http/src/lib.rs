@@ -33,6 +33,8 @@ pub mod websocket;
 #[cfg(test)]
 mod body_sink_tests;
 #[cfg(test)]
+mod cookie_bytes_tests;
+#[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
 mod host_header_tests;

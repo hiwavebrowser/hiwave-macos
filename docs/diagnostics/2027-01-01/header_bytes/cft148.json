@@ -1,0 +1,340 @@
+{
+ "browser": "Chrome for Testing 148.0.7778.216",
+ "cookies": {
+  "plain": "a=1",
+  "value, UTF-8": "a=Ã©æ¥",
+  "value, Latin-1": "a=é",
+  "value, half a character": "a=Ã",
+  "value, every kind": "a= ­ÿ",
+  "name, UTF-8": "Ã©=1",
+  "name, Latin-1": "é=1",
+  "quoted, UTF-8": "a=\"Ã©\"",
+  "a tab in it": "a=1\t2",
+  "a no-break space behind it": "a=1 ",
+  "an attribute nobody knows, Latin-1": "a=1; x=é",
+  "Max-Age, Latin-1 in it": "a=1; Max-Age=6é0",
+  "domain, UTF-8": "a=1; Domain=Ã©.test",
+  "name only, Latin-1": "é",
+  "HttpOnly behind Latin-1": "a=é; HttpOnly"
+ },
+ "values": {
+  "plain": "x",
+  "UTF-8": "Ã©æ¥",
+  "Latin-1": "é",
+  "every kind": " ­ÿ",
+  "a no-break space around it": " x ",
+  "a tab in it": "x\ty"
+ },
+ "HTTP/1.1": {
+  "cookies": {
+   "plain": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "value, UTF-8": {
+    "sent": "\"a=Ã©æ¥\"",
+    "script": "a=é日"
+   },
+   "value, Latin-1": {
+    "sent": "\"a=é\"",
+    "script": ""
+   },
+   "value, half a character": {
+    "sent": "\"a=Ã\"",
+    "script": ""
+   },
+   "value, every kind": {
+    "sent": "\"a= ­ÿ\"",
+    "script": ""
+   },
+   "name, UTF-8": {
+    "sent": "\"Ã©=1\"",
+    "script": "é=1"
+   },
+   "name, Latin-1": {
+    "sent": "\"é=1\"",
+    "script": ""
+   },
+   "quoted, UTF-8": {
+    "sent": "\"a=\\\"Ã©\\\"\"",
+    "script": "a=\"é\""
+   },
+   "a tab in it": {
+    "sent": "null",
+    "script": ""
+   },
+   "a no-break space behind it": {
+    "sent": "\"a=1 \"",
+    "script": ""
+   },
+   "an attribute nobody knows, Latin-1": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "Max-Age, Latin-1 in it": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "domain, UTF-8": {
+    "sent": "null",
+    "script": ""
+   },
+   "name only, Latin-1": {
+    "sent": "\"é\"",
+    "script": ""
+   },
+   "HttpOnly behind Latin-1": {
+    "sent": "\"a=é\"",
+    "script": ""
+   }
+  },
+  "written": {
+   "a=é": {
+    "sent": "\"a=Ã©\"",
+    "script": "a=é"
+   },
+   "a=日": {
+    "sent": "\"a=æ¥\"",
+    "script": "a=日"
+   },
+   "é=1": {
+    "sent": "\"Ã©=1\"",
+    "script": "é=1"
+   },
+   "a=": {
+    "sent": "\"a=Â\"",
+    "script": "a="
+   }
+  },
+  "read": {
+   "plain": {
+    "fetch": "x",
+    "xhr": "x",
+    "all": "x-a: x"
+   },
+   "UTF-8": {
+    "fetch": "Ã©æ¥",
+    "xhr": "Ã©æ¥",
+    "all": "x-a: Ã©æ¥"
+   },
+   "Latin-1": {
+    "fetch": "é",
+    "xhr": "é",
+    "all": "x-a: é"
+   },
+   "every kind": {
+    "fetch": " ­ÿ",
+    "xhr": " ­ÿ",
+    "all": "x-a:  ­ÿ"
+   },
+   "a no-break space around it": {
+    "fetch": " x ",
+    "xhr": " x ",
+    "all": "x-a:  x "
+   },
+   "a tab in it": {
+    "fetch": "x\ty",
+    "xhr": "x\ty",
+    "all": "x-a: x\ty"
+   }
+  },
+  "sent": [
+   {
+    "value": "x",
+    "fetch": "\"x\"",
+    "xhr": "\"x\""
+   },
+   {
+    "value": "é",
+    "fetch": "\"é\"",
+    "xhr": "\"é\""
+   },
+   {
+    "value": "ÿ",
+    "fetch": "\"ÿ\"",
+    "xhr": "\"ÿ\""
+   },
+   {
+    "value": "x\ty",
+    "fetch": "\"x\\ty\"",
+    "xhr": "\"x\\ty\""
+   },
+   {
+    "value": " é ",
+    "fetch": "\"é\"",
+    "xhr": "\"é\""
+   },
+   {
+    "value": "日",
+    "fetch": "TypeError: Failed to execute 'fetch' on 'Window': Failed to read the 'headers' property from 'RequestInit': String contains non ISO-8859-1 code point.",
+    "xhr": "TypeError: Failed to execute 'setRequestHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point."
+   },
+   {
+    "value": "\u0001",
+    "fetch": "",
+    "xhr": ""
+   },
+   {
+    "value": "",
+    "fetch": "",
+    "xhr": ""
+   }
+  ]
+ },
+ "HTTP/2": {
+  "cookies": {
+   "plain": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "value, UTF-8": {
+    "sent": "\"a=Ã©æ¥\"",
+    "script": "a=é日"
+   },
+   "value, Latin-1": {
+    "sent": "\"a=é\"",
+    "script": ""
+   },
+   "value, half a character": {
+    "sent": "\"a=Ã\"",
+    "script": ""
+   },
+   "value, every kind": {
+    "sent": "\"a= ­ÿ\"",
+    "script": ""
+   },
+   "name, UTF-8": {
+    "sent": "\"Ã©=1\"",
+    "script": "é=1"
+   },
+   "name, Latin-1": {
+    "sent": "\"é=1\"",
+    "script": ""
+   },
+   "quoted, UTF-8": {
+    "sent": "\"a=\\\"Ã©\\\"\"",
+    "script": "a=\"é\""
+   },
+   "a tab in it": {
+    "sent": "null",
+    "script": ""
+   },
+   "a no-break space behind it": {
+    "sent": "\"a=1 \"",
+    "script": ""
+   },
+   "an attribute nobody knows, Latin-1": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "Max-Age, Latin-1 in it": {
+    "sent": "\"a=1\"",
+    "script": "a=1"
+   },
+   "domain, UTF-8": {
+    "sent": "null",
+    "script": ""
+   },
+   "name only, Latin-1": {
+    "sent": "\"é\"",
+    "script": ""
+   },
+   "HttpOnly behind Latin-1": {
+    "sent": "\"a=é\"",
+    "script": ""
+   }
+  },
+  "written": {
+   "a=é": {
+    "sent": "\"a=Ã©\"",
+    "script": "a=é"
+   },
+   "a=日": {
+    "sent": "\"a=æ¥\"",
+    "script": "a=日"
+   },
+   "é=1": {
+    "sent": "\"Ã©=1\"",
+    "script": "é=1"
+   },
+   "a=": {
+    "sent": "\"a=Â\"",
+    "script": "a="
+   }
+  },
+  "read": {
+   "plain": {
+    "fetch": "x",
+    "xhr": "x",
+    "all": "x-a: x"
+   },
+   "UTF-8": {
+    "fetch": "Ã©æ¥",
+    "xhr": "Ã©æ¥",
+    "all": "x-a: Ã©æ¥"
+   },
+   "Latin-1": {
+    "fetch": "é",
+    "xhr": "é",
+    "all": "x-a: é"
+   },
+   "every kind": {
+    "fetch": " ­ÿ",
+    "xhr": " ­ÿ",
+    "all": "x-a:  ­ÿ"
+   },
+   "a no-break space around it": {
+    "fetch": " x ",
+    "xhr": " x ",
+    "all": "x-a:  x "
+   },
+   "a tab in it": {
+    "fetch": "x\ty",
+    "xhr": "x\ty",
+    "all": "x-a: x\ty"
+   }
+  },
+  "sent": [
+   {
+    "value": "x",
+    "fetch": "\"x\"",
+    "xhr": "\"x\""
+   },
+   {
+    "value": "é",
+    "fetch": "\"é\"",
+    "xhr": "\"é\""
+   },
+   {
+    "value": "ÿ",
+    "fetch": "\"ÿ\"",
+    "xhr": "\"ÿ\""
+   },
+   {
+    "value": "x\ty",
+    "fetch": "\"x\\ty\"",
+    "xhr": "\"x\\ty\""
+   },
+   {
+    "value": " é ",
+    "fetch": "\"é\"",
+    "xhr": "\"é\""
+   },
+   {
+    "value": "日",
+    "fetch": "TypeError: Failed to execute 'fetch' on 'Window': Failed to read the 'headers' property from 'RequestInit': String contains non ISO-8859-1 code point.",
+    "xhr": "TypeError: Failed to execute 'setRequestHeader' on 'XMLHttpRequest': String contains non ISO-8859-1 code point."
+   },
+   {
+    "value": "\u0001",
+    "fetch": "null",
+    "xhr": "null"
+   },
+   {
+    "value": "",
+    "fetch": "null",
+    "xhr": "null"
+   }
+  ]
+ }
+}
