@@ -42,6 +42,8 @@ pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surr
     let unsettled = lay.script_unlaid_unsettled.get().then_some(UNSETTLED);
     let moved = lay.container_facts.borrow().floats_moved.then_some(FLOATS_MOVED);
     let before = lay.script_unlaid_around.borrow();
+    // A zoom lays the page out at once (`Engine::rescale`), and that build is a whole one.
+    debug_assert!(before.as_ref().is_none_or(|before| before.same_scale(around)), "a tree of another zoom");
     let other = before.as_ref().filter(|before| *before != around).map(|before| before.first_difference(around));
     // An svg's moving paint is in its raster, not in a box that could be built alone.
     let svg = (lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get()).then_some(SVG_MOVES);

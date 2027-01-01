@@ -228,6 +228,10 @@ impl Surroundings {
         }
     }
 
+    pub(crate) fn same_scale(&self, other: &Surroundings) -> bool {
+        self.dpr == other.dpr
+    }
+
     /// The first field that differs from `other`, or `hit`.
     pub(crate) fn first_difference(&self, other: &Surroundings) -> &'static str {
         first_different!(

@@ -119,8 +119,8 @@ fn without_any_one_check_a_page_comes_out_wrong() {
         (SVG_MOVES, MOVING, vec![W1, TURNS_RED, Wait(320), W2]),
         (
             FLOATS_MOVED,
-            "<style>.c{container-type:inline-size}@container (min-width:10px){#b{color:red}}</style><div><i id=a>f</i><div class=c><b id=b>b</b></div></div>",
-            vec![W1, Script("a.style.float = 'left'; w.style.paddingLeft = '20px'; w.offsetWidth")],
+            "<style>.on i{float:left}.c{container-type:inline-size}@container (min-width:10px){#b{color:red}}</style><div id=a><i>f</i></div><div class=c><b id=b>b</b></div>",
+            vec![W1, Script("a.className = 'on'; w.style.paddingLeft = '20px'; w.offsetWidth")],
         ),
     ];
     let mut wrong = Vec::new();
@@ -138,9 +138,10 @@ fn without_any_one_check_a_page_comes_out_wrong() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
-/// A frame hears of a zoom before the page around it is laid out, and may write to that page and read it.
+/// A frame hears of a zoom before the page around it is laid out, and may write to that page and read it: still at the
+/// old zoom, so the kept tree is not of another one (`kept_records::outdated` asserts it).
 #[test]
-fn a_frame_reads_the_page_around_it_at_the_new_zoom() {
+fn a_frame_that_hears_of_a_zoom_reads_the_page_around_it_as_from_a_whole_build() {
     let html = "<!doctype html><style>@media (min-resolution:1.5dppx){#a{background-color:red}}</style><div id=a>a</div><div id=w>w</div><iframe id=f src=/f></iframe>";
     let read = |mode: RetainedStyles| {
         set_retained_styles_for_test(Some(mode));
@@ -170,8 +171,4 @@ fn a_frame_reads_the_page_around_it_at_the_new_zoom() {
     let whole = read(RetainedStyles::Off);
     assert!(whole.contains("rgb"), "the frame did not read: {whole}");
     assert_eq!(read(RetainedStyles::Boxes), whole);
-    IGNORED.with(|ignored| ignored.set("miss:dpr"));
-    let without = read(RetainedStyles::Boxes);
-    IGNORED.with(|ignored| ignored.set(""));
-    assert_ne!(without, whole, "the check of the zoom is not needed here");
 }
