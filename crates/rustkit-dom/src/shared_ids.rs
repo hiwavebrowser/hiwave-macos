@@ -286,6 +286,29 @@ mod tests {
         assert_eq!(found(), Some(first), "and written over");
     }
 
+    /// Only the container is told that it was removed. Once it is freed, nothing above an element in it that is still
+    /// held tells of it.
+    #[test]
+    fn what_was_in_a_freed_container_is_not_found() {
+        let doc = Document::parse_html("<body><div><p id=x></p></div><p id=x title=second></p></body>").expect("html");
+        let first = doc.first_element_with_id("x").expect("the first");
+        first.parent().expect("its container").remove_from_parent();
+        drop(crate::take_detached());
+        doc.clear_nursery();
+        assert!(first.parent().is_none(), "the container is freed");
+        let found = doc.first_element_with_id("x").expect("the second");
+        assert_eq!(found.get_attribute("title"), Some("second"));
+    }
+
+    /// An element with an id of its own shares it with nobody, whoever made it.
+    #[test]
+    fn an_id_of_its_own_is_not_noted_as_shared() {
+        let html = "<body><div><template shadowrootmode=open><b id=in></b></template></div><p id=out></p></body>";
+        let doc = Document::parse_html(html).expect("html");
+        // The one in the shadow tree is in the note only, and no longer in the table.
+        assert_eq!(doc.shared_ids.borrow().keys().collect::<Vec<_>>(), ["in"]);
+    }
+
     /// Random turns: whatever moves, comes, goes or is renamed between two look-ups, the answer is the walk's.
     #[test]
     fn the_remembered_first_is_the_one_a_walk_finds() {
@@ -304,14 +327,19 @@ mod tests {
             let mut all = Vec::new();
             doc.body().expect("body").children().iter().for_each(|div| all.extend([div.id, div.children()[0].id, div.children()[1].id]));
             let node = |id: NodeId| doc.get_node(id).expect("node");
-            // Held, so that what is out of the tree can come back.
-            let _held: Vec<Rc<Node>> = all.iter().map(|id| node(*id)).collect();
+            // Some are held, so that they can come back from outside the tree. The others are freed there.
+            let _held: Vec<Rc<Node>> = all.iter().filter(|_| next(3) == 0).map(|id| node(*id)).collect();
             let shadow = doc.attach_shadow(&node(all[0]), ShadowRootInit::open()).expect("a shadow tree");
             for turn in 0..600 {
-                let id = all[1 + next(all.len() - 1)];
+                if next(4) == 0 {
+                    drop(crate::take_detached());
+                    doc.clear_nursery();
+                }
+                let alive = |id: &NodeId| doc.get_node(*id).is_some();
+                let Some(id) = Some(all[1 + next(all.len() - 1)]).filter(alive) else { continue };
                 match next(8) {
                     0..=2 => {
-                        let to = [body, all[next(all.len())], shadow.id][next(8).min(2)];
+                        let Some(to) = Some([body, all[next(all.len())], shadow.id][next(8).min(2)]).filter(alive) else { continue };
                         let mut up = Some(node(to));
                         while let Some(at) = up.clone().filter(|at| at.id != id) {
                             up = at.parent().or_else(|| at.shadow_host());
