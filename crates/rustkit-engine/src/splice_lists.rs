@@ -4,12 +4,12 @@
 //! Only where the element's box holds nothing but block-level boxes of its children, before and after: no line, anonymous
 //! box, list number or table part can depend on the one that came or went. Anything else builds the element as before.
 
+use super::*;
 use crate::container_query::BuildFacts;
-use crate::{box_paths, drawing_ancestor, flat_parent};
+use crate::layout_build::unstyled_since;
 use rustkit_css::{Display, DisplayModifier};
-use rustkit_dom::{Document, NodeId};
-use rustkit_layout::{BoxType, LayoutBox};
-use std::collections::{HashMap, HashSet};
+use rustkit_dom::NodeId;
+use std::collections::HashSet;
 
 /// Each child is looked for in the whole kept tree: from some number on, building their parents costs less.
 const MAX_CHILDREN: usize = 64;
@@ -215,4 +215,103 @@ fn renamed_children(document: &Document, parent: usize, changed: &[(usize, bool)
         renamed.extend(same.into_iter().skip(first.unwrap_or(usize::MAX)).filter(|c| !came.contains(c)));
     }
     renamed
+}
+
+impl layout_ctx::LayoutCtx {
+    /// Builds the elements `nodes`, what animates and what no longer fits its kept box in `tree`, and nothing else of the
+    /// page. The topmost of them, and the boxes of those that have one.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_written(
+        &self,
+        lay: &layout_ctx::ViewLayout,
+        document: &Document,
+        external_stylesheets: &[Stylesheet],
+        javascript_enabled: bool,
+        tree: &LayoutBox,
+        nodes: &[usize],
+        lists: bool,
+    ) -> Result<(Vec<usize>, HashMap<usize, LayoutBox>), &'static str> {
+        // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
+        // as that ancestor.
+        let mut drawn_by: Vec<usize> = Vec::with_capacity(nodes.len());
+        // What animates, now or when the kept tree was built, moved with no write and maybe in frames no build saw: it
+        // is built again as a written element is.
+        let mut animated = lay.animated_now();
+        animated.extend(lay.script_unlaid_animated.borrow().iter());
+        animated.retain(|raw| Engine::node_connected(document, *raw));
+        let mut known = std::collections::HashSet::new();
+        for raw in nodes.iter().chain(&animated) {
+            let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
+            if known.insert(raw) {
+                drawn_by.push(raw);
+            }
+        }
+        // As for writes (`SCRIPT_RESTYLE_MAX_WRITTEN`): so many roots cost more than the page.
+        if !animated.is_empty() && drawn_by.len() > SCRIPT_RESTYLE_MAX_WRITTEN {
+            return Err("too many animated elements");
+        }
+        // Cluster D: a kept inline svg whose paint moved with no write reaching it (a `:focus` or
+        // `:hover` paint rule, the paint map of another build's element state) is built again: its
+        // kept box holds the key, and so the raster, of its old styled markup.
+        for raw in self.stale_inline_svgs(tree, document) {
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        // FORCED-EMPTY-SET: no root, nothing to build: the kept tree as it is. A restyle build with
+        // an empty path builds every child of body (`restyle_child`), the whole page. The kept
+        // tree was not visited: the animations' end of build (and boxes-verify's sweep check, which
+        // reads the partial flag) keeps every element's state. Forced reads only: they hand an
+        // empty root list on purpose (`forced_layout_for`); no other caller does. Writes that only took
+        // children out of lists that stay (`lists`, KEPT-LISTS) build nothing either.
+        if drawn_by.is_empty() && (lists || lay.keep_forced_tree_now.get()) {
+            relayout_cause::set_last_build_reused_tree(true);
+            relayout_cause::set_last_build_partial(true);
+            let lost = unstyled_since(&lay.animations.borrow(), document, &[]);
+            lay.animations.borrow_mut().end_part(&lost);
+            return Ok((Vec::new(), HashMap::new()));
+        }
+        let plan = restyle_plan(document, &drawn_by)?;
+        for root in &plan.roots {
+            let is_element = document
+                .get_node(rustkit_dom::NodeId::new(*root))
+                .is_some_and(|n| matches!(n.node_type, NodeType::Element { .. }));
+            if !is_element {
+                return Err("a written node is not an element");
+            }
+        }
+        kept_records::forget_under(lay, document, &plan.roots);
+        RESTYLE_BUILD.with(|build| {
+            *build.borrow_mut() = Some(RestyleBuild {
+                path: plan.path,
+                roots: plan.roots.iter().copied().collect(),
+                found: HashMap::new(),
+                dropped: Default::default(),
+                refused: None,
+                walked: 0,
+                reached: Default::default(),
+            })
+        });
+        self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
+        let Some(build) = RESTYLE_BUILD.with(|build| build.borrow_mut().take()) else {
+            return Err("no restyle build");
+        };
+        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED)) {
+            return Err(why);
+        }
+        let lost = unstyled_since(&lay.animations.borrow(), document, &plan.roots);
+        lay.animations.borrow_mut().end_part(&lost);
+        // Backstop for any other way the plan's path and the build's walk differ: a root with a
+        // kept box that the build never reached has no fresh box, and is not one whose box went.
+        if plan.roots.iter().any(|root| !build.reached.contains(root) && box_of_node(tree, *root).is_some()) {
+            return Err("a root the build did not reach");
+        }
+        let mut found = build.found;
+        // A root whose box its parent's build drops has no box in a full build: it splices as one
+        // whose box went (BOXES-DIFF, board report.html's emptied `#error-container`).
+        for root in &build.dropped {
+            found.remove(root);
+        }
+        Ok((plan.roots, found))
+    }
 }
