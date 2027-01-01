@@ -224,7 +224,8 @@ fn a_node_whose_parent_is_gone_stays_where_a_script_put_it() {
         assert!(page.doc.get_node(freed).is_none());
         let tree = page.writes(&[written]).ends();
         assert!(tree.contains("<hr>(<li id=a>(\"b\") <li id=c>(\"d\" <b>(\"e\")))"), "{written} {tree}");
-        assert_eq!(tree.matches("<li").count(), 2, "{written} {tree}");
+        // Each once: the text of a comment has them too, without their children's brackets.
+        assert_eq!((tree.matches("<li id=a>(").count(), tree.matches("<li id=c>(").count()), (1, 1), "{written} {tree}");
     }
 }
 
