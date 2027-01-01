@@ -39,8 +39,10 @@ fn a_query_reads_escapes_as_chrome_does() {
 #[test]
 fn a_rule_reads_escapes_as_chrome_does() {
     let wrong = differences("styled", |case| {
-        let styled = case.last().and_then(|styled| styled.as_str());
-        styled.filter(|styled| *styled != "SyntaxError" && case[0] != "#a\\ ").map(str::to_string)
+        // What is left open in a selector ends with a query's text, and in a sheet takes in the rule's block.
+        let (selector, styled) = (case[0].as_str()?, case.last()?.as_str()?);
+        let open = ["[data\\:x", ":not(.sm\\:flex"].contains(&selector);
+        (styled != "SyntaxError" && selector != "#a\\ " && !open).then(|| styled.to_string())
     });
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
