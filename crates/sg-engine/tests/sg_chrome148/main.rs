@@ -299,9 +299,14 @@ fn known_gaps(list: &str, help: &str, gaps: &'static [Gap]) {
             assert_eq!(fnv64(&source), hash, "changed since it was recorded: {source}");
             assert_ne!(gap.engine, Ok(chrome.as_str()), "no gap: {}", gap.why);
             for stress in [0, 1] {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
-                let got = got.as_deref().map_err(String::as_str);
-                assert_eq!(got, gap.engine, "stress {stress}, {}\n{source}\n--- chrome\n{chrome}", gap.why);
+                let simple = SgEngine::with_stress(stress).try_run(&source);
+                let browsers = in_browsers_store(stress).try_run(&source);
+                let compiled = in_browsers_store(stress).compiling_at_first_call().try_run(&source);
+                for (store, got) in [("Model", simple), ("HeapStore", browsers), ("HeapStore, compiled at the first call", compiled)] {
+                    let got = got.map(|o| o.render());
+                    let got = got.as_deref().map_err(String::as_str);
+                    assert_eq!(got, gap.engine, "{store}, stress {stress}, {}\n{source}\n--- chrome\n{chrome}", gap.why);
+                }
             }
         }
     });
