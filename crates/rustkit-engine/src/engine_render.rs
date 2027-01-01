@@ -337,6 +337,7 @@ impl Engine {
         // offset). A draw for any other reason (a new surface size, an
         // image that arrived, the one-second refresh) presents the commit
         // the presenter already holds.
+        let frame_images = self.frame_images(id);
         let (viewhost_id, is_headless, mut commit, log) = {
             let view = self
                 .views
@@ -396,6 +397,7 @@ impl Engine {
                 // Installed for this view just above.
                 web_fonts: rustkit_layout::webfonts::current(),
                 images: Some(self.lctx.images_for(&view.lay).manager.clone()),
+                frame_images,
                 // Filled below when the commit is a frame to draw.
                 page_work: None,
             };

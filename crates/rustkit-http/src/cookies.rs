@@ -8,6 +8,10 @@
 //! (`co.uk`, `github.io`) is refused, so one site cannot set cookies for its
 //! siblings. A `__Host-`, `__Secure-` or `__Http-` name is kept only as those promise
 //! ([`keeps_prefix`]). `SameSite` is held on every read and write ([`SiteAccess`]).
+//!
+//! A cookie of a frame with another site's document is kept for the page's site it was set on
+//! ([`crate::same_site::Reach`]), and not told to the owner: it lives for the run. The `Partitioned` attribute changes
+//! nothing yet: for a page's own cookies it waits for a place in the owner's file.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -15,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use url::Url;
 
-use crate::same_site::SiteAccess;
+use crate::same_site::{CookieScope, Reach, SiteAccess};
 
 /// Most cookies the jar keeps; past it the least recently set go first.
 const MAX_COOKIES: usize = 3000;
@@ -23,6 +27,14 @@ const MAX_COOKIES: usize = 3000;
 /// down to [`PURGE_COOKIES_PER_SITE`] (Chrome 148: 180 -> 150).
 const MAX_COOKIES_PER_SITE: usize = 180;
 const PURGE_COOKIES_PER_SITE: usize = 150;
+/// The same for one site's cookies in one partition, which go one by one, and their bytes, names and values together
+/// (Chrome 148).
+const MAX_COOKIES_PER_PARTITION: usize = 180;
+const MAX_BYTES_PER_PARTITION: usize = 10 * 1024;
+/// Most partitioned cookies, apart from [`MAX_COOKIES`], and of them one site's over all its partitions: a site that is
+/// embedded in many others pushes out its own first.
+const MAX_PARTITIONED: usize = 3000;
+const MAX_PARTITIONED_PER_SITE: usize = 1000;
 /// Largest name plus value kept (RFC 6265 §6.1 asks for at least 4096).
 const MAX_COOKIE_BYTES: usize = 4096;
 /// The longest `Max-Age` kept, in seconds (100 years): a larger one is this long.
@@ -135,12 +147,71 @@ struct CookieStore {
     by_site: HashMap<String, Vec<Cookie>>,
     total: usize,
     counter: u64,
+    partitioned: Partitioned,
+}
+
+/// The partitioned cookies, by registrable site and then by the page's site.
+#[derive(Debug, Default)]
+struct Partitioned {
+    lists: HashMap<String, HashMap<String, Vec<Cookie>>>,
+    counter: u64,
+}
+
+impl Partitioned {
+    fn get(&self, site: &str, partition: &str) -> &[Cookie] {
+        self.lists.get(site).and_then(|of| of.get(partition)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Store `cookie`, or remove the one it replaces if it has expired.
+    fn set(&mut self, partition: String, mut cookie: Cookie, source: CookieSource, now: SystemTime) {
+        self.counter += 1;
+        cookie.created = self.counter;
+        let site = cookie_site(&cookie.domain).to_owned();
+        let list = self.lists.entry(site.clone()).or_default().entry(partition).or_default();
+        list.retain(Cookie::live_at(now));
+        if let Some(at) = list.iter().position(|old| old.key() == cookie.key()) {
+            if list[at].http_only && source == CookieSource::Script {
+                return;
+            }
+            cookie.created = list.remove(at).created;
+        }
+        if Cookie::live_at(now)(&cookie) {
+            list.push(cookie);
+        }
+        let mut bytes: usize = list.iter().map(Cookie::bytes).sum();
+        while list.len() > MAX_COOKIES_PER_PARTITION || bytes > MAX_BYTES_PER_PARTITION {
+            let Some(oldest) = list.iter().enumerate().min_by_key(|(_, c)| c.created).map(|(at, _)| at) else { break };
+            bytes -= list.remove(oldest).bytes();
+        }
+        self.trim(Some(&site), MAX_PARTITIONED_PER_SITE);
+        self.trim(None, MAX_PARTITIONED);
+    }
+
+    /// Keep the newest `most` cookies, of `site` or of all.
+    fn trim(&mut self, site: Option<&str>, most: usize) {
+        let counted = |of: &str| site.is_none_or(|site| site == of);
+        let lists = || self.lists.iter().filter(|(of, _)| counted(of)).flat_map(|(_, partitions)| partitions.values());
+        let count: usize = lists().map(Vec::len).sum();
+        if count > most {
+            let mut numbers: Vec<u64> = lists().flatten().map(|c| c.created).collect();
+            let (_, last_out, _) = numbers.select_nth_unstable(count - most - 1);
+            let last_out = *last_out;
+            for (_, partitions) in self.lists.iter_mut().filter(|(of, _)| counted(of)) {
+                partitions.values_mut().for_each(|list| list.retain(|c| c.created > last_out));
+            }
+        }
+        self.lists.retain(|_, partitions| {
+            partitions.retain(|_, list| !list.is_empty());
+            !partitions.is_empty()
+        });
+    }
 }
 
 impl CookieStore {
     fn clear(&mut self) {
         self.by_site.clear();
         self.total = 0;
+        self.partitioned = Partitioned::default();
     }
 
     fn iter(&self) -> impl Iterator<Item = &Cookie> {
@@ -357,11 +428,20 @@ impl CookieJar {
     }
 
     /// Store one `Set-Cookie` value (or a `document.cookie` assignment)
-    /// received for `url` by who `access` says. One that is malformed or not
+    /// received for `url` by who `scope` says. One that is malformed or not
     /// allowed there changes nothing.
-    pub fn set(&self, url: &Url, header: &str, source: CookieSource, access: SiteAccess) {
+    pub fn set(&self, url: &Url, header: &str, source: CookieSource, scope: impl Into<CookieScope>) {
         let now = SystemTime::now();
-        let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
+        let scope = scope.into();
+        let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(scope.access)) else { return };
+        match scope.reach {
+            Reach::Common => {}
+            Reach::Nothing => return,
+            Reach::Partition(partition) => {
+                let mut store = self.inner.write().unwrap_or_else(|e| e.into_inner());
+                return store.partitioned.set(partition, cookie, source, now);
+            }
+        }
         let mut set_at = Some(now);
         let site = cookie_site(&cookie.domain).to_owned();
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
@@ -475,14 +555,19 @@ impl CookieJar {
 
     /// The `Cookie` header for a request to `url`, or `None` with nothing
     /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`);
-    /// `access` is who asks.
-    pub fn header_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<String> {
+    /// `scope` is who asks.
+    pub fn header_for(&self, url: &Url, for_script: bool, scope: impl Into<CookieScope>) -> Option<String> {
+        let scope = scope.into();
         let host = url.host_str()?.to_ascii_lowercase();
         let site = cookie_site(&host);
         let secure = is_secure(url);
         let now = SystemTime::now();
         let store = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        let bucket = store.by_site.get(site)?;
+        let bucket = match &scope.reach {
+            Reach::Common => store.by_site.get(site).map_or(&[][..], Vec::as_slice),
+            Reach::Partition(partition) => store.partitioned.get(site, partition),
+            Reach::Nothing => &[],
+        };
         let mut matching: Vec<&Cookie> = bucket
             .iter()
             .filter(|c| c.expires.is_none_or(|e| e > now))
@@ -490,7 +575,7 @@ impl CookieJar {
             .filter(|c| path_matches(url.path(), &c.path))
             .filter(|c| !c.secure || secure)
             .filter(|c| !(for_script && c.http_only))
-            .filter(|c| c.may_be_sent(access, now))
+            .filter(|c| c.may_be_sent(scope.access, now))
             .collect();
         if matching.is_empty() {
             return None;
@@ -540,6 +625,14 @@ impl Cookie {
     /// cookie (neither) ends with the process and never reaches disk.
     fn persistent(&self) -> bool {
         self.expires.is_some()
+    }
+
+    fn live_at(now: SystemTime) -> impl Fn(&Cookie) -> bool {
+        move |c| c.expires.is_none_or(|e| e > now)
+    }
+
+    fn bytes(&self) -> usize {
+        self.name.len() + self.value.len()
     }
 
     /// `SameSite` for a request with `access`. One without the attribute is
@@ -737,6 +830,10 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
     }
     Some(cookie)
 }
+
+#[cfg(test)]
+#[path = "cookie_partition_tests.rs"]
+mod partition_tests;
 
 #[cfg(test)]
 mod tests {

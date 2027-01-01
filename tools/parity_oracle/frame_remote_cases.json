@@ -1,0 +1,709 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "another site's document runs its scripts",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" name=box src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say([location.href, self.origin, location.origin, document.referrer, document.baseURI, window.name, frameElement, parent === top, parent === self, self === top, length, document.compatMode].join(' '));</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test http://b.test/f http://b.test http://b.test http://a.test/ http://b.test/f box  true false false 0 CSS1Compat"
+   ]
+  },
+  {
+   "name": "the events of its load",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><img src=/none.png><script>SAY;var l = [document.readyState]; document.addEventListener('DOMContentLoaded', function () { l.push('dcl ' + document.readyState); }); addEventListener('load', function () { l.push('load ' + document.readyState); }); addEventListener('pageshow', function () { l.push('pageshow'); setTimeout(function () { say(l.join()); }, 20); });</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test loading,dcl interactive,load complete,pageshow"
+   ]
+  },
+  {
+   "name": "what it may touch of `parent`",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>var x = 5;</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;function t(f) { try { return String(f()); } catch (e) { return e.name; } }var w = parent; var out = [];\n['document', 'localStorage', 'x', 'name', 'origin', 'fetch', 'eval', 'Function', 'constructor', 'frameElement'].forEach(function (n) { out.push(n + ' ' + t(function () { return w[n]; })); });\nout.push('set ' + t(function () { w.x = 1; return 'set'; })); out.push('in ' + t(function () { return 'x' in w; })); out.push('delete ' + t(function () { return delete w.x; }));\nout.push('proto ' + t(function () { return Object.getPrototypeOf(w); })); out.push('setproto ' + t(function () { Object.setPrototypeOf(w, {}); return 'set'; })); out.push('define ' + t(function () { Object.defineProperty(w, 'x', { value: 1 }); return 'defined'; }));\nout.push('extensible ' + t(function () { return Object.isExtensible(w); })); out.push('prevent ' + t(function () { Object.preventExtensions(w); return 'done'; }));\nout.push('then ' + t(function () { return w.then; })); out.push('tag ' + t(function () { return w[Symbol.toStringTag]; })); out.push('realm ' + t(function () { try { w.document; } catch (e) { return e instanceof DOMException; } }));\nsay(out.join('; '));</script></body></html>"
+   },
+   "read": "x",
+   "expect": "5",
+   "said": [
+    "b.test document SecurityError; localStorage SecurityError; x SecurityError; name SecurityError; origin SecurityError; fetch SecurityError; eval SecurityError; Function SecurityError; constructor SecurityError; frameElement SecurityError; set SecurityError; in SecurityError; delete SecurityError; proto null; setproto SecurityError; define SecurityError; extensible true; prevent SecurityError; then undefined; tag undefined; realm true"
+   ]
+  },
+  {
+   "name": "what it may touch of `top`",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>var x = 5;</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;function t(f) { try { return String(f()); } catch (e) { return e.name; } }var w = top; var out = [];\n['document', 'localStorage', 'x', 'name', 'origin', 'fetch', 'eval', 'Function', 'constructor', 'frameElement'].forEach(function (n) { out.push(n + ' ' + t(function () { return w[n]; })); });\nout.push('set ' + t(function () { w.x = 1; return 'set'; })); out.push('in ' + t(function () { return 'x' in w; })); out.push('delete ' + t(function () { return delete w.x; }));\nout.push('proto ' + t(function () { return Object.getPrototypeOf(w); })); out.push('setproto ' + t(function () { Object.setPrototypeOf(w, {}); return 'set'; })); out.push('define ' + t(function () { Object.defineProperty(w, 'x', { value: 1 }); return 'defined'; }));\nout.push('extensible ' + t(function () { return Object.isExtensible(w); })); out.push('prevent ' + t(function () { Object.preventExtensions(w); return 'done'; }));\nout.push('then ' + t(function () { return w.then; })); out.push('tag ' + t(function () { return w[Symbol.toStringTag]; })); out.push('realm ' + t(function () { try { w.document; } catch (e) { return e instanceof DOMException; } }));\nsay(out.join('; '));</script></body></html>"
+   },
+   "read": "x",
+   "expect": "5",
+   "said": [
+    "b.test document SecurityError; localStorage SecurityError; x SecurityError; name SecurityError; origin SecurityError; fetch SecurityError; eval SecurityError; Function SecurityError; constructor SecurityError; frameElement SecurityError; set SecurityError; in SecurityError; delete SecurityError; proto null; setproto SecurityError; define SecurityError; extensible true; prevent SecurityError; then undefined; tag undefined; realm true"
+   ]
+  },
+  {
+   "name": "sandbox without a token",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><noscript><img src=/said?noscript></noscript><img src=/none.png onerror=\"new Image().src='/said?handler'\"><script>SAY;say('script');</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test noscript"
+   ]
+  },
+  {
+   "name": "sandbox, another site",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><noscript><img src=/said?noscript></noscript><script>SAY;say('script');</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test noscript"
+   ]
+  },
+  {
+   "name": "sandbox allow-scripts",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><noscript><img src=/said?noscript></noscript><img src=/none.png onerror=\"new Image().src='/said?handler'\"><script>SAY;say([location.href, self.origin, location.origin, document.referrer, document.baseURI, window.name, frameElement, parent === top, parent === self, self === top, length, document.compatMode].join(' '));function t(f) { try { return String(f()); } catch (e) { return e.name; } }say('set ' + t(function () { document.cookie = 'mine=1'; return 'set'; })); say('cookie ' + t(function () { return document.cookie; }));\nsay('local ' + t(function () { var had = localStorage.getItem('k'); localStorage.setItem('k', origin); return had + ' ' + localStorage.getItem('k'); }));\nsay('session ' + t(function () { var had = sessionStorage.getItem('k'); sessionStorage.setItem('k', origin); return had + ' ' + sessionStorage.getItem('k'); }));\nsay('idb ' + t(function () { return typeof indexedDB.open('x'); })); say('idb delete ' + t(function () { return typeof indexedDB.deleteDatabase('x'); })); indexedDB.databases().then(function () { say('idb list'); }, function (e) { say('idb list ' + e.name); });</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test cookie SecurityError",
+    "a.test handler",
+    "a.test http://a.test/f null http://a.test http://a.test/ http://a.test/f   true false false 0 CSS1Compat",
+    "a.test idb SecurityError",
+    "a.test idb delete SecurityError",
+    "a.test idb list SecurityError",
+    "a.test local SecurityError",
+    "a.test session SecurityError",
+    "a.test set SecurityError"
+   ]
+  },
+  {
+   "name": "sandbox allow-scripts: what it may ask its server",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;fetch('/open').then(function (r) { return r.text(); }).then(function (x) { say('open ' + x); }, function (e) { say('open ' + e.name); }); fetch('/closed').then(function () { say('closed read'); }, function (e) { say('closed ' + e.name); });</script></body></html>",
+    "http://a.test/open": {
+     "type": "text/plain",
+     "headers": {
+      "Access-Control-Allow-Origin": "null"
+     },
+     "body": "yes"
+    },
+    "http://a.test/closed": {
+     "type": "text/plain",
+     "body": "no"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test closed TypeError",
+    "a.test open yes"
+   ]
+  },
+  {
+   "name": "sandbox allow-scripts allow-same-origin",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=\"allow-scripts allow-same-origin\" src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;function t(f) { try { return String(f()); } catch (e) { return e.name; } }say([self.origin, t(function () { localStorage.setItem('k', 1); return localStorage.getItem('k'); })].join(' '));</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} http://a.test/f",
+   "said": [
+    "a.test http://a.test 1"
+   ]
+  },
+  {
+   "name": "sandbox allow-scripts allow-same-origin, another site",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=\"ALLOW-scripts x allow-same-origin\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say([location.href, self.origin, location.origin, document.referrer, document.baseURI, window.name, frameElement, parent === top, parent === self, self === top, length, document.compatMode].join(' '));</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test http://b.test/f http://b.test http://b.test http://a.test/ http://b.test/f   true false false 0 CSS1Compat"
+   ]
+  },
+  {
+   "name": "a sandbox holds for the frames inside",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><iframe src=/g></iframe><iframe src=\"about:blank\"></iframe><iframe src=http://b.test/g></iframe><script>SAY;say('outer ' + self.origin);</script></body></html>",
+    "http://a.test/g": "<!DOCTYPE html><html><head></head><body><script>SAY;say('inner ' + self.origin);</script></body></html>",
+    "http://b.test/g": "<!DOCTYPE html><html><head></head><body><script>SAY;say('inner ' + self.origin);</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test inner null",
+    "a.test outer null",
+    "b.test inner null"
+   ]
+  },
+  {
+   "name": "a sandbox without scripts holds for the frames inside",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><iframe src=http://b.test/g></iframe>",
+    "http://b.test/g": "<!DOCTYPE html><html><head></head><body><noscript><img src=/said?noscript></noscript><script>SAY;say('inner');</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test noscript"
+   ]
+  },
+  {
+   "name": "a sandbox attribute set after the load",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say(self.origin);</script></body></html>"
+   },
+   "run": [
+    "document.getElementById('f').setAttribute('sandbox', 'allow-scripts')",
+    "document.getElementById('f').src = '/f'"
+   ],
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":2} none",
+   "said": [
+    "a.test http://a.test",
+    "a.test null"
+   ]
+  },
+  {
+   "name": "a sandboxed blank frame",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts></iframe></body></html>"
+   },
+   "run": "var f = document.createElement('iframe'); f.id = 'g'; f.sandbox = ''; f.onload = function () { on(f); }; document.body.append(f);",
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1,\"g\":1} none,none",
+   "said": []
+  },
+  {
+   "name": "srcdoc",
+   "routes": {
+    "http://a.test/d/?q": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" srcdoc=\"&lt;script&gt;SAY;say([location.href, self.origin, location.origin, document.referrer, document.baseURI, window.name, frameElement, parent === top, parent === self, self === top, length, document.compatMode].join(' '));&lt;/script&gt;\"></iframe></body></html>"
+   },
+   "start": "http://a.test/d/?q#h",
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} about:srcdoc",
+   "said": [
+    "a.test about:srcdoc http://a.test null http://a.test/ http://a.test/d/?q#h  [object HTMLIFrameElement] true false false 0 CSS1Compat"
+   ]
+  },
+  {
+   "name": "srcdoc: its events, type and doctype",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" srcdoc=\"<script>SAY; var l = [document.readyState, document.contentType, document.characterSet, document.doctype, document.title]; document.addEventListener('DOMContentLoaded', function () { l.push('dcl'); }); addEventListener('load', function () { l.push('load ' + document.readyState); say(l.join()); });</script><title>t</title><p>x\"></iframe></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} about:srcdoc",
+   "said": [
+    "a.test loading,text/html,UTF-8,,,dcl,load complete"
+   ]
+  },
+  {
+   "name": "srcdoc reaches its page, and its page it",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>var told = 0; localStorage.setItem('k', 'v');</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" srcdoc=\"<script>SAY; parent.told = 1; say(parent.document.URL + ' ' + (frameElement === parent.document.getElementById('f')) + ' ' + localStorage.getItem('k'));</script><p id=p>x</p>\"></iframe></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join() + ' ' + told + ' ' + document.getElementById('f').contentDocument.getElementById('p').textContent",
+   "expect": "{\"f\":1} about:srcdoc 1 x",
+   "said": [
+    "a.test http://a.test/ true v"
+   ]
+  },
+  {
+   "name": "srcdoc beats src, and its changes",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=/f srcdoc=\"one\"></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><body>file",
+    "http://a.test/f?2": "<!DOCTYPE html><body>file 2"
+   },
+   "run": [
+    "log = []; f = document.getElementById('f'); f.src = '/f?2'; log.push(f.contentDocument.body.textContent)",
+    "log.push(f.contentDocument.body.textContent); f.srcdoc = 'two'",
+    "log.push(f.contentDocument.body.textContent); f.removeAttribute('srcdoc')",
+    "log.push(f.contentDocument.URL + ' ' + f.contentDocument.body?.textContent); f.srcdoc = ''",
+    "log.push(f.contentDocument.URL + ' [' + f.contentDocument.body.textContent + ']')"
+   ],
+   "read": "log.join('; ') + ' ' + JSON.stringify(loads)",
+   "expect": "one; one; two; http://a.test/f?2 file 2; about:srcdoc [] {\"f\":4}",
+   "said": []
+  },
+  {
+   "name": "srcdoc has its page's base and policies",
+   "routes": {
+    "http://a.test/": {
+     "headers": {
+      "Content-Security-Policy": "script-src 'nonce-a'; img-src *"
+     },
+     "body": "<!DOCTYPE html><base href=/base/><script nonce=a>var loads = {};</script><iframe id=f srcdoc=\"<script>SAY; say('without');</script><script nonce=a>SAY; say('with ' + document.baseURI);</script><img src=pic.png>\"></iframe>"
+    },
+    "http://a.test/base/pic.png": {
+     "referer": true,
+     "type": "image/png",
+     "status": 404
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{} about:srcdoc",
+   "said": [
+    "a.test /base/pic.png from http://a.test/",
+    "a.test with http://a.test/base/"
+   ]
+  },
+  {
+   "name": "srcdoc in a sandbox",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts srcdoc=\"<script>SAY; var r; try { parent.document; r = 'reached'; } catch (e) { r = e.name; } new Image().src = 'http://a.test/said?' + encodeURIComponent([self.origin, location.href, document.baseURI, document.referrer, r].join(' '));</script>\"></iframe></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test null about:srcdoc http://a.test/ http://a.test/ SecurityError"
+   ]
+  },
+  {
+   "name": "data:",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=\"data:text/html,<script>new Image().src = 'http://a.test/said?' + encodeURIComponent([self.origin, location.href.slice(0, 15), document.referrer, parent === top].join(' '));</script>\"></iframe></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test null data:text/html, http://a.test/ true"
+   ]
+  },
+  {
+   "name": "the site data of another site's document",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>localStorage.setItem('k', 'page');</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;function t(f) { try { return String(f()); } catch (e) { return e.name; } }document.cookie = 'mine=1'; say('cookie ' + t(function () { return document.cookie; }));\nsay('local ' + t(function () { var had = localStorage.getItem('k'); localStorage.setItem('k', origin); return had + ' ' + localStorage.getItem('k'); }));\nsay('session ' + t(function () { var had = sessionStorage.getItem('k'); sessionStorage.setItem('k', origin); return had + ' ' + sessionStorage.getItem('k'); }));\nsay('idb ' + t(function () { return typeof indexedDB.open('x'); }));</script></body></html>",
+    "http://b.test/": "<!DOCTYPE html><html><head></head><body><script>SAY;say('top ' + document.cookie + ' ' + localStorage.getItem('k') + ' ' + sessionStorage.getItem('k'));</script></body></html>"
+   },
+   "then": "http://b.test/",
+   "read": "'ok'",
+   "expect": "ok",
+   "said": [
+    "b.test cookie ",
+    "b.test idb object",
+    "b.test local null http://b.test",
+    "b.test session null http://b.test",
+    "b.test top  null null"
+   ]
+  },
+  {
+   "name": "the page's site below another site's document",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style><script>document.cookie = 'page=1'; localStorage.setItem('k', 'page'); sessionStorage.setItem('k', 'page');</script></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><iframe src=http://a.test/g></iframe>",
+    "http://a.test/g": "<!DOCTYPE html><html><head></head><body><script>SAY;function t(f) { try { return String(f()); } catch (e) { return e.name; } }document.cookie = 'mine=1'; say('cookie ' + t(function () { return document.cookie; }));\nsay('local ' + t(function () { var had = localStorage.getItem('k'); localStorage.setItem('k', origin); return had + ' ' + localStorage.getItem('k'); }));\nsay('session ' + t(function () { var had = sessionStorage.getItem('k'); sessionStorage.setItem('k', origin); return had + ' ' + sessionStorage.getItem('k'); }));\nsay('idb ' + t(function () { return typeof indexedDB.open('x'); }));</script></body></html>"
+   },
+   "read": "document.cookie + ' ' + localStorage.getItem('k') + ' ' + sessionStorage.getItem('k')",
+   "expect": "page=1 page page",
+   "said": [
+    "a.test cookie ",
+    "a.test idb object",
+    "a.test local null http://a.test",
+    "a.test session null http://a.test"
+   ]
+  },
+  {
+   "name": "response: DENY",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "X-Frame-Options": "DENY"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: SAMEORIGIN",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "X-Frame-Options": "SAMEORIGIN"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: ancestors 'self'",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "Content-Security-Policy": "frame-ancestors 'self'"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: ancestors a.test",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "Content-Security-Policy": "frame-ancestors http://a.test"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test shown"
+   ]
+  },
+  {
+   "name": "response: ancestors c.test",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "Content-Security-Policy": "frame-ancestors http://c.test"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: ancestors 'none'",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "headers": {
+      "Content-Security-Policy": "frame-ancestors 'none'"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: SAMEORIGIN below another site",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><iframe src=http://a.test/g></iframe>",
+    "http://a.test/g": {
+     "headers": {
+      "X-Frame-Options": "SAMEORIGIN"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": []
+  },
+  {
+   "name": "response: ancestors 'self' in a sandbox",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" sandbox=allow-scripts src=/f></iframe></body></html>",
+    "http://a.test/f": {
+     "headers": {
+      "Content-Security-Policy": "frame-ancestors 'self'"
+     },
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "a.test shown"
+   ]
+  },
+  {
+   "name": "the page's frame-src",
+   "routes": {
+    "http://a.test/": {
+     "headers": {
+      "Content-Security-Policy": "frame-src http://b.test"
+     },
+     "body": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe><iframe id=g onload=\"on(this)\" src=http://c.test/f></iframe></body></html>"
+    },
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>",
+    "http://c.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"g\":1,\"f\":1} none,none",
+   "said": [
+    "b.test shown"
+   ]
+  },
+  {
+   "name": "redirects",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=/go></iframe><iframe id=g onload=\"on(this)\" src=http://b.test/back></iframe></body></html>",
+    "http://a.test/go": {
+     "status": 302,
+     "headers": {
+      "Location": "http://b.test/f"
+     }
+    },
+    "http://b.test/back": {
+     "status": 302,
+     "headers": {
+      "Location": "http://a.test/f"
+     }
+    },
+    "http://b.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say(location.href + ' ' + self.origin + ' ' + document.referrer);</script></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head></head><body><script>SAY;say(location.href + ' ' + self.origin + ' ' + document.referrer);</script></body></html>"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"g\":1,\"f\":1} none,http://a.test/f",
+   "said": [
+    "a.test http://a.test/f http://a.test http://a.test/",
+    "b.test http://b.test/f http://b.test http://a.test/"
+   ]
+  },
+  {
+   "name": "the referrer",
+   "routes": {
+    "http://a.test/p?q": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe><iframe id=g onload=\"on(this)\" src=http://b.test/g referrerpolicy=unsafe-url></iframe><iframe id=h onload=\"on(this)\" src=http://b.test/h referrerpolicy=no-referrer></iframe></body></html>",
+    "http://b.test/f": {
+     "referer": true,
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('referrer ' + document.referrer);</script></body></html>"
+    },
+    "http://b.test/g": {
+     "referer": true,
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('referrer ' + document.referrer);</script></body></html>"
+    },
+    "http://b.test/h": {
+     "referer": true,
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('referrer ' + document.referrer);</script></body></html>"
+    }
+   },
+   "start": "http://a.test/p?q",
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1,\"g\":1,\"h\":1} none,none,none",
+   "said": [
+    "b.test /f from http://a.test/",
+    "b.test /g from http://a.test/p?q",
+    "b.test /h from nobody",
+    "b.test referrer ",
+    "b.test referrer http://a.test/",
+    "b.test referrer http://a.test/p?q"
+   ]
+  },
+  {
+   "name": "what it asks for",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "body": "<!DOCTYPE html><html><head></head><body><link rel=stylesheet href=/s.css><p id=p>x</p><script src=/s.js></script><script type=module src=/n.js></script><script>SAY;setTimeout(function () { say('timer'); }, 10); requestAnimationFrame(function () { say('frame'); }); fetch('/data').then(function (r) { return r.text(); }).then(function (x) { say('fetch ' + x); }); var x = new XMLHttpRequest(); x.open('GET', '/data'); x.onload = function () { say('xhr ' + x.responseText); }; x.send(); import('/m.js').then(function (m) { say('import ' + m.v); }); Promise.resolve().then(function () { say('microtask'); });</script></body></html>"
+    },
+    "http://b.test/data": {
+     "type": "text/plain",
+     "referer": true,
+     "body": "data"
+    },
+    "http://b.test/m.js": "export var v = 7;",
+    "http://b.test/n.js": "new Image().src = '/said?module%20' + getComputedStyle(document.getElementById('p')).color;",
+    "http://b.test/s.js": "new Image().src = '/said?script';",
+    "http://b.test/s.css": "p{color:rgb(1,2,3)}"
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test /data from http://b.test/f",
+    "b.test /data from http://b.test/f",
+    "b.test fetch data",
+    "b.test frame",
+    "b.test import 7",
+    "b.test microtask",
+    "b.test module rgb(1, 2, 3)",
+    "b.test script",
+    "b.test timer",
+    "b.test xhr data"
+   ]
+  },
+  {
+   "name": "two frames of one site, and one that is gone",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f?1></iframe><iframe id=g onload=\"on(this)\" src=http://b.test/f?2></iframe></body></html>",
+    "http://b.test/f?1": "<!DOCTYPE html><html><head></head><body><script>SAY;say(location.search);</script></body></html>",
+    "http://b.test/f?2": "<!DOCTYPE html><html><head></head><body><script>SAY;say(location.search);</script></body></html>"
+   },
+   "run": [
+    "document.getElementById('f').remove()",
+    "document.getElementById('g').src = 'http://b.test/f?1'"
+   ],
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1,\"g\":2} none",
+   "said": [
+    "b.test ?1",
+    "b.test ?1",
+    "b.test ?2"
+   ]
+  },
+  {
+   "name": "what is painted",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe><iframe id=g onload=\"on(this)\" sandbox src=/r></iframe><div style=\"height:100px;overflow:hidden\"><iframe id=h onload=\"on(this)\" src=http://c.test/f style=margin-left:50px></iframe></div></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><style>body{margin:0;background:rgb(10,20,30)}iframe{border:0;display:block;width:100px;height:50px}</style><iframe src=http://c.test/f></iframe>",
+    "http://a.test/r": "<!DOCTYPE html><style>body{margin:0;background:rgb(200,10,10)}iframe{border:0;display:block;width:100px;height:50px}</style>",
+    "http://c.test/f": "<!DOCTYPE html><style>body{margin:0;background:rgb(0,128,0)}iframe{border:0;display:block;width:100px;height:50px}</style>"
+   },
+   "pixels": [
+    [
+     150,
+     50,
+     "#0a141e"
+    ],
+    [
+     50,
+     25,
+     "#008000"
+    ],
+    [
+     50,
+     75,
+     "#0a141e"
+    ],
+    [
+     100,
+     150,
+     "#c80a0a"
+    ],
+    [
+     25,
+     250,
+     "#ffffff"
+    ],
+    [
+     100,
+     250,
+     "#008000"
+    ],
+    [
+     400,
+     50,
+     "#ffffff"
+    ]
+   ],
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"g\":1,\"h\":1,\"f\":1} none,none,none",
+   "said": []
+  },
+  {
+   "name": "paint after a timer, a size and a style of the page",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><style>body{margin:0;background:rgb(10,20,30)}iframe{border:0;display:block;width:100px;height:50px}</style><script>SAY; setTimeout(function () { document.body.style.background = 'rgb(70,80,90)'; say('size ' + innerWidth + 'x' + innerHeight); }, 100); addEventListener('resize', function () { if (innerWidth === 300) say('resize'); });</script>"
+   },
+   "run": "document.getElementById('f').style.width = '300px'",
+   "pixels": [
+    [
+     250,
+     50,
+     "#46505a"
+    ],
+    [
+     50,
+     50,
+     "#46505a"
+    ],
+    [
+     350,
+     50,
+     "#ffffff"
+    ]
+   ],
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test resize",
+    "b.test size 200x100"
+   ]
+  },
+  {
+   "name": "a page that is an error",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><style>body{margin:0}iframe{border:0;display:block;width:200px;height:100px}</style></head><body><script>var loads = {}; function on(f) { loads[f.id] = (loads[f.id] || 0) + 1; }</script><iframe id=f onload=\"on(this)\" src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": {
+     "status": 404,
+     "body": "<!DOCTYPE html><html><head></head><body><script>SAY;say('shown');</script></body></html>"
+    }
+   },
+   "read": "JSON.stringify(loads) + ' ' + [...document.querySelectorAll('iframe')].map(function (f) { return f.contentDocument ? f.contentDocument.URL : 'none'; }).join()",
+   "expect": "{\"f\":1} none",
+   "said": [
+    "b.test shown"
+   ]
+  },
+  {
+   "name": "one site in several places of a page",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () { localStorage.setItem(me, 1); bc.postMessage(me); }, 150); setTimeout(function () { say(me + ' has ' + Object.keys(localStorage).sort().join()); }, 300);</script><iframe src=http://c.test/c?direct></iframe><iframe src=http://b.test/b></iframe>",
+    "http://b.test/b": "<!DOCTYPE html><iframe src=http://c.test/c?nested></iframe><iframe src=http://a.test/a?nested></iframe>",
+    "http://c.test/c?direct": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () { localStorage.setItem(me, 1); bc.postMessage(me); }, 150); setTimeout(function () { say(me + ' has ' + Object.keys(localStorage).sort().join()); }, 300);</script>",
+    "http://c.test/c?nested": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () { localStorage.setItem(me, 1); bc.postMessage(me); }, 150); setTimeout(function () { say(me + ' has ' + Object.keys(localStorage).sort().join()); }, 300);</script>",
+    "http://a.test/a?nested": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () { localStorage.setItem(me, 1); bc.postMessage(me); }, 150); setTimeout(function () { say(me + ' has ' + Object.keys(localStorage).sort().join()); }, 300);</script>"
+   },
+   "read": "'ok'",
+   "expect": "ok",
+   "said": [
+    "a.test http://a.test has http://a.test",
+    "a.test http://a.test?nested has http://a.test?nested",
+    "c.test http://c.test?direct has http://c.test?direct,http://c.test?nested",
+    "c.test http://c.test?direct hears http://c.test?nested",
+    "c.test http://c.test?nested has http://c.test?direct,http://c.test?nested",
+    "c.test http://c.test?nested hears http://c.test?direct"
+   ]
+  },
+  {
+   "name": "opaque documents and channels",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><iframe sandbox=allow-scripts src=/f?1></iframe><iframe sandbox=allow-scripts src=/f?2></iframe>",
+    "http://a.test/f?1": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () {  bc.postMessage(me); }, 150); say(me);</script>",
+    "http://a.test/f?2": "<!DOCTYPE html><body><script>SAY;var bc = new BroadcastChannel('x'), me = self.origin + location.search; bc.onmessage = function (e) { say(me + ' hears ' + e.data); }; setTimeout(function () {  bc.postMessage(me); }, 150); say(me);</script>"
+   },
+   "read": "'ok'",
+   "expect": "ok",
+   "said": [
+    "a.test null?1",
+    "a.test null?2"
+   ]
+  }
+ ]
+}

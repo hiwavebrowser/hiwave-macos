@@ -1216,7 +1216,7 @@ impl ResourceLoader {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
                     // `SameSite` too is judged against the original URL.
-                    req.cookie_site = CookieSite::Decided(current.cookie_site.access(&current.url, &current.method));
+                    req.cookie_site = CookieSite::Decided(current.cookie_site.scope(&current.url, &current.method));
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);

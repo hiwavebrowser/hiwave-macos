@@ -83,8 +83,9 @@ impl ResourceLoader {
         };
 
         let cookies = (sends_cookies(request) && client.cookie_jar().is_some())
-            .then(|| request.cookie_site.access(&request.url, &request.method));
-        let key = CacheKey::with_origin(&request.url, site, cookies, origin);
+            .then(|| request.cookie_site.scope(&request.url, &request.method));
+        let apart = cookies.as_ref().is_some_and(rustkit_http::CookieScope::apart);
+        let key = CacheKey { apart, ..CacheKey::with_origin(&request.url, site, cookies.map(|scope| scope.access), origin) };
         let eligible_hit = |hit: &CachedResponse| {
             (hit.redirect_chain.is_empty() || client.follows_redirects())
                 && (!hit.any_address || client.reaches_any_address())

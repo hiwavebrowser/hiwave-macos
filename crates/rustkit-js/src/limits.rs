@@ -1,4 +1,4 @@
-//! Engine-agnostic thread-local diagnostic state, native stack budgets, interrupt attribution, and execution deadlines.
+//! Engine-agnostic thread-local diagnostic state, native stack budgets, and execution deadlines.
 use crate::control;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,9 +9,6 @@ thread_local! {
     static DIAG_TURN: Cell<&'static str> = const { Cell::new("") };
     static DIAG_JOB: Cell<&'static str> = const { Cell::new("") };
     static DIAG_NAV: Cell<u64> = const { Cell::new(0) };
-    pub(crate) static DIAG_CONTROL: RefCell<Option<Arc<control::ViewControl>>> = const { RefCell::new(None) };
-    pub(crate) static DIAG_STAMP: RefCell<Option<Arc<control::ThreadStamp>>> = const { RefCell::new(None) };
-    static DEADLINE_TRIP_US: Cell<u64> = const { Cell::new(0) };
     /// SYNC-XHR: microseconds this thread has spent inside script waiting outside it (a
     /// synchronous request's network wait), ever; see [`outside_script_us`].
     pub(crate) static OUTSIDE_SCRIPT_US: Cell<u64> = const { Cell::new(0) };
@@ -54,59 +51,6 @@ pub fn diag_nav() -> u64 {
 /// charges script time reads it before and after an execution and leaves the difference out.
 pub fn outside_script_us() -> u64 {
     OUTSIDE_SCRIPT_US.with(Cell::get)
-}
-
-pub(crate) fn note_deadline_trip() {
-    DEADLINE_TRIP_US.with(|at| at.set(control::mono_us()));
-}
-
-pub(crate) fn clear_deadline_trip() {
-    DEADLINE_TRIP_US.with(|at| at.set(0));
-}
-
-/// `word=… turn_id=… setter=… setter_target=… setter_age_us=… wall_us=… turn_budget_us=… deadline_age_us=… depth=… host_depth=… recursion_limit=… host_limit=… max_depth=…`
-/// for an interrupt log. Empty clocks read as `-` or zero when nothing is armed.
-/// `depth` is the JavaScript frame count at the last recursion check, and
-/// `recursion_limit` is the frame cap that check used.
-pub fn interrupt_attribution() -> String {
-    let (word, setter, setter_at, setter_target) = DIAG_CONTROL.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|control| control.word_writer())
-            .unwrap_or((0, "-", 0, 0))
-    });
-    let (turn, wall, turn_budget) = DIAG_STAMP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|stamp| stamp.timing())
-            .unwrap_or((0, 0, 0))
-    });
-    let now = control::mono_us();
-    let setter_age = if setter_at == 0 {
-        0
-    } else {
-        now.saturating_sub(setter_at)
-    };
-    let deadline_age = DEADLINE_TRIP_US.with(|at| {
-        let tripped = at.get();
-        if tripped == 0 {
-            None
-        } else {
-            Some(now.saturating_sub(tripped))
-        }
-    });
-    let target = if setter_target == control::ALL {
-        "all".to_string()
-    } else {
-        setter_target.to_string()
-    };
-    let deadline = deadline_age
-        .map(|age| age.to_string())
-        .unwrap_or_else(|| "-".to_string());
-    let depth = "depth=- host_depth=- recursion_limit=- host_limit=- max_depth=-".to_string();
-    format!(
-        "word={word} turn_id={turn} setter={setter} setter_target={target} setter_age_us={setter_age} wall_us={wall} turn_budget_us={turn_budget} deadline_age_us={deadline} {depth}"
-    )
 }
 
 /// Sets [`diag_turn`] and puts the previous kind back on drop.
@@ -199,6 +143,9 @@ pub(crate) fn record_reentry_stack(reset_origin: bool) {
 pub(crate) struct ExecutionDeadline {
     pub(crate) at: Cell<Option<Instant>>,
     pub(crate) hit: Cell<bool>,
+    /// How many turns ended at it, in the life of the runtime, and the last of them.
+    pub(crate) stops: Cell<u32>,
+    last_stopped: Cell<Option<u64>>,
     /// How long after `at` the first refused host call came.
     pub(crate) late: Cell<Option<Duration>>,
     /// The view's interrupt word ([`crate::JsRuntime::set_view_control`]), which
@@ -218,6 +165,18 @@ pub(crate) struct ExecutionDeadline {
 }
 
 impl ExecutionDeadline {
+    /// The running turn was ended at its time limit. Asked about twice, it is one stop.
+    pub(crate) fn note_stop(&self) {
+        let turn = self.turn.get();
+        if turn == 0 || self.last_stopped.replace(Some(turn)) != Some(turn) {
+            self.stops.set(self.stops.get().saturating_add(1));
+        }
+    }
+
+    pub(crate) fn stopped_by_hand(&self) -> bool {
+        self.control.borrow().as_ref().is_some_and(|control| control.stops_all())
+    }
+
     /// Whether the view's interrupt word stops the running turn.
     pub(crate) fn interrupted(&self) -> bool {
         self.control
@@ -271,7 +230,6 @@ pub(crate) fn stopped_by_embedder(deadline: &ExecutionDeadline) -> bool {
     let stopped = deadline.hit.get() || deadline.interrupted();
     if stopped {
         deadline.hit.set(true);
-        note_deadline_trip();
     }
     stopped
 }

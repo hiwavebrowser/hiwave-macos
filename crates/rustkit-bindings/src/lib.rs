@@ -10,7 +10,9 @@
 //! 4. **Extensibility**: Easy to add new APIs
 
 mod dom;
+mod frame_place;
 mod inner_text;
+mod remote_frame;
 
 thread_local! {
     static LOCATION_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -275,7 +277,7 @@ pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMI
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
-    SharedElementScrolls,
+    SharedElementScrolls, WrittenScript, MAX_WRITTEN_BYTES, MAX_WRITTEN_SCRIPTS,
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
@@ -641,7 +643,7 @@ pub struct HiddenStyles {
 /// The Web API members the bindings report as unimplemented when page
 /// script reaches them (`__rk.unsupported` in the bindings' scripts, a
 /// native page script cannot reach). Nothing else is ever reported.
-pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
+pub const UNSUPPORTED_MEMBERS: [(&str, &str); 13] = [
     ("Element", "animate(pseudoElement)"),
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
@@ -651,6 +653,10 @@ pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
     ("ReadableStream", "getReader(byob)"),
     ("Window", "named access (iframe name)"),
     ("URL", "createObjectURL (blob store full)"),
+    ("Document", "write (no parser script runs)"),
+    ("Document", "write (too much written)"),
+    ("Document", "write (another document)"),
+    ("Document", "open (no parser script runs)"),
 ];
 
 /// The longest message an internal page's `window.ipc.postMessage` queues.
@@ -689,7 +695,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "readWritten", "realTop", "refuseHandlers", "opaque", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
@@ -2210,7 +2216,8 @@ pub(crate) struct InRealm<'a> {
 
 impl PageRuntime {
     fn main(runtime: JsRuntime) -> Self {
-        Self { shared: Rc::new(RefCell::new(runtime)), realm: rustkit_js::RealmId::MAIN }
+        let realm = runtime.main_realm();
+        Self { shared: Rc::new(RefCell::new(runtime)), realm }
     }
 
     pub(crate) fn borrow_mut(&self) -> InRealm<'_> {
@@ -2269,6 +2276,7 @@ pub fn script_without_detail<'a>(
 /// (`None`). `sandbox` is the element's `sandbox` attribute for this
 /// navigation: its value when the request was made (`None`: no attribute);
 /// `referrer_policy` its `referrerpolicy` in the same way.
+/// `srcdoc`: the markup an `about:srcdoc` frame shows.
 /// `initial`: the document is the about:blank of the frame's insertion,
 /// whose `load` goes to what could hear it then ([`DomBindings::frame_loaded`]).
 /// `quiet`: nothing could, so no `load` is fired at the element (Chrome
@@ -2279,6 +2287,7 @@ pub struct FrameRequest {
     pub url: Option<String>,
     pub sandbox: Option<String>,
     pub referrer_policy: Option<String>,
+    pub srcdoc: Option<String>,
     pub initial: bool,
     pub quiet: bool,
     /// The page half attached the document's spare child (a pre-built
@@ -2337,6 +2346,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     }
     function host(area, op, key, value) {
         var answer = raw(area, op, enc(key), enc(value));
+        if (answer === undefined) denied();
         return op === 'get' || op === 'key' ? dec(answer) : answer;
     }
     var Storage = g.Storage;
@@ -2351,6 +2361,10 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
         try { e = new DOMException("Setting the value exceeded the quota.", 'QuotaExceededError'); }
         catch (x) { e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; }
         throw e;
+    }
+    // The document has left its page (`DomBindings::place`).
+    function denied() {
+        throw new DOMException('Access is denied for this document.', 'SecurityError');
     }
     function need(name, n, got) {
         if (got < n) throw new TypeError("Failed to execute '" + name + "' on 'Storage': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + got + " present.");
@@ -2435,16 +2449,16 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     var local = make('local'), session = make('session');
     Object.defineProperty(g, 'localStorage', { get: function () { return local; }, enumerable: true, configurable: true });
     Object.defineProperty(g, 'sessionStorage', { get: function () { return session; }, enumerable: true, configurable: true });
-    // The engine's hand-off for another tab's write: on the host object,
+    // The engine's hand-off for another document's write: on the host object,
     // which page script cannot reach (internal_names_tests).
-    __rk.storageEvent = function (key, oldValue, newValue, url) {
+    __rk.storageEvent = function (ofSession, key, oldValue, newValue, url) {
         key = dec(key); oldValue = dec(oldValue); newValue = dec(newValue);
-        var ev;
+        var ev, area = ofSession ? session : local;
         try {
-            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
+            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: area });
         } catch (e) {
             ev = new Event('storage');
-            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = local;
+            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = area;
         }
         g.dispatchEvent(ev);
     };
@@ -2467,6 +2481,7 @@ pub struct DomBindings {
     /// frame inside the insertion and the engine then adopts. Built by the
     /// engine at a drain ([`Self::offer_spare`]); one at a time.
     spare: RefCell<Option<Box<DomBindings>>>,
+    framing: frame_place::Framing,
     /// An about:blank document's creator's origin ([`Self::inherit_origin_from`]);
     /// cleared when a location is set.
     inherited_origin: RefCell<Option<String>>,
@@ -2474,12 +2489,6 @@ pub struct DomBindings {
     /// [`Self::fire_lifecycle_event`], so script cannot fake it): the engine
     /// builds a spare only after it (JETSTREAM-IFRAME-SYNC, off the load path).
     window_loaded: std::cell::Cell<bool>,
-    /// The attributes of each iframe of the document as it was
-    /// bound (the parser's), until that frame is first asked for: a markup
-    /// frame is asked for at the engine's scan, after the page's first
-    /// scripts, and its attributes as parsed count for that navigation.
-    /// `None` (nothing kept) unless `enable_frames` ran.
-    frame_attributes_parsed: Rc<RefCell<Option<std::collections::HashMap<usize, dom::FrameAttributes>>>>,
     window: RefCell<WindowState>,
     /// The document `document`/`Node`/`Element` read from (see `dom`).
     dom_host: dom::SharedDomHost,
@@ -2566,14 +2575,20 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        let child =
+        let mut child =
             Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        child.framing.place = self.framing.place.inside();
         // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
         child.broadcast.set_partition(self.broadcast.partition());
         if let Some(ua) = self.user_agent.borrow().as_deref() {
             child.set_user_agent(ua)?;
         }
         Ok(child)
+    }
+
+    /// This document's place in its page, which outlives a borrow of the bindings.
+    pub fn place(&self) -> frame_place::FramePlace {
+        self.framing.place.clone()
     }
 
     /// Give this document's `navigator` the identity for the user agent its
@@ -2620,7 +2635,8 @@ impl DomBindings {
     pub fn enable_frames(&self) -> Result<(), BindingError> {
         let queue = self.frame_requests.clone();
         let host = self.dom_host.clone();
-        let parsed = self.frame_attributes_parsed.clone();
+        let parsed = self.framing.attributes_parsed.clone();
+        let places = self.framing.places.clone();
         *parsed.borrow_mut() = Some(host.borrow().frames_with_attributes());
         let mut runtime = self.runtime.borrow_mut();
         runtime.register_host_function(
@@ -2633,6 +2649,9 @@ impl DomBindings {
                         Some(JsValue::String(url)) => Some(url.clone()),
                         _ => None,
                     };
+                    if url.is_none() {
+                        places.borrow_mut().take_out(node);
+                    }
                     let mut queue = queue.borrow_mut();
                     // Bounds what a page can park between two drains. A
                     // request that is not kept spends nothing.
@@ -2657,15 +2676,19 @@ impl DomBindings {
                     // `referrerpolicy` is the parser's and no later one.
                     let from_markup = mode & 8 != 0;
                     let mode = mode & 3;
-                    let (sandbox, referrer_policy) = match url {
-                        Some(_) => {
+                    let (sandbox, referrer_policy, srcdoc) = match &url {
+                        Some(url) => {
                             let now = host.borrow().frame_attributes(node);
                             let parsed = as_parsed.unwrap_or_default();
-                            (now.sandbox.or(parsed.sandbox), if from_markup { parsed.referrer_policy } else { now.referrer_policy })
+                            (
+                                now.sandbox.or(parsed.sandbox),
+                                if from_markup { parsed.referrer_policy } else { now.referrer_policy },
+                                now.srcdoc.filter(|_| url == "about:srcdoc"),
+                            )
                         }
-                        None => (None, None),
+                        None => (None, None, None),
                     };
-                    queue.push(FrameRequest { node, url, sandbox, referrer_policy, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
+                    queue.push(FrameRequest { node, url, sandbox, referrer_policy, srcdoc, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
                     // Kept: the page half may attach the spare (a refused
                     // request, past the bound, gets none).
                     return JsValue::Boolean(true);
@@ -2678,6 +2701,7 @@ impl DomBindings {
         // (SPARE-COST). False once the request has been drained (the engine
         // gave the frame its own window) or when there is none.
         let queue = self.frame_requests.clone();
+        let places = self.framing.places.clone();
         runtime.register_host_function(
             "__rustkit_frame_prebuild",
             1,
@@ -2689,6 +2713,10 @@ impl DomBindings {
                 match pending {
                     Some(r) if !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank") => {
                         r.prebuilt = true;
+                        let mut places = places.borrow_mut();
+                        if let Some(spare) = places.spare.take() {
+                            places.show(node, spare);
+                        }
                         JsValue::Boolean(true)
                     }
                     _ => JsValue::Boolean(false),
@@ -2747,7 +2775,9 @@ impl DomBindings {
         if self.runtime.borrow_mut().evaluate_host_bookkeeping(clear).is_err() {
             let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(clear);
         }
-        if !matches!(attached, Ok(true)) {
+        if matches!(attached, Ok(true)) {
+            self.framing.places.borrow_mut().show(node, child.place());
+        } else {
             let _ = self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]);
         }
         attached
@@ -2797,6 +2827,9 @@ impl DomBindings {
         self.broadcast.set_origin(&origin);
         *self.inherited_origin.borrow_mut() = Some(origin);
         self.canvases.borrow_mut().origin = parent.canvases.borrow().origin.clone();
+        if parent.opaque() {
+            let _ = self.set_opaque_origin();
+        }
     }
 
     /// The document's origin as the engine knows it: its URL's, or for an
@@ -2843,6 +2876,7 @@ impl DomBindings {
         });
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("__rk.shared.handoff = null;");
         if matches!(taken, Ok(JsValue::Boolean(true))) {
+            self.framing.places.borrow_mut().spare = Some(child.place());
             *self.spare.borrow_mut() = Some(Box::new(child));
             Ok(true)
         } else {
@@ -2855,6 +2889,17 @@ impl DomBindings {
     /// request): the engine adopts it as that frame's window.
     pub fn take_spare(&self) -> Option<DomBindings> {
         self.spare.borrow_mut().take().map(|b| *b)
+    }
+
+    /// Iframe `node` shows no document any more: it has no window.
+    pub fn detach_frame(&self, node: usize) -> Result<(), BindingError> {
+        self.framing.places.borrow_mut().take_out(node);
+        self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]).map(|_| ())
+    }
+
+    /// `document.referrer`: what the document's request said it came from.
+    pub fn set_document_referrer(&self, referrer: &str) -> Result<(), BindingError> {
+        self.host_bookkeeping_with("__rk.setDocState(document, 'referrer', __a[0]);", &[&referrer]).map(|_| ())
     }
 
     /// Whether frame `node` still holds a window (it may have left the
@@ -2887,6 +2932,11 @@ impl DomBindings {
     /// evaluated in. Objects of it the parent still holds stay alive. Its own
     /// spare, if it holds one, is ended with it (a realm of the same runtime).
     pub fn drop_child(&self, child: DomBindings) -> bool {
+        if !self.shares_runtime_with(&child) {
+            // Its runtime goes with it, and its spare's realm with that.
+            child.framing.place.leave();
+            return true;
+        }
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }
@@ -2896,6 +2946,7 @@ impl DomBindings {
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(
             "if (__rk.dropTimers) __rk.dropTimers(); if (__rk.dropEventProto) __rk.dropEventProto();",
         );
+        child.framing.place.leave();
         let realm = child.runtime.realm;
         drop(child);
         self.runtime.shared.borrow_mut().drop_realm(realm)
@@ -3102,9 +3153,9 @@ impl DomBindings {
             user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
+            framing: Default::default(),
             inherited_origin: RefCell::new(None),
             window_loaded: std::cell::Cell::new(false),
-            frame_attributes_parsed: Rc::new(RefCell::new(None)),
             window: RefCell::new(WindowState::default()),
             dom_host,
             ipc_queue,
@@ -3587,7 +3638,8 @@ impl DomBindings {
     /// (WEB-STORAGE-ORIGIN). `call(area, op, key, value)` answers one Storage
     /// operation for this document: `area` is `local` or `session`, `op` is
     /// `get`, `set`, `remove`, `clear`, `key`, `length` or `keys` (a JSON
-    /// array). A `set` over quota answers `false`. Without this, each area is
+    /// array). A `set` over quota answers `false`, and a document that may
+    /// not use its areas any more gets `Undefined`. Without this, each area is
     /// the document's own Map (a document with no origin, `load_html`).
     pub fn set_web_storage(
         &self,
@@ -3608,14 +3660,16 @@ impl DomBindings {
                 call(&area, &op, text(2), text(3))
             }),
         )?;
-        runtime.evaluate_with_host(WEB_STORAGE_JS)?;
+        runtime.install_with_host(WEB_STORAGE_JS)?;
         Ok(())
     }
 
-    /// Fire `storage` at this document's window: another tab of its origin
-    /// changed `localStorage` (Chrome 148: the writer gets none).
+    /// Fire `storage` at this document's window: another document of its
+    /// origin changed `localStorage`, or (`session`) one in its tab changed
+    /// `sessionStorage` (Chrome 148: the writer gets none).
     pub fn dispatch_storage_event(
         &self,
+        session: bool,
         key: Option<&str>,
         old_value: Option<&str>,
         new_value: Option<&str>,
@@ -3623,7 +3677,7 @@ impl DomBindings {
     ) -> Result<(), BindingError> {
         let js = |v: Option<&str>| v.map_or("null".to_string(), |v| serde_json::to_string(v).unwrap_or_default());
         let script = format!(
-            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({}, {}, {}, {});",
+            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({session}, {}, {}, {}, {});",
             js(key),
             js(old_value),
             js(new_value),
@@ -4061,10 +4115,7 @@ impl DomBindings {
                 
                 addEventListener: function(type, callback, options) {},
                 removeEventListener: function(type, callback, options) {},
-                dispatchEvent: function(event) { return true; },
-                
-                write: function(html) {},
-                writeln: function(html) {}
+                dispatchEvent: function(event) { return true; }
             };
             
             window.document = document;
@@ -4614,7 +4665,7 @@ impl DomBindings {
         // document stop resolving (their generation no longer matches).
         let generation = self.dom_host.borrow_mut().bind(document);
         // With frames on: the new document's iframes' `sandbox` as parsed.
-        if let Some(kept) = self.frame_attributes_parsed.borrow_mut().as_mut() {
+        if let Some(kept) = self.framing.attributes_parsed.borrow_mut().as_mut() {
             *kept = self.dom_host.borrow().frames_with_attributes();
         }
         self.canvases.borrow_mut().clear();

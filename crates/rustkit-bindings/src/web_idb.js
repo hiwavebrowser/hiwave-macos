@@ -601,8 +601,13 @@
 
     var dbs = Object.create(null);
     function IDBFactory() { throw new TypeError('Illegal constructor'); }
+    // A document with an origin like no other has no databases.
+    function ofAnOrigin() {
+        if (__rk.opaque) throw domErr('access to the Indexed Database API is denied in this context.', 'SecurityError');
+    }
     IDBFactory.prototype.open = function open(name, version) {
         name = String(name);
+        ofAnOrigin();
         var hasVer = version !== undefined;
         var ver = hasVer ? Number(version) : undefined;
         if (hasVer && (!isFinite(ver) || ver < 1 || Math.floor(ver) !== ver)) {
@@ -650,6 +655,7 @@
     };
     IDBFactory.prototype.deleteDatabase = function deleteDatabase(name) {
         name = String(name);
+        ofAnOrigin();
         var req = new IDBOpenDBRequest();
         queueTask(function () {
             var oldVer = dbs[name] ? dbs[name].version : 0;
@@ -661,6 +667,7 @@
         return req;
     };
     IDBFactory.prototype.databases = function databases() {
+        try { ofAnOrigin(); } catch (e) { return Promise.reject(e); }
         var out = [];
         for (var k in dbs) out.push({ name: dbs[k].name, version: dbs[k].version });
         return Promise.resolve(out);

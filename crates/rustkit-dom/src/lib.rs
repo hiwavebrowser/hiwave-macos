@@ -19,8 +19,10 @@ pub mod images;
 pub mod shadow;
 mod autofocus;
 mod meta_csp;
+pub mod script_kind;
 pub mod slot_changes;
 mod svg_track;
+pub mod writing;
 pub mod xml;
 
 pub use events::{
@@ -879,6 +881,8 @@ impl Node {
                 *prev.next_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
             }
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
+            // Many can go before one node: it is found at once.
+            reference.child_index.set(idx + 1);
 
             // Insert into children
             new_child.child_index.set(idx);
@@ -1017,6 +1021,8 @@ pub struct Document {
     by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
+    /// The parser made the nodes below this id, in the order of its text (`writing`).
+    parsed_until: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
@@ -1298,6 +1304,7 @@ impl Document {
             elements_by_id: RefCell::new(HashMap::new()),
             by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
+            parsed_until: Cell::new(0),
             shadow_roots: Cell::new(0),
             has_svg: Cell::new(false),
             scripting: Cell::new(false),
@@ -1457,6 +1464,7 @@ impl Document {
 
         let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
+        sink.doc.parsed_until.set(sink.doc.next_id.get());
         sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
@@ -1472,6 +1480,11 @@ impl Document {
     /// Get the document root.
     pub fn root(&self) -> &Rc<Node> {
         &self.root
+    }
+
+    /// Whether the parser made `node` from the document's own text, and not a script.
+    pub fn is_parsed(&self, node: NodeId) -> bool {
+        node.raw() < self.parsed_until.get()
     }
 
     /// Get the document element (<html>).
@@ -1867,7 +1880,13 @@ impl Document {
         if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
-        self.nursery.borrow_mut().push(new.clone());
+        // A node that is written again and again has one entry, not one for each text it had.
+        let mut nursery = self.nursery.borrow_mut();
+        match nursery.last_mut().filter(|last| last.id == id) {
+            Some(last) => *last = new.clone(),
+            None => nursery.push(new.clone()),
+        }
+        drop(nursery);
         // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
         // and new id can name it.
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());

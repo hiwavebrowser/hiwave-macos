@@ -413,18 +413,6 @@ impl ThreadStamp {
         self.turn.load(Ordering::Relaxed)
     }
 
-    /// The open turn's id, how long it has been open, and its budget, in
-    /// microseconds. Zeros when idle.
-    pub fn timing(&self) -> (u64, u64, u64) {
-        let turn = self.turn.load(Ordering::Relaxed);
-        if turn == 0 {
-            return (0, 0, 0);
-        }
-        let started = self.turn_started_us.load(Ordering::Relaxed);
-        let budget = self.turn_budget_us.load(Ordering::Relaxed);
-        (turn, now_us().saturating_sub(started), budget)
-    }
-
     /// The open turn, if the read was not torn by a turn ending or
     /// starting in between.
     fn read(&self) -> Option<OpenTurn> {

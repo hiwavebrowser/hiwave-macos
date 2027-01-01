@@ -1481,7 +1481,7 @@ impl Engine {
         // M1.4: script's play / pause / seek / volume / rate calls run first: a play()
         // made before the element's load starts fires `play` before `loadstart`.
         let calls = bindings.take_media_calls();
-        let activated = bindings.media_activated();
+        let activated = bindings.media_activated() && !self.within_remote(id);
         let generation = view.frame_generation;
         let clock = self.media_backend.clone();
         let view = self.views.get_mut(&id).expect("checked");
@@ -2402,9 +2402,13 @@ impl Engine {
             .as_ref()
             .and_then(|document| document.meta_referrer_policy())
             .and_then(|token| token.parse().ok());
+        // An `about:` frame asks as the document that made it. `about:blank` names no referrer; `srcdoc` names
+        // that document (Chrome 148).
+        let blank = view.creator_url.is_some() && view.url.as_ref().is_some_and(|url| url.path() == "blank");
+        let policy = if blank { ReferrerPolicy::NoReferrer } else { meta_policy.or(view.header_referrer_policy).unwrap_or_default() };
         SubresourceReferrer {
-            url: view.url.clone(),
-            policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
+            url: view.creator_url.clone().or_else(|| view.url.clone()),
+            policy,
             site: self.cache_site(id),
             blob: None,
             cookie_site: self.cookie_site(id),
@@ -2512,8 +2516,8 @@ impl Engine {
         // first paint and scripts never stall on CDN font latency.
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
         let all_rules = self.view_font_face_rules(id);
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base, &all_rules);
+        let base = self.font_base(id);
+        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base.as_ref(), &all_rules);
         let rules = self.demanded_font_face_rules(id);
         let remote_fonts = if self.config.post_load_requests_live {
             let queued = self.start_live_remote_web_fonts(id, rules);

@@ -342,8 +342,12 @@ impl Engine {
     /// ([`Self::top_site`]), so a frame's faces are filed under its page; the
     /// opaque bucket for inline/about:/file: content.
     pub(crate) fn font_site(&self, id: EngineViewId) -> rustkit_layout::TopLevelSite {
-        self.cache_site(id)
-            .map_or_else(rustkit_layout::TopLevelSite::opaque, |site| rustkit_layout::TopLevelSite::from_site(&site))
+        let Some(site) = self.cache_site(id) else { return rustkit_layout::TopLevelSite::opaque() };
+        if !self.within_remote(id) {
+            return rustkit_layout::TopLevelSite::from_site(&site);
+        }
+        // Faces are found by name: each runtime's documents have a set of their own.
+        rustkit_layout::TopLevelSite::from_site(&format!("{site} frame {}", self.runtime_top(id).raw()))
     }
 
     pub(crate) fn layout_font_face(rule: &rustkit_css::FontFaceRule) -> rustkit_layout::FontFaceRule {
@@ -471,9 +475,14 @@ impl Engine {
         self.lctx.font_loader.trim(&declared);
     }
 
+    /// The URL a view's font faces are resolved against: its document's, or its page's for an `about:` frame.
+    pub(crate) fn font_base(&self, id: EngineViewId) -> Option<Url> {
+        self.views.get(&id).and_then(|v| v.creator_url.clone().or_else(|| v.url.clone()))
+    }
+
     /// [`load_local_web_fonts_from`](Self::load_local_web_fonts_from) for a view's own document.
     pub(crate) fn load_local_web_fonts(&self, id: EngineViewId) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let base = self.font_base(id);
         let rules = self.view_font_face_rules(id);
         let n = self.load_local_web_fonts_from(&self.font_site(id), base.as_ref(), &rules);
         if n > 0 {
@@ -512,7 +521,7 @@ impl Engine {
         id: EngineViewId,
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let base = self.font_base(id);
         let partition = self.font_site(id);
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
@@ -620,7 +629,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else {
             return 0;
         };
-        let base = view.url.clone();
+        let base = self.font_base(id);
         let partition = self.font_site(id);
         let mut targets = Vec::new();
         for rule in rules {

@@ -60,7 +60,6 @@ fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
             if state.deadline.late.get().is_none() {
                 state.deadline.late.set(Some(now.saturating_duration_since(at)));
             }
-            crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
     }
@@ -716,7 +715,12 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
 
 fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
-    let Some(handler) = state.sync_net.borrow().clone() else { return Ok(cx.null()) };
+    let realm = state.diag.realm_index_for_sg(cx.active_realm_id()).unwrap_or(0);
+    let handler = {
+        let handlers = state.sync_net.borrow();
+        handlers.get(&realm).or_else(|| handlers.get(&0)).cloned()
+    };
+    let Some(handler) = handler else { return Ok(cx.null()) };
     let req = if cx.is_string(args.get(0)) {
         String::from_utf16_lossy(&cx.units(args.get(0)))
     } else {
@@ -725,7 +729,6 @@ fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let answer = outside_script(&state.deadline, || handler(&req));
     if state.deadline.interrupted() {
         state.deadline.hit.set(true);
-        crate::limits::note_deadline_trip();
         return Err(Halt::Interrupted);
     }
     check_deadline(state)?;

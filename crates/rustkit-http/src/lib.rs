@@ -23,6 +23,7 @@ use url::Url;
 
 mod addr;
 mod exchange;
+pub mod network;
 mod pool;
 pub mod cookies;
 pub mod same_site;
@@ -37,6 +38,8 @@ mod head_bytes_tests;
 #[cfg(test)]
 mod host_header_tests;
 #[cfg(test)]
+mod network_tests;
+#[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
 mod pool_tests;
@@ -46,7 +49,7 @@ mod redirect_method_tests;
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
 pub use pool::ConnectionPool;
-pub use same_site::{CookieSite, SiteAccess};
+pub use same_site::{CookieScope, CookieSite, SiteAccess};
 use exchange::{answered, Connection, Progress};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
@@ -470,7 +473,7 @@ pub fn default_user_agent() -> String {
 async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
     static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
     #[cfg(any(test, feature = "test-hooks"))]
-    if let Some((cell, load)) = ROOTS_OVERRIDE.with(|o| o.borrow().as_ref().map(|(c, l, _)| (c.clone(), l.clone()))) {
+    if let Some((cell, load, _)) = roots_override() {
         return cell.get(load, ROOT_LOAD_FAILURE_HOLD).await;
     }
     ROOTS.get(Arc::new(load_platform_roots), ROOT_LOAD_FAILURE_HOLD).await
@@ -593,6 +596,12 @@ thread_local! {
     static ROOTS_OVERRIDE: std::cell::RefCell<RootsOverride> = const { std::cell::RefCell::new(None) };
 }
 
+/// The override of the thread a connection is made for.
+#[cfg(any(test, feature = "test-hooks"))]
+fn roots_override() -> RootsOverride {
+    network::roots_or(|| ROOTS_OVERRIDE.with(|o| o.borrow().clone()))
+}
+
 /// The attempts to load the platform roots on this thread since
 /// [`fail_platform_roots_on_this_thread`]; the override ends when this is dropped.
 #[cfg(any(test, feature = "test-hooks"))]
@@ -619,10 +628,9 @@ impl Drop for PlatformRootsProbe {
 /// Test seam (NET-LAZY-TLS; the `test-hooks` feature, never in a shipped build): until the
 /// returned probe is dropped, every load of the platform roots for a connection made ON THIS
 /// THREAD finds none and fails with `reason` (the keychain read that flakes under load), and is
-/// counted. Its own store and failure hold, outside the process cache. The override is read on
-/// the connecting thread: a connection made on another thread (a multi-thread runtime's worker)
-/// does not see it, and `loads() == 0` would then hold for the wrong reason, so use it with a
-/// current-thread runtime.
+/// counted. Its own store and failure hold, outside the process cache. The override goes with a
+/// request to the network runtime ([`network::run`]); a request made on another thread does not see
+/// it, and `loads() == 0` would then hold for the wrong reason.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn fail_platform_roots_on_this_thread(reason: &str) -> PlatformRootsProbe {
@@ -956,18 +964,18 @@ impl Client {
 
         // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
         let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
-        let access = hooks.site.access(&url, &method);
+        let scope = hooks.site.scope(&url, &method);
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_for(&url, false, scope.clone()).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
         }
 
         if let Some(slot) = &self.sink {
-            *slot.jar() = jar.cloned().map(|jar| (jar, access));
+            *slot.jar() = jar.cloned().map(|jar| (jar, scope.clone()));
         }
         let (status, response) = self.send_once(host, port, &method, &url, &headers, &body).await;
         debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, status, response.is_ok()));
@@ -977,10 +985,10 @@ impl Client {
         // With a sink they may be kept already ([`SinkSlot::takes`]).
         let jar = match &self.sink {
             Some(slot) => slot.jar().take(),
-            None => jar.cloned().map(|jar| (jar, access)),
+            None => jar.cloned().map(|jar| (jar, scope)),
         };
-        if let Some((jar, access)) = jar {
-            keep_cookies(&jar, &url, &response.headers, access);
+        if let Some((jar, scope)) = jar {
+            keep_cookies(&jar, &url, &response.headers, &scope);
         }
 
         // Handle redirects
@@ -1034,6 +1042,27 @@ impl Client {
     /// timeout, however long it takes as a whole. The status is there as soon as the headers came, also if
     /// the body then failed.
     async fn send_once(
+        &self,
+        host: &str,
+        port: u16,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
+        // A sink may wait for the user or a disk, which a network thread must not: its exchange stays here.
+        if self.sink.is_some() {
+            return self.exchange(host, port, method, url, headers, body).await;
+        }
+        let (client, host, method, url) = (self.clone(), host.to_string(), method.clone(), url.clone());
+        let (headers, body) = (headers.clone(), body.clone());
+        network::run(async move { Ok(client.exchange(&host, port, &method, &url, &headers, &body).await) })
+            .await
+            .unwrap_or_else(|e| (None, Err(e)))
+    }
+
+    /// One request and its answer, within the limit on silence.
+    async fn exchange(
         &self,
         host: &str,
         port: u16,
@@ -1854,13 +1883,13 @@ pub trait BodySink: Send + Sync {
 struct SinkSlot {
     sink: Arc<dyn BodySink>,
     /// Where this hop's cookies go, until they are kept, and which it may set.
-    jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
+    jar: std::sync::Mutex<Option<(Arc<CookieJar>, CookieScope)>>,
 }
 
-fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, scope: &CookieScope) {
     for value in headers.get_all(http::header::SET_COOKIE) {
         if let Ok(value) = value.to_str() {
-            jar.set(url, value, CookieSource::Http, access);
+            jar.set(url, value, CookieSource::Http, scope.clone());
         }
     }
 }
@@ -1871,8 +1900,8 @@ impl SinkSlot {
             return false;
         }
         // Kept now and not after the body, which may be long, or never read to its end.
-        if let Some((jar, access)) = self.jar().take() {
-            keep_cookies(&jar, url, headers, access);
+        if let Some((jar, scope)) = self.jar().take() {
+            keep_cookies(&jar, url, headers, &scope);
         }
         let takes = self.sink.begin(url, status, headers);
         if takes {
@@ -1882,7 +1911,7 @@ impl SinkSlot {
         takes
     }
 
-    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, SiteAccess)>> {
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, CookieScope)>> {
         self.jar.lock().unwrap_or_else(|e| e.into_inner())
     }
 

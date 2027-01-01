@@ -26,7 +26,7 @@ pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
 pub use error_names::{standard_name, STANDARD_ERROR_NAMES};
 pub use import_map::ImportMap;
 pub use limits::{
-    diag_job, diag_nav, diag_turn, engine_limit, interrupt_attribution, native_stack_budget_for, outside_script_us,
+    diag_job, diag_nav, diag_turn, engine_limit, native_stack_budget_for, outside_script_us,
     reentry_stack_used, set_diag_job, set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
     EngineLimit,
 };
@@ -50,7 +50,7 @@ mod module_tests;
 mod wasm_tests;
 
 use limits::OUTSIDE_SCRIPT_US;
-use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
+use limits::ExecutionDeadline;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -61,6 +61,8 @@ use types::{next_runtime_id, PendingTimer};
 pub struct JsRuntime {
     /// Striped Gorilla backend.
     sg: sg_backend::SgRuntime,
+    /// This runtime's own, in every handle it gives out.
+    id: u64,
     /// The realm evaluation and host-function registration act in.
     current_realm: RealmId,
     config: JsRuntimeConfig,
@@ -78,7 +80,7 @@ pub struct JsRuntime {
     globals: HashMap<String, JsValue>,
     deadline: std::rc::Rc<ExecutionDeadline>,
     /// SYNC-XHR: the embedder's handler for a synchronous network request
-    /// (`__rk.netSync`), shared by every realm of this runtime.
+    /// (`__rk.netSync`), by realm.
     sync_net: SyncNet,
     /// DIALOGS: the embedder's handler for an alert, confirm or prompt
     /// (`__rk.modal`), shared by every realm of this runtime.
@@ -109,14 +111,14 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
 #[derive(Clone)]
 pub struct BlobUrls {
     blobs: sg_backend::convert::Blobs,
-    realm: RealmId,
+    realm: usize,
 }
 
 impl BlobUrls {
     /// Whether something is behind `url` (its fragment is not part of the name).
     pub fn has(&self, url: &str) -> bool {
         {
-            self.blobs.borrow().get(self.realm.0, url.split('#').next().unwrap_or(url)).is_some()
+            self.blobs.borrow().get(self.realm, url.split('#').next().unwrap_or(url)).is_some()
         }
     }
 
@@ -124,7 +126,7 @@ impl BlobUrls {
     pub fn record(&self, url: &str) -> Option<(Vec<u8>, String)> {
         {
             let store = self.blobs.borrow();
-            let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
+            let record = store.get(self.realm, url.split('#').next().unwrap_or(url))?;
             Some((record.bytes.clone(), record.mime.clone()))
         }
     }
@@ -149,11 +151,12 @@ impl JsRuntime {
         let modal = Modal::default();
         let script_filter = ScriptFilter::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
-        let kept_owner = next_runtime_id();
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
+        let id = next_runtime_id();
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), id, &config)?;
         let mut runtime = Self {
             sg,
-            current_realm: RealmId::MAIN,
+            id,
+            current_realm: RealmId::of(id, 0),
             config,
             armed_job_cap: 0,
             loop_limit: (u64::MAX, u64::MAX),
@@ -185,17 +188,20 @@ impl JsRuntime {
         return self.sg.create_realm();
     }
 
+    /// The realm this runtime was created with.
+    pub fn main_realm(&self) -> RealmId {
+        RealmId::of(self.id, 0)
+    }
+
     /// Make `realm` the one evaluation and host-function registration act
-    /// in, and return the one that was. A dropped or unknown realm leaves
-    /// things as they are. Only between evaluations: a script that is
+    /// in, and return the one that was. While a dropped realm or one of
+    /// another runtime is entered, nothing runs and nothing is kept for it:
+    /// a call that can fail is an error, the others do nothing.
+    /// Only between evaluations: a script that is
     /// running keeps the realm it was started in.
     pub fn enter_realm(&mut self, realm: RealmId) -> RealmId {
-        let outer = self.current_realm;
-        {
-            self.sg.enter_realm(realm);
-            self.current_realm = realm;
-        }
-        outer
+        self.sg.enter_realm(realm.within(self.id));
+        std::mem::replace(&mut self.current_realm, realm)
     }
 
     /// The realm entered is one that was dropped: nothing may run in it,
@@ -214,17 +220,19 @@ impl JsRuntime {
     /// object: how one document reaches another's `window` (a frame's
     /// `contentWindow`, a child's `parent`).
     pub fn expose_realm_global(&mut self, holder: RealmId, name: &str, target: RealmId) -> Result<(), JsError> {
-        return self.sg.expose_realm_global(holder, name, target);
+        return self.sg.expose_realm_global(holder.within(self.id), name, target.within(self.id));
     }
 
     /// Forget a realm this runtime made (never the main one, never the
     /// current one). Objects of it that other realms still hold stay alive
     /// and usable, as any object does; nothing can be evaluated in it again.
     pub fn drop_realm(&mut self, realm: RealmId) -> bool {
-        if realm == RealmId::MAIN || realm == self.current_realm {
-            return false;
+        let index = realm.within(self.id);
+        let dropped = self.sg.drop_realm(index);
+        if dropped {
+            self.sync_net.borrow_mut().remove(&index);
         }
-        self.sg.drop_realm(realm)
+        dropped
     }
 
     /// Get the runtime configuration.
@@ -667,14 +675,23 @@ impl JsRuntime {
         self.deadline.at.set(at);
         self.deadline.hit.set(false);
         self.deadline.late.set(None);
-        clear_deadline_trip();
     }
 
     /// Whether the deadline has stopped a host call since it was last set
     /// or asked about, or the view's interrupt word stops the running turn
     /// (which stays true until the turn ends).
     pub fn take_deadline_hit(&mut self) -> bool {
-        self.deadline.hit.replace(false) | self.deadline.interrupted()
+        let (hit, interrupted) = (self.deadline.hit.replace(false), self.deadline.interrupted());
+        if (hit || interrupted) && !self.deadline.stopped_by_hand() {
+            self.deadline.note_stop();
+        }
+        hit || interrupted
+    }
+
+    /// How many turns ended at their time limit, as far as [`Self::take_deadline_hit`] was asked. One that was
+    /// stopped by hand, or with its page, does not count.
+    pub fn stops(&self) -> u32 {
+        self.deadline.stops.get()
     }
 
     /// Give this runtime its view's control block: from now on another
@@ -685,7 +702,6 @@ impl JsRuntime {
             Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
             None => self.sg.clear_interrupt(),
         }
-        DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
 
@@ -699,7 +715,6 @@ impl JsRuntime {
         };
         let turn = stamp.begin_turn(&control, budget);
         *self.deadline.stamp.borrow_mut() = Some(stamp.clone());
-        DIAG_STAMP.with(|slot| *slot.borrow_mut() = Some(stamp.clone()));
         self.deadline.graced.set(false);
         self.set_turn(turn);
         turn
@@ -717,7 +732,6 @@ impl JsRuntime {
         let open = stamp.current_turn();
         if open == 0 {
             *self.deadline.stamp.borrow_mut() = None;
-            DIAG_STAMP.with(|slot| *slot.borrow_mut() = None);
         }
         self.set_turn(open);
     }
@@ -871,11 +885,16 @@ impl JsRuntime {
         { *self.modal.borrow_mut() = handler; }
     }
 
-    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
-    /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
-    /// blocking. `None` removes it (`netSync` then returns `null`).
+    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request in the entered
+    /// realm: it takes the bridge's request JSON and returns the answer's JSON, blocking. `None`
+    /// removes it. A realm with none has the main realm's; without that `netSync` returns `null`.
     pub fn set_sync_net_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str) -> String>>) {
-        { *self.sync_net.borrow_mut() = handler; }
+        let index = self.current_realm.within(self.id);
+        let mut handlers = self.sync_net.borrow_mut();
+        match handler {
+            Some(handler) if index != RealmId::NONE => handlers.insert(index, handler),
+            _ => handlers.remove(&index),
+        };
     }
 
     /// Leave `bytes` for the embedder's scripts to take once with
@@ -897,14 +916,14 @@ impl JsRuntime {
     /// behind it or it belongs to another origin. Reads the host's store:
     /// no script runs.
     pub fn blob_bytes(&self, realm: RealmId, url: &str) -> Option<Vec<u8>> {
-        return self.sg.blobs.borrow().get(realm.0, url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
+        return self.sg.blobs.borrow().get(realm.within(self.id), url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
     }
 
     /// The blob URLs the document in `realm` may read, as a handle of their own.
     pub fn blob_urls(&self, realm: RealmId) -> BlobUrls {
         BlobUrls {
             blobs: self.sg.blobs.clone(),
-            realm,
+            realm: realm.within(self.id),
         }
     }
 
@@ -912,7 +931,10 @@ impl JsRuntime {
     /// as the embedder knows it. Blob URLs made there carry it, and only
     /// documents of it reach them. A realm never told is opaque.
     pub fn set_realm_origin(&mut self, realm: RealmId, origin: &str) {
-        self.sg.blobs.borrow_mut().set_origin(realm.0, origin.to_owned());
+        let realm = realm.within(self.id);
+        if realm != RealmId::NONE {
+            self.sg.blobs.borrow_mut().set_origin(realm, origin.to_owned());
+        }
     }
 
     /// Where the random part of a blob URL comes from: `n` bytes of the
@@ -1194,7 +1216,8 @@ impl JsRuntime {
 }
 
 /// SYNC-XHR: the slot behind `__rk.netSync` (see [`JsRuntime::set_sync_net_handler`]).
-type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
+/// By realm; a realm with none of its own has the main one's.
+type SyncNet = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, std::rc::Rc<dyn Fn(&str) -> String>>>>;
 
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
 /// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are

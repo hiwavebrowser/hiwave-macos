@@ -163,25 +163,28 @@ pub(super) fn template_owner(document: &Document, templates: &mut HashMap<usize,
         .raw()
 }
 
+/// The contents of `template`, made if there are none. They are in the inert document that holds every template's contents
+/// (its owner document).
+pub(super) fn template_content(document: &Document, template: &Rc<Node>, templates: &mut HashMap<usize, Rc<Node>>) -> Rc<Node> {
+    let owner = template_owner(document, templates);
+    let make = || {
+        let fragment = document.create_node(NodeType::DocumentFragment);
+        fragment.set_owner(owner);
+        fragment
+    };
+    templates.entry(template.id.raw()).or_insert_with(make).clone()
+}
+
 pub(super) fn adopt_template_contents(
     document: &Document,
     root: &Rc<Node>,
     templates: &mut HashMap<usize, Rc<Node>>,
 ) {
-    let owner = template_owner(document, templates);
+    template_owner(document, templates);
     let mut pending = vec![root.clone()];
     while let Some(node) = pending.pop() {
         if is_template(&node) {
-            let content = templates
-                .entry(node.id.raw())
-                .or_insert_with(|| {
-                    // A template's contents are in the inert document that
-                    // holds every template's contents (its owner document).
-                    let fragment = document.create_node(NodeType::DocumentFragment);
-                    fragment.set_owner(owner);
-                    fragment
-                })
-                .clone();
+            let content = template_content(document, &node, templates);
             for child in node.children() {
                 child.remove_from_parent();
                 content.append_child(child);

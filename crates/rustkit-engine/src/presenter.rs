@@ -111,6 +111,8 @@ pub struct FrameCommit {
     pub web_fonts: rustkit_layout::webfonts::FaceSet,
     /// The images of the page `list` was built from. `None` with no list.
     pub images: Option<Arc<ImageManager>>,
+    /// Those of its frames of other sites, which have stores of their own.
+    pub frame_images: Vec<Arc<ImageManager>>,
     /// The frame log's page side of this frame (`HIWAVE_FRAME_LOG=1`, SCROLL-LAG): what the page
     /// thread spent on it, by phase, and the input it answers. `None` with the log off.
     pub page_work: Option<Arc<crate::frame_log::PageWork>>,
@@ -119,7 +121,7 @@ pub struct FrameCommit {
 impl FrameCommit {
     /// Whether the page has `url` decoded.
     pub(crate) fn has_image(&self, url: &Url) -> bool {
-        self.images.as_ref().is_some_and(|images| images.is_cached(url))
+        self.images.iter().chain(&self.frame_images).any(|images| images.is_cached(url))
     }
 
     /// This frame with nothing on it: the view has left its document.
@@ -138,6 +140,7 @@ impl FrameCommit {
             page_work: None,
             web_fonts: Default::default(),
             images: None,
+            frame_images: Vec::new(),
             ..self.clone()
         }
     }
@@ -714,6 +717,7 @@ impl Presenter {
             modal_popup: false,
             web_fonts: Default::default(),
             images: None,
+            frame_images: Vec::new(),
             page_work: None,
         });
         // The faces the frame was built with, on the thread that draws it
@@ -759,7 +763,7 @@ impl Presenter {
         // Upload images from cache to renderer before drawing
         if let (Some(display_list), Some(images)) = (display_list, &commit.images) {
             self.drop_other_images(images);
-            missing_images = self.upload_display_list_images(images, display_list);
+            missing_images = self.upload_display_list_images(images, &commit.frame_images, display_list);
         } else if commit.images.is_none() {
             self.drop_all_images();
         }
@@ -991,6 +995,7 @@ impl Presenter {
     fn upload_display_list_images(
         &mut self,
         images: &ImageManager,
+        frame_images: &[Arc<ImageManager>],
         list: &Arc<DisplayList>,
     ) -> Vec<Url> {
         use std::time::Duration;
@@ -1056,7 +1061,7 @@ impl Presenter {
             };
 
             // Try to get from cache or load data: URLs synchronously
-            let image = if let Some(cached) = images.get_cached(&parsed_url) {
+            let image = if let Some(cached) = images.get_cached(&parsed_url).or_else(|| frame_images.iter().find_map(|images| images.get_cached(&parsed_url))) {
                 Some(cached)
             } else if parsed_url.scheme() == "data" {
                 // For data: URLs, load synchronously since they don't require network
@@ -1432,6 +1437,7 @@ mod present_choice_tests {
             modal_popup: false,
             web_fonts: Default::default(),
             images: None,
+            frame_images: Vec::new(),
             page_work: None,
         }
     }

@@ -434,63 +434,6 @@ impl Engine {
         });
     }
 
-    /// Pre-fetch all eligible same-origin iframe documents concurrently for `drive_frames`.
-    pub(crate) async fn prefetch_same_origin_frames(
-        &self,
-        requests: &[rustkit_bindings::FrameRequest],
-        ancestry: &[Option<Url>],
-        page_url: Option<&Url>,
-        referrer: &SubresourceReferrer,
-        frame_src: &Option<Arc<rustkit_net::FrameSrc>>,
-    ) -> HashMap<usize, Result<rustkit_net::Response, rustkit_net::NetError>> {
-        let mut prefetched = HashMap::new();
-        if requests.len() <= 1 || ancestry.len() > MAX_FRAME_DEPTH {
-            return prefetched;
-        }
-        let unfragmented = |u: &Url| {
-            let mut u = u.clone();
-            u.set_fragment(None);
-            u
-        };
-        let mut to_fetch = Vec::new();
-        for req in requests {
-            if req.sandbox.is_some() {
-                continue;
-            }
-            let Some(target) = req.url.as_deref().and_then(|u| Url::parse(u).ok()) else {
-                continue;
-            };
-            if target.scheme() == "about" {
-                continue;
-            }
-            if !page_url.is_some_and(|page| page.origin() == target.origin()) {
-                continue;
-            }
-            let wanted = unfragmented(&target);
-            if ancestry.iter().flatten().filter(|u| unfragmented(u) == wanted).count() >= 2 {
-                continue;
-            }
-            let asked = frame_checks::document_request(referrer, req, &target, frame_src);
-            let loader = self.loader.clone();
-            let node = req.node;
-            to_fetch.push(async move {
-                let res = match crate::script_net::spawn_on_net(async move { loader.fetch(asked).await }) {
-                    Ok(done) => done.await.unwrap_or_else(|| {
-                        Err(rustkit_net::NetError::RequestFailed("frame fetch panicked".into()))
-                    }),
-                    Err(work) => work.await,
-                };
-                (node, res)
-            });
-        }
-        if to_fetch.len() > 1 {
-            for (node, res) in futures::future::join_all(to_fetch).await {
-                prefetched.insert(node, res);
-            }
-        }
-        prefetched
-    }
-
     /// Settle background remote `@font-face` fetches and trigger one batched relayout if any loaded.
     pub(crate) async fn settle_live_fonts(&mut self, id: EngineViewId) -> bool {
         let landed = match self.views.get_mut(&id) {

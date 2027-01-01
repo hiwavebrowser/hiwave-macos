@@ -386,26 +386,6 @@ impl Drop for ArmedExecution<'_> {
     }
 }
 
-/// `exec_us` is JavaScript time charged to the open load, including the
-/// execution in progress. `budget_us` is that load's allowance. Both are
-/// zero when no budget is installed.
-pub(crate) fn script_budget_attribution() -> String {
-    SCRIPT_JS.with(|js| {
-        let spent = js.spent_us.get();
-        let started = js.exec_started_us.get();
-        let current = if started == 0 {
-            0
-        } else {
-            rustkit_js::mono_us().saturating_sub(started)
-        };
-        format!(
-            "exec_us={} budget_us={}",
-            spent.saturating_add(current),
-            js.limit_us.get()
-        )
-    })
-}
-
 /// The budget is installed and too little of it is left to resume an async
 /// function. A turn that short is stopped by the watchdog before the
 /// function's body runs, which rejects it with "async function was
@@ -439,39 +419,12 @@ pub(crate) fn test_leave_script_budget(remaining: std::time::Duration) {
 /// Classify a `<script>` element. `None` for data blocks
 /// (`application/ld+json`, `text/template`, ...), which are not scripts.
 pub(crate) fn script_timing(node: &Node) -> Option<Result<ScriptTiming, ScriptOutcome>> {
-    let script_type = node
-        .get_attribute("type")
-        .map(|t| t.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    // A trailing parameter (`text/javascript; charset=utf-8`) doesn't
-    // change the essence.
-    let essence = script_type.split(';').next().unwrap_or("").trim();
-    match essence {
-        "" | "text/javascript" | "application/javascript" | "application/x-javascript"
-        | "text/ecmascript" | "application/ecmascript" | "text/jscript" => {}
-        "module" => {}
-        _ => return None,
-    }
-    let module = essence == "module";
-    // `nomodule` scripts are skipped, as Chrome skips them. They are the
-    // legacy half of a module/nomodule pair: in practice polyfill bundles
-    // (Next.js ships ~110 KB of them) that a modern engine does not need,
-    // and one of them never returns under Boa (yahoo, weather.com). The
-    // attribute is meaningless on a module script.
-    if !module && node.get_attribute("nomodule").is_some() {
-        return Some(Err(ScriptOutcome::Nomodule));
-    }
-    let external = node.get_attribute("src").is_some();
-    Some(Ok(if external && node.get_attribute("async").is_some() {
-        ScriptTiming::Async
-    } else if external && node.get_attribute("defer").is_some() {
-        ScriptTiming::Defer
-    } else if module {
-        // A module script, inline or external, runs after the document is
-        // parsed, in document order with the `defer` scripts.
-        ScriptTiming::Defer
-    } else {
-        ScriptTiming::Classic
+    use rustkit_dom::script_kind::{script_kind, ScriptKind};
+    Some(Ok(match script_kind(node)? {
+        ScriptKind::Nomodule => return Some(Err(ScriptOutcome::Nomodule)),
+        ScriptKind::Classic { .. } => ScriptTiming::Classic,
+        ScriptKind::Defer => ScriptTiming::Defer,
+        ScriptKind::Async => ScriptTiming::Async,
     }))
 }
 

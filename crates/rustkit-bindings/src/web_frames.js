@@ -23,7 +23,7 @@
 // fires. A frame with a `sandbox` attribute is left blank the same way: the
 // engine reads the attribute itself when the request below is made
 // (`FrameRequest::sandbox`), nothing here does.
-// `srcdoc` and `name` targeting are not here.
+// `name` targeting is not here.
 (function (g) {
     var HOOKS = __rk.domHooks;
     var request = g.__rustkit_frame_request, prebuild = g.__rustkit_frame_prebuild;
@@ -105,8 +105,9 @@
             : typeof n.querySelectorAll === 'function' ? n.querySelectorAll('iframe') : null;
         for (var i = 0; list && i < list.length; i++) f(list[i]);
     }
-    // The URL the frame is to show: its `src` resolved, or about:blank.
+    // The URL the frame is to show: about:srcdoc, its `src` resolved, or about:blank.
     function target(el) {
+        if (getAttr(el, 'srcdoc') !== null) return 'about:srcdoc';
         var src = getAttr(el, 'src');
         if (src === null || trim(src) === '') return 'about:blank';
         try { return new URL_(src, (baseURI ? baseURI(doc) : doc.baseURI) || g.location.href).href; } catch (e) { return 'about:blank'; }
@@ -136,7 +137,10 @@
         var url = target(el), mode = NORMAL;
         var old = frames[id];
         frames[id] = record(el);
+        // A frame that shows a document keeps it, and its window, until the new one is in.
+        if (old && !inserted && !parsed) frames[id].win = old.win;
         frames[id].name = old && old.name !== null ? (old.win ? String(old.win.name) : old.name) : (getAttr(el, 'name') || '');
+        frames[id].srcdoc = url === 'about:srcdoc';
         if (old) frames[id].at = old.at; else reindex();
         // A later `src` leaves the record: the blank request made before
         // it is still to be answered.
@@ -168,12 +172,14 @@
         }
         return r;
     }
-    // The window of a frame that left: closed, with no parent (Chrome 148).
+    // The window of a frame that left: closed, with no parent and no storage (Chrome 148).
     function left(r) {
         if (!r.win) return;
         try {
             defineOwn(r.win, 'closed', { value: true, enumerable: true, configurable: true });
             defineOwn(r.win, 'parent', { value: null, writable: true, enumerable: true, configurable: true });
+            defineOwn(r.win, 'localStorage', { value: null, enumerable: true, configurable: true });
+            defineOwn(r.win, 'sessionStorage', { value: null, enumerable: true, configurable: true });
         } catch (e) {}
     }
     function gone(el) {
@@ -215,6 +221,10 @@
             var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
             return list.length === 0 ? null : list;
         },
+        // The parser put `node` in (js/10_document_write.js).
+        parsed: function (node) {
+            each(node, function (f) { if (!frames[HOOKS.nodeId(f)] && isConnected(f)) navigate(f, false, true); });
+        },
         // `parent`: where `node` went. A fragment's children are under it by now, the fragment empty;
         // `inside` is what `before` found in it.
         // `type`: `node`'s nodeType as the binding already holds it (an element or a fragment here).
@@ -234,8 +244,13 @@
                 if (op === 'setHTML') each(node, arrived);
                 return;
             }
-            if (op !== 'setAttr' || String(name).length !== 3) return;
-            if (isFrame(node) && isConnected(node) && String(name).toLowerCase() === 'src') navigate(node);
+            if (op !== 'setAttr' && op !== 'removeAttr') return;
+            var length = String(name).length;
+            if ((length !== 3 && length !== 6) || !isFrame(node) || !isConnected(node)) return;
+            name = String(name).toLowerCase();
+            // `src` says nothing beside a `srcdoc`, and taken away it leaves the frame as it is.
+            var r = frames[HOOKS.nodeId(node)], doc = getAttr(node, 'srcdoc') !== null;
+            if (name === 'srcdoc' ? doc || (r && r.srcdoc) : name === 'src' && op === 'setAttr' && !doc) navigate(node);
         }
     }, null);
 

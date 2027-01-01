@@ -1,39 +1,5 @@
 use super::*;
 
-/// A fetch the page's thread waits for inside a live turn (a frame's document and its scripts). The page does nothing
-/// else meanwhile, so it has a total time.
-async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rustkit_net::Response, NetError> {
-    let fetched = tokio::time::timeout(LIVE_REQUEST_TIMEOUT, loader.fetch(request)).await;
-    fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
-}
-
-/// Whether every URL of a script's fetch, redirects included, is of the frame's origin: what a module of a frame must be.
-fn of_the_frame(frame: &Url, response: &rustkit_net::Response) -> bool {
-    !script_error_detail::of_response(Some(frame), response)
-}
-
-/// The answer to a module a frame's graph asks for.
-async fn fetch_frame_module(
-    loader: &ResourceLoader,
-    referrer: &SubresourceReferrer,
-    frame: &Url,
-    wanted: &rustkit_js::WantedModule,
-) -> Result<rustkit_js::FetchedModule, String> {
-    let other_origin = || "not same-origin with the frame".to_string();
-    let url = Url::parse(&wanted.url).ok().filter(|url| url.origin() == frame.origin()).ok_or_else(other_origin)?;
-    let response = fetch_in_turn(loader, referrer.get_for(url, RequestDestination::Script)).await.map_err(|e| e.to_string())?;
-    if !of_the_frame(frame, &response) {
-        return Err(other_origin());
-    }
-    if !response.ok() {
-        return Err(format!("status {}", response.status.as_u16()));
-    }
-    let final_url = response.url.to_string();
-    let eligible = script_cors::integrity_eligible(Some(frame), &response, false);
-    let source = response.text_with_integrity(wanted.integrity.as_deref(), eligible).await.map_err(|e| e.to_string())?;
-    Ok(rustkit_js::FetchedModule { final_url, source })
-}
-
 fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
     did_work && turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)
 }
@@ -83,6 +49,7 @@ impl Engine {
             .iter()
             .find(|(_, v)| current(v) && v.frames.values().any(|f| f.view == top))
             .map(|(parent, _)| *parent)
+            .filter(|_| !self.has_own_runtime(top))
         {
             top = parent;
         }
@@ -92,7 +59,7 @@ impl Engine {
             if let Some(view) = self.views.get(&at) {
                 all.push(at);
                 if current(view) {
-                    stack.extend(view.frames.values().map(|f| f.view));
+                    stack.extend(view.frames.values().map(|f| f.view).filter(|fid| !self.has_own_runtime(*fid)));
                 }
             }
         }
@@ -587,14 +554,11 @@ impl Engine {
     /// Nested browsing contexts, Stage 2: take what this view's document
     /// asked of its iframes and do it. A same-origin `src` (or none:
     /// about:blank) is fetched, parsed and bound in a new realm of the
-    /// view's runtime; its classic scripts run in document order, then its
-    /// `DOMContentLoaded` and `load`, then `load` at the iframe element.
+    /// view's runtime, off this turn (`frame_load.rs`).
     /// A cross-origin `src` is not fetched: the frame stays blank and the
     /// element hears `load`; so does a frame with a `sandbox` attribute
     /// (`frame_sandbox_tests`). A frame whose element left, or that is
-    /// navigated again, is dropped first. Not here yet (later stages):
-    /// layout and paint of the frame, the child's timers and network
-    /// (`fetch`/XHR), module scripts, nested frames, the parent's `load`
+    /// navigated again, is dropped first. Not here yet: the parent's `load`
     /// waiting for its frames.
     /// The URLs of view `id`'s document and of each document above it, from
     /// `id` up to the top page (frames are found through their parents'
@@ -621,27 +585,26 @@ impl Engine {
     pub(crate) fn cookie_site(&self, id: EngineViewId) -> CookieSite {
         let mut documents = self.frame_ancestry_urls(id);
         documents.reverse();
+        self.name_no_opaque(id, &mut documents);
         CookieSite::of_documents(documents.iter().map(Option::as_ref))
     }
 
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
-        let loader = self.loader.clone();
-        let referrer = self.subresource_referrer(id);
         self.enter_scale(id);
-        let (requests, page_url, policy) = {
+        let requests = {
             let Some(view) = self.views.get_mut(&id) else { return };
             let Some(parent) = view.doc.live_bindings() else { return };
             let mut stale = Vec::new();
             if view.frames_nav != view.nav_id {
                 // A new document: the old one's frames went with its runtime.
                 stale.extend(view.frames.drain().map(|(_, f)| f.view));
+                view.frame_docs.clear();
                 view.frames_nav = view.nav_id;
                 if let Err(e) = parent.scan_frames() {
                     debug!(error = %e, "frames: the scan for the parser's iframes failed");
                 }
             }
             let requests = parent.take_frame_requests();
-            let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
             for fid in stale {
                 self.destroy_frame_subtree(fid);
                 if let Some(mut child) = self.views.remove(&fid) {
@@ -652,8 +615,9 @@ impl Engine {
                     forget_load_stop(fid);
                 }
             }
-            out
+            requests
         };
+        let page_origin = self.document_origin(id);
         let mut changed = false;
         // What decides whether a frame of this document may load at all: its
         // nesting depth and the URLs above it (the requesting document first).
@@ -668,17 +632,18 @@ impl Engine {
             }
         }
         let frame_src = (!idle).then(|| self.frame_src(id));
-        let mut prefetched_frames = self
-            .prefetch_same_origin_frames(&requests, &ancestry, page_url.as_ref(), &referrer, &frame_src)
-            .await;
         for request in requests {
-            changed |= self.drop_frame(id, request.node);
-            let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else { continue };
+            // A request replaces the frame's load that is out.
+            self.forget_frame_document(id, request.node);
+            let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else {
+                changed |= self.drop_frame(id, request.node);
+                continue;
+            };
             // A nesting cap, so a chain of frames cannot recurse without end
             // (a stated deviation: Chrome caps the frame count, not the
             // depth). Past it, the floor: no document, no window, one `load`.
             if ancestry.len() > MAX_FRAME_DEPTH {
-                self.leave_frame_blank(id, request.node, None);
+                changed |= self.leave_frame_blank(id, request.node, None);
                 continue;
             }
             // Chrome's recursion check (Blink allows one level of
@@ -697,362 +662,25 @@ impl Engine {
                 }
             }
             let blank = target.scheme() == "about";
-            let same_origin = page_url.as_ref().is_some_and(|page| page.origin() == target.origin());
-            fn parent_of(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-                engine.views.get(&id).and_then(|v| v.doc.live_bindings())
-            }
+            let same_origin = page_origin == target.origin();
             // A frame with a `sandbox` attribute (as it was when the page
             // asked for this navigation) takes the same path, whatever the
             // attribute's tokens: `allow-scripts` and `allow-same-origin`
             // are not acted on in this stage.
-            if request.sandbox.is_some() || (!blank && !same_origin) {
+            if !self.loads_in_any_frame(&target) && (request.sandbox.is_some() || (!blank && !same_origin)) {
                 // The cross-origin floor: no request, no document, one `load`.
-                self.leave_frame_blank(id, request.node, None);
-                continue;
-            }
-            // A spare the page half attached inside the insertion
-            // (JETSTREAM-IFRAME-SYNC): adopt it instead of making a child. It
-            // is already bound to its about:blank document and is the frame's
-            // window; what is left is its size, and the view below.
-            let adopted = if request.prebuilt && blank {
-                parent_of(self, id).and_then(|parent| parent.take_spare().map(|child| (child, self.frame_viewport(id, request.node, parent))))
+                changed |= self.leave_frame_blank(id, request.node, None);
+            } else if blank {
+                let markup = request.srcdoc.clone();
+                changed |= self.make_frame(id, request, frame_load::FrameSource::Blank(target, markup)).await;
             } else {
-                None
-            };
-            // An adopted spare's document was never parsed from a response:
-            // it is the blank document plus what script wrote into it since
-            // the insertion, and `document.write` already ran those scripts.
-            let was_adopted = adopted.is_some();
-            // A blank document has its creator's policies.
-            let mut own_frame_src = frame_src.clone();
-            // After the waits above, before the child is told its size and pixel ratio.
-            self.enter_scale(id);
-            let (child, document, target, width, height) = if let Some((child, (width, height))) = adopted {
-                let document = child.document();
-                let held = parent_of(self, id).is_some_and(|parent| parent.frame_holds_window(request.node));
-                let Some(document) = document.filter(|_| held && child.set_dimensions(width, height).is_ok()) else {
-                    if let Some(parent) = parent_of(self, id) {
-                        parent.drop_child(child);
-                    }
-                    continue;
-                };
-                (child, document, target, width, height)
-            } else {
-            let (html, target) = if blank {
-                ("<html><head></head><body></body></html>".to_string(), target)
-            } else {
-                let fetched = match prefetched_frames.remove(&request.node) {
-                    Some(res) => res,
-                    None => {
-                        fetch_in_turn(&loader, frame_checks::document_request(&referrer, &request, &target, &frame_src)).await
-                    }
-                };
-                match self.frame_answer(fetched, &target, &ancestry).await {
-                    FrameAnswer::Document(markup, url, policies) => {
-                        own_frame_src = Some(policies);
-                        (markup, url)
-                    }
-                    FrameAnswer::Kept => continue,
-                    FrameAnswer::Blank(why) => {
-                        self.leave_frame_blank(id, request.node, why);
-                        continue;
-                    }
-                }
-            };
-            // With the engine's scripting setting, as the top-level load
-            // parses (HTML §13.2.3.5: `<noscript>` content is text).
-            let Ok(document) = Document::parse_html_scripted(&html, self.config.javascript_enabled) else {
-                self.leave_frame_blank(id, request.node, None);
-                continue;
-            };
-            let document = Rc::new(document);
-            let Some((child, (width, height))) = parent_of(self, id).and_then(|parent| {
-                let child = parent.new_child().ok()?;
-                Some((child, self.frame_viewport(id, request.node, parent)))
-            }) else {
-                continue;
-            };
-            // A frame's own frames are browsing contexts too (with nested
-            // contexts on, as the top page's are): a frame made inside a
-            // frame gets a window, as in Chrome (JetStream's `magicframe`).
-            let bound = child
-                .set_document(document.clone())
-                .and_then(|_| child.set_location(&target))
-                .and_then(|_| child.set_dimensions(width, height))
-                .and_then(|_| child.enable_net_bridge_with(self.config.web_socket))
-                .and_then(|_| if self.config.nested_contexts { child.enable_frames() } else { Ok(()) })
-                // A frame's realm has WebAssembly too, with the flag on.
-                .and_then(|_| if self.config.webassembly { child.enable_webassembly() } else { Ok(()) });
-            if bound.is_ok() && blank {
-                if let Some(parent) = parent_of(self, id) {
-                    child.inherit_origin_from(parent);
-                }
+                self.fetch_frame_document(id, request, target, &frame_src);
             }
-            let attached = bound.is_ok()
-                && parent_of(self, id).is_some_and(|parent| matches!(parent.attach_frame(request.node, &child), Ok(true)));
-            if !attached {
-                if let Some(parent) = parent_of(self, id) {
-                    parent.drop_child(child);
-                }
-                continue;
-            }
-            (child, document, target, width, height)
-            };
-            // VT2: a frame made while its page is hidden starts hidden, with no event, before its
-            // first script runs.
-            let hidden_at_start = self.views.get(&id).is_some_and(|v| v.page_hidden);
-            if hidden_at_start {
-                let _ = child.set_page_hidden(true, false);
-            }
-            // The iframe's margins are its document's body's (HTML §15.3.6): Blink gives the body the
-            // attributes, and so does this, before the document's own scripts.
-            for name in ["marginwidth", "marginheight"] {
-                let margin = self
-                    .node(id, request.node)
-                    .and_then(|owner| owner.get_attribute(name).and_then(parse_html_non_negative_integer));
-                if let Some(margin) = margin {
-                    let _ = child.evaluate(&format!(
-                        "document.body && !document.body.hasAttribute('{name}') && document.body.setAttribute('{name}', '{margin}')"
-                    ));
-                }
-            }
-            // The frame's own page state, offscreen, at its viewport.
-            let bounds = Bounds { x: 0, y: 0, width: width as u32, height: height as u32 };
-            let scale = self.views.get(&id).map_or((1.0, 1.0), |view| (view.zoom, view.backing));
-            let Ok(fid) = self.insert_offscreen_view(bounds) else {
-                if let Some(parent) = parent_of(self, id) {
-                    parent.drop_child(child);
-                }
-                continue;
-            };
-            child.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
-            child.set_media_can_play(Some(Box::new(media::can_play_type)));
-            child.set_media_playback(self.media_backend.is_some());
-            // The images its canvases draw: what the frame's own image loads
-            // put in its page's store, as for a top-level page.
-            let frame_site = rustkit_http::fetch_site::framed_site(self.cache_site(id).as_deref(), &target);
-            let images = self.images_of(id).for_frame(&self.lctx.image_manager, &frame_site);
-            child.set_canvas_image_loader(Some(canvas_paint::image_loader(
-                &images,
-                self.lctx.canvas_svgs.clone(),
-                self.views.get(&fid).map(|view| view.lay.clone()),
-            )));
-            if let Some(frame) = self.views.get(&fid) {
-                *frame.lay.images.borrow_mut() = Some(images);
-            }
-            // What a top-level page's bindings are given at load, for the
-            // frame's: the engine's selector matcher (without it script's
-            // `querySelector` fell back to the bindings' own, which does not
-            // look inside a shadow tree), the microtask cap, and the view's
-            // interrupt word, so a stop reaches a script running in a frame.
-            self.configure_script_access(fid, &child);
-            if let Some(control) = self.views.get(&id).map(|view| view.control.clone()) {
-                child.set_view_control(Some(control));
-            }
-            self.attach_editing(fid, &child);
-            let page = self.views.get(&id).map(|view| (view.inspector.clone(), Rc::new(view.script_sizes.for_frame(&view.inspector))));
-            if let Some(frame) = self.views.get_mut(&fid) {
-                if let Some((_, sizes)) = &page {
-                    frame.doc.script_sizes = sizes.clone();
-                }
-                frame.framed = true;
-                frame.framed_in = Some(frame_site);
-                frame.canvases = Some(child.canvas_source());
-                frame.blob_urls = Some(child.blob_urls());
-                frame.doc.url = Some(target.clone());
-                frame.doc.document = Some(document.clone());
-                frame.doc.script_policy = policy.clone();
-                frame.doc.frame_src = own_frame_src;
-                frame.announced_viewport = Some((bounds.width, bounds.height));
-                ((frame.zoom, frame.backing), frame.bounds_are_css) = (scale, true);
-                // Not yet scanned for its markup frames: the first turn of
-                // this view scans (`drive_frames` scans when the two differ),
-                // so a frame's own `<iframe>` in its markup is requested.
-                frame.frames_nav = frame.nav_id.wrapping_add(1);
-            }
-            // The frame's linked stylesheets, before its scripts and its
-            // `load`, as a page's are before its own: what the parent's
-            // `load` handler measures in the frame is styled (Chrome 148,
-            // docs/diagnostics/2026-11-15/frame_style_cft148.json). A sheet
-            // over the subresource budget lands on a live turn, as a page's.
-            // Nothing of the page runs during this wait (the tree's one
-            // loop is here), so the frame cannot be navigated under it; a
-            // later request for the element drops this view and its sheets
-            // with it. The wait ends at the subresource budget.
-            match self.load_external_stylesheets_slotted(fid).await {
-                Ok((links, fetched, late)) => {
-                    if let Some(frame) = self.views.get_mut(&fid) {
-                        frame.sheet_links = links;
-                        frame.fetched_sheets = fetched;
-                        frame.live_sheets = late;
-                        frame.rebuild_link_sheets();
-                    }
-                }
-                // The live turn's link check asks for them again.
-                Err(e) => debug!(error = %e, "frames: the frame's stylesheets were not loaded before its scripts"),
-            }
-            // The child's classic scripts, in document order: none for an
-            // adopted spare (above), whose written scripts ran in `write`.
-            // The engine's own question (not a page script: nothing of it
-            // is announced to the frame's page).
-            let listed = if was_adopted {
-                Ok(rustkit_js::JsValue::String("[]".into()))
-            } else {
-                child.evaluate(
-                "JSON.stringify(Array.prototype.map.call(document.querySelectorAll('script'), function (s) { \
-                   var t = (s.getAttribute('type') || '').trim().toLowerCase(); \
-                   return [s.getAttribute('src'), s.textContent, t === 'module' || t === 'importmap' ? t : (t === '' || /javascript|ecmascript/.test(t)) ? 'classic' : '', s.getAttribute('integrity')]; }))",
-                )
-            };
-            let scripts: Vec<(Option<String>, String, String, Option<String>)> = match listed {
-                Ok(rustkit_js::JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            // Their elements, in the same order, for the `error` of one that is too large.
-            let mut elements = Vec::new();
-            if let Some(document) = self.views.get(&fid).and_then(|v| v.document.clone()).filter(|_| !scripts.is_empty()) {
-                document.traverse(|node| {
-                    if node.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("script")) {
-                        elements.push(node.id.raw());
-                    }
-                });
-            }
-            if elements.len() != scripts.len() {
-                elements.clear();
-            }
-            // The frame's own import maps and integrity rules, before any of its modules.
-            child.set_module_base(target.as_str());
-            for (src, text, kind, _) in &scripts {
-                if kind == "importmap" && src.is_none() {
-                    if let Err(e) = child.add_import_map(text) {
-                        debug!(error = %e, "frames: an import map is not usable");
-                    }
-                }
-            }
-            if let Some(document) = self.views.get(&fid).and_then(|v| v.document.clone()).filter(|_| !scripts.is_empty()) {
-                document.traverse(|node| {
-                    if let Some((url, integrity)) = module_prefetch::named_module(node, &target) {
-                        child.name_module(&url, integrity.as_deref());
-                    }
-                });
-            }
-            if let Some(page) = &page_url {
-                child.set_module_base(page.as_str());
-            }
-            // Module scripts are deferred: after the classic ones, in order.
-            let mut modules: Vec<(String, String)> = Vec::new();
-            for (index, (src, text, kind, integrity)) in scripts.into_iter().enumerate() {
-                if kind.is_empty() || kind == "importmap" {
-                    continue;
-                }
-                let is_module = kind == "module";
-                let external = src.is_some();
-                let (source, name) = match src {
-                    Some(src) => {
-                        let Ok(url) = target.join(&src) else { continue };
-                        if url.origin() != target.origin() {
-                            continue;
-                        }
-                        let fetched = fetch_in_turn(&loader, referrer.get_for(url.clone(), RequestDestination::Script)).await;
-                        match fetched {
-                            Ok(response) if is_module && !of_the_frame(&target, &response) => continue,
-                            Ok(response) if response.ok() => {
-                                // What its `error` events may say, from where it was served in the end.
-                                child.register_script(url.as_str(), url.as_str(), script_error_detail::of_response(Some(&target), &response));
-                                let eligible = script_cors::integrity_eligible(Some(&target), &response, false);
-                                let integrity = if is_module { child.module_integrity(url.as_str()) } else { integrity };
-                                match response.text_with_integrity(integrity.as_deref(), eligible).await {
-                                    Ok(text) => (text, url.to_string()),
-                                    Err(rustkit_net::NetError::Integrity(_)) => continue,
-                                    Err(_) => (String::new(), url.to_string()),
-                                }
-                            }
-                            _ => continue,
-                        }
-                    }
-                    None => {
-                        let name = if is_module { format!("{target}#inline-module-{}", index + 1) } else { format!("frame-inline#{}", index + 1) };
-                        // The frame's own code.
-                        child.register_script(&name, target.as_str(), false);
-                        (text, name)
-                    }
-                };
-                if let Some((inspector, sizes)) = &page {
-                    if sizes.admit(source.len(), &name, &child, inspector).is_err() {
-                        if let Some(&element) = elements.get(index).filter(|_| external) {
-                            let _ = child.fire_script_event(element, "error");
-                        }
-                        continue;
-                    }
-                }
-                if is_module {
-                    modules.push((name, source));
-                    continue;
-                }
-                if let Err(e) = child.evaluate_named(&source, &name) {
-                    debug!(error = %e, "frames: a child script threw");
-                }
-            }
-            if !modules.is_empty() {
-                // The module map and base are the runtime's: the frame's
-                // graph is loaded with the frame's URL as base, then the
-                // page's base is put back.
-                child.set_module_base(target.as_str());
-                for (url, source) in modules {
-                    let Ok(handle) = child.begin_module(&url, &source) else { continue };
-                    for _ in 0..64 {
-                        let wanted = child.take_module_requests();
-                        if wanted.is_empty() {
-                            break;
-                        }
-                        for requested in wanted {
-                            let outcome = fetch_frame_module(&loader, &referrer, &target, &requested).await;
-                            child.supply_module(&requested, outcome);
-                        }
-                    }
-                    if let rustkit_js::ModuleState::Failed(why) | rustkit_js::ModuleState::Threw(why) = child.poll_module(&handle) {
-                        debug!(module = %url, %why, "frames: a child module did not run");
-                    }
-                }
-                if let Some(page) = &page_url {
-                    child.set_module_base(page.as_str());
-                }
-            }
-            // The page may have been shown or hidden while the frame's scripts were fetched.
-            let hidden = self.views.get(&id).is_some_and(|v| v.page_hidden);
-            if hidden != hidden_at_start {
-                let _ = child.set_page_hidden(hidden, false);
-            }
-            if let Some(frame) = self.views.get_mut(&fid) {
-                // The frame's first layout starts its animations: at the timeline's time now,
-                // not at the tree clock's zero, before the frame was made (TIMELINE2).
-                frame.doc.lay.animations.borrow_mut().clock_ms = child.animation_clock_ms();
-                frame.doc.bindings = Some(child);
-                frame.page_hidden = hidden;
-            }
-            if let Err(e) = self.relayout_for(fid, RelayoutCause::InitialLoad) {
-                debug!(error = %e, "frames: the frame's first layout failed");
-            }
-            if let Some(child) = self.views.get(&fid).and_then(|v| v.doc.live_bindings()) {
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded");
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "DOMContentLoaded");
-                let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
-            }
-            if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, scroll_index: Default::default() });
-                view.frames_sized_at = None;
-            }
-            // The initial about:blank of a frame nothing listened to at
-            // its insertion: Chrome fired that `load` inside the insertion,
-            // so a handler set since must not hear it now.
-            if !request.quiet {
-                if let Some(parent) = parent_of(self, id) {
-                    let _ = parent.frame_loaded(request.node, request.initial);
-                }
-            }
-            changed = true;
         }
-        if changed {
+        changed |= self.take_frame_documents(id).await;
+        changed |= self.advance_frame_loads(id).await;
+        // Nothing in the page is laid out by what its frames show: its paint is all that changed.
+        if changed && !matches!(self.repaint_over_layout(id), Ok(true)) {
             if let Err(e) = self.relayout_for(id, RelayoutCause::Timer) {
                 debug!(error = %e, "frames: the parent's layout after a frame change failed");
             }
@@ -1132,8 +760,16 @@ impl Engine {
             return;
         }
         child.inherit_origin_from(parent);
+        // Script uses the spare inside the insertion, before it is a frame of ours.
+        let storage = self.share_site_data(id, &child, &blank);
+        if let Some(policy) = view.doc.script_policy.clone() {
+            self.answer_sync_requests(&child, policy, view.inspector.clone(), view.control.clone());
+        }
         match parent.offer_spare(child) {
             Ok(true) => {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.doc.spare_storage = storage;
+                }
                 debug!(target: "frames_spare", outcome = "built");
                 use std::sync::atomic::Ordering::Relaxed;
                 let built = SPARES_BUILT.fetch_add(1, Relaxed) + 1;
@@ -1150,7 +786,7 @@ impl Engine {
     /// The viewport of view `id`'s frame `node`: its iframe's content box as laid out, whole px; 0x0 for
     /// an iframe that never had a box (`display: none`), as in Chrome. Before the page's first layout, what the
     /// element's own style and attributes say.
-    fn frame_viewport(&self, id: EngineViewId, node: usize, parent: &DomBindings) -> (f64, f64) {
+    pub(crate) fn frame_viewport(&self, id: EngineViewId, node: usize, parent: &DomBindings) -> (f64, f64) {
         match self.views.get(&id).and_then(|v| v.layout.as_deref()) {
             Some(layout) => {
                 let (w, h) = frame_box_size(layout, node).unwrap_or_default();
@@ -1211,7 +847,7 @@ impl Engine {
         let frames: Vec<EngineViewId> = self
             .views
             .get(&id)
-            .map(|v| v.frames.values().map(|f| f.view).collect())
+            .map(|v| v.frames.values().map(|f| f.view).filter(|fid| !self.has_own_runtime(*fid)).collect())
             .unwrap_or_default();
         let mut all = LivePump::default();
         for fid in frames {
@@ -1293,7 +929,12 @@ impl Engine {
     pub(crate) async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
         self.begin_defer_render(id);
+        let started = std::time::Instant::now();
         let mut out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
+        if self.config.cross_origin_frames && self.views.get(&id).is_some_and(|view| !view.framed) {
+            let turn = frame_remote::PageTurn { elapsed_ms, real_clock, took: started.elapsed() };
+            self.pump_remote_frames(id, turn, &mut out).await;
+        }
         self.validity_bubble_turn(id, &mut out);
         // A panic in this view's turn retires the views that share its runtime now, not at the next
         // pump: an input event into a frame in between must not run script in the panicked runtime.
@@ -1345,7 +986,7 @@ impl Engine {
         self.drive_frames(id).await;
         let has_frames = self.views.get(&id).is_some_and(|v| !v.frames.is_empty());
         // A frame's own frames are the tree's: only its top runs the timers.
-        let is_frame = self.views.values().any(|v| v.frames.values().any(|f| f.view == id));
+        let is_frame = !self.has_own_runtime(id) && self.views.values().any(|v| v.frames.values().any(|f| f.view == id));
         if !has_frames || is_frame {
             let frames = self.pump_frames(id, elapsed_ms, real_clock).await;
             let mut out = self.pump_live_turn(id, elapsed_ms, real_clock).await;
@@ -1375,7 +1016,7 @@ impl Engine {
         let mut out = self.pump_live_turn(id, elapsed_ms, real_clock).await;
         let mut stopped = false;
         while out.timers_ran > 0 && out.next_timer_ms == Some(0) {
-            if started.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS) {
+            if started.elapsed() >= std::time::Duration::from_millis(self.turn_frame_ms) {
                 stopped = true;
                 break;
             }
@@ -1432,7 +1073,7 @@ impl Engine {
             .and_then(|b| b.turn_frame_at(elapsed_ms))?;
         let mut views = vec![id];
         if let Some(v) = self.views.get(&id) {
-            views.extend(v.frames.values().map(|f| f.view));
+            views.extend(v.frames.values().map(|f| f.view).filter(|fid| !self.has_own_runtime(*fid)));
         }
         for vid in views {
             {
@@ -1477,8 +1118,8 @@ impl Engine {
         }
     }
 
-    /// A frame request the page made during this turn, or a frame whose box this turn resized, asks for
-    /// the next turn at once (see [`Self::pump_live`]).
+    /// A frame request the page made during this turn, a frame whose box this turn resized, or a `storage` event
+    /// that came after its document's delivery, asks for the next turn at once (see [`Self::pump_live`]).
     pub(crate) fn frame_requests_wake(&mut self, id: EngineViewId, mut out: LivePump) -> LivePump {
         self.follow_frame_boxes(id);
         let resized = self
@@ -1490,9 +1131,10 @@ impl Engine {
             .get(&id)
             .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
-        if asked || resized {
+        if asked || resized || self.storage_events_wait(id) {
             out.next_timer_ms = Some(0);
         }
+        out.in_flight += self.frame_loads_out(id);
         out
     }
 
@@ -1546,7 +1188,7 @@ impl Engine {
                 .is_some_and(|view| view.doc.load_tail.is_none());
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
-        let live_timer_cap = self.live_timer_cap;
+        let (live_timer_cap, frame_ms) = (self.live_timer_cap, self.turn_frame_ms);
         let Some(view) = self.views.get_mut(&id) else {
             return out;
         };
@@ -1637,11 +1279,11 @@ impl Engine {
                         bindings.advance_real_timers_for_frame_since(
                             elapsed_ms,
                             live_timer_cap,
-                            LIVE_FRAME_MS,
+                            frame_ms,
                             turn_began.elapsed().as_secs_f64() * 1000.0 + LIVE_FRACTION_MS.with(|f| f.get()),
                         )?
                     } else {
-                        bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, LIVE_FRAME_MS)?
+                        bindings.advance_timers_for_frame(elapsed_ms, live_timer_cap, frame_ms)?
                     };
                     frame_yield.set(yielded);
                     Ok::<_, rustkit_bindings::BindingError>(ran)

@@ -590,6 +590,17 @@ impl FetchPolicy {
         self
     }
 
+    /// The document has an origin like no other (a sandboxed frame's): every request of it is cross-origin.
+    pub fn with_opaque_origin(mut self) -> Self {
+        self.page_origin = Origin::Opaque(self.page_url.to_string());
+        self
+    }
+
+    /// The `connect-src` of its document's policies.
+    pub fn connect_src(&self) -> &crate::web_socket::ConnectSrc {
+        &self.connect_src
+    }
+
     /// Say whose requests these are ([`CookieSite::of_documents`]); without it they send and keep only
     /// `SameSite=None` cookies.
     pub fn with_cookie_site(mut self, site: CookieSite) -> Self {

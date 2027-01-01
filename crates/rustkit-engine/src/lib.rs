@@ -111,6 +111,8 @@ pub mod inspector;
 mod inspector_glue;
 mod load_schedule;
 mod frame_checks;
+mod frame_load;
+mod frame_remote;
 use frame_checks::FrameAnswer;
 mod svg_computed;
 mod media;
@@ -293,6 +295,7 @@ pub fn storage_tab_session_areas(app_tab: u64) -> usize {
 }
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
+mod frame_site_data;
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
@@ -379,6 +382,9 @@ pub use inspector::{
     InspectorSnapshot, InspectorSummary, SourceLocation, UnsupportedApiCount, FailureStage, ResourceType,
 };
 pub use rustkit_bindings::MutationKind;
+mod script_fetch;
+use script_fetch::ScriptFeed;
+mod script_written;
 mod script_net;
 mod script_sizes;
 pub use script_sizes::ScriptSizeLimits;
@@ -407,6 +413,15 @@ mod frame_size_tests;
 #[cfg(test)]
 #[path = "tests/frame_load_tests.rs"]
 mod frame_load_tests;
+#[cfg(test)]
+#[path = "tests/frame_env_tests.rs"]
+mod frame_env_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/frame_remote_tests.rs"]
+mod frame_remote_tests;
+#[cfg(test)]
+#[path = "tests/frame_site_data_tests.rs"]
+mod frame_site_data_tests;
 #[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
@@ -510,6 +525,9 @@ use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[path = "tests/load_cancel_tests.rs"]
 mod load_cancel_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/requests_go_on_tests.rs"]
+mod requests_go_on_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/load_turns_tests.rs"]
 mod load_turns_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -524,6 +542,9 @@ mod live_clock_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_write_tests.rs"]
+mod document_write_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
@@ -2331,7 +2352,7 @@ impl DocState {
             }
         }
         let base = match &self.document {
-            Some(document) => document_base_url(document, self.url.as_ref()),
+            Some(document) => document_base_url(document, self.inherited_base.as_ref().or(self.url.as_ref())),
             None => self.url.clone(),
         };
         *self.base_url_cache.borrow_mut() = Some((generation, self.url.clone(), base.clone()));
@@ -2340,7 +2361,18 @@ impl DocState {
 }
 
 struct DocState {
+    /// The base an `about:blank` or `srcdoc` frame inherits from its page.
+    inherited_base: Option<Url>,
+    /// For a frame's document with no URL of its own (`about:`): the URL of the nearest document above it that
+    /// has one, whose origin it has.
+    creator_url: Option<Url>,
+    /// A frame's document's, as it was made; else its URL's.
+    origin: Option<url::Origin>,
+    /// What the `sandbox` attributes above it leave it.
+    sandbox: frame_remote::Sandbox,
     url: Option<Url>,
+    /// The site data of the spare frame document this one holds ([`Engine::refill_spare`]).
+    spare_storage: Option<frame_site_data::FrameStorage>,
     /// The document base URL as last worked out ([`DocState::base_url`]), with the
     /// DOM generation and document URL it was worked out for.
     base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
@@ -2621,8 +2653,14 @@ struct ViewState {
     frames_nav: u64,
     /// This view is an iframe's document: its parent's frames draw it and no window hears its events.
     framed: bool,
+    /// This view is a frame's document with a JS runtime of its own.
+    remote: Option<frame_remote::RemoteFrame>,
     /// The painted frame of this view its iframes' boxes were last read from (`follow_frame_boxes`).
     frames_sized_at: Option<(u64, u64)>,
+    /// The documents of this view's iframes still on their way.
+    frame_docs: Vec<frame_load::FrameFetch>,
+    /// This view is a frame's document that has not fired its `load`: what it waits for (`frame_load.rs`).
+    frame_load: Option<frame_load::FrameLoad>,
     /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
     framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
@@ -3208,6 +3246,9 @@ pub struct EngineConfig {
     /// of docs/diagnostics/2026-11-11/nested-browsing-contexts-plan.md).
     /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_NESTED_CONTEXTS=1`.
     pub nested_contexts: bool,
+    /// Frames show documents of other origins, and those with a `sandbox` attribute, each in a JS runtime of its own.
+    /// Off in every build unless `HIWAVE_CROSS_ORIGIN_FRAMES=1`: not done yet (docs/design/CROSS_ORIGIN_FRAMES.md).
+    pub cross_origin_frames: bool,
     /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md).
     /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_WEBASSEMBLY=1`.
     pub webassembly: bool,
@@ -3328,6 +3369,7 @@ impl Default for EngineConfig {
             // These switches control engine defaults. The macOS app explicitly
             // enables both nested contexts and WebAssembly.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
+            cross_origin_frames: std::env::var("HIWAVE_CROSS_ORIGIN_FRAMES").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
             frame_spares: true,
@@ -3504,91 +3546,6 @@ pub const HTML_LOAD_RUNS_INLINE_CLASSIC_ONLY: &str = "an inline HTML load runs i
 /// Inspector facts)`. A module's label is the URL it was finally served
 /// from (`inline#n` for an inline one).
 type FetchedScript = (String, usize, Result<(ScriptTiming, String), ScriptOutcome>, bool, ScriptFetched);
-
-/// The page's `<script>`s as they arrive (LAT17). Each fetch fills its
-/// document-order slot when it lands, so the run can start a script as soon
-/// as it and the scripts before it are in, instead of after every fetch.
-///
-/// The driver owns the fetches. Whoever awaits on the load polls it: the
-/// subresource phase ([`ScriptFeed::alongside`]), and the script run while
-/// it waits for a slot or awaits anything else. Dropping the feed drops
-/// every fetch still out.
-struct ScriptFeed {
-    /// Per script, in document order: its label before any fetch, its
-    /// Inspector kind, and its pass (0 classic or not runnable, 1 `defer`
-    /// and module, 2 `async`).
-    entries: Vec<(String, &'static str, u8)>,
-    parser_sheets: Rc<rustkit_dom::ParserSheets>,
-    slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
-    driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
-    prefetch: module_prefetch::ModulePrefetch,
-    rules: Rc<module_prefetch::ModuleRules>,
-}
-
-impl ScriptFeed {
-    /// Poll the fetches once. `true` once they are all in.
-    fn poll_driver(&mut self, cx: &mut std::task::Context<'_>) -> bool {
-        if let Some(driver) = self.driver.as_mut() {
-            if std::future::Future::poll(driver.as_mut(), cx).is_ready() {
-                self.driver = None;
-            }
-        }
-        self.driver.is_none()
-    }
-
-    /// Script `index`, if it has arrived. A script whose fetch was lost
-    /// (the driver ended without it) is reported as skipped.
-    fn take(&mut self, index: usize) -> Option<FetchedScript> {
-        // The borrow ends with this statement: none is held across a poll.
-        let arrived = self.slots.borrow_mut()[index].take();
-        if arrived.is_some() {
-            return arrived;
-        }
-        if self.driver.is_some() {
-            return None;
-        }
-        let (label, kind, _) = &self.entries[index];
-        Some((
-            label.clone(),
-            0,
-            Err(ScriptOutcome::Skipped("script fetch lost")),
-            false,
-            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
-        ))
-    }
-
-    fn arrived(&self, index: usize) -> bool {
-        self.slots.borrow()[index].is_some()
-    }
-
-    /// Wait until script `index` arrives (`true`) or `tick` ends (`false`),
-    /// driving every fetch meanwhile.
-    async fn wait_for(&mut self, index: usize, tick: impl std::future::Future<Output = ()>) -> bool {
-        let mut tick = std::pin::pin!(tick);
-        std::future::poll_fn(|cx| {
-            let done = self.poll_driver(cx);
-            if done || self.arrived(index) {
-                return std::task::Poll::Ready(true);
-            }
-            if std::future::Future::poll(tick.as_mut(), cx).is_ready() {
-                return std::task::Poll::Ready(false);
-            }
-            std::task::Poll::Pending
-        })
-        .await
-    }
-
-    /// Await `fut`, driving the fetches alongside it, so the network does
-    /// not stall while the load awaits something else.
-    async fn alongside<F: std::future::Future>(&mut self, fut: F) -> F::Output {
-        let mut fut = std::pin::pin!(fut);
-        std::future::poll_fn(|cx| {
-            self.poll_driver(cx);
-            std::future::Future::poll(fut.as_mut(), cx)
-        })
-        .await
-    }
-}
 
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).
@@ -4082,6 +4039,8 @@ pub struct Engine {
     /// a frame tree's page runs the tree's timers, none for its frames
     /// (`pump_live`), else the usual cap.
     live_timer_cap: u32,
+    /// How long a turn goes on starting timers: less for a frame with its own runtime.
+    turn_frame_ms: u64,
     /// The window thread's half: view host, compositor, renderer. The
     /// page side (everything below) hands it frames; see `presenter.rs`.
     presenter: Option<Presenter>,
@@ -4599,6 +4558,7 @@ impl Engine {
         let nested_contexts = config.nested_contexts;
         Ok(Self {
             live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+            turn_frame_ms: LIVE_FRAME_MS,
             config,
             presenter,
             page_commits: HashMap::new(),
@@ -4667,10 +4627,15 @@ impl Engine {
             frames_nav: 0,
             framed: false,
             frames_sized_at: None,
+            frame_docs: Vec::new(),
+            frame_load: None,
             framed_in: None,
+            remote: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
+                origin: None,
+                sandbox: frame_remote::Sandbox::NONE,
                 url: None,
                 title: None,
                 http_status: None,
@@ -4705,6 +4670,8 @@ impl Engine {
                 images_planned_for: 0,
                 script_policy: None,
                 frame_src: None,
+                inherited_base: None,
+                creator_url: None,
                 live_requests: Vec::new(),
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),
@@ -4731,6 +4698,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 script_sizes: Rc::new(script_sizes::ScriptSizes::new(self.config.script_size_limits)),
                 load_tail: None,
+                spare_storage: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
                 load_by: std::cell::Cell::new(None),

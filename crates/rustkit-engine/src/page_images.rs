@@ -61,8 +61,7 @@ impl PageImages {
     }
 
     /// The store of a frame whose loads are cached under `site`: the page's own, or for a frame of another site one of
-    /// its own. (No document of another site loads in a frame yet. A page's frame commit names the page's images
-    /// only, so whoever brings such frames has to add theirs to it: until then their images would not be drawn.)
+    /// its own, which the page's frame commit names beside the page's ([`Engine::frame_images`]).
     pub(crate) fn for_frame(self: &Rc<Self>, decoder: &ImageManager, site: &Option<String>) -> Rc<Self> {
         match self.site == *site {
             true => self.clone(),

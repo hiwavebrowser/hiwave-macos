@@ -92,6 +92,7 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
         modal_popup: false,
         web_fonts: Default::default(),
         images: None,
+        frame_images: Vec::new(),
         page_work: None,
     }
 }

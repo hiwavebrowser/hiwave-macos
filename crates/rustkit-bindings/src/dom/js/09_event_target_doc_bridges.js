@@ -164,7 +164,11 @@
     // element in scope, so `<body onload="getElementById(...)">` resolves
     // where the spec would throw. Kept deliberately: nothing on the web
     // depends on the throw, and one compile path is one place to get right.
+    var handlersRefused = false;
+    // The document runs no script (a `sandbox` without `allow-scripts`).
+    __rk.refuseHandlers = function () { handlersRefused = true; };
     function compileHandler(src, el) {
+        if (handlersRefused) return null;
         try {
             // A handler attribute is the document's code, whoever set it:
             // its text first, then the one step that compiles it.
@@ -947,11 +951,18 @@
     });
     // The page's own document reads and writes the cookie jar the engine
     // hands over (__rk.cookieAccess); any other document has no cookies.
+    function refuseOpaque(d, what) {
+        if (d === doc && __rk.opaque) {
+            throw new DOMException("Failed to " + what + " the 'cookie' property on 'Document': The document is sandboxed and lacks the 'allow-same-origin' flag.", 'SecurityError');
+        }
+    }
     docAccessor('cookie', function () {
         docStateOf(this);
+        refuseOpaque(this, 'read');
         return this === doc && docCookieAccess ? docCookieAccess.get() : '';
     }, function (v) {
         docStateOf(this);
+        refuseOpaque(this, 'set');
         if (this === doc && docCookieAccess) docCookieAccess.set(String(v));
     });
     __rk.cookieAccess = function (get, set) { docCookieAccess = { get: get, set: set }; };
@@ -1126,4 +1137,3 @@
         if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);
-})(globalThis);

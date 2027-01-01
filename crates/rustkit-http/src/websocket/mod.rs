@@ -111,8 +111,8 @@ impl Client {
         };
 
         let key = base64::engine::general_purpose::STANDARD.encode(random::<16>()?);
-        let access = ask.site.access(&target, &Method::GET);
-        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_for(&target, false, access));
+        let scope = ask.site.scope(&target, &Method::GET);
+        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_for(&target, false, scope.clone()));
         let head = request_head(&self.config.user_agent, ask, &target, &key, cookie.as_deref());
         io.write_all(&head).await?;
         io.flush().await?;
@@ -120,7 +120,7 @@ impl Client {
         let (status, headers, early) = read_head(&mut io).await?;
         if let Some(jar) = &self.cookies {
             for value in headers.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
-                jar.set(&target, value, CookieSource::Http, access);
+                jar.set(&target, value, CookieSource::Http, scope.clone());
             }
         }
         let protocol = check_answer(status, &headers, &key, ask.protocols)?;

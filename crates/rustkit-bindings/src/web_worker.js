@@ -206,7 +206,7 @@
             // SecurityError to fall back to a blob: worker. data: and blob: URLs take their own paths below.
             // A page whose origin is opaque ('null': a data: URL page, a sandboxed frame, a document with no
             // URL) matches no origin, so it may start only data: and blob: workers, as in Chrome.
-            var pageOrigin = g.location ? String(g.location.origin) : 'null';
+            var pageOrigin = g.location && !__rk.opaque ? String(g.location.origin) : 'null';
             if (u.protocol !== 'data:' && u.protocol !== 'blob:'
                 && (u.protocol === 'javascript:' || pageOrigin === 'null' || u.origin !== pageOrigin)) {
                 throw dom("Failed to construct 'Worker': Script at '" + u.href + "' cannot be accessed from origin '" + pageOrigin + "'.", 'SecurityError');

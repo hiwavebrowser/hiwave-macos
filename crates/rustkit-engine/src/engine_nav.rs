@@ -1222,6 +1222,7 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            bindings.set_page_text(html);
             // A film or a song they asked for plays, with its sound.
             if by_user && shown == DocumentType::Media {
                 bindings.notify_user_activation();
@@ -1297,17 +1298,8 @@ impl Engine {
                 bindings
                     .enable_net_bridge_with(self.config.web_socket)
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
-                // SYNC-XHR: synchronous requests (this page's and its frames', which share its
-                // runtime) go through the same policy, loader and Inspector, answered while the
-                // page's script waits.
-                if let Some(policy) = script_policy.clone() {
-                    let loader = self.loader.clone();
-                    let inspector = inspector.clone();
-                    let control = self.views.get(&id).map(|view| view.control.clone());
-                    bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
-                        let left = || control.as_ref().is_some_and(|control| control.stops_all());
-                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone(), left)
-                    })));
+                if let Some((policy, control)) = script_policy.clone().zip(self.views.get(&id).map(|view| view.control.clone())) {
+                    self.answer_sync_requests(&bindings, policy, inspector.clone(), control);
                 }
             }
 
