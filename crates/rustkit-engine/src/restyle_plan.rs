@@ -359,6 +359,11 @@ pub(crate) struct ForcedBuildCost {
     pub(crate) passes: u32,
 }
 
+/// Whether [`forced_read_probe`] writes its line.
+pub(crate) fn forced_read_is_logged() -> bool {
+    tracing::enabled!(tracing::Level::INFO)
+}
+
 /// LAT22 probe: one info line for a read that builds the tree, and the
 /// view's count of the reason. Shapes only: the reason, the read and write
 /// kinds, the names of the properties Web Animations' layer holds (those of
@@ -366,13 +371,15 @@ pub(crate) struct ForcedBuildCost {
 /// any other key as `other`), and whether the animated elements and the
 /// element read are inside shadow trees. No text, no URLs, no values.
 ///
-/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`).
+/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`) and what was written
+/// before it (`forced_read_log::after`).
 pub(crate) fn forced_read_probe(
     id: EngineViewId,
     lay: &layout_ctx::ViewLayout,
     document: &Document,
     probe: &rustkit_bindings::ForcedReadProbe,
     why: &str,
+    after: &str,
     cost: &ForcedBuildCost,
 ) {
     let in_shadow = |raw: usize| {
@@ -411,6 +418,7 @@ pub(crate) fn forced_read_probe(
     info!(
         ?id,
         why = %why,
+        after = %after,
         read = probe.read,
         cause = probe.cause,
         other_write_pending = probe.other_write_pending,

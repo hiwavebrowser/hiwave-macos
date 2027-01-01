@@ -358,6 +358,7 @@ impl DomHost {
                 probe: ForcedReadProbe {
                     read,
                     cause,
+                    unlogged: dirty.unlogged_since(h.forced_unlogged_epoch),
                     read_node: h.forced_read_node.take(),
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
@@ -490,6 +491,7 @@ impl DomHost {
                 probe: ForcedReadProbe {
                     read,
                     cause,
+                    unlogged: None,
                     read_node: h.forced_read_node.take(),
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
