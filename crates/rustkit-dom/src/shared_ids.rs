@@ -329,16 +329,16 @@ mod tests {
             doc.body().expect("body").children().iter().for_each(|div| all.extend([div.id, div.children()[0].id, div.children()[1].id]));
             let node = |id: NodeId| doc.get_node(id).expect("node");
             // Some are held, so that they can come back from outside the tree. The others are freed there.
-            let _held: Vec<Rc<Node>> = all.iter().filter(|_| next(3) == 0).map(|id| node(*id)).collect();
+            let mut held: Vec<Rc<Node>> = all.iter().filter(|_| next(3) == 0).map(|id| node(*id)).collect();
             let shadow = doc.attach_shadow(&node(all[0]), ShadowRootInit::open()).expect("a shadow tree");
             for turn in 0..600 {
-                if next(4) == 0 {
+                let free = || {
                     drop(crate::take_detached());
                     doc.clear_nursery();
-                }
+                };
                 let alive = |id: &NodeId| doc.get_node(*id).is_some();
                 let Some(id) = Some(all[1 + next(all.len() - 1)]).filter(alive) else { continue };
-                match next(8) {
+                match next(10) {
                     0..=2 => {
                         let Some(to) = Some([body, all[next(all.len())], shadow.id][next(8).min(2)]).filter(alive) else { continue };
                         let mut up = Some(node(to));
@@ -355,7 +355,23 @@ mod tests {
                             }
                         }
                     }
-                    3 => node(id).remove_from_parent(),
+                    3 => {
+                        node(id).remove_from_parent();
+                        if next(2) == 0 {
+                            free();
+                        }
+                    }
+                    // New ones come for those that were freed.
+                    7 | 8 => {
+                        let div = doc.parse_fragment("<div><p id=x></p></div>", "div").expect("fragment").remove(0);
+                        let (p, body) = (div.children().remove(0), node(body));
+                        match body.children().into_iter().nth(next(4)) {
+                            Some(before) => body.insert_before(div.clone(), before),
+                            None => body.append_child(div.clone()),
+                        }
+                        all.extend([div.id, p.id]);
+                        held.extend(Some(p).filter(|_| next(2) == 0));
+                    }
                     4 => write(&doc, id, "id", "x"),
                     5 => write(&doc, id, "id", "y"),
                     6 => write(&doc, id, "class", "c"),
