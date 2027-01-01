@@ -90,19 +90,25 @@ fn loads_with_no_source_leave_nothing_behind() {
 }
 
 /// A video of a document that is not the page's asks for nothing; adopted by the page's it is loaded, and its
-/// insertion adds nothing. A difference from Chrome: until script sets its source or calls load(), a video that
-/// markup made there is not known, so nothing is heard of it there.
+/// insertion adds nothing. Two differences from Chrome: until script sets its source or calls load(), a video that
+/// markup made there is not known, so nothing is heard of it there; and adopting one that has no parent changes
+/// nothing in the page, so it is loaded at the next change, here its insertion.
 #[test]
 fn a_video_of_another_document_is_loaded_in_the_page() {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
     let mut out = Vec::new();
-    for (case, markup) in [
-        ("a_video_in_a_template", true), ("a_video_of_DOMParser", true), ("a_video_made_for_a_template", false),
-        ("a_video_of_createHTMLDocument", false), ("a_video_in_createHTMLDocument", false),
+    for (case, markup, parent) in [
+        ("a_video_in_a_template", true, true), ("a_video_of_DOMParser", true, true),
+        ("a_video_made_for_a_template", false, false), ("a_video_of_createHTMLDocument", false, false),
+        ("a_video_in_createHTMLDocument", false, true),
     ] {
         let (ours, want) = (ours(case), &receipt["cases"][case]);
         for step in ["there", "another_source", "a_load", "adopted", "in_the_page"] {
-            let mut want = want[step].clone();
+            let mut want = match step {
+                "adopted" if !parent => serde_json::json!({ "order": [], "rs": 0, "ns": 3, "requests": 0 }),
+                "in_the_page" if !parent => want["adopted"].clone(),
+                _ => want[step].clone(),
+            };
             if markup && step == "there" {
                 want = serde_json::json!({ "order": [], "rs": 0, "ns": 0, "requests": 0 });
             }
