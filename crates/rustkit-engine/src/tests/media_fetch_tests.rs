@@ -55,7 +55,7 @@ pub(crate) fn serve_media(routes: Vec<(&'static str, &'static str, Vec<u8>)>) ->
     let routes = Arc::new(routes);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let log = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(Mutex::new(Vec::<Served>::new()));
     let logged = log.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
