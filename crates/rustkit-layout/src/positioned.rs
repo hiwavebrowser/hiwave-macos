@@ -1040,6 +1040,7 @@ impl LayoutBox {
         if !RootWalks::come() || self.awaits_containing_block {
             return;
         }
+        self.centre_content();
         if self.is_abspos_containing_block() {
             self.walk_absolute_children();
         }

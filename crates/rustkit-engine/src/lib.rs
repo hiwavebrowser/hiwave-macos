@@ -5636,6 +5636,9 @@ mod element_identity_tests;
 #[path = "tests/scroll_wiring_tests.rs"]
 mod scroll_wiring_tests;
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/button_centre_tests.rs"]
+mod button_centre_tests;
 #[cfg(test)]
 #[path = "tests/button_children_tests.rs"]
 mod button_children_tests;
