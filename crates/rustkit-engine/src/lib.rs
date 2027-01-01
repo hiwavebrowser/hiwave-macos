@@ -520,6 +520,9 @@ mod live_clock_tests;
 #[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_write_tests.rs"]
+mod document_write_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
 #[cfg(all(test, feature = "headless"))]
