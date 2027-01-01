@@ -243,19 +243,29 @@ pub(crate) fn check_frame_over(
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
-/// pseudo-elements' styles take its values.
+/// pseudo-elements' styles take its values, and so does the record of an element without a box.
 pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout_ctx::FrameChange]) {
+    fn take(style: &mut ComputedStyle, change: &layout_ctx::FrameChange) {
+        for (index, _, is) in &change.props {
+            animations::set_prop_value(style, *index, is);
+        }
+        if let Some((_, settled)) = change.settled {
+            style.animation_settled_opacity = settled;
+        }
+    }
     let mut pseudo_styles = lay.pseudo_styles.borrow_mut();
+    let mut boxless = lay.boxless_styles.borrow_mut();
     for change in changes {
-        let (node, Some(pseudo)) = animations::split_key(change.node) else {
-            continue;
-        };
-        if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
-            for (index, _, is) in &change.props {
-                animations::set_prop_value(style, *index, is);
+        match animations::split_key(change.node) {
+            (node, Some(pseudo)) => {
+                if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
+                    take(style, change);
+                }
             }
-            if let Some((_, settled)) = change.settled {
-                style.animation_settled_opacity = settled;
+            (node, None) => {
+                if let Some(note) = boxless.get_mut(&node) {
+                    take(&mut note.box_.style, change);
+                }
             }
         }
     }
