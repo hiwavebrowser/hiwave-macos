@@ -25,6 +25,7 @@ mod addr;
 mod exchange;
 pub mod network;
 mod pool;
+mod session;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
@@ -33,6 +34,8 @@ pub mod websocket;
 mod body_sink_tests;
 #[cfg(test)]
 mod cookies_persist_tests;
+#[cfg(test)]
+mod head_bytes_tests;
 #[cfg(test)]
 mod host_header_tests;
 #[cfg(test)]
@@ -43,6 +46,8 @@ mod no_body_tests;
 mod pool_tests;
 #[cfg(test)]
 mod redirect_method_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
@@ -1225,33 +1230,19 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        if reader.fill_buf().await?.is_empty() {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        exchange::heard();
         let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
-            let mut status_line = String::new();
+            let mut status_line = Vec::new();
             let read_n = read_head_line(reader, &mut status_line, &mut room).await?;
             if read_n == 0 {
                 return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
             }
-            let (version, status) = parse_status_line(&status_line)?;
-
-            let mut response_headers = HeaderMap::new();
-            loop {
-                let mut line = String::new();
-                read_head_line(reader, &mut line, &mut room).await?;
-                let line = line.trim();
-                if line.is_empty() {
-                    break;
-                }
-
-                if let Some((name, value)) = line.split_once(':') {
-                    if let (Ok(n), Ok(v)) = (
-                        HeaderName::try_from(name.trim()),
-                        HeaderValue::try_from(value.trim()),
-                    ) {
-                        add_header(&mut response_headers, n, v)?;
-                    }
-                }
-            }
+            let (version, status) = parse_status_line(&String::from_utf8_lossy(&status_line))?;
+            let response_headers = read_headers(reader, &mut room).await?;
 
             if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
                 trace!(status = %status, "Interim response skipped");
@@ -1779,7 +1770,7 @@ fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
 
 /// The most a response's status line and headers may take, interim 1xx responses included: Chrome's
 /// limit (256 KiB, net::ERR_RESPONSE_HEADERS_TOO_BIG).
-const HEAD_MAX: usize = 256 * 1024;
+pub const HEAD_MAX: usize = 256 * 1024;
 /// The most one chunk-size line, with its extensions, may take.
 const CHUNK_LINE_MAX: usize = 16 * 1024;
 
@@ -1796,16 +1787,35 @@ fn chunk_line_error(error: HttpError) -> HttpError {
     }
 }
 
-/// `read_line`, taking its bytes from `room`: a server that never ends a line, or never ends its
+/// The header lines up to the empty one. Their values are bytes (RFC 9110 §5.5). A line that is no header is passed
+/// over, as one whose value has a control character is.
+async fn read_headers<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, room: &mut usize) -> Result<HeaderMap, HttpError> {
+    let (mut headers, mut line) = (HeaderMap::new(), Vec::new());
+    loop {
+        line.clear();
+        read_head_line(reader, &mut line, room).await?;
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            return Ok(headers);
+        }
+        let Some(colon) = text.iter().position(|byte| *byte == b':') else { continue };
+        let (name, value) = (text[..colon].trim_ascii(), text[colon + 1..].trim_ascii());
+        if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name), HeaderValue::from_bytes(value)) {
+            add_header(&mut headers, name, value)?;
+        }
+    }
+}
+
+/// A line with its end, taking its bytes from `room`: a server that never ends a line, or never ends its
 /// headers, gets an error and not all of memory.
 async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
-    line: &mut String,
+    line: &mut Vec<u8>,
     room: &mut usize,
 ) -> Result<usize, HttpError> {
-    let read = (&mut *reader).take(*room as u64).read_line(line).await?;
+    let read = (&mut *reader).take(*room as u64).read_until(b'\n', line).await?;
     *room -= read;
-    if *room == 0 && !line.ends_with('\n') {
+    if *room == 0 && !line.ends_with(b"\n") {
         return Err(HttpError::HeadersTooLarge(HEAD_MAX));
     }
     Ok(read)
@@ -1983,7 +1993,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     let mut clean = false;
 
     loop {
-        let mut size_line = String::new();
+        let mut size_line = Vec::new();
         let mut room = CHUNK_LINE_MAX;
         if read_head_line(reader, &mut size_line, &mut room).await.map_err(chunk_line_error)? == 0 {
             // The peer closed before the terminating 0-size chunk. Keep what
@@ -1995,6 +2005,7 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
         }
 
         // RFC 9112 §7.1.1: chunk-size may be followed by chunk extensions.
+        let size_line = String::from_utf8_lossy(&size_line);
         let size_field = size_line.split(';').next().unwrap_or("").trim();
         let size = usize::from_str_radix(size_field, 16)
             .map_err(|_| HttpError::InvalidResponse("Invalid chunk size".to_string()))?;
@@ -2003,10 +2014,10 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
             // Drain any optional trailer lines up to the terminating empty CRLF.
             let mut trailer_room = HEAD_MAX;
             loop {
-                let mut trailer = String::new();
+                let mut trailer = Vec::new();
                 match read_head_line(reader, &mut trailer, &mut trailer_room).await {
                     Ok(0) | Err(_) => break,
-                    Ok(_) if trailer.trim().is_empty() => {
+                    Ok(_) if trailer.trim_ascii().is_empty() => {
                         clean = true;
                         break;
                     }
@@ -2172,28 +2183,10 @@ impl Client {
         let mut reader = BufReader::new(stream);
 
         let mut room = HEAD_MAX;
-        let mut status_line = String::new();
+        let mut status_line = Vec::new();
         read_head_line(&mut reader, &mut status_line, &mut room).await?;
-        let (_, status) = parse_status_line(&status_line)?;
-
-        let mut headers = HeaderMap::new();
-        loop {
-            let mut line = String::new();
-            read_head_line(&mut reader, &mut line, &mut room).await?;
-            let line = line.trim();
-            if line.is_empty() {
-                break;
-            }
-
-            if let Some((name, value)) = line.split_once(':') {
-                if let (Ok(n), Ok(v)) = (
-                    HeaderName::try_from(name.trim()),
-                    HeaderValue::try_from(value.trim()),
-                ) {
-                    add_header(&mut headers, n, v)?;
-                }
-            }
-        }
+        let (_, status) = parse_status_line(&String::from_utf8_lossy(&status_line))?;
+        let headers = read_headers(&mut reader, &mut room).await?;
 
         let content_length = headers
             .get("content-length")

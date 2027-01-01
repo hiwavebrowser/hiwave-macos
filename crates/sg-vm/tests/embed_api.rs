@@ -275,3 +275,14 @@ fn direct_eval_super_private_new_target_and_strict_errors() {
         "ReferenceError|true|42|base:7|true|BASE:true|41|SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"
     );
 }
+
+/// Two VMs pin at the same places. A debug build tells a handle of the one from the other's.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a pinned value of another VM")]
+fn a_pinned_value_of_another_vm_is_refused() {
+    let (a, b) = (Vm::new(Model::new(4096, 0)).unwrap(), Vm::new(Model::new(4096, 0)).unwrap());
+    let (ca, cb) = (a.scope(), b.scope());
+    let (of_a, _of_b) = (ca.pin(ca.object().unwrap()), cb.pin(cb.object().unwrap()));
+    let _ = cb.pinned(of_a);
+}

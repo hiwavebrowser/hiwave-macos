@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::sync::OnceLock;
 
+use futures::future::BoxFuture;
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;
 use tracing::instrument::WithSubscriber;
@@ -43,20 +44,26 @@ fn is_here(net: &Handle) -> bool {
 ///
 /// What the work reads of the caller's thread or task is handed over here, and nowhere else: the exchange
 /// it is part of, the log's subscriber, and in tests the override of the platform roots.
-pub(crate) async fn run<T: Send + 'static>(
+///
+/// The work is boxed here, before anyone waits: a future that has it inside is as large as it, and so is each that
+/// has that one inside, up to the engine's.
+pub(crate) fn run<T: Send + 'static>(
     work: impl Future<Output = Result<T, HttpError>> + Send + 'static,
-) -> Result<T, HttpError> {
-    let Some(net) = runtime().filter(|net| !is_here(net)) else {
-        return work.await;
-    };
-    let work = exchange::go_on(work);
-    #[cfg(any(test, feature = "test-hooks"))]
-    let work = ROOTS.scope(crate::roots_override(), work);
-    let mut task = Task(net.spawn(work.with_current_subscriber()));
-    match (&mut task.0).await {
-        Ok(done) => done,
-        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-        Err(_) => Err(HttpError::ConnectionFailed("the network runtime ended".into())),
+) -> impl Future<Output = Result<T, HttpError>> + Send {
+    let work: BoxFuture<'static, Result<T, HttpError>> = Box::pin(work);
+    async move {
+        let Some(net) = runtime().filter(|net| !is_here(net)) else {
+            return work.await;
+        };
+        let work = exchange::go_on(work);
+        #[cfg(any(test, feature = "test-hooks"))]
+        let work = ROOTS.scope(crate::roots_override(), work);
+        let mut task = Task(net.spawn(work.with_current_subscriber()));
+        match (&mut task.0).await {
+            Ok(done) => done,
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            Err(_) => Err(HttpError::ConnectionFailed("the network runtime ended".into())),
+        }
     }
 }
 

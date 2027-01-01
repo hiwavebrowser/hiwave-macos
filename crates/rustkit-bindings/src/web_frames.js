@@ -148,7 +148,7 @@
         // the first read). Not for a sandboxed frame (the engine leaves it
         // blank: the floor). Only once the engine kept the request: a
         // refused one (past the bound) leaves the spare with the document.
-        var kept = request(id, url, mode) === true;
+        var kept = request(id, url, parsed ? mode + 8 : mode) === true;
         if (kept && (inserted || parsed) && url === 'about:blank' && getAttr(el, 'sandbox') === null) {
             frames[id].lazy = true;
         }

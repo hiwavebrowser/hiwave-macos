@@ -844,8 +844,9 @@ pub(crate) fn install(
         let records = mutate_records(&host, args);
         let (reach, cause) = mutate_reach(&host, args, d);
         match mutate(&host, args) {
+            // A fragment without children: nothing came and nothing went.
+            Ok(no_frames) if records.is_empty() => JsValue::Boolean(no_frames),
             Ok(no_frames) => {
-                let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
                 let mut log = l.borrow_mut();
                 for record in records {
                     log.push(record);
@@ -856,7 +857,7 @@ pub(crate) fn install(
                     node_label(&host, args, 2)
                 });
                 // Pin §3.3: a structure insert/remove/move restyles.
-                reach.mark(d, DomDirty::Style, cause, logged);
+                reach.mark(d, DomDirty::Style, cause, crate::Logged::Yes);
                 JsValue::Boolean(no_frames)
             }
             Err(name) => JsValue::String(name.to_string()),

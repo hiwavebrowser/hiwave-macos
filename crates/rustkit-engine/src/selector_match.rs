@@ -425,7 +425,10 @@ impl SelectorMatcher {
         while let Some(c) = chars.next() {
             if in_quotes {
                 current.push(c);
-                if c == quote_char {
+                if c == '\\' {
+                    // An escaped quote is part of the string.
+                    current.extend(chars.next());
+                } else if c == quote_char {
                     in_quotes = false;
                 }
                 continue;
@@ -572,7 +575,7 @@ impl SelectorMatcher {
         // Check tag name (if specified). The universal selector with more
         // after it (`*:focus`, `*:hover`, `*.a`) names none: it matched no
         // element at all (CH2.E22, an R1 hold on #954).
-        if !tag_part.is_empty() && tag_part != "*" && !tag_part.eq_ignore_ascii_case(tag_name) {
+        if !tag_part.is_empty() && tag_part != "*" && !css_ident(tag_part).eq_ignore_ascii_case(tag_name) {
             return false;
         }
 
@@ -649,10 +652,10 @@ impl SelectorMatcher {
         let attr_name = SelectorMatcher::attr_selector_name(attr_selector);
         match Self::attr_selector_test(attr_selector) {
             Some((op, attr_value)) => attributes
-                .get(attr_name)
+                .get(&*attr_name)
                 .is_some_and(|el_attr| Self::attr_test_passes(op, &attr_value, el_attr)),
             // Just [attr] - check presence
-            None => attributes.contains_key(attr_name),
+            None => attributes.contains_key(&*attr_name),
         }
     }
 
@@ -701,13 +704,14 @@ impl SelectorMatcher {
                 let token = rustkit_css::css_ident(&rest[..token_end]);
                 let value = match token {
                     Cow::Borrowed(t) => rustkit_css::css_string_value(t),
-                    Cow::Owned(t) => Cow::Owned(rustkit_css::css_string_value(&t).into_owned()),
+                    // Its escapes are resolved already: a backslash in it is the value's own.
+                    resolved => resolved,
                 };
                 (value, rest[token_end..].trim())
             }
         };
         let op = match flag {
-            "" if rustkit_dom::value_ignores_case(Self::attr_selector_name(attr_selector)) => Self::ATTR_OPERATORS_I[at],
+            "" if rustkit_dom::value_ignores_case(&Self::attr_selector_name(attr_selector)) => Self::ATTR_OPERATORS_I[at],
             "" => Self::ATTR_OPERATORS[at],
             "i" | "I" => Self::ATTR_OPERATORS_I[at],
             _ => Self::ATTR_INVALID_FLAG,
@@ -817,10 +821,8 @@ impl SelectorMatcher {
     /// The attribute an `[...]` selector looks up. Every form, with or
     /// without an operator, fails on an element that lacks it, which is
     /// what lets the rule index file attribute-first rules under it.
-    pub(crate) fn attr_selector_name(attr_selector: &str) -> &str {
-        Self::attr_operator(attr_selector)
-            .map_or(attr_selector, |(start, _)| &attr_selector[..start])
-            .trim()
+    pub(crate) fn attr_selector_name(attr_selector: &str) -> Cow<'_, str> {
+        css_ident(Self::attr_operator(attr_selector).map_or(attr_selector, |(start, _)| &attr_selector[..start]).trim())
     }
 
     /// Parse a pseudo-class, returning (name, optional_arg, chars_consumed).

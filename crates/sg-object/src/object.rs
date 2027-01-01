@@ -530,6 +530,15 @@ pub fn own_for_in_keys(scope: &Scope<Value>, shapes: &ShapeTable, object: Local,
         }
     }
     let id = shape(scope, object);
+    if !shapes.is_dictionary(id) {
+        shapes.each_shared(id, |key, prop| {
+            if !key.is_symbol() && !key.is_private() {
+                out.push((key, prop.attributes.contains(Attributes::ENUMERABLE)));
+            }
+            true
+        });
+        return;
+    }
     let mut has_shape_indices = false;
     for (key, prop) in shapes.properties(id) {
         if key.as_index().is_some() {
