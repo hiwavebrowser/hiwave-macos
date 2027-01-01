@@ -101,6 +101,8 @@ fn write(random: &mut Random, kind: &str) -> String {
         ),
         // Of values that stand still: the two runs do not read at one time.
         "motion" => match random.below(5) {
+            0 if m % 3 == 0 => format!("e.animate([{{ backgroundColor: 'rgb({0}, 9, 3)' }}, {{ backgroundColor: 'rgb({0}, 9, 3)' }}], {{ duration: 1e7 }});", m % 200),
+            0 if m % 3 == 1 => format!("e.animate([{{ opacity: 0.{0} }}, {{ opacity: 0.{0} }}], {{ duration: 1e7 }});", 1 + m % 9),
             0 | 1 => format!("e.animate([{{ color: 'rgb({0}, 90, 3)' }}, {{ color: 'rgb({0}, 90, 3)' }}], {{ duration: 1e7 }});", m % 200),
             2 => format!("e.animate([{{ fontSize: '{0}px' }}, {{ fontSize: '{0}px' }}], {{ duration: 1e7 }});", 15 + m % 9),
             3 => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].cancel();"),
@@ -150,6 +152,12 @@ const NAMES: &str = "window.S = function (s, n) { var all = document.body, a = [
 /// No motion: it is compared at its own times, not here.
 const STILL: &str = "<style>*, *::before, *::after { transition: none !important; animation: none !important; }</style>";
 
+/// In place of [`STILL`]: what the random writes change moves over 100 ms. The time is the page's own, which stands while
+/// script runs and builds are made, so both runs read at the same times. An inherited property moves on leaves alone: a
+/// child that follows its moving parent would depend on how many frames there were.
+const MOVING: &str = "<style>div, .f, .g, .q { transition: opacity .1s linear, background-color .1s linear, width .1s linear, margin-top .1s linear; }\
+    .q { transition: opacity .1s linear, color .1s linear, padding-left .1s linear; }</style>";
+
 struct Page {
     engine: Engine,
     view: EngineViewId,
@@ -159,7 +167,8 @@ impl Page {
     fn new(html: &str) -> Page {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
-        engine.load_html(view, &format!("{html}{STILL}")).expect("load");
+        let still = if html.contains(MOVING) { "" } else { STILL };
+        engine.load_html(view, &format!("{html}{still}")).expect("load");
         let mut page = Page { engine, view };
         page.run(NAMES);
         page
@@ -181,6 +190,14 @@ impl Page {
         let reused = forced_reuse::take_outcomes().iter().filter(|o| **o == "hit").count();
         *partly += splices_for_test().0 - spliced + (patches(self) - patched) as usize + reused;
         answer
+    }
+
+    /// Lets time pass, in frames.
+    fn wait(&mut self, ms: u64) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        for _ in 0..ms.div_ceil(16) {
+            runtime.block_on(self.engine.pump_live(self.view, 16));
+        }
     }
 
     fn painted(&self) -> Vec<String> {
@@ -242,6 +259,10 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
                 let at = a.iter().zip(&b).position(|(x, y)| x != y).or((a.len() != b.len()).then(|| a.len().min(b.len())))?;
                 Some(format!("painted: command {at}: {:?} whole {:?}", a.get(at), b.get(at)))
             });
+        // In the middle of what moves, or past its end; what the frames paint is not compared, only what comes after.
+        let ms = if html.contains(MOVING) { [0, 48, 160][random.below(3)] } else { 0 };
+        partial.wait(ms);
+        whole.wait(ms);
         if let Some(found) = found {
             return Some(format!("seed {seed}, step {step}, writes {done:?}\n    {found}\n    last script: {script}"));
         }
@@ -370,6 +391,8 @@ fn check_parts(page: usize, seeds: u64) {
             1 => &["part"][..],
             _ => &["part", "motion", "motion", "style", "text"][..],
         };
+        // Every other seed with transitions.
+        let html = if seed % 2 == 0 { format!("{html}{MOVING}") } else { html.clone() };
         compare(&html, seed, 9, kinds, None, &mut partial)
     };
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
@@ -379,7 +402,7 @@ fn check_parts(page: usize, seeds: u64) {
 }
 
 /// For one of [`WITH_PARTS`].
-const SEEDS: u64 = 15;
+const SEEDS: u64 = 18;
 
 /// `cargo test -p rustkit-engine --features headless --lib partial_build_tests::sixty -- --ignored`
 #[test]

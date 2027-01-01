@@ -87,3 +87,75 @@ fn compare(inside: &str, steps: &[&str], wrong: &mut Vec<String>) {
         wrong.push(format!("{inside}\n{}: {} boxes and {} styles are not what a whole build has", steps[1..5].join("\n"), found.0, found.1));
     }
 }
+
+/// What is painted, and what script reads of `a`, after `steps`: each a task of its own, and the time that passes after
+/// it. Nothing is read between them: a read would build what a later step has to build.
+fn end_of(mode: RetainedStyles, page: &str, steps: &[(&str, u64)]) -> (String, usize) {
+    let time = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    set_retained_styles_for_test(Some(mode));
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    engine.load_html(view, &format!("<!doctype html>{page}<div id=w>w</div>")).expect("load");
+    let before = splices_for_test().0;
+    for (script, ms) in steps {
+        engine.execute_script(view, script).expect("script");
+        engine.flush_script_dom_writes(view, None).expect("flush");
+        let mut left = *ms;
+        while left > 0 {
+            time.block_on(engine.pump_live(view, left.min(16)));
+            left = left.saturating_sub(16);
+        }
+    }
+    let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
+    let read = engine.execute_script(view, "var s = getComputedStyle(a); s.opacity + s.color + s.backgroundColor + s.fill").expect("read");
+    let spliced = splices_for_test().0 - before;
+    set_retained_styles_for_test(None);
+    (format!("{read}\n{}", painted.join("\n")), spliced)
+}
+
+/// `a` is restyled without a layout, which starts a transition or shows an animation. That ends in frames that build
+/// nothing, and then another element is written.
+#[test]
+fn an_ended_animation_does_not_come_back_with_the_next_write() {
+    const RED: &str = "window.m = a.animate([{color:'rgb(255,0,0)'},{color:'rgb(255,0,0)'}], {duration:1e8});";
+    let shown = format!("{RED} a.style.backgroundColor = 'rgb(0,0,9)'");
+    let root = "<style>#a{transition:color .2s}.dark #a{color:rgb(200,0,0)}</style><div id=a>menu</div>";
+    let icon = "<style>#a{transition:fill .2s}.on{fill:rgb(200,0,0)}</style><svg width=20 height=20><path id=a d='M0 0h9v9z'/></svg>";
+    let cases: [(&str, Vec<(&str, u64)>); 7] = [
+        ("<style>#a{transition:opacity .2s}</style><div id=a>menu</div>", vec![("a.style.opacity = '0'", 320)]),
+        ("<style>#a{transition:opacity .2s}</style><div id=a>menu</div>", vec![("a.style.opacity = '0'", 320), ("a.style.opacity = '1'", 320)]),
+        ("<style>#a{transition:background-color .2s}</style><div id=a>menu <b>x</b></div>", vec![("a.style.backgroundColor = 'rgb(9,0,0)'", 320)]),
+        ("<div id=a>menu</div>", vec![(shown.as_str(), 16), ("m.cancel()", 16)]),
+        (root, vec![("document.documentElement.className = 'dark'", 320)]),
+        (root, vec![("document.documentElement.className = 'dark'", 320), ("document.documentElement.className = ''", 320)]),
+        (icon, vec![("a.setAttribute('class', 'on')", 320)]),
+    ];
+    let mut wrong = Vec::new();
+    for (page, between) in cases {
+        let mut steps = vec![("w.style.width = '10px'", 16)];
+        steps.extend(between);
+        steps.push(("w.style.width = '20px'", 0));
+        let ((whole, _), (kept, spliced)) = (end_of(RetainedStyles::Off, page, &steps), end_of(RetainedStyles::Boxes, page, &steps));
+        assert!(spliced > 0, "{page}: nothing was built alone: {}", splices_for_test().1);
+        if whole != kept {
+            wrong.push(format!("{page}\n{steps:?}\nwhole {whole}\nkept  {kept}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n\n"));
+}
+
+/// An element that inherits a value from one animation and has another of its own, which does not inherit: what is under
+/// it took the first.
+#[test]
+fn a_second_animation_hides_no_inherited_one() {
+    let page = "<div id=g>text<div id=c style='display:contents'><b id=a style='display:none'>x</b><div id=s style='color:green'>s</div></div></div>";
+    let one = "window.A = g.animate([{color:'red'},{color:'red'}], {duration:1e8});";
+    let other = "window.B = c.animate([{backgroundColor:'blue'},{backgroundColor:'blue'}], {duration:1e8});";
+    for start in [format!("{one}{other}"), format!("{other}{one}")] {
+        let steps = [("w.style.width = '10px'", 16), (start.as_str(), 16), ("w.style.width = '15px'", 16), ("A.cancel(); B.cancel()", 16),
+            ("s.style.width = '5px'", 0)];
+        let ((whole, _), (kept, spliced)) = (end_of(RetainedStyles::Off, page, &steps), end_of(RetainedStyles::Boxes, page, &steps));
+        assert!(spliced > 0, "nothing was built alone: {}", splices_for_test().1);
+        assert_eq!(kept, whole, "{start}");
+    }
+}
