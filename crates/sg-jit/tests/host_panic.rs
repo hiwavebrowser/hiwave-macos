@@ -3,7 +3,7 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use sg_bytecode::Function;
-use sg_jit::{compile_function, execute, CallIcSlot, JitArena, JitExit, JitFrame, JitHost, PropIcSlot, EXIT_THROW};
+use sg_jit::{compile_function, execute, CallIcSlot, JitArena, JitExit, JitFrame, JitHost, PropIcSlot, EXIT_THROW, IC_ELEM_TYPED};
 use sg_value::Value;
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
@@ -39,6 +39,8 @@ impl JitHost for Host {
     fn jit_store_global(&self, _: JitFrame<'_>, _: u16, _: u8, _: bool) -> u32 { self.go("store_global") }
     fn jit_load_env(&self, _: u32, _: u8, _: u8, _: u8, _: u16) { self.go("load_env"); }
     fn jit_store_env(&self, _: u32, _: u8, _: u8, _: u16, _: u8) { self.go("store_env"); }
+    fn jit_get_typed_elem(&self, _: u32, _: u8, _: u8, _: u8) -> bool { self.go("get_typed_elem") == 0 }
+    fn jit_set_typed_elem(&self, _: u32, _: u8, _: u8, _: u8) -> bool { self.go("set_typed_elem") == 0 }
     fn jit_call_op(&self, _: JitFrame<'_>, _: u8, _: u8, _: u8, _: u16, _: u8) -> u32 { self.go("call_op") }
     fn jit_call_getter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { self.go("call_getter") }
     fn jit_call_setter(&self, _: JitFrame<'_>, _: u8, _: u8, _: u64) -> u32 { self.go("call_setter") }
@@ -56,7 +58,8 @@ impl JitHost for Host {
 }
 
 /// Runs `func` with 7 units of fuel, 9 loop rounds and registers full of `undefined`; for the write barrier with ones
-/// that make its store one of a young object into an old environment.
+/// that make its store one of a young object into an old environment, and for an element of a typed array with an
+/// object whose shape, 0, the cache has.
 fn run(func: &Function, host: &Host, fuel: &mut u32, remaining: &mut u64) -> JitExit {
     let mut arena = JitArena::new();
     let compiled = compile_function(&mut arena, func).expect("compiles to machine code");
@@ -72,7 +75,14 @@ fn run(func: &Function, host: &Host, fuel: &mut u32, remaining: &mut u64) -> Jit
         // The first argument.
         registers[2].set(Value::object(nursery.0));
     }
-    let ic = vec![Cell::new(PropIcSlot::default()); usize::from(func.feedback)];
+    let mut cached = PropIcSlot::default();
+    if host.at.ends_with("typed_elem") {
+        // The arguments.
+        registers[2].set(old);
+        registers[3].set(Value::int32(0));
+        cached.entries[0].kind = IC_ELEM_TYPED;
+    }
+    let ic = vec![Cell::new(cached); usize::from(func.feedback)];
     let call_ic = vec![Cell::new(CallIcSlot::empty()); usize::from(func.feedback)];
     let (mut refuels, mut calls) = (0, 0);
     execute(
@@ -95,6 +105,8 @@ fn a_panic_in_any_helper_comes_out_of_execute() {
         ("set_prop_slow", "«a.b = 1;»"),
         ("get_elem_slow", "«a[0];»"),
         ("set_elem_slow", "«a[0] = 1;»"),
+        ("get_typed_elem", "function f(o, k) { «return o[k];» }"),
+        ("set_typed_elem", "function f(o, k) { «o[k] = 1;» }"),
         ("load_global", "«a;»"),
         ("store_global", "«a = 1;»"),
         ("load_env", "function f() { var x = 1; return function () { «return x;» }; }"),

@@ -6,8 +6,8 @@ use sg_heap::{PropRead, PropReadResult, PropWrite};
 use sg_object::{object, Attributes};
 use sg_value::Value;
 use sg_vm::{
-    names, Attrs, Class, Key, OutOfMemory, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW,
-    IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA,
+    names, Attrs, Class, Key, OutOfMemory, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_ELEM_TYPED,
+    IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA,
     IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 use std::cell::Cell;
@@ -793,15 +793,18 @@ impl HeapStore {
         }
         let shape_word = self.heap.shape_of(object)?;
         let class = class_of_word(shape_word)?;
-        if !matches!(class, Class::Array | Class::Ordinary) {
-            return None;
-        }
+        let kind = match class {
+            Class::Array | Class::Ordinary => IC_ELEM_DENSE,
+            // A bigint is made for each read, which may collect.
+            _ if class.element_size().is_some() && !class.is_bigint_typed() => IC_ELEM_TYPED,
+            _ => return None,
+        };
         Some(PropIc {
             shape: shape_word as u32,
             p1_shape: 0,
             to_shape: 0,
             slot: 0,
-            kind: IC_ELEM_DENSE,
+            kind,
             flags: 0,
             hops: 0,
             _pad: 0,
