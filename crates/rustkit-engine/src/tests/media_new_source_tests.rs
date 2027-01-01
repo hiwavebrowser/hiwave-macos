@@ -89,33 +89,40 @@ fn loads_with_no_source_leave_nothing_behind() {
     same_as_chrome(&["two_loads_of_nothing", "two_loads_of_nothing_and_a_play", "a_source_taken_back_then_another"]);
 }
 
-/// A video of a document that is not the page's asks for nothing; in the page it is loaded. Two differences
-/// from Chrome: one that is only adopted is loaded when it is inserted, and of a source that markup gave it
-/// there nothing is heard.
+/// A video of a document that is not the page's asks for nothing; adopted by the page's it is loaded, and its
+/// insertion adds nothing. A difference from Chrome: until script sets its source or calls load(), a video that
+/// markup made there is not known, so nothing is heard of it there.
 #[test]
 fn a_video_of_another_document_is_loaded_in_the_page() {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    let mut out = Vec::new();
     for (case, markup) in [
         ("a_video_in_a_template", true), ("a_video_of_DOMParser", true), ("a_video_made_for_a_template", false),
         ("a_video_of_createHTMLDocument", false), ("a_video_in_createHTMLDocument", false),
     ] {
         let (ours, want) = (ours(case), &receipt["cases"][case]);
-        assert_eq!(ours["there"]["requests"], 0, "{case}: {ours}");
-        for step in ["there", "another_source", "a_load"].into_iter().skip(usize::from(markup)) {
+        for step in ["there", "another_source", "a_load", "adopted", "in_the_page"] {
             let mut want = want[step].clone();
+            if markup && step == "there" {
+                want = serde_json::json!({ "order": [], "rs": 0, "ns": 0, "requests": 0 });
+            }
             if markup && step == "another_source" {
                 // The source before it was not taken up: no `emptied`.
                 want["order"].as_array_mut().unwrap().remove(0);
             }
-            assert_eq!(ours[step], want, "{case} {step}");
+            if ours[step] != want {
+                out.push(format!("{case} {step}:\n  ours   {}\n  wanted {want}", ours[step]));
+            }
         }
-        assert_eq!(ours["in_the_page"], want["adopted"], "{case}: {ours}");
     }
-    same_as_chrome(&["a_video_of_a_template_moved_and_played", "a_video_of_a_template_played_later"]);
+    out.extend(differences(&["a_video_of_a_template_moved_and_played", "a_video_of_a_template_played_later"]));
     for case in ["a_video_of_a_template_moved", "a_video_of_createHTMLDocument_moved"] {
         let (ours, want) = (ours(case), &receipt["cases"][case]);
-        assert_eq!((&ours["rs"], &ours["requests"]), (&want["rs"], &want["requests"]), "{case}: {ours}");
+        if (&ours["rs"], &ours["requests"]) != (&want["rs"], &want["requests"]) {
+            out.push(format!("{case}:\n  ours   {ours}\n  Chrome {want}"));
+        }
     }
+    assert!(out.is_empty(), "\n{}", out.join("\n"));
 }
 
 #[test]
