@@ -178,3 +178,60 @@ async fn a_scripts_cookies_go_with_the_others_over_http_1() {
 async fn a_scripts_cookies_go_with_the_others_over_http_2() {
     set_by_a_script("HTTP/2").await;
 }
+
+/// Each ASCII control character, alone in each place of a cookie's line, is taken or refused as in Chrome
+/// (`controls148.json`). NUL, CR and LF from a server are left out: they end or break the answer's header, not the cookie.
+#[test]
+fn control_characters_in_a_cookie_are_as_in_chrome() {
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../../docs/diagnostics/2027-01-01/header_bytes/controls148.json")).unwrap();
+    let at = Url::parse("http://a.test/page").unwrap();
+    let (mut wrong, mut seen) = (Vec::new(), 0);
+    for (version, source) in [("HTTP/1.1", CookieSource::Script), ("HTTP/1.1", CookieSource::Http), ("HTTP/2", CookieSource::Script)] {
+        let found = &recorded[version][if source == CookieSource::Script { "script" } else { "server" }];
+        for (place, line) in recorded["places"].as_object().unwrap() {
+            for same in found[place].as_array().unwrap() {
+                for code in same["codes"].as_array().unwrap().iter().map(|code| code.as_u64().unwrap() as u8) {
+                    if source == CookieSource::Http && matches!(code, 0 | b'\r' | b'\n') {
+                        continue;
+                    }
+                    let jar = jar(&at);
+                    jar.set(&at, line.as_str().unwrap().replace('C', &char::from(code).to_string()), source, SiteAccess::SameSite);
+                    let ours = jar.header_for(&at, false, SiteAccess::SameSite);
+                    seen += 1;
+                    if ours.as_deref() != same["outcome"].as_str() {
+                        wrong.push(format!("{source:?} {place} {code}: {ours:?}, in Chrome {}", same["outcome"]));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 9 * (33 + 30 + 33));
+    assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Nor does a saved one come back: its key is among the ones to drop.
+#[test]
+fn a_saved_cookie_with_a_control_character_is_left_out() {
+    let at = Url::parse("http://a.test/").unwrap();
+    for code in (0..32).chain([127]) {
+        for (name, value) in [([b'a', code], [b'1', b'1']), ([b'a', b'a'], [b'1', code])] {
+            let jar = CookieJar::new();
+            let saved = PersistentCookie {
+                name: name.to_vec(),
+                value: value.to_vec(),
+                domain: "a.test".into(),
+                host_only: true,
+                path: "/".into(),
+                expires: std::time::SystemTime::now() + Duration::from_secs(60),
+                secure: false,
+                http_only: false,
+                same_site: None,
+                created: 1,
+            };
+            let dropped = jar.restore(vec![saved]);
+            assert_eq!(dropped.len(), 1, "{code}");
+            assert_eq!(jar.header_for(&at, false, SiteAccess::SameSite), None, "{code}");
+        }
+    }
+}
