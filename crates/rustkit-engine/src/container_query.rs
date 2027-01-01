@@ -1008,6 +1008,8 @@ mod build_facts_tests {
             rem: 16.0,
             viewport: (800.0, 600.0),
             replayed,
+            floats_out: HashSet::new(),
+            partial: false,
         }
     }
 
