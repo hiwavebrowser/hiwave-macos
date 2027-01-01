@@ -1101,16 +1101,16 @@ fn a_class_of_an_element_that_changes_only_paint_builds_that_element_alone() {
     let rows = "<p>a row of the page</p>".repeat(40);
     // (what is in it, the rules, its content, what script reads)
     let pages = [
-        ("nothing", ".w{height:20px;background:#08f}.w.on{background:#f80}", "", "getComputedStyle(w).backgroundColor"),
+        ("nothing", ".w{height:20px;background-color:#08f}.w.on{background-color:#f80}", "", "getComputedStyle(w).backgroundColor"),
         (
             "text, in elements of their own class",
-            ".w{color:#111}.w.on{color:#a00}.w.on .t{background:#ffd}",
+            ".w{color:#111}.w.on{color:#a00}.w.on .t{background-color:#ffd}",
             "one <b class=t>two</b> <i>three <u class=t>four</u></i><div>five</div>",
             "getComputedStyle(w.querySelector('u')).color",
         ),
         (
             "hidden elements",
-            ".w{color:#111}.w.on{color:#a00}.w .gone{display:none}.w.on .gone{background:#ffd}",
+            ".w{color:#111}.w.on{color:#a00}.w .gone{display:none}.w.on .gone{background-color:#ffd}",
             "one <div class=gone>two <b>three</b></div><div class=gone></div>",
             "getComputedStyle(w.querySelector('.gone')).backgroundColor + getComputedStyle(w.querySelector('.gone b')).color",
         ),
@@ -1146,7 +1146,7 @@ fn a_class_restyles_what_has_no_box_as_a_full_rebuild_does() {
     let page = |css: &str, write: &str| {
         format!(
             "<!doctype html><style>body{{margin:0;font:16px Arial}}.gone{{display:none}}.w,.v{{color:#111}}\
-             .w.on,.v.on{{color:#a00}}.w.on .x{{background:#ffd}}{css}</style>\
+             .w.on,.v.on{{color:#a00}}.w.on .x{{background-color:#ffd}}{css}</style>\
              <div class=w>one <div class='gone x'>two <b>three</b></div>{many}\
              <svg width=9 height=9><path fill=currentColor d='M0 0h9v9z'/></svg></div>\
              <div class='gone y'>four</div><div class='gone z'>five</div><div class=v>six</div>\
@@ -1165,7 +1165,8 @@ fn a_class_restyles_what_has_no_box_as_a_full_rebuild_does() {
         ("read after every other write", "", on, [few, none, few, none, few, none], 4),
         ("all are read, then none for a while", "", on, [all, all, none, none, all, few], 4),
         ("one is shown now and then", ".w.up .x{display:block}", "w.classList.toggle(n % 3 ? 'on' : 'up')", [few; 6], 0),
-        ("a hidden one outside hangs on the class", ".w.on ~ .y{color:#0a0}body:has(.w.on) .z{color:#00a}", on, [few; 6], 0),
+        ("a hidden one beside it hangs on the class", ".w.on ~ .y{color:#0a0}", on, [few, none, few, all, none, few], 4),
+        ("a hidden one elsewhere hangs on the class", "body:has(.w.on) .z{color:#00a}", on, [few; 6], 0),
         (
             "one that is hidden, and one in a hidden one, are written",
             "",
