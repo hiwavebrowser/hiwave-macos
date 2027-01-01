@@ -36,13 +36,17 @@ const GAPS: &[(&str, &str)] = &[
 ];
 /// Pages of which one part differs, `log`, `tree` or `asked`. The other two are as recorded.
 const PARTS: &[(&str, &str, &str)] = &[
-    ("a written template that no end tag closes", "asked", FETCHED_AHEAD),
-    ("a module of the page in a written template", "asked", FETCHED_AHEAD),
-    ("an open element that was taken out holds scripts", "asked", FETCHED_AHEAD),
-    ("the element that holds scripts is put back by a deferred script", "asked", "its file is asked for again when the script runs"),
     ("the element that holds scripts is put back", "tree", "what a script appends stands behind the page's rest"),
 ];
-const FETCHED_AHEAD: &str = "Chrome has asked for the page's scripts before it knows that they do not run";
+/// The page's scripts are fetched ahead here too, and given up when the parser passes them: it is a matter of time whether the
+/// server has seen such a request. Chrome has always asked. One that runs after all is asked for again here. Nothing else is asked.
+const GIVEN_UP: &[&str] = &[
+    "a written template that no end tag closes",
+    "a module of the page in a written template",
+    "an open element that was taken out holds scripts",
+    "the element that holds scripts is put back",
+    "the element that holds scripts is put back by a deferred script",
+];
 const DOCUMENT_IS_PARSED: &str = "a write that opens a new document is not there yet";
 
 /// What each page is before its own text: `log`, and a mark the recorded tree starts at.
@@ -168,7 +172,10 @@ fn recorded_pages(part: usize, parts: usize) {
         let mut theirs_asked = strings(&page["asked"]);
         theirs_asked.sort();
         let theirs = [strings(&page["log"]).join(" ; "), page["tree"].as_str().unwrap().to_string(), theirs_asked.join(" ")];
-        let ours = [ours.log(), ours.tree(), ours.asked().join(" ")];
+        let mut ours = [ours.log(), ours.tree(), ours.asked().join(" ")];
+        if GIVEN_UP.contains(&name) && ours[2].split_whitespace().all(|file| theirs[2].split(' ').any(|asked| asked == file)) {
+            ours[2].clone_from(&theirs[2]);
+        }
         let differs: Vec<_> = ["log", "tree", "asked"].into_iter().zip(ours.iter().zip(&theirs)).filter(|(_, (o, t))| o != t).collect();
         let gap = GAPS.iter().any(|(gap, _)| *gap == name);
         let part: Vec<_> = PARTS.iter().filter(|(page, ..)| *page == name).map(|(_, part, _)| *part).collect();

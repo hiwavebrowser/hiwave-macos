@@ -5,7 +5,7 @@ script's next statement, and it is parsed as if the page's text had contained it
 call, an element left open holds what the page has behind the script, a comment left open swallows it.
 
 The recording of Chrome for Testing 148.0.7778.216 is `docs/diagnostics/2026-12-31/document_write` (`record.mjs`; its pages are in `cases.mjs`);
-`document_write_tests.rs` in rustkit-engine loads each of them but the XHTML one, compares the log, the tree and the requests, and names those that differ (`GAPS`).
+`document_write_tests.rs` in rustkit-engine loads each of them but the XHTML one, compares the log, the tree and the requests, and names those that differ (`GAPS`, `PARTS`) or whose requests are a matter of time (`GIVEN_UP`).
 
 ## The problem
 
