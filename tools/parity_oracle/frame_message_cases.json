@@ -1,0 +1,444 @@
+{
+ "cases": [
+  {
+   "name": "a frame says it is ready and the page answers",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>addEventListener('message',function(e){if(e.data==='ready')e.source.postMessage('go','http://b.test')})</script><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('got '+e.data+' '+e.origin);parent.postMessage('playing','http://a.test')};parent.postMessage('ready','*')</script></body></html>"
+   },
+   "read": "got.join(' | ')",
+   "expect": "\"ready\" http://b.test frame true 0 \"\" | \"playing\" http://b.test frame true 0 \"\"",
+   "said": [
+    "b.test got go http://a.test"
+   ]
+  },
+  {
+   "name": "there and back",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(JSON.stringify(e.data)+' '+e.origin+' '+(e.source===parent)+' '+(e.source===top));e.source.postMessage({back:e.data},e.origin==='null'?'*':e.origin)}</script></body></html>"
+   },
+   "run": "f.contentWindow.postMessage({a:[1,'x',null,true]},'http://b.test')",
+   "read": "got.join(' | ')",
+   "expect": "{\"back\":{\"a\":[1,\"x\",null,true]}} http://b.test frame true 0 \"\"",
+   "said": [
+    "b.test {\"a\":[1,\"x\",null,true]} http://a.test true true"
+   ]
+  },
+  {
+   "name": "target origins",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data)}</script></body></html>"
+   },
+   "run": "var w=f.contentWindow;\n [['star','*'],['same as the frame','http://b.test'],['with a path','http://b.test/some/path?q#h'],['other','http://c.test'],['slash','/'],['https','https://b.test'],['port','http://b.test:81'],['port 80','http://b.test:80'],['upper','HTTP://B.TEST']].forEach(function(p){w.postMessage(p[0],p[1])});\n w.postMessage('options star',{targetOrigin:'*'});w.postMessage('options other',{targetOrigin:'http://c.test'});w.postMessage('options none',{});w.postMessage('nothing');w.postMessage('undefined',undefined)",
+   "read": "got.join(' | ')",
+   "expect": "",
+   "said": [
+    "b.test options star",
+    "b.test port 80",
+    "b.test same as the frame",
+    "b.test star",
+    "b.test upper",
+    "b.test with a path"
+   ]
+  },
+  {
+   "name": "target origins that are none",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data)}</script></body></html>"
+   },
+   "run": "window.names=['','b.test','nonsense','about:blank','data:text/html,x','null'].map(function(o){try{f.contentWindow.postMessage('x '+o,o);return 'sent'}catch(e){return e.name+(e instanceof DOMException)}})",
+   "read": "names.join()",
+   "expect": "SyntaxErrortrue,SyntaxErrortrue,SyntaxErrortrue,SyntaxErrortrue,SyntaxErrortrue,SyntaxErrortrue",
+   "said": []
+  },
+  {
+   "name": "data of many kinds",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){var d=e.data;say([d.m instanceof Map,d.s instanceof Set,d.d instanceof Date,d.r instanceof RegExp,d.u instanceof Uint8Array,d.e instanceof Error,d.b instanceof Blob,d.n===undefined&&'n' in d,Object.getPrototypeOf(d)===Object.prototype,d.self===d,String(d.big),d.u.join()].join())}</script></body></html>"
+   },
+   "run": "var d={m:new Map([[1,2]]),s:new Set([1]),d:new Date(5),r:/x/g,u:new Uint8Array([1,2]),e:new TypeError('t'),b:new Blob(['x']),n:undefined,big:12n};d.self=d;f.contentWindow.postMessage(d,'*')",
+   "read": "got.join(' | ')",
+   "expect": "",
+   "said": [
+    "b.test true,true,true,true,true,true,true,true,true,true,12,1,2"
+   ]
+  },
+  {
+   "name": "data that cannot be sent",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('got')}</script></body></html>"
+   },
+   "run": "window.names=[function(){},document.body,Symbol('x'),window,f.contentWindow,{a:function(){}},new WeakMap(),location,Promise.resolve()].map(function(v){try{f.contentWindow.postMessage(v,'*');return 'sent'}catch(e){return e.name+(e instanceof DOMException)}})",
+   "read": "names.join()",
+   "expect": "DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue,DataCloneErrortrue",
+   "said": []
+  },
+  {
+   "name": "a getter that throws",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('got')}</script></body></html>"
+   },
+   "run": "try{f.contentWindow.postMessage({get a(){throw 'mine'}},'*')}catch(e){window.seen=e}",
+   "read": "String(seen)",
+   "expect": "mine",
+   "said": []
+  },
+  {
+   "name": "the order of messages",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;var l=[];onmessage=function(e){l.push(e.data);if(l.length===6)say(l.join())}</script></body></html>"
+   },
+   "run": "for(var i=0;i<6;i++)f.contentWindow.postMessage(i,'*')",
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test 0,1,2,3,4,5"
+   ]
+  },
+  {
+   "name": "a message comes in a task of its own",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;var l=[];onmessage=function(e){l.push('m'+e.data);Promise.resolve().then(function(){l.push('j'+e.data)});if(e.data===2)setTimeout(function(){say(l.join())},20)}</script></body></html>"
+   },
+   "run": "f.contentWindow.postMessage(1,'*');f.contentWindow.postMessage(2,'*')",
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test m1,j1,m2,j2"
+   ]
+  },
+  {
+   "name": "the sender goes on first",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){parent.postMessage('back','*');say('sent')}</script></body></html>"
+   },
+   "run": "var l=window.l=['start'];addEventListener('message',function(){l.push('heard')});f.contentWindow.postMessage(1,'*');l.push('end')",
+   "read": "l.join()",
+   "expect": "start,end,heard",
+   "said": [
+    "b.test sent"
+   ]
+  },
+  {
+   "name": "a frame sends to itself",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say([e.origin,e.source===window,e.isTrusted].join())};postMessage('x','*')</script></body></html>"
+   },
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test http://b.test,true,true"
+   ]
+  },
+  {
+   "name": "from a frame to its own frame of a third site",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><body><iframe id=g src=http://c.test/g></iframe><script>SAY;onmessage=function(e){say(e.data+' '+e.origin+' '+(e.source===g.contentWindow)+(e.source===frames[0]));e.source.postMessage('down',e.origin)}</script>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data+' '+e.origin+' '+(e.source===parent)+(e.source===top));top.postMessage('to the top','http://a.test')};parent.postMessage('up','http://b.test')</script></body></html>"
+   },
+   "read": "got.map(function(g){return g}).join(' | ')+' '+(f.contentWindow.length)",
+   "expect": "\"to the top\" http://c.test other true 0 \"\" 1",
+   "said": [
+    "b.test up http://c.test truetrue",
+    "c.test down http://b.test truefalse"
+   ]
+  },
+  {
+   "name": "two frames of a page reach each other",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f name=one src=http://b.test/f></iframe><iframe id=g name=two src=http://c.test/g></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data+' '+e.origin+' '+(e.source===parent.frames[1])+(e.source===parent.two));e.source.postMessage('back','*')};</script></body></html>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data+' '+e.origin+' '+(e.source===parent.frames[0]))};onload=function(){setTimeout(function(){parent.frames[0].postMessage('hi','http://b.test')},50)}</script></body></html>"
+   },
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test hi http://c.test truetrue",
+    "c.test back http://b.test true"
+   ]
+  },
+  {
+   "name": "a sandboxed frame is null",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f sandbox=allow-scripts src=http://a.test/f></iframe></body></html>",
+    "http://a.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(JSON.stringify(e.data)+' '+e.origin+' '+(e.source===parent)+' '+(e.source===top));e.source.postMessage({back:e.data},e.origin==='null'?'*':e.origin)};parent.postMessage('up','http://a.test')</script></body></html>"
+   },
+   "run": "f.contentWindow.postMessage('star','*');f.contentWindow.postMessage('by its url','http://a.test')",
+   "read": "got.join(' | ')",
+   "expect": "\"up\" null frame true 0 \"\" | {\"back\":\"star\"} null frame true 0 \"\"",
+   "said": [
+    "a.test \"star\" http://a.test true true"
+   ]
+  },
+  {
+   "name": "a srcdoc frame is its page's",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f srcdoc=\"<script>onmessage=function(e){parent.postMessage([e.data,e.origin,e.source===parent],'http://a.test')}</script>\"></iframe></body></html>"
+   },
+   "run": "f.contentWindow.postMessage('x','http://a.test')",
+   "read": "got.join(' | ')",
+   "expect": "[\"x\",\"http://a.test\",true] http://a.test frame true 0 \"\"",
+   "said": []
+  },
+  {
+   "name": "a message sent before the frame's document is there",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>f.contentWindow.postMessage('early','*')</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data)}</script></body></html>"
+   },
+   "read": "'x'",
+   "expect": "x",
+   "said": []
+  },
+  {
+   "name": "a message to a frame that then goes elsewhere",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('b '+e.data)}</script></body></html>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('c '+e.data)}</script></body></html>"
+   },
+   "run": [
+    "f.contentWindow.postMessage('1','*');f.src='http://c.test/g'",
+    "f.contentWindow.postMessage('2','http://b.test');f.contentWindow.postMessage('3','http://c.test')"
+   ],
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test b 1",
+    "c.test c 3"
+   ]
+  },
+  {
+   "name": "the window stays the same when the frame goes elsewhere",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>var w=f.contentWindow,at=[];f.onload=function(){at.push(w===f.contentWindow)}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;parent.postMessage('b','*')</script></body></html>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;parent.postMessage('c','*')</script></body></html>"
+   },
+   "run": [
+    "f.src='http://c.test/g'"
+   ],
+   "read": "at.join()+' '+(w===f.contentWindow)+' '+got.join(' | ')",
+   "expect": "true,true true \"b\" http://b.test frame true 0 \"\" | \"c\" http://c.test frame true 0 \"\"",
+   "said": []
+  },
+  {
+   "name": "a message to a frame that left",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('b '+e.data)}</script></body></html>"
+   },
+   "run": "var w=f.contentWindow;w.postMessage('1','*');f.remove();window.r=[w.closed];try{w.postMessage('2','*');r.push('sent')}catch(e){r.push(e.name)}r.push(String(w.parent),String(w.top),w.length)",
+   "read": "r.join()",
+   "expect": "true,sent,null,null,0",
+   "said": []
+  },
+  {
+   "name": "a frame sends and is taken out",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>addEventListener('message',function(e){if(e.data==='bye'){window.src=e.source;f.remove();setTimeout(function(){window.r=[e.source===src,src.closed]},20)}})</script><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;parent.postMessage('bye','*');parent.postMessage('more','*')</script></body></html>"
+   },
+   "read": "r.join()+' '+got.join(' | ')",
+   "expect": "true,true ",
+   "said": []
+  },
+  {
+   "name": "a port goes across",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say('ports '+e.ports.length+' '+e.data);e.ports[0].onmessage=function(m){say('port '+m.data+' '+JSON.stringify(m.origin)+' '+m.source);e.ports[0].postMessage('over the port')}}</script></body></html>"
+   },
+   "run": "var ch=new MessageChannel();window.r=[];ch.port1.onmessage=function(e){r.push(e.data)};f.contentWindow.postMessage('take',  '*',[ch.port2]);ch.port1.postMessage('first')",
+   "read": "r.join()",
+   "expect": "over the port",
+   "said": [
+    "b.test port first \"\" null",
+    "b.test ports 1 take"
+   ]
+  },
+  {
+   "name": "a buffer is moved across",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;onmessage=function(e){say(e.data.byteLength)}</script></body></html>"
+   },
+   "run": "var b=new ArrayBuffer(8);f.contentWindow.postMessage(b,'*',[b]);window.r=b.byteLength",
+   "read": "r",
+   "expect": "0",
+   "said": [
+    "b.test 8"
+   ]
+  },
+  {
+   "name": "the members of a remote window",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "['window','self','location','close','closed','focus','blur','frames','length','top','opener','parent','postMessage','then','0','document','name','localStorage','navigator','eval','Object','secret','origin','constructor','__proto__','toString','valueOf','history','frameElement','onmessage','addEventListener'].map(function(n){return n+' '+t(function(){return f.contentWindow[n]})}).join('; ')",
+   "expect": "window [object Object]; self [object Object]; location [object Object]; close [object Function]; closed boolean:false; focus [object Function]; blur [object Function]; frames [object Object]; length number:0; top [object Window]; opener null; parent [object Window]; postMessage [object Function]; then undefined:undefined; 0 SecurityError here; document SecurityError here; name SecurityError here; localStorage SecurityError here; navigator SecurityError here; eval SecurityError here; Object SecurityError here; secret SecurityError here; origin SecurityError here; constructor SecurityError here; __proto__ SecurityError here; toString SecurityError here; valueOf SecurityError here; history SecurityError here; frameElement SecurityError here; onmessage SecurityError here; addEventListener SecurityError here",
+   "said": []
+  },
+  {
+   "name": "its symbols",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "[Symbol.toStringTag,Symbol.hasInstance,Symbol.isConcatSpreadable,Symbol.toPrimitive,Symbol.iterator,Symbol('x')].map(function(s){return String(s)+' '+t(function(){return f.contentWindow[s]})}).join('; ')",
+   "expect": "Symbol(Symbol.toStringTag) undefined:undefined; Symbol(Symbol.hasInstance) undefined:undefined; Symbol(Symbol.isConcatSpreadable) undefined:undefined; Symbol(Symbol.toPrimitive) SecurityError here; Symbol(Symbol.iterator) SecurityError here; Symbol(x) SecurityError here",
+   "said": []
+  },
+  {
+   "name": "what else can be done with it",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "var w=f.contentWindow;[['set',function(){w.x=1;return 1}],['set name',function(){w.name='n';return 1}],['set opener',function(){w.opener=null;return 1}],['set closed',function(){w.closed=1;return 1}],['set postMessage',function(){w.postMessage=1;return 1}],['strict set',function(){'use strict';w.x=1;return 1}],['delete',function(){return delete w.x}],['delete top',function(){return delete w.top}],['define',function(){return Object.defineProperty(w,'x',{value:1})}],['has',function(){return 'x' in w}],['has top',function(){return 'top' in w}],['has then',function(){return 'then' in w}],['keys',function(){return Object.keys(w).join()}],['names',function(){return Object.getOwnPropertyNames(w).join()}],['own keys',function(){return Reflect.ownKeys(w).map(String).join()}],['prototype',function(){return Object.getPrototypeOf(w)}],['set prototype',function(){return Reflect.setPrototypeOf(w,{})}],['set prototype null',function(){return Reflect.setPrototypeOf(w,null)}],['extensible',function(){return Object.isExtensible(w)}],['prevent',function(){return Reflect.preventExtensions(w)}],['freeze',function(){return Object.freeze(w)}],['tag',function(){return Object.prototype.toString.call(w)}],['string',function(){return String(w)}],['plus',function(){return w+''}],['json',function(){return JSON.stringify(w)}],['instanceof',function(){return w instanceof Window}],['instanceof Object',function(){return w instanceof Object}],['for in',function(){var l=[];for(var k in w)l.push(k);return l.join()}],['typeof',function(){return typeof w}],['equal',function(){return w===w.window&&w===w.self&&w===w.frames&&w!==window}],['call',function(){return w()}],['clone',function(){return structuredClone(w)}],['get by getter',function(){return Object.getOwnPropertyDescriptor(window,'document').get.call(w)}],['await',function(){return Promise.resolve(w)}]].map(function(p){return p[0]+' '+t(p[1])}).join('; ')",
+   "expect": "set SecurityError here; set name SecurityError here; set opener SecurityError here; set closed SecurityError here; set postMessage SecurityError here; strict set SecurityError here; delete SecurityError here; delete top SecurityError here; define SecurityError here; has SecurityError here; has top boolean:true; has then SecurityError here; keys string:; names string:window,self,location,closed,frames,length,top,opener,parent,blur,close,focus,postMessage,then; own keys string:window,self,location,closed,frames,length,top,opener,parent,blur,close,focus,postMessage,then,Symbol(Symbol.toStringTag),Symbol(Symbol.hasInstance),Symbol(Symbol.isConcatSpreadable); prototype null; set prototype SecurityError here; set prototype null SecurityError here; extensible boolean:true; prevent SecurityError here; freeze SecurityError here; tag string:[object Object]; string SecurityError here; plus SecurityError here; json SecurityError here; instanceof boolean:false; instanceof Object boolean:false; for in string:; typeof string:object; equal boolean:true; call TypeError type here; clone DataCloneError here; get by getter SecurityError here; await [object Promise]",
+   "said": []
+  },
+  {
+   "name": "its descriptors",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "['window','location','closed','length','top','postMessage','close','then','0','x',Symbol.toStringTag].map(function(n){try{var d=Object.getOwnPropertyDescriptor(f.contentWindow,n);return String(n)+' '+(d?Object.keys(d).map(function(k){return k+'='+(typeof d[k]==='function'?'function '+d[k].name+d[k].length:typeof d[k])}).join()+' '+d.enumerable+d.configurable+d.writable:d)}catch(e){return String(n)+' '+e.name}}).join('; ')",
+   "expect": "window get=function get window0,set=undefined,enumerable=boolean,configurable=boolean falsetrueundefined; location get=function get location0,set=function set location1,enumerable=boolean,configurable=boolean falsetrueundefined; closed get=function get closed0,set=undefined,enumerable=boolean,configurable=boolean falsetrueundefined; length get=function get length0,set=undefined,enumerable=boolean,configurable=boolean falsetrueundefined; top get=function get top0,set=undefined,enumerable=boolean,configurable=boolean falsetrueundefined; postMessage value=function postMessage1,writable=boolean,enumerable=boolean,configurable=boolean falsetruefalse; close value=function close0,writable=boolean,enumerable=boolean,configurable=boolean falsetruefalse; then value=undefined,writable=boolean,enumerable=boolean,configurable=boolean falsetruefalse; 0 SecurityError; x SecurityError; Symbol(Symbol.toStringTag) value=undefined,writable=boolean,enumerable=boolean,configurable=boolean falsetruefalse",
+   "said": []
+  },
+  {
+   "name": "its functions are the page's own",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "var w=f.contentWindow;[w.postMessage===w.postMessage,w.postMessage instanceof Function,w.close===window.close,w.postMessage.name,w.postMessage.length,t(function(){return w.postMessage.constructor('return 1')()}),t(function(){return w.postMessage.call(window,1,'*')}),t(function(){return (0,w.postMessage)(1,'*')}),t(function(){return w.postMessage()}),t(function(){return w.focus()}),t(function(){return w.blur()}),t(function(){return w.close()}),w.closed].join('; ')",
+   "expect": "true; true; false; postMessage; 1; number:1; undefined:undefined; undefined:undefined; TypeError type here; undefined:undefined; undefined:undefined; undefined:undefined; false",
+   "said": []
+  },
+  {
+   "name": "its location",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "var l=f.contentWindow.location;[l===f.contentWindow.location].concat(['href','replace','assign','reload','origin','host','hash','toString','then','ancestorOrigins','x'].map(function(n){return n+' '+t(function(){return l[n]})}),['set hash '+t(function(){l.hash='x';return 1}),'set x '+t(function(){l.x=1;return 1}),'keys '+t(function(){return Reflect.ownKeys(l).map(String).join()}),'prototype '+t(function(){return Object.getPrototypeOf(l)}),'tag '+Object.prototype.toString.call(l),'string '+t(function(){return String(l)})]).join('; ')",
+   "expect": "true; href SecurityError here; replace [object Function]; assign SecurityError here; reload SecurityError here; origin SecurityError here; host SecurityError here; hash SecurityError here; toString SecurityError here; then undefined:undefined; ancestorOrigins SecurityError here; x SecurityError here; set hash SecurityError here; set x SecurityError here; keys string:href,replace,then,Symbol(Symbol.toStringTag),Symbol(Symbol.hasInstance),Symbol(Symbol.isConcatSpreadable); prototype null; tag [object Object]; string SecurityError here",
+   "said": []
+  },
+  {
+   "name": "a page leads its frame elsewhere",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;say('b')</script></body></html>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;say('c '+document.referrer)</script></body></html>",
+    "http://c.test/h": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;say('h')</script></body></html>",
+    "http://a.test/r": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;say('r')</script></body></html>"
+   },
+   "run": [
+    "f.contentWindow.location='http://c.test/g'",
+    "f.contentWindow.location.href='http://c.test/h'",
+    "f.contentWindow.location.replace('/r')"
+   ],
+   "read": "f.src+' '+(f.contentDocument?f.contentDocument.URL:'none')",
+   "expect": "http://b.test/f http://a.test/r",
+   "said": [
+    "a.test r",
+    "b.test b",
+    "c.test c http://a.test/",
+    "c.test h"
+   ]
+  },
+  {
+   "name": "what a frame sees above it",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>var secret=1</script><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}};say(['parent','top','opener','frameElement'].map(function(n){return n+' '+t(function(){return window[n]})}).join('; '));say(['document','location','secret','f','name','length','closed','0','got'].map(function(n){return n+' '+t(function(){return parent[n]})}).join('; '));say([parent===top,parent===parent.window,parent[0]===window,parent.frames[0]===self,parent.length].join())</script></body></html>"
+   },
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test document SecurityError here; location [object Object]; secret SecurityError here; f SecurityError here; name SecurityError here; length number:1; closed boolean:false; 0 [object Window]; got SecurityError here",
+    "b.test parent [object Object]; top [object Object]; opener null; frameElement null",
+    "b.test true,true,true,true,1"
+   ]
+  },
+  {
+   "name": "named frames of a remote window",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><body><iframe name=inner src=http://c.test/g></iframe><iframe name=near src=/h></iframe><iframe name=document></iframe><iframe name=top></iframe><p id=para>",
+    "http://c.test/g": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>",
+    "http://b.test/h": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;</script></body></html>"
+   },
+   "read": "var w=f.contentWindow;[w.length,t(function(){return w.inner}),t(function(){return w.near}),t(function(){return w.inner===w[0]}),t(function(){return w.para}),t(function(){return w.document}),t(function(){return w.top===window}),t(function(){return w[4]}),t(function(){return w.inner.parent===w}),t(function(){return Reflect.ownKeys(w).map(String).join()})].join('; ')",
+   "expect": "4; [object Object]; [object Object]; boolean:true; SecurityError here; [object Object]; boolean:true; SecurityError here; boolean:true; string:0,1,2,3,window,self,location,closed,frames,length,top,opener,parent,blur,close,focus,postMessage,then,Symbol(Symbol.toStringTag),Symbol(Symbol.hasInstance),Symbol(Symbol.isConcatSpreadable)",
+   "said": []
+  },
+  {
+   "name": "a frame of the page's own origin inside another's",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><body><iframe name=home src=http://a.test/h></iframe>",
+    "http://a.test/h": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;function t(f){try{var v=f();return v===null?'null':typeof v==='object'||typeof v==='function'?Object.prototype.toString.call(v):typeof v+':'+String(v)}catch(e){return e.name+(e instanceof DOMException?' here':e instanceof TypeError?' type here':' elsewhere')}};var inner=5;say([t(function(){return top.got.length}),t(function(){return parent.document}),t(function(){return top.document.title})].join())</script></body></html>"
+   },
+   "read": "[t(function(){return f.contentWindow[0].inner}),t(function(){return f.contentWindow[0].document.title}),t(function(){return f.contentWindow.home.parent===f.contentWindow})].join('; ')",
+   "expect": "number:5; string:inner; boolean:true",
+   "said": [
+    "a.test number:0,SecurityError here,string:page"
+   ]
+  },
+  {
+   "name": "handlers and listeners for messages",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;var l=[];window.onmessage=function(e){l.push('on')};addEventListener('message',function(e){l.push('listener '+(e.target===window)+(e.currentTarget===window)+e.bubbles+e.cancelable+e.eventPhase+' '+e.constructor.name);say(l.join())})</script></body></html>"
+   },
+   "run": "f.contentWindow.postMessage(1,'*')",
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test on,listener truetruefalsefalse2 MessageEvent"
+   ]
+  },
+  {
+   "name": "a handler on the body",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><body onmessage=\"say('body '+event.data)\"><script>SAY</script>"
+   },
+   "run": "f.contentWindow.postMessage(1,'*')",
+   "read": "'x'",
+   "expect": "x",
+   "said": [
+    "b.test body 1"
+   ]
+  },
+  {
+   "name": "a message's source by eval and Function of the frame",
+   "routes": {
+    "http://a.test/": "<!DOCTYPE html><html><head><title>page</title></head><body><script>SAY;var got=[];addEventListener('message',function(e){got.push([JSON.stringify(e.data),e.origin,e.source===f.contentWindow?'frame':e.source===window?'self':e.source===null?'null':e.source===parent?'parent':'other',e.isTrusted,e.ports.length,JSON.stringify(e.lastEventId)].join(' '))})</script><iframe id=f src=http://b.test/f></iframe><script>function send(w){w.postMessage('called by another','*')}</script></body></html>",
+    "http://b.test/f": "<!DOCTYPE html><html><head><title>inner</title></head><body><script>SAY;var post=parent.postMessage;post.call(parent,'taken','*');setTimeout(function(){parent.postMessage('timer','*')});new Function('parent.postMessage(\"made\",\"*\")')()</script></body></html>"
+   },
+   "read": "got.join(' | ')",
+   "expect": "\"taken\" http://b.test frame true 0 \"\" | \"made\" http://b.test frame true 0 \"\" | \"timer\" http://b.test frame true 0 \"\"",
+   "said": []
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

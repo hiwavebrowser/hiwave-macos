@@ -148,6 +148,7 @@ fn layout_only_engine() -> Option<Engine> {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     Some(Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -935,6 +936,7 @@ fn test_layout_tree_from_document() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -1012,6 +1014,7 @@ fn br_inside_an_inline_is_hoisted_to_the_block_flow() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -1105,6 +1108,7 @@ fn test_focus_within_does_not_match_in_the_static_frame() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -1323,6 +1327,7 @@ fn test_sibling_combinators_and_positional_pseudo_classes() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -1422,6 +1427,7 @@ fn test_display_list_generation() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -1541,6 +1547,7 @@ fn test_em_font_size_absolutizes_against_parent() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -1624,6 +1631,7 @@ fn test_font_weight_numeric_and_relative_values_compute() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         

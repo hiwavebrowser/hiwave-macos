@@ -113,7 +113,6 @@ mod load_schedule;
 mod frame_checks;
 mod frame_load;
 mod frame_remote;
-use frame_checks::FrameAnswer;
 mod svg_computed;
 mod media;
 mod console_log;

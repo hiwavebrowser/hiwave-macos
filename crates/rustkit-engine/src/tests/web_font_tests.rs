@@ -175,6 +175,7 @@ pub(crate) fn test_engine() -> Option<LockedEngine> {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),

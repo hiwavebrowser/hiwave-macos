@@ -6,7 +6,6 @@
 //! - `<link rel="preconnect">` origin extraction.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use rustkit_css::{FontFaceRule, PropertyValue, Stylesheet};
 use rustkit_dom::{Document, Node, NodeType};
@@ -15,7 +14,7 @@ use rustkit_net::RequestDestination;
 use tracing::{debug, info, warn};
 use url::Url;
 
-use crate::{frame_checks, Engine, EngineViewId, RelayoutCause, SheetLink, SheetRequest, SubresourceReferrer, LIVE_FRAME_MS, LIVE_NETWORK_SLICE, MAX_FRAME_DEPTH};
+use crate::{Engine, EngineViewId, RelayoutCause, SheetLink, SheetRequest, SubresourceReferrer, LIVE_FRAME_MS, LIVE_NETWORK_SLICE};
 
 /// Vertical scroll-margin distance (in CSS px) within which `<img loading="lazy">` starts fetching.
 /// Matches Chrome's desktop fast-connection lazy-loading threshold (~1250 px).

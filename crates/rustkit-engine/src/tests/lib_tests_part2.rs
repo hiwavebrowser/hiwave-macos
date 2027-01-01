@@ -26,6 +26,7 @@ fn test_button_ua_display_inline_block_one_line() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -117,6 +118,7 @@ fn test_ruby_ua_display_inline() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         lctx: Rc::new(layout_ctx::LayoutCtx::default()),
@@ -225,6 +227,7 @@ fn test_word_break_and_line_break_reach_the_line_breaker() {
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
         let engine = Engine {
             live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+            turn_frame_ms: LIVE_FRAME_MS,
                 config: EngineConfig::default(),
             views: HashMap::new(),
             presenter: Some(Presenter::layout_only(compositor)),
@@ -333,6 +336,7 @@ fn test_ch_width_resolves_against_the_zero_glyph() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -419,6 +423,7 @@ fn test_bare_form_control_heights_match_chrome() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
@@ -511,6 +516,7 @@ fn test_collapsible_space_collapses_across_text_node_boundaries() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -599,6 +605,7 @@ fn test_inline_svg_is_a_sized_replaced_box_without_child_boxes() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -678,6 +685,7 @@ fn test_author_css_paints_inline_svg_children() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -735,6 +743,7 @@ fn author_svg_paints(html: &str) -> Vec<String> {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -939,6 +948,7 @@ fn test_inline_svg_paints_through_the_svg_cache() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         presenter: Some(Presenter::layout_only(compositor)),
@@ -1023,6 +1033,7 @@ fn test_line_height_inherits_from_html_through_body() {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = Engine {
         live_timer_cap: MAX_LIVE_TIMER_CALLBACKS,
+        turn_frame_ms: LIVE_FRAME_MS,
         config: EngineConfig::default(),
         views: HashMap::new(),
         
