@@ -241,6 +241,9 @@ fn the_inherited_animatable_properties_are_the_ones_a_child_takes() {
     let (mut wrong, mut checked) = (Vec::new(), 0);
     for property in properties() {
         let [index] = animations::prop_indices(&property)[..] else { continue };
+        if property == "text-decoration" {
+            continue; // The shorthand: only its colour moves, which is in the list by its own name.
+        }
         let mut set = initial.clone();
         engine.lctx.apply_style_property(&mut set, &property, sample(&property));
         let value = |style: &ComputedStyle| animations::prop_value(style, index);
