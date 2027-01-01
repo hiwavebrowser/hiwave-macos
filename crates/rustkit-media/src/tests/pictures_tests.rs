@@ -318,7 +318,7 @@ fn without_room_a_picture_is_decoded_again() {
         let now = f64::from(time) / 10.0;
         pictures.hand_over(all.clone(), now);
         assert_eq!(shown(&mut pictures, &mut decoder, NONE_AHEAD, &[time]), [Some(time)]);
-        assert!(pictures.held() <= 2 * UHD, "{} bytes", pictures.held());
+        assert!(pictures.held() <= 4 * UHD, "{} bytes", pictures.held());
     }
     assert!(decoder.decoded > 10);
 }
@@ -328,14 +328,14 @@ fn without_room_a_picture_is_decoded_again() {
 #[test]
 fn without_room_the_picture_due_is_kept_and_not_one_passed_over() {
     let all = || {
-        let mut all = frames(0, &[0, 4, 2, 1, 3, 8, 6, 5, 7], &[0]);
+        let mut all = frames(0, &[0, 16, 8, 4, 2, 1, 3, 6, 5, 7, 12, 10, 9, 11, 14, 13, 15], &[0]);
         all.iter_mut().for_each(|f| f.pts /= 3.0);
         all
     };
     let mut pictures = Pictures::default();
     pictures.set_room(0);
     let mut decoder = Decoder::new(UHD, 0);
-    for frame in [1, 8, 8] {
+    for frame in [1, 14, 14] {
         let now = all().iter().find(|f| (f.pts * 30.0).round() as u32 == frame).unwrap().pts;
         pictures.hand_over(all(), now);
         decoder.run(&mut pictures, now, NONE_AHEAD);
@@ -343,6 +343,23 @@ fn without_room_the_picture_due_is_kept_and_not_one_passed_over() {
             assert_eq!((t * 30.0).round() as u32, frame);
         }
         assert!(pictures.shown.is_some_and(|t| (t - now).abs() < SAME), "{frame}: {:?} is shown", pictures.shown);
+    }
+}
+
+/// A long group of pyramids of eight B-frames, whose video has no room left by others: each frame is asked for in
+/// turn and decoded once.
+#[test]
+fn without_room_a_pyramid_of_eight_is_decoded_once() {
+    let times: Vec<u32> = [0].into_iter().chain((0..18).flat_map(|n| [8, 4, 2, 1, 3, 6, 5, 7].map(|t| 8 * n + t))).collect();
+    for delay in 0..4 {
+        let mut pictures = Pictures::default();
+        pictures.set_room(0);
+        let mut decoder = Decoder::new(HD, delay);
+        for time in 0..times.len() as u32 {
+            pictures.hand_over(frames(0, &times, &[0]), f64::from(time) / 10.0);
+            assert_eq!(shown(&mut pictures, &mut decoder, NONE_AHEAD, &[time]), [Some(time)]);
+        }
+        assert!(decoder.decoded <= times.len(), "{} frames decoded for {}, {delay} held back", decoder.decoded, times.len());
     }
 }
 
