@@ -768,8 +768,8 @@ mod tests {
             }
             Ok(self.saved.clone())
         }
-        fn set(&self, _: &Partition, key: &str, value: &Arc<str>, _: bool) {
-            self.changes.lock().unwrap().push(format!("set {key}={value}"));
+        fn set(&self, _: &Partition, key: &str, value: &Arc<str>, added: bool) {
+            self.changes.lock().unwrap().push(format!("{} {key}={value}", if added { "add" } else { "set" }));
         }
         fn remove(&self, _: &Partition, key: &str) {
             self.changes.lock().unwrap().push(format!("remove {key}"));
@@ -855,6 +855,39 @@ mod tests {
         assert!(matches!(op(&shared, Area::Local, &page, "get", Some("x"), None), Answer::Value(None)), "memory still works");
     }
 
+    /// What the disk hears when a page sets `keys` in turn and takes each back.
+    fn heard(disk: &FakeDisk, shared: &Mutex<Store>, page: &Partition, keys: &[&str]) -> Vec<String> {
+        for key in keys {
+            op(shared, Area::Local, page, "set", Some(key), Some("1"));
+            op(shared, Area::Local, page, "remove", Some(key), None);
+        }
+        std::mem::take(&mut *disk.changes.lock().unwrap())
+    }
+
+    /// A key is called new to the file only when everything the file has of the area is in memory.
+    #[test]
+    fn a_key_is_new_to_the_file_only_in_an_area_read_whole() {
+        let page = p("https://a.test", "https://a.test");
+        let saved = |rows: &[(&str, usize)]| -> Vec<(String, String)> { rows.iter().map(|(key, size)| (key.to_string(), "x".repeat(*size))).collect() };
+        let disk = Arc::new(FakeDisk { saved: saved(&[("k", 1)]), ..Default::default() });
+        let shared = store_on(disk.clone());
+        assert_eq!(heard(&disk, &shared, &page, &["k", "n"]), ["set k=1", "remove k", "add n=1", "remove n"]);
+        op(&shared, Area::Local, &page, "set", Some("m"), Some("1"));
+        op(&shared, Area::Local, &page, "clear", None, None);
+        assert_eq!(heard(&disk, &shared, &page, &["n"]), ["add m=1", "clear", "add n=1", "remove n"]);
+
+        // A row past the quota stays in the file only.
+        let disk = Arc::new(FakeDisk { saved: saved(&[("k", 1), ("big", QUOTA_BYTES / 2)]), ..Default::default() });
+        assert_eq!(heard(&disk, &store_on(disk.clone()), &page, &["big"]), ["set big=1", "remove big"]);
+
+        // An area that was there before the file was.
+        let shared = Mutex::new(Store::default());
+        op(&shared, Area::Local, &page, "length", None, None);
+        let disk = Arc::new(FakeDisk { saved: saved(&[("k", 1)]), ..Default::default() });
+        lock(&shared).disk = Some(disk.clone());
+        assert_eq!(heard(&disk, &shared, &page, &["k"]), ["set k=1", "remove k"]);
+    }
+
     #[test]
     fn a_failed_clear_of_all_site_data_is_reported() {
         let disk = Arc::new(FakeDisk { fail_clears: true, ..Default::default() });
@@ -930,6 +963,32 @@ mod tests {
         set_dir_in(&third, Some(&dir.0)).unwrap();
         assert_eq!(get_in(&third, &site, "k").as_deref(), Some("saved"));
         assert_eq!(get_in(&third, &site, "late").as_deref(), Some("meanwhile"), "the takeover did not save what pages wrote");
+    }
+
+    /// Taken over late, the file can hold more than one quota: a row memory has no room for goes when its key does.
+    #[test]
+    fn a_key_removed_after_a_late_takeover_stays_removed() {
+        let dir = TempProfile::new("full");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let large = "x".repeat(QUOTA_BYTES / 2 - 100);
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        (0..50).for_each(|n| set_in(&first, &site, &format!("k{n}"), &large[..large.len() / 51]));
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        set_in(&second, &site, "large", &large);
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        for n in 0..50 {
+            let key = format!("k{n}");
+            assert_eq!(get_in(&second, &site, &key), None, "no room");
+            op(&second, Area::Local, &site, "set", Some(&key), Some(""));
+            op(&second, Area::Local, &site, "remove", Some(&key), None);
+        }
+        set_dir_in(&second, None).unwrap();
+        let file = LocalStore::open(&dir.0).unwrap();
+        let keys: Vec<String> = file.load(&site).unwrap().into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, ["large"]);
     }
 
     #[test]

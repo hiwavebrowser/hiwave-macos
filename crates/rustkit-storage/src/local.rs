@@ -25,6 +25,9 @@ const SCHEMA_VERSION: i64 = 1;
 /// How long a read waits for the writer thread before it gives up (a full disk, a lock another
 /// process holds): the page gets an empty area and a logged error, never a hang.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many operations are written in one transaction.
+#[cfg_attr(not(test), allow(dead_code))]
+const PIECE: usize = 512;
 
 /// Why the store cannot be used. The file is left exactly as it was: user data is never deleted
 /// or moved aside without the user asking.
@@ -401,6 +404,7 @@ mod tests {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (state >> 16) % below
         };
+        refuses_bad(dir.path());
         let mut store = LocalStore::open(dir.path()).unwrap();
         for n in 0..6000 {
             let at = next(2) as usize;
@@ -424,7 +428,8 @@ mod tests {
                     drop(store);
                     store = LocalStore::open(dir.path()).unwrap();
                 }
-                (5..80, Some(place)) => {
+                (5, _) => fails(&store, site),
+                (6..80, Some(place)) => {
                     store.remove(site, &key);
                     area.remove(place);
                 }
@@ -433,7 +438,12 @@ mod tests {
                     area[place].1 = n.to_string();
                 }
                 (_, None) => {
-                    store.add(site, &key, n.to_string());
+                    // Who does not know whether the file has the key says `set`.
+                    if next(3) == 0 {
+                        store.set(site, &key, n.to_string());
+                    } else {
+                        store.add(site, &key, n.to_string());
+                    }
                     area.push((key, n.to_string()));
                 }
             }
@@ -441,6 +451,70 @@ mod tests {
         drop(store);
         let store = LocalStore::open(dir.path()).unwrap();
         assert_eq!(sites.map(|site| store.load(&site).unwrap()), areas);
+    }
+
+    /// The profile's file refuses a write of the key `bad`.
+    fn refuses_bad(dir: &Path) {
+        drop(LocalStore::open(dir).unwrap());
+        let trigger = "CREATE TRIGGER no BEFORE INSERT ON items WHEN new.key = 'bad' BEGIN SELECT RAISE(ABORT, 'no'); END";
+        Connection::open(dir.join(FILE)).unwrap().execute_batch(trigger).unwrap();
+    }
+
+    /// A write that fails, alone in its piece. A flush in that piece has no answer, the next one comes after it.
+    fn fails(store: &LocalStore, site: &Partition) {
+        store.flush(FLUSH);
+        store.add(site, "bad", "v");
+        store.flush(FLUSH);
+        assert!(store.flush(FLUSH) && !store.healthy());
+    }
+
+    /// Have a writer do what `fill` leaves waiting and then close.
+    fn write_and_close(dir: &Path, fill: impl FnOnce(&Waiting)) -> bool {
+        let waiting = Waiting::default();
+        fill(&waiting);
+        let (reply, done) = mpsc::channel();
+        assert!(waiting.push(Op::Close(reply)));
+        let conn = connect(&dir.join(FILE)).unwrap();
+        std::thread::spawn(move || run(conn, &waiting, Arc::new(AtomicBool::new(true))));
+        done.recv_timeout(FLUSH).is_ok()
+    }
+
+    /// What waits when the store closes is written in pieces; one that fails takes neither the others nor the close
+    /// with it.
+    #[test]
+    fn a_write_that_fails_costs_its_piece_and_the_file_still_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = partition("https://a.test", "https://a.test");
+        refuses_bad(dir.path());
+        let keys = |keys: std::ops::Range<usize>| keys.map(|n| format!("k{n}"));
+        assert!(write_and_close(dir.path(), |waiting| {
+            keys(0..PIECE + 9).for_each(|key| waiting.set(&p, &key, "v".into(), true));
+            waiting.set(&p, "bad", "v".into(), true);
+        }));
+        let store = LocalStore::open(dir.path()).expect("the lock is free");
+        let kept: Vec<String> = store.load(&p).unwrap().into_iter().map(|(key, _)| key).collect();
+        assert!(kept.into_iter().eq(keys(0..PIECE)), "the piece before the one that failed");
+    }
+
+    /// Once a write has failed the file may hold what was removed: a key new to the area is not new to the file.
+    #[test]
+    fn what_is_written_after_a_failed_write_is_in_the_file_as_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = partition("https://a.test", "https://a.test");
+        refuses_bad(dir.path());
+        let store = LocalStore::open(dir.path()).unwrap();
+        let keys: Vec<String> = (0..300).map(|n| format!("k{n}")).collect();
+        keys.iter().for_each(|key| store.set(&p, key, "old"));
+        assert!(store.flush(FLUSH));
+        fails(&store, &p);
+        for key in &keys {
+            store.add(&p, key, "new");
+            store.remove(&p, key);
+        }
+        store.add(&p, "last", "new");
+        drop(store);
+        let store = LocalStore::open(dir.path()).unwrap();
+        assert!(store.load(&p).unwrap() == [("last".to_string(), "new".to_string())], "a removed key is still there");
     }
 
     #[test]
