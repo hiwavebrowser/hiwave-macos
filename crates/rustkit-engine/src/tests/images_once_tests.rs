@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{Engine, EngineConfig};
-use rustkit_layout::{Color, DisplayCommand, Rect};
+use rustkit_layout::{DisplayCommand, Rect};
 
 const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGM4wcAARwzEcQBRwwyB7RhOggAAAABJRU5ErkJggg==";
 const BLUE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNgYDiBhIjiAAA4wwyBGwNoGQAAAABJRU5ErkJggg==";
@@ -19,7 +19,7 @@ fn list(urls: &[&str]) -> Arc<DisplayList> {
         object_position_offset: (0.0, 0.0),
         content_box: rect,
         opacity: 1.0,
-        current_color: Color::new(0, 0, 0, 1.0),
+        current_color: rustkit_css::Color::BLACK,
     };
     let mut list = DisplayList::new();
     list.commands = urls.iter().map(image).collect::<Vec<_>>().into();
