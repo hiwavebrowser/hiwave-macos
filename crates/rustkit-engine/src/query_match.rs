@@ -24,7 +24,7 @@ impl SelectorMatcher {
         checked: &HashMap<usize, bool>,
         focus_lay: Option<&Rc<layout_ctx::ViewLayout>>,
     ) -> Option<bool> {
-        let selector = selector.trim();
+        let selector = selector_syntax::trim(selector);
         let query = Self::query_selector_prepared(selector);
         if selector.is_empty() || !query.valid {
             return None;

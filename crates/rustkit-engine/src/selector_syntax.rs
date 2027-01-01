@@ -12,6 +12,15 @@ pub(crate) fn is_selector_list(text: &str) -> bool {
     parser.list(Within::default()) && parser.next == Token::End
 }
 
+/// `text` without the white space around it. One that a backslash at the end escapes stays.
+pub(crate) fn trim(text: &str) -> &str {
+    let text = text.trim_start_matches(is_space);
+    let end = text.trim_end_matches(is_space).len();
+    let backslashes = text[..end].bytes().rev().take_while(|b| *b == b'\\').count();
+    let escaped = if backslashes % 2 == 1 { text[end..].chars().next().map_or(0, char::len_utf8) } else { 0 };
+    &text[..end + escaped]
+}
+
 #[derive(Clone, PartialEq)]
 enum Token<'a> {
     Ident(Cow<'a, str>),
@@ -20,8 +29,8 @@ enum Token<'a> {
     /// `#` and what follows; whether that is an identifier.
     Hash(bool),
     Text,
-    /// A number, with its unit or `%`.
-    Number(&'a str),
+    /// A number, and its unit or `%`.
+    Number(&'a str, Cow<'a, str>),
     Space,
     Char(char),
     /// What no selector has in it: a string that a line's end breaks off, `-->` and `<!--`.
@@ -67,6 +76,17 @@ const SCROLL_BAR: [&str; 15] = [
     "hover", "active", "enabled", "disabled", "window-inactive", "horizontal", "vertical", "decrement", "increment", "start", "end", "double-button",
     "single-button", "no-button", "corner-present",
 ];
+/// Those without arguments; `:before` and the like are elements.
+const CLASSES: [&str; 70] = [
+    "-internal-autofill-previewed", "-webkit-any-link", "-webkit-autofill", "-webkit-drag", "-webkit-full-page-media", "-webkit-full-screen",
+    "-webkit-full-screen-ancestor", "active", "active-view-transition", "any-link", "autofill", "checked", "corner-present", "current", "decrement",
+    "default", "defined", "disabled", "double-button", "empty", "enabled", "end", "first-child", "first-of-type", "focus", "focus-visible",
+    "focus-within", "fullscreen", "future", "horizontal", "host", "hover", "in-range", "increment", "indeterminate", "interest-source",
+    "interest-target", "invalid", "last-child", "last-of-type", "link", "modal", "no-button", "only-child", "only-of-type", "open", "optional",
+    "out-of-range", "past", "picture-in-picture", "placeholder-shown", "popover-open", "read-only", "read-write", "required", "root", "scope",
+    "single-button", "start", "target", "target-after", "target-before", "target-current", "user-invalid", "user-valid", "valid", "vertical",
+    "visited", "window-inactive", "xr-overlay",
+];
 const STRUCTURE: [&str; 15] = [
     "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type", "nth-child", "nth-last-child", "nth-of-type",
     "nth-last-of-type", "empty", "root", "scope", "has", "host",
@@ -92,7 +112,10 @@ impl After {
         match (self, of) {
             (After::Element, _) => !matches!(name, "part" | "slotted"),
             (_, "column") => name == "scroll-marker",
-            (After::Never, _) => matches!(name, "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "backdrop"),
+            (After::Never, _) => matches!(
+                name,
+                "before" | "after" | "marker" | "placeholder" | "file-selector-button" | "backdrop" | "permission-icon" | "interest-hint" | "checkmark" | "picker-icon"
+            ),
             (_, "before" | "after") => name == "marker",
             _ => false,
         }
@@ -290,17 +313,11 @@ impl<'a> Parser<'a> {
         Some(Some((after, name)))
     }
 
-    /// The pseudo-class `name`, up to the end of its arguments. Which names there are is not asked here.
+    /// The pseudo-class `name`, up to the end of its arguments.
     fn class(&mut self, name: &str, function: bool, place: Option<After>, within: Within) -> bool {
         let inner = Within { no_elements: true, in_has: within.in_has, ..Within::default() };
-        let arguments = matches!(
-            name,
-            "not" | "is" | "where" | "-webkit-any" | "has" | "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" | "host-context"
-                | "lang" | "dir" | "state" | "active-view-transition-type"
-        );
         if !function {
-            // The engine knows these four of Selectors 4, which Chrome does not take yet.
-            return !arguments && !matches!(name, "playing" | "paused" | "muted" | "target-within");
+            return CLASSES.contains(&name);
         }
         match name {
             "is" | "where" => self.forgiving(),
@@ -362,12 +379,12 @@ impl<'a> Parser<'a> {
         }
         Some(match name {
             "before" | "after" | "first-line" | "first-letter" | "marker" | "placeholder" | "backdrop" | "view-transition" | "spelling-error" | "grammar-error"
-            | "target-text" | "checkmark" | "picker-icon" | "interest-hint" | "permission-icon" => After::Only(""),
+            | "target-text" | "checkmark" | "picker-icon" | "interest-hint" => After::Only(""),
             "column" => After::Never,
             "selection" => After::Only("window-inactive"),
             "search-text" => After::Only("current"),
             "cue" | "file-selector-button" => After::UserAction,
-            "details-content" => After::Element,
+            "details-content" | "permission-icon" => After::Element,
             "scroll-marker" => After::ScrollMarker,
             "scroll-marker-group" => After::ScrollMarkers,
             "-webkit-scrollbar" | "-webkit-scrollbar-button" | "-webkit-scrollbar-corner" | "-webkit-scrollbar-thumb" | "-webkit-scrollbar-track"
@@ -425,36 +442,96 @@ impl<'a> Parser<'a> {
         self.ident().is_some_and(|name| sides.iter().any(|side| name.eq_ignore_ascii_case(side)))
     }
 
-    /// `*`, `a`, `a.b` or `.a`.
+    /// `*`, `a`, `a.b`, `a .b` or `.a`.
     fn transition(&mut self) -> bool {
         self.space();
-        let mut some = self.eat('*') || self.ident().is_some();
+        let any = self.eat('*');
+        let named = !any && matches!(self.next, Token::Ident(_));
+        if named && !self.custom_ident() {
+            return false;
+        }
+        if named {
+            self.space();
+        }
+        let mut some = any || named;
         while self.eat('.') {
-            if self.ident().is_none() {
+            if !self.custom_ident() {
                 return false;
             }
+            self.space();
             some = true;
         }
         some
     }
 
+    /// A name that is none of CSS's own words.
+    fn custom_ident(&mut self) -> bool {
+        const WORDS: [&str; 6] = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
+        self.ident().is_some_and(|name| !WORDS.iter().any(|word| name.eq_ignore_ascii_case(word)))
+    }
+
     /// `An+B`, and `of` a list when the class takes one.
     fn nth(&mut self, of: Option<Within>) -> bool {
-        let mut text = String::new();
-        loop {
-            match &self.next {
-                Token::Ident(name) if &**name == "of" && text.ends_with(' ') => break,
-                Token::Ident(name) => text.push_str(name),
-                Token::Number(number) => text.push_str(number),
-                Token::Char(c @ ('+' | '-')) => text.push(*c),
-                Token::Space => text.push(' '),
-                Token::End | Token::Char(')') => return is_nth(text.trim()),
-                _ => return false,
-            }
-            self.advance();
+        self.space();
+        if !self.an_b() {
+            return false;
         }
+        self.space();
+        match &self.next {
+            Token::End | Token::Char(')') => true,
+            Token::Ident(name) if name == "of" => {
+                self.advance();
+                of.is_some_and(|within| self.list(within))
+            }
+            _ => false,
+        }
+    }
+
+    /// `An+B` (CSS Syntax §6), by its tokens: `odd`, `3`, `-n + 2`. Spaces are around the second sign only.
+    fn an_b(&mut self) -> bool {
+        let plus = self.eat('+');
+        let step = match &self.next {
+            Token::Number(number, unit) if !plus && is_integer(number) => unit.to_ascii_lowercase(),
+            Token::Ident(name) => {
+                let name = name.to_ascii_lowercase();
+                match name.strip_prefix('-') {
+                    Some(rest) if !plus => rest.to_owned(),
+                    _ if !plus && matches!(name.as_str(), "odd" | "even") => String::new(),
+                    _ => name,
+                }
+            }
+            _ => return false,
+        };
         self.advance();
-        is_nth(text.trim()) && of.is_some_and(|within| self.list(within))
+        if step.is_empty() {
+            return true;
+        }
+        let Some(rest) = step.strip_prefix('n') else { return false };
+        if let Some(offset) = rest.strip_prefix('-') {
+            self.space();
+            return if offset.is_empty() { self.digits() } else { is_digits(offset) };
+        }
+        self.space();
+        match &self.next {
+            Token::Number(number, unit) if number.starts_with(['+', '-']) => {
+                let fits = unit.is_empty() && is_integer(number);
+                self.advance();
+                rest.is_empty() && fits
+            }
+            Token::Char('+' | '-') => {
+                self.advance();
+                self.space();
+                rest.is_empty() && self.digits()
+            }
+            _ => rest.is_empty(),
+        }
+    }
+
+    /// A number of digits only.
+    fn digits(&mut self) -> bool {
+        let fits = matches!(&self.next, Token::Number(number, unit) if is_digits(number) && unit.is_empty());
+        self.advance();
+        fits
     }
 
     // ---- tokens ----
@@ -477,13 +554,16 @@ impl<'a> Parser<'a> {
             if all[end..].starts_with('.') && digits(&all[end + 1..]) > 0 {
                 end += 1 + digits(&all[end + 1..]);
             }
-            self.rest = &all[end..];
-            if starts_ident(self.rest) {
-                self.name();
-            } else if let Some(rest) = self.rest.strip_prefix('%') {
-                self.rest = rest;
+            let (number, rest) = all.split_at(end);
+            self.rest = rest;
+            let mut unit = Cow::Borrowed("");
+            if starts_ident(rest) {
+                unit = self.name();
+            } else if let Some(after) = rest.strip_prefix('%') {
+                self.rest = after;
+                unit = Cow::Borrowed("%");
             }
-            return Token::Number(&all[..all.len() - self.rest.len()]);
+            return Token::Number(number, unit);
         }
         if let Some(rest) = all.strip_prefix("-->").or_else(|| all.strip_prefix("<!--")) {
             self.rest = rest;
@@ -566,7 +646,8 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn is_space(c: char) -> bool {
+/// The white space of CSS: not a vertical tab or a no-break space, which are no space there.
+pub(crate) fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}')
 }
 
@@ -593,17 +674,12 @@ fn starts_number(text: &str) -> bool {
     text.strip_prefix('.').unwrap_or(text).starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// `An+B` (CSS Syntax §6): `odd`, `3`, `-n + 2`. Spaces are around the second sign only.
-fn is_nth(text: &str) -> bool {
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    if text.eq_ignore_ascii_case("odd") || text.eq_ignore_ascii_case("even") {
-        return true;
-    }
-    let text = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let Some((step, offset)) = text.split_once(['n', 'N']) else { return digits(text) };
-    let offset = offset.trim_start_matches(is_space);
-    let signed = offset.strip_prefix(['+', '-']).map(|rest| digits(rest.trim_start_matches(is_space)));
-    (step.is_empty() || digits(step)) && (offset.is_empty() || signed == Some(true))
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_integer(number: &str) -> bool {
+    is_digits(number.strip_prefix(['+', '-']).unwrap_or(number))
 }
 
 /// How many tokens `text` has.
