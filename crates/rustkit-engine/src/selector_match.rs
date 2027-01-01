@@ -7,6 +7,12 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SelectorMatcher;
 
+/// A compound as it is matched: `*|p` is a `p` of any namespace, which is what `p` is here too.
+fn compound_of(text: &str) -> String {
+    let text = selector_syntax::trim(text);
+    text.strip_prefix("*|").filter(|rest| !rest.is_empty()).unwrap_or(text).to_string()
+}
+
 impl SelectorMatcher {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn node_matches_prepared_inner(
@@ -130,7 +136,7 @@ impl SelectorMatcher {
         siblings_before: &[SiblingKey],
         sib: SiblingContext,
     ) -> bool {
-        let prepared = SelectorMatcher.prepared_selector(selector.trim());
+        let prepared = SelectorMatcher.prepared_selector(selector_syntax::trim(selector));
         SelectorMatcher.selector_matches_prepared(
             &prepared,
             tag_name,
@@ -345,7 +351,7 @@ impl SelectorMatcher {
                     return PreparedSelector::List(
                         members
                             .into_iter()
-                            .map(|m| self.prepared_selector(m.trim()))
+                            .map(|m| self.prepared_selector(selector_syntax::trim(m)))
                             .collect(),
                     );
                 }
@@ -425,7 +431,10 @@ impl SelectorMatcher {
         while let Some(c) = chars.next() {
             if in_quotes {
                 current.push(c);
-                if c == quote_char {
+                if c == '\\' {
+                    // An escaped quote is part of the string.
+                    current.extend(chars.next());
+                } else if c == quote_char {
                     in_quotes = false;
                 }
                 continue;
@@ -472,20 +481,34 @@ impl SelectorMatcher {
                 continue;
             }
 
+            // An escape: what it makes is part of a name, a space or `>` too. A hex one has its space with it.
+            if c == '\\' {
+                current.push(c);
+                let mut digits = 0;
+                while digits < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
+                    current.extend(chars.next());
+                    digits += 1;
+                }
+                if digits == 0 || chars.peek().is_some_and(|c| selector_syntax::is_space(*c)) {
+                    current.extend(chars.next());
+                }
+                continue;
+            }
+
             // Check for combinators
             if c == '>' || c == '+' || c == '~' {
-                if !current.trim().is_empty() {
-                    tokens.push((current.trim().to_string(), c.to_string()));
+                if !selector_syntax::trim(&current).is_empty() {
+                    tokens.push((compound_of(&current), c.to_string()));
                     current = String::new();
                 }
                 continue;
             }
 
-            if c.is_whitespace() {
+            if selector_syntax::is_space(c) {
                 // Could be a descendant combinator or just whitespace around other combinators
-                if !current.trim().is_empty() {
+                if !selector_syntax::trim(&current).is_empty() {
                     // Peek ahead to see if there's a combinator
-                    while chars.peek().map(|c| c.is_whitespace()).unwrap_or(false) {
+                    while chars.peek().map(|c| selector_syntax::is_space(*c)).unwrap_or(false) {
                         chars.next();
                     }
 
@@ -493,15 +516,9 @@ impl SelectorMatcher {
                         if next == '>' || next == '+' || next == '~' {
                             // Don't push yet - the actual combinator character will be handled
                             // when we process it. Keep current intact for the combinator handler.
-                        } else if next.is_alphanumeric()
-                            || next == '.'
-                            || next == '#'
-                            || next == '['
-                            || next == ':'
-                            || next == '*'
-                        {
+                        } else {
                             // Descendant combinator (space between selectors)
-                            tokens.push((current.trim().to_string(), " ".to_string()));
+                            tokens.push((compound_of(&current), " ".to_string()));
                             current = String::new();
                         }
                     }
@@ -513,8 +530,8 @@ impl SelectorMatcher {
         }
 
         // Add the last token with empty combinator
-        if !current.trim().is_empty() {
-            tokens.push((current.trim().to_string(), String::new()));
+        if !selector_syntax::trim(&current).is_empty() {
+            tokens.push((compound_of(&current), String::new()));
         }
 
         tokens
@@ -572,7 +589,7 @@ impl SelectorMatcher {
         // Check tag name (if specified). The universal selector with more
         // after it (`*:focus`, `*:hover`, `*.a`) names none: it matched no
         // element at all (CH2.E22, an R1 hold on #954).
-        if !tag_part.is_empty() && tag_part != "*" && !tag_part.eq_ignore_ascii_case(tag_name) {
+        if !tag_part.is_empty() && tag_part != "*" && !css_ident(tag_part).eq_ignore_ascii_case(tag_name) {
             return false;
         }
 
@@ -649,10 +666,10 @@ impl SelectorMatcher {
         let attr_name = SelectorMatcher::attr_selector_name(attr_selector);
         match Self::attr_selector_test(attr_selector) {
             Some((op, attr_value)) => attributes
-                .get(attr_name)
+                .get(&*attr_name)
                 .is_some_and(|el_attr| Self::attr_test_passes(op, &attr_value, el_attr)),
             // Just [attr] - check presence
-            None => attributes.contains_key(attr_name),
+            None => attributes.contains_key(&*attr_name),
         }
     }
 
@@ -701,13 +718,14 @@ impl SelectorMatcher {
                 let token = rustkit_css::css_ident(&rest[..token_end]);
                 let value = match token {
                     Cow::Borrowed(t) => rustkit_css::css_string_value(t),
-                    Cow::Owned(t) => Cow::Owned(rustkit_css::css_string_value(&t).into_owned()),
+                    // Its escapes are resolved already: a backslash in it is the value's own.
+                    resolved => resolved,
                 };
                 (value, rest[token_end..].trim())
             }
         };
         let op = match flag {
-            "" if rustkit_dom::value_ignores_case(Self::attr_selector_name(attr_selector)) => Self::ATTR_OPERATORS_I[at],
+            "" if rustkit_dom::value_ignores_case(&Self::attr_selector_name(attr_selector)) => Self::ATTR_OPERATORS_I[at],
             "" => Self::ATTR_OPERATORS[at],
             "i" | "I" => Self::ATTR_OPERATORS_I[at],
             _ => Self::ATTR_INVALID_FLAG,
@@ -738,7 +756,7 @@ impl SelectorMatcher {
     pub(crate) fn ident_end(s: &str) -> usize {
         let mut chars = s.char_indices().peekable();
         while let Some((i, c)) = chars.next() {
-            if c.is_whitespace() {
+            if selector_syntax::is_space(c) {
                 return i;
             }
             if c != '\\' {
@@ -750,7 +768,7 @@ impl SelectorMatcher {
                 digits += 1;
             }
             if digits > 0 {
-                if chars.peek().is_some_and(|(_, d)| d.is_whitespace()) {
+                if chars.peek().is_some_and(|(_, d)| selector_syntax::is_space(*d)) {
                     chars.next();
                 }
             } else {
@@ -817,10 +835,8 @@ impl SelectorMatcher {
     /// The attribute an `[...]` selector looks up. Every form, with or
     /// without an operator, fails on an element that lacks it, which is
     /// what lets the rule index file attribute-first rules under it.
-    pub(crate) fn attr_selector_name(attr_selector: &str) -> &str {
-        Self::attr_operator(attr_selector)
-            .map_or(attr_selector, |(start, _)| &attr_selector[..start])
-            .trim()
+    pub(crate) fn attr_selector_name(attr_selector: &str) -> Cow<'_, str> {
+        css_ident(Self::attr_operator(attr_selector).map_or(attr_selector, |(start, _)| &attr_selector[..start]).trim())
     }
 
     /// Parse a pseudo-class, returning (name, optional_arg, chars_consumed).
@@ -1060,7 +1076,7 @@ impl SelectorMatcher {
                         // relative selector list and does not nest.
                         let has = name_l == "has";
                         if has && forgiving_depth == 0 {
-                            let empty = chars[end + 1..].iter().find(|c| !c.is_whitespace()) == Some(&')');
+                            let empty = chars[end + 1..].iter().find(|c| !selector_syntax::is_space(**c)) == Some(&')');
                             if empty || has_parens.contains(&true) {
                                 return false;
                             }
@@ -1114,7 +1130,7 @@ impl SelectorMatcher {
                 '(' => depth += 1,
                 ')' => depth -= 1,
                 ',' if depth == 0 && !in_brackets => {
-                    let part = selector[start..i].trim();
+                    let part = selector_syntax::trim(&selector[start..i]);
                     if !part.is_empty() {
                         out.push(part);
                     }
@@ -1123,7 +1139,7 @@ impl SelectorMatcher {
                 _ => {}
             }
         }
-        let part = selector[start..].trim();
+        let part = selector_syntax::trim(&selector[start..]);
         if !part.is_empty() {
             out.push(part);
         }
@@ -1144,7 +1160,7 @@ impl SelectorMatcher {
     ) -> bool {
         SelectorMatcher::split_top_level_commas(list).into_iter().any(|member| {
             if SelectorMatcher::selector_has_combinator(member) {
-                let prepared = SelectorMatcher.prepared_selector(member.trim());
+                let prepared = SelectorMatcher.prepared_selector(selector_syntax::trim(member));
                 return SelectorMatcher.selector_matches_prepared(&prepared, tag_name, attributes, &[], &[], sib);
             }
             SelectorMatcher.simple_selector_matches_with_pseudo(member, tag_name, attributes, sib)
@@ -1394,7 +1410,7 @@ impl SelectorMatcher {
         let mut specs: Vec<_> = members
             .iter()
             .enumerate()
-            .map(|(i, m)| (i, self.selector_specificity(m.trim())))
+            .map(|(i, m)| (i, self.selector_specificity(selector_syntax::trim(m))))
             .collect();
         specs.sort_by(|a, b| b.1.cmp(&a.1));
         specs
@@ -1480,7 +1496,7 @@ impl SelectorMatcher {
                         while i < chars.len() && i - start < 6 && chars[i].is_ascii_hexdigit() {
                             i += 1;
                         }
-                        if i < chars.len() && chars[i].is_whitespace() {
+                        if i < chars.len() && selector_syntax::is_space(chars[i]) {
                             i += 1;
                         }
                     } else {

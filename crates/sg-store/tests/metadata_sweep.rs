@@ -3,7 +3,7 @@
 
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
-use sg_vm::{Store, Vm, Word};
+use sg_vm::{Listed, Store, Vm, Word};
 use std::rc::Rc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
@@ -255,5 +255,77 @@ fn turn_end_auto_sweep_bounds_churn_without_explicit_collect() {
             "auto end_of_turn sweep should bound live atoms well below 7200, got {}",
             vm.store.live_atoms()
         );
+    });
+}
+
+/// A `for-in` loop can stay open over many turns, and `Object.assign` over a setter that runs for long. The number of
+/// a shape that was swept in between is given to another shape, here to a later one of the same object.
+#[test]
+fn a_shape_number_used_again_is_not_taken_for_the_old_shape() {
+    on_big_stack(|| {
+        let mut used_again = 0;
+        for between in 0..60 {
+            let vm = make_vm();
+            eval_text(
+                &vm,
+                "var kept = []; for (var i = 0; i < 40; i++) kept.push({['other' + i]: 1}); \
+                 var o = {first: 1, second: 2, third: 3}, seen = []; \
+                 var loop = (function* () { for (var k in o) { seen.push(k); yield; } })(); loop.next(); ''",
+            );
+            let object = || {
+                let id = vm.load(&compile_ok("o")).expect("load");
+                vm.store.shape_now(vm.run(id).expect("run")).expect("an ordinary object")
+            };
+            let before = object();
+            eval_text(&vm, "delete o.third; ''");
+            vm.end_of_turn().unwrap();
+            vm.collect();
+            eval_text(&vm, &format!("for (var i = 0; i < {between}; i++) kept.push({{['new' + i]: 1}}); o.fourth = 4; ''"));
+            let after = object();
+            assert_ne!(before, after);
+            used_again += usize::from(before.shape == after.shape);
+            assert_eq!(eval_text(&vm, "loop.next(); loop.next(); loop.next(); seen.join()"), "first,second");
+        }
+        assert!(used_again > 0, "no number was used again: the test shows nothing");
+    });
+}
+
+/// `Object.assign` copies from the shape only where no code it runs can add to what there is to copy, and for the
+/// sources that programs mostly have.
+#[test]
+fn what_object_assign_copies_from_the_shape() {
+    on_big_stack(|| {
+        let vm = make_vm();
+        let places = |source: &str, what| {
+            let id = vm.load(&compile_ok(source)).expect("load");
+            let mut out = Vec::new();
+            vm.store.listing(vm.run(id).expect("run"), what, &mut out).map(|_| out.len())
+        };
+        for (source, count) in [
+            ("({})", 0),
+            ("({a: 1, b: 2})", 2),
+            ("[]", 0),
+            ("Object.assign([], {a: 1})", 1),
+            ("Object.assign(Object.create(null), {a: 1})", 1),
+            ("JSON.parse('{\"a\": 1, \"b\": [2]}')", 2),
+            ("new (class { a = 1; b = 2; #c = 3; get d() { return 4; } })()", 2),
+            ("new (function F() { this.a = 1; })()", 1),
+            ("(function () { var o = {a: 1, b: 2}; delete o.b; return o; })()", 1),
+        ] {
+            assert_eq!(places(source, Listed::Copy), Some(count), "{source}");
+        }
+        for source in [
+            "Object.defineProperty({a: 1}, 'b', {value: 2, configurable: true})",
+            "Object.defineProperty({a: 1}, Symbol(), {value: 2, configurable: true})",
+            "({a: 1, [Symbol.iterator]: 2})",
+            "({a: 1, get b() { return 2; }})",
+            "[1]",
+            "({a: 1, 0: 2})",
+            // Without a key that is not its last, an object has a shape of its own.
+            "(function () { var o = {a: 1, b: 2}; delete o.a; return o; })()",
+        ] {
+            assert_eq!(places(source, Listed::Copy), None, "{source}");
+        }
+        assert_eq!(places("Object.defineProperty({a: 1}, 'b', {value: 2})", Listed::Values), Some(1));
     });
 }

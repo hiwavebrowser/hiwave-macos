@@ -15,8 +15,20 @@ pub type DynamicImportWith<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>, Option<L
 /// A GC-rooted handle that outlives a [`Scope`] (for kept JS callbacks and host-held references).
 ///
 /// Released explicitly with [`Vm::unpin`] or [`Scope::unpin`]. Using a handle after it has been unpinned panics.
+/// It belongs to the VM that pinned the value: another one has another value at its place. A debug build panics then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Persistent(u32);
+pub struct Persistent {
+    place: u32,
+    #[cfg(debug_assertions)]
+    owner: u64,
+}
+
+/// A number for each VM of the process, for [`Persistent`].
+#[cfg(debug_assertions)]
+pub(crate) fn next_owner() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Identifies a JavaScript realm inside a [`Vm`] (all realms share one heap, symbol registry, and microtask queue).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +80,14 @@ impl<S: Store> Drop for RealmGuard<'_, S> {
 }
 
 impl<S: Store> Vm<S> {
+    /// Where the value of `handle` is pinned.
+    #[inline]
+    fn place_of(&self, handle: Persistent) -> u32 {
+        #[cfg(debug_assertions)]
+        assert_eq!(handle.owner, self.owner, "a pinned value of another VM");
+        handle.place
+    }
+
     /// Attaches arbitrary Rust state reachable from native callbacks via [`Scope::host_state`].
     pub fn set_host_state<T: 'static>(&mut self, state: T) {
         self.around.state = Some(Box::new(state));
@@ -117,7 +137,7 @@ impl<S: Store> Vm<S> {
 
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
     pub fn unpin(&self, handle: Persistent) {
-        self.store.unpin(handle.0);
+        self.store.unpin(self.place_of(handle));
     }
 
     /// The initial realm created by [`Vm::new`].
@@ -224,22 +244,26 @@ impl<S: Store> Vm<S> {
 impl<'v, S: Store> Scope<'v, S> {
     /// Roots `value` beyond this scope until [`Scope::unpin`] or [`Vm::unpin`] is called.
     pub fn pin(&self, value: Local) -> Persistent {
-        Persistent(self.store().pin(self.peek(value)))
+        Persistent {
+            place: self.store().pin(self.peek(value)),
+            #[cfg(debug_assertions)]
+            owner: self.vm().owner,
+        }
     }
 
     /// Reads a [`Persistent`] handle into a [`Local`] rooted in this scope.
     pub fn pinned(&self, handle: Persistent) -> Result<Local<'_>, Halt> {
-        self.root(self.store().pinned(handle.0))
+        self.root(self.store().pinned(self.vm().place_of(handle)))
     }
 
     /// Replaces the value held by `handle`.
     pub fn set_pinned(&self, handle: Persistent, value: Local) {
-        self.store().set_pinned(handle.0, self.peek(value));
+        self.store().set_pinned(self.vm().place_of(handle), self.peek(value));
     }
 
     /// Releases `handle` so the collector no longer roots its value.
     pub fn unpin(&self, handle: Persistent) {
-        self.store().unpin(handle.0);
+        self.store().unpin(self.vm().place_of(handle));
     }
 
     /// Borrows the Rust state previously attached with [`Vm::set_host_state`].

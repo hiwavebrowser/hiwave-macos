@@ -331,7 +331,7 @@ impl SubjectCompound {
         // `*:focus`, `*:hover`, `*.a`: the universal selector names no tag;
         // kept as the tag `*`, it matched no element (CH2.E22, an R1 hold
         // on #954).
-        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").unwrap_or("").to_string();
+        let tag = Some(&selector[..tag_end]).filter(|t| *t != "*").map(css_ident).unwrap_or_default().into_owned();
         let mut remaining = &selector[tag_end..];
         let mut parts = Vec::new();
         while !remaining.is_empty() {
@@ -365,7 +365,7 @@ impl SubjectCompound {
                                 // selector; `prepared_selector` holds no cache
                                 // borrow while it prepares, so the recursion
                                 // is safe (as for a selector list's members).
-                                true => ListMember::Complex(engine.prepared_selector(m.trim())),
+                                true => ListMember::Complex(engine.prepared_selector(selector_syntax::trim(m))),
                                 false => ListMember::Compound(SubjectCompound::parse(engine, m)),
                             })
                             .collect();
@@ -1131,7 +1131,7 @@ pub(crate) fn has_matches(anchor: &Rc<Node>, arg: &str) -> bool {
 /// combinator before a compound (a leading descendant one when none is
 /// written), searched left to right from the anchor.
 pub(crate) fn relative_selector_matches(anchor: &Rc<Node>, member: &str) -> bool {
-    let member = member.trim();
+    let member = selector_syntax::trim(member);
     // `:has()` inside `:has()` is invalid; `selector_list_is_valid` drops
     // the rule unless a forgiving `:is()` keeps it, and then the member
     // matches nothing.
@@ -1733,7 +1733,7 @@ impl AncestorCompound {
                 // `*` names no tag (`*:hover`: the pointer index filed it
                 // under the tag `*`, which no element is; CH2.E22).
                 if i > current_start && current_start == 0 && chars[0] != '.' && chars[0] != '#' {
-                    out.tag = Some(text(0, i)).filter(|t| t != "*");
+                    out.tag = Some(text(0, i)).filter(|t| t != "*").map(|t| css_ident(&t).into_owned());
                 }
 
                 if !at_end {
@@ -1826,7 +1826,7 @@ impl AncestorCompound {
                                 let mut alternatives = AnyOf::default();
                                 for m in SelectorMatcher::split_top_level_commas(a) {
                                     if SelectorMatcher::selector_has_combinator(m) {
-                                        alternatives.complex.push(SelectorMatcher.prepared_selector(m.trim()));
+                                        alternatives.complex.push(SelectorMatcher.prepared_selector(selector_syntax::trim(m)));
                                         out.relational |= m.contains(":has(");
                                     } else {
                                         let parsed = AncestorCompound::parse(m);
@@ -1843,7 +1843,7 @@ impl AncestorCompound {
                             }
                             ("not", Some(a)) => {
                                 for member in SelectorMatcher::split_top_level_commas(a) {
-                                    let lone_state = match member.trim().to_ascii_lowercase().as_str() {
+                                    let lone_state = match selector_syntax::trim(member).to_ascii_lowercase().as_str() {
                                         ":checked" => Some(StatePseudo::Checked),
                                         ":default" => Some(StatePseudo::Default),
                                         ":indeterminate" => Some(StatePseudo::Indeterminate),
@@ -1858,7 +1858,7 @@ impl AncestorCompound {
                                     }
                                     let parsed = match SelectorMatcher::selector_has_combinator(&member) {
                                         true => None,
-                                        false => Some(AncestorCompound::parse(member.trim())),
+                                        false => Some(AncestorCompound::parse(selector_syntax::trim(member))),
                                     };
                                     match parsed {
                                         // `:not(:first-child)`: a member that is one structural
@@ -1876,7 +1876,7 @@ impl AncestorCompound {
                                         }
                                         _ => {
                                             out.undecided = true;
-                                            out.not_dropped.push(member.trim().to_string());
+                                            out.not_dropped.push(selector_syntax::trim(member).to_string());
                                         }
                                     }
                                 }
@@ -1922,21 +1922,10 @@ impl AncestorCompound {
                         // carries its attributes, permissive for the rest.
                         // Read to the closing bracket and keep reading the
                         // compound.
-                        let mut j = i;
-                        let mut quote = None;
-                        while j < chars.len() {
-                            let c = chars[j];
-                            match quote {
-                                Some(q) if c == q => quote = None,
-                                Some(_) => {}
-                                None if c == '"' || c == '\'' => quote = Some(c),
-                                None if c == ']' => break,
-                                None => {}
-                            }
-                            j += 1;
-                        }
-                        out.attrs.push(text(i + 1, j.min(chars.len())).trim().to_string());
-                        i = (j + 1).min(chars.len());
+                        let rest = text(i + 1, chars.len());
+                        let test = &rest[..SelectorMatcher::attr_bracket_end(&rest)];
+                        out.attrs.push(test.trim().to_string());
+                        i = (i + test.chars().count() + 2).min(chars.len());
                         current_start = i;
                         continue;
                     }

@@ -11,6 +11,11 @@ fn key(i: u32) -> PropertyKey {
     PropertyKey::string(i)
 }
 
+/// Of 14 keys the last three are symbols.
+fn name(i: u32) -> PropertyKey {
+    if i < 11 { key(i) } else { PropertyKey::symbol(i) }
+}
+
 fn grow(table: &mut ShapeTable, mut shape: ShapeId, keys: impl IntoIterator<Item = u32>) -> ShapeId {
     for i in keys {
         shape = table.add(shape, key(i), DATA).unwrap().to;
@@ -216,8 +221,12 @@ fn equal_shapes_mean_equal_objects() {
     for _ in 0..30_000 {
         let at = random.below(12) as usize;
         let (mut shape, mut model) = objects[at].clone();
-        let k = key(random.below(14));
-        let attributes = if random.below(4) == 0 { READ_ONLY } else { DATA };
+        let k = name(random.below(14));
+        let attributes = match random.below(4) {
+            0 => READ_ONLY,
+            1 => DATA.without(Attributes::ENUMERABLE),
+            _ => DATA,
+        };
         let has = model.properties.iter().position(|p| p.0 == k);
         match (random.below(40), has) {
             (0, _) => (shape, model) = (table.root(PLAIN), empty.clone()),
@@ -259,11 +268,36 @@ fn equal_shapes_mean_equal_objects() {
         assert_eq!((table.proto(*shape), table.is_extensible(*shape)), (model.proto, model.extensible));
         let listed: Vec<_> = table.properties(*shape).map(|(key, p)| (key, p.attributes)).collect();
         assert_eq!(listed, model.properties);
+        let mut shared = Vec::new();
+        assert!(table.each_shared(*shape, |key, property| {
+            assert_eq!(table.lookup(*shape, key), Some(property));
+            shared.push((key, property.attributes));
+            true
+        }));
+        assert_eq!(shared, listed);
+        let named = listed.iter().filter(|(key, attributes)| !key.is_symbol() && attributes.contains(Attributes::ENUMERABLE));
+        assert_eq!(table.listed_count(*shape), Some(named.count() as u32));
         for i in 0..14 {
-            let want = model.properties.iter().position(|p| p.0 == key(i));
+            let want = model.properties.iter().position(|p| p.0 == name(i));
             let slot = |i: usize| if i < 4 { SlotIndex::inline(i as u8) } else { SlotIndex::overflow(i as u32 - 4) };
-            assert_eq!(table.lookup(*shape, key(i)).map(|p| p.slot), want.map(slot));
+            assert_eq!(table.lookup(*shape, name(i)).map(|p| p.slot), want.map(slot));
         }
     }
     assert!(swept > 1_000 && table.len() < 5_000, "{swept} freed, {} left", table.len());
+}
+
+#[test]
+fn a_dictionary_is_not_listed_as_a_shared_shape_is() {
+    let mut table = ShapeTable::new();
+    let root = table.root(PLAIN);
+    let shape = grow(&mut table, root, [1, 2]);
+    let own = table.to_dictionary(shape);
+    assert_eq!((table.listed_count(shape), table.listed_count(own)), (Some(2), None));
+    assert!(!table.each_shared(own, |_, _| panic!("a dictionary shows nothing")));
+    let mut shown = 0;
+    assert!(!table.each_shared(shape, |_, _| {
+        shown += 1;
+        false
+    }));
+    assert_eq!(shown, 1, "it stops when told to");
 }

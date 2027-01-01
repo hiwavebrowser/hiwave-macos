@@ -303,19 +303,18 @@ fn a_spare_taken_after_the_parent_navigated_is_never_used() {
     );
 }
 
-/// Guard: only a frame's document gets open/write/close. A page's own
-/// document keeps what it had before this row, with frames on and off: no
-/// `open`, nothing on Document.prototype (its `write` is the legacy stub,
-/// untouched). Real sites feature-detect these. A first draft put them on
-/// Document.prototype; this test fails against it.
+/// A page's own document has open/write/close on `Document.prototype`, as in
+/// Chrome, and not what a frame's document gets; with frames on and off.
+/// What they do is in document_write_tests.
 #[test]
-fn the_pages_own_document_gains_no_open_or_write() {
+fn the_pages_own_document_has_open_and_write_on_the_prototype() {
     for on in [false, true] {
         let mut page = Page::load(on, "<!doctype html><body></body>");
         assert_eq!(
             page.js("[typeof document.open, typeof document.close, typeof Document.prototype.open, \
-                     typeof Document.prototype.write, typeof Document.prototype.close].join('|')"),
-            r#"String("undefined|undefined|undefined|undefined|undefined")"#,
+                     typeof Document.prototype.write, typeof Document.prototype.close, \
+                     Object.keys(document).includes('write')].join('|')"),
+            r#"String("function|function|function|function|function|false")"#,
             "nested_contexts = {on}"
         );
     }

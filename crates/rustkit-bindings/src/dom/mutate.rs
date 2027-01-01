@@ -163,25 +163,28 @@ pub(super) fn template_owner(document: &Document, templates: &mut HashMap<usize,
         .raw()
 }
 
+/// The contents of `template`, made if there are none. They are in the inert document that holds every template's contents
+/// (its owner document).
+pub(super) fn template_content(document: &Document, template: &Rc<Node>, templates: &mut HashMap<usize, Rc<Node>>) -> Rc<Node> {
+    let owner = template_owner(document, templates);
+    let make = || {
+        let fragment = document.create_node(NodeType::DocumentFragment);
+        fragment.set_owner(owner);
+        fragment
+    };
+    templates.entry(template.id.raw()).or_insert_with(make).clone()
+}
+
 pub(super) fn adopt_template_contents(
     document: &Document,
     root: &Rc<Node>,
     templates: &mut HashMap<usize, Rc<Node>>,
 ) {
-    let owner = template_owner(document, templates);
+    template_owner(document, templates);
     let mut pending = vec![root.clone()];
     while let Some(node) = pending.pop() {
         if is_template(&node) {
-            let content = templates
-                .entry(node.id.raw())
-                .or_insert_with(|| {
-                    // A template's contents are in the inert document that
-                    // holds every template's contents (its owner document).
-                    let fragment = document.create_node(NodeType::DocumentFragment);
-                    fragment.set_owner(owner);
-                    fragment
-                })
-                .clone();
+            let content = template_content(document, &node, templates);
             for child in node.children() {
                 child.remove_from_parent();
                 content.append_child(child);
@@ -592,10 +595,16 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
         // A write that replaces every child says in `old` when it takes a `<style>` or `<link rel=stylesheet>`
-        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page. It also
+        // says when it took no element away: no `:has()` argument can have read what is gone.
         ("setText" | "setHTML" | "setInnerText", _) => {
-            let held_sheet = node.children().iter().any(holds_sheet_owner);
-            Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
+            let children = node.borrow_children();
+            let held = if children.iter().any(holds_sheet_owner) {
+                Some(crate::REPLACED_SHEET)
+            } else {
+                (!children.iter().any(|c| c.is_element())).then_some(crate::REPLACED_TEXT)
+            };
+            Some(record(MutationKind::ChildList, None, held.map(str::to_string)))
         }
         _ => None,
     }

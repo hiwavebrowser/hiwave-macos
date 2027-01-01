@@ -196,7 +196,9 @@ fn a_circle_has_a_message_in_a_browser() {
         let judge = |(source, (_, want)): (String, (u64, String))| {
             let other_names = source.contains("function J()");
             let right = |got: &str| if other_names { unnamed(got) == unnamed(&want) } else { got == want };
-            let runs = [0, 1].map(|stress| SgEngine::with_stress(stress).in_our_words().try_run(&source).map(|o| o.render()));
+            let model = [0, 1].map(|stress| SgEngine::with_stress(stress).in_our_words().try_run(&source).map(|o| o.render()));
+            let browsers = [0, 1].map(|stress| in_browsers_store(stress).in_our_words().try_run(&source).map(|o| o.render()));
+            let runs = [model, browsers].concat();
             (!runs.iter().all(|got| got.as_deref().is_ok_and(right))).then(|| format!("{source}\n--- chrome\n{want}--- sg\n{runs:?}\n"))
         };
         with(HELP, JSON_CYCLES).into_iter().zip(recorded("JSON_CYCLES")).filter_map(judge).collect()
@@ -302,8 +304,9 @@ fn stops_or_answers(list: &str, programs: Vec<String>) {
     let bad: Vec<String> = on_script_thread(move || {
         let judge = |(source, (hash, want)): (String, (u64, String))| {
             assert_eq!(fnv64(&source), hash, "changed since it was recorded:\n{source}");
-            let got = SgEngine::new().try_run(&source).map(|o| o.render());
-            got.as_ref().is_ok_and(|got| *got != want).then(|| format!("{source}\n--- chrome\n{want}--- sg\n{got:?}\n"))
+            let runs = [SgEngine::new().try_run(&source), in_browsers_store(0).try_run(&source)].map(|run| run.map(|o| o.render()));
+            let wrong = runs.iter().any(|got| got.as_ref().is_ok_and(|got| *got != want));
+            wrong.then(|| format!("{source}\n--- chrome\n{want}--- sg\n{runs:?}\n"))
         };
         programs.into_iter().zip(cases).filter_map(judge).collect()
     });

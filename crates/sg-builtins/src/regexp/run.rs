@@ -17,7 +17,7 @@ pub(super) struct Program {
     matcher: Compiled,
     pub(super) flags: Flags,
     /// Its named groups in the order they open.
-    names: Vec<(String, u32)>,
+    pub(super) names: Vec<(String, u32)>,
 }
 
 struct Entry {
@@ -107,7 +107,7 @@ pub(super) fn check<S: Store>(cx: &Scope<'_, S>, source: Local, flags: Flags) ->
 }
 
 /// The program of `regexp`, compiled if it has none that is still kept.
-fn program<S: Store>(cx: &Scope<'_, S>, regexp: Local) -> Result<Rc<Program>, Halt> {
+pub(super) fn program<S: Store>(cx: &Scope<'_, S>, regexp: Local) -> Result<Rc<Program>, Halt> {
     let scope = cx.child();
     let programs = programs(&scope)?;
     if let Some(program) = programs.by_number(scope.to_number(scope.slot(regexp, PROGRAM)?)?) {
@@ -132,44 +132,48 @@ fn program<S: Store>(cx: &Scope<'_, S>, regexp: Local) -> Result<Rc<Program>, Ha
     Ok(program)
 }
 
-/// The first match in `text` from unit `start` on. Its groups are in `Programs::memory` until the next match.
-fn find<S: Store>(cx: &Scope<'_, S>, program: &Program, text: Local, start: usize) -> Result<Option<Range<usize>>, Halt> {
-    let programs = programs(cx)?;
-    let mut memory = programs.memory.borrow_mut();
+/// The first match in `text` from unit `start` on, or with `sticky` the one there. [`captures`] gives its groups until the
+/// next one, and it is not remembered.
+pub(super) fn find<S: Store>(cx: &Scope<'_, S>, program: &Program, text: Local, start: usize, sticky: bool) -> Result<Option<Range<usize>>, Halt> {
+    let mut memory = programs(cx)?.memory.borrow_mut();
     let found = lend(cx, text, |text| {
         let text = match text {
             Lent::One(units) => Text::OneByte(units),
             Lent::Two(units) if program.flags.reads_code_points() => Text::CodePoints(units),
             Lent::Two(units) => Text::Units(units),
         };
-        program.matcher.find(text, start, &mut memory, &|| cx.stopped())
+        program.matcher.find_as(text, start, sticky, &mut memory, &|| cx.stopped())
     });
-    if let Ok(Some(range)) = &found {
-        let realm = cx.active_realm_id();
-        let entry = last::Last::new(range.clone(), memory.captures());
-        let mut last = programs.last.borrow_mut();
-        if let Some((_, slot)) = last.iter_mut().find(|(r, _)| *r == realm) {
-            *slot = entry;
-        } else {
-            last.push((realm, entry));
-        }
-    }
     drop(memory);
-    match found {
-        Ok(None) => Ok(None),
-        Ok(Some(range)) => {
-            cx.keep(kept::REGEXP_SUBJECT, text);
-            cx.keep(kept::REGEXP_INPUT, text);
-            Ok(Some(range))
-        }
-        Err(Stopped::Interrupted) => Err(Halt::Interrupted),
+    found.map_err(|stopped| match stopped {
+        Stopped::Interrupted => Halt::Interrupted,
         // As in Chrome, whose limit is another one.
-        Err(Stopped::OutOfMemory) => Err(cx.range_error("Maximum call stack size exceeded")),
+        Stopped::OutOfMemory => cx.range_error("Maximum call stack size exceeded"),
+    })
+}
+
+/// Puts the groups of the match found last into `groups`.
+pub(super) fn captures<S: Store>(cx: &Scope<'_, S>, groups: &mut Vec<Option<Range<usize>>>) -> Result<(), Halt> {
+    groups.clear();
+    groups.extend(programs(cx)?.memory.borrow().captures());
+    Ok(())
+}
+
+/// Keeps a match in `text` for `RegExp.$1` and its like.
+pub(super) fn record<S: Store>(cx: &Scope<'_, S>, text: Local, entry: last::Last) -> Result<(), Halt> {
+    let realm = cx.active_realm_id();
+    let mut last = programs(cx)?.last.borrow_mut();
+    match last.iter_mut().find(|(r, _)| *r == realm) {
+        Some((_, slot)) => *slot = entry,
+        None => last.push((realm, entry)),
     }
+    cx.keep(kept::REGEXP_SUBJECT, text);
+    cx.keep(kept::REGEXP_INPUT, text);
+    Ok(())
 }
 
 /// `RegExpBuiltinExec` as far as the match: `regexp` is one, `text` a string.
-fn matched<S: Store>(cx: &Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<(Range<usize>, Rc<Program>)>, Halt> {
+pub(super) fn matched<S: Store>(cx: &Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<(Range<usize>, Rc<Program>)>, Halt> {
     // This may run code of the program, which may make it another regular expression.
     let from = {
         let scope = cx.child();
@@ -179,13 +183,15 @@ fn matched<S: Store>(cx: &Scope<'_, S>, regexp: Local, text: Local) -> Result<Op
     let moves = program.flags.global() || program.flags.sticky();
     let from = if moves { usize::try_from(from).unwrap_or(usize::MAX) } else { 0 };
     let units = length(cx, text);
-    let found = if from > units { None } else { find(cx, &program, text, from)? };
+    let found = if from > units { None } else { find(cx, &program, text, from, program.flags.sticky())? };
     let Some(range) = found else {
         if moves {
             set_last(cx, regexp, 0)?;
         }
         return Ok(None);
     };
+    let entry = last::Last::new(range.clone(), programs(cx)?.memory.borrow().captures());
+    record(cx, text, entry)?;
     if moves {
         set_last(cx, regexp, range.end as u64)?;
     }
@@ -205,13 +211,21 @@ pub(super) fn exec<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
     }
 }
 
-/// `RegExpExec(regexp, text)`: calls a custom `exec` if callable, otherwise [`matched`] and [`result`].
-pub(super) fn regexp_exec<'s, S: Store>(cx: &'s Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<Local<'s>>, Halt> {
+/// What `RegExpExec` found.
+pub(super) enum Executed<'s> {
+    /// By an `exec` of the program's: what it returned.
+    Object(Local<'s>),
+    /// By the realm's own, whose groups are in `Programs::memory` until the next match.
+    Match(Range<usize>, Rc<Program>),
+}
+
+/// `RegExpExec(regexp, text)`: calls a custom `exec` if callable, otherwise [`matched`].
+pub(super) fn executed<'s, S: Store>(cx: &'s Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<Executed<'s>>, Halt> {
     let exec = cx.get(regexp, names::EXEC)?;
     if cx.is_callable(exec) && !cx.same(exec, cx.at(kept::REGEXP_EXEC)) {
         let result = cx.call(exec, regexp, &[text])?;
         if cx.is_object(result) {
-            return Ok(Some(result));
+            return Ok(Some(Executed::Object(result)));
         }
         if cx.same(result, cx.null()) {
             return Ok(None);
@@ -221,10 +235,16 @@ pub(super) fn regexp_exec<'s, S: Store>(cx: &'s Scope<'_, S>, regexp: Local, tex
     if !is_ours(cx, regexp) {
         return Err(wrong_receiver(cx, regexp, "RegExp.prototype.exec"));
     }
-    match matched(cx, regexp, text)? {
-        Some((range, program)) => Ok(Some(result(cx, &program, text, range)?)),
-        None => Ok(None),
-    }
+    Ok(matched(cx, regexp, text)?.map(|(range, program)| Executed::Match(range, program)))
+}
+
+/// [`executed`], with the object that `exec` returns for a match.
+pub(super) fn regexp_exec<'s, S: Store>(cx: &'s Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<Local<'s>>, Halt> {
+    Ok(match executed(cx, regexp, text)? {
+        Some(Executed::Object(object)) => Some(object),
+        Some(Executed::Match(range, program)) => Some(result(cx, &program, text, range)?),
+        None => None,
+    })
 }
 
 pub(super) fn test<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -233,18 +253,7 @@ pub(super) fn test<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
         return Err(wrong_receiver(cx, this, "RegExp.prototype.test"));
     }
     let text = cx.to_string(args.get(0))?;
-    let exec = cx.get(this, names::EXEC)?;
-    if cx.is_callable(exec) && !cx.same(exec, cx.at(kept::REGEXP_EXEC)) {
-        let result = cx.call(exec, this, &[text])?;
-        if !cx.is_object(result) && !cx.same(result, cx.null()) {
-            return Err(cx.type_error("RegExp exec method returned something other than an Object or null"));
-        }
-        return Ok(cx.boolean(cx.is_object(result)));
-    }
-    if !is_ours(cx, this) {
-        return Err(wrong_receiver(cx, this, "RegExp.prototype.exec"));
-    }
-    Ok(cx.boolean(matched(cx, this, text)?.is_some()))
+    Ok(cx.boolean(executed(cx, this, text)?.is_some()))
 }
 
 // ---- what `exec` returns ----

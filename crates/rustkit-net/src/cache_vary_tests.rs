@@ -10,7 +10,8 @@ use url::Url;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request as WireRequest, Respond, ResponseTemplate};
 
-use crate::{CacheConfig, LoaderConfig, MemoryCache, Request, ResourceLoader};
+use crate::frame_policy::frame_embedding;
+use crate::{CacheConfig, FrameSrc, LoaderConfig, MemoryCache, Origin, Request, ResourceLoader};
 
 #[tokio::test]
 async fn vary_accept_encoding_hits_cache_and_cors_is_origin_partitioned() {
@@ -170,4 +171,84 @@ async fn conditional_etag_304_revalidates_stale_entry_without_redownloading_body
         .unwrap();
     assert!(third.from_cache);
     assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+/// What a 304 repeats is stored whole: a header of several lines stays one.
+#[tokio::test]
+async fn several_lines_of_a_header_stay_several_after_a_304() {
+    let server = MockServer::start().await;
+    let policies = |response: ResponseTemplate| {
+        response.append_header("content-security-policy", "frame-ancestors 'none'").append_header("content-security-policy", "img-src *")
+    };
+    let answer = policies(ResponseTemplate::new(304)).insert_header("cache-control", "max-age=600");
+    Mock::given(method("GET")).and(header("if-none-match", "\"v1\"")).respond_with(answer).expect(1).mount(&server).await;
+    let first = policies(ResponseTemplate::new(200)).insert_header("etag", "\"v1\"").insert_header("cache-control", "max-age=1");
+    Mock::given(method("GET")).respond_with(first).expect(1).mount(&server).await;
+
+    let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+    let url = Url::parse(&format!("{}/page", server.uri())).unwrap();
+    // The first answer, the 304, and what was stored with it.
+    for (round, cached) in [("first", false), ("asked again", true), ("stored", true)] {
+        let response = loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.unwrap();
+        let lines: Vec<_> = response.headers.get_all("content-security-policy").iter().collect();
+        assert_eq!(lines, ["frame-ancestors 'none'", "img-src *"], "{round}");
+        assert_eq!(response.from_cache, cached, "{round}");
+        if !cached {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+    }
+}
+
+/// A document asked for again and not modified is shown in a frame, or not, by what it has after the 304: Chrome for
+/// Testing 148.0.7778.216's answers for a page that asks twice (tools/parity_oracle/frame_load_cases.json).
+#[tokio::test]
+async fn a_frame_is_shown_by_the_headers_a_304_leaves() {
+    let file: serde_json::Value = serde_json::from_str(include_str!("../../../tools/parity_oracle/frame_load_cases.json")).unwrap();
+    let case = file["cases"].as_array().unwrap().iter().find(|case| case["name"] == "response: asked again, and not modified (304)").unwrap();
+    let server = MockServer::start().await;
+    let template = |route: &serde_json::Value| {
+        let mut answer = ResponseTemplate::new(route["status"].as_u64().unwrap_or(200) as u16);
+        for (name, value) in route["headers"].as_object().unwrap() {
+            for value in value.as_array().cloned().unwrap_or_else(|| vec![value.clone()]) {
+                answer = answer.append_header(name.as_str(), value.as_str().unwrap());
+            }
+        }
+        answer
+    };
+    let expected: Vec<&str> = case["expect"].as_str().unwrap().split("; ").collect();
+    assert_eq!(expected.len(), 11);
+    let documents: Vec<String> = (0..expected.len()).map(|n| format!("/f{n}.html")).collect();
+    for document in &documents {
+        let route = &case["routes"][document];
+        let again = Mock::given(method("GET")).and(path(document.as_str())).and(header("if-none-match", "\"1\""));
+        again.respond_with(template(&route["again"])).expect(1).mount(&server).await;
+        Mock::given(method("GET")).and(path(document.as_str())).respond_with(template(route)).expect(1).mount(&server).await;
+    }
+    let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+    let mut ours = vec![String::new(); documents.len()];
+    for round in 0..2 {
+        for (document, ours) in documents.iter().zip(&mut ours) {
+            let url = Url::parse(&format!("{}{document}", server.uri())).unwrap();
+            let response = loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.unwrap();
+            assert_eq!(response.from_cache, round == 1, "{document}");
+            let of = |name: &str| -> Vec<&str> { response.headers.get_all(name).iter().map(|value| value.to_str().unwrap()).collect() };
+            let (policies, page) = (of("content-security-policy"), Origin::from_url(&url));
+            let shown = frame_embedding(&page, &page, &[], &policies, &of("x-frame-options")).is_allowed();
+            // The last one has a frame of its own.
+            let inner = FrameSrc::new(&url, policies.iter().copied()).allows(&url.join("/in.html").unwrap(), false);
+            let text = match (shown, document == "/f10.html") {
+                (false, _) => "none",
+                (true, false) => "shown",
+                (true, true) => if inner { "inner shown" } else { "inner blank" },
+            };
+            ours.push_str(if round == 0 { ": 1" } else { ", then 1" });
+            ours.push_str(text);
+        }
+        if round == 0 {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+    }
+    for (expected, ours) in expected.iter().zip(&ours) {
+        assert!(expected.ends_with(ours.as_str()), "chrome {expected}, ours{ours}");
+    }
 }
