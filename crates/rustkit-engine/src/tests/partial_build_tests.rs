@@ -92,7 +92,8 @@ fn write(random: &mut Random, kind: &str) -> String {
         "text" => format!("e.lastChild && e.lastChild.nodeType === 3 ? e.lastChild.data = T({m}) : e.append(T({m}));"),
         "insert" => format!("var x = document.createElement(G({m})); x.className = C({n}); x.textContent = T({n}); e.insertBefore(x, e.firstChild);"),
         "remove" => "if (e.children.length < 4) e.remove();".to_string(),
-        "move" => "if (o && !e.contains(o)) o.appendChild(e);".to_string(),
+        // Refused, as it should be, where `o` is in a shadow tree of `e`.
+        "move" => "if (o && !e.contains(o)) try { o.appendChild(e); } catch (x) {}".to_string(),
         "html" => format!("if (e.children.length < 4) e.innerHTML = '<span class=\"' + C({m}) + '\">' + T({n}) + '</span><b>b</b>';"),
         "rule" => format!(
             "var s = document.getElementById('late') || document.head.appendChild(document.createElement('style')); s.id = 'late';
