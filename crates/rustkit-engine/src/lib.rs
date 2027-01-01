@@ -897,6 +897,9 @@ mod kept_elsewhere_tests;
 #[path = "tests/kept_resize_tests.rs"]
 mod kept_resize_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_animation_tests.rs"]
+mod kept_animation_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/kept_controls_tests.rs"]
 mod kept_controls_tests;
 #[cfg(all(test, feature = "headless"))]
