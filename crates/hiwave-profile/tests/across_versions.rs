@@ -46,16 +46,22 @@ fn set_all(dir: &Path, value: &str) {
     assert!(profile.flush(Duration::from_secs(10)), "written");
 }
 
-/// What `dir`'s file gives a new run, against every cookie at `value`; `bad` ones too, or none of them.
 fn check(dir: &Path, value: &str, bad: bool) {
+    check_with(dir, value, bad, "shop.co.uk");
+}
+
+/// What `dir`'s file gives a new run, against every cookie at `value`; `bad` ones too, or none of them. `shop` is the
+/// site of `cart` in that file.
+fn check_with(dir: &Path, value: &str, bad: bool, shop: &str) {
     let (jar, _profile) = open(dir);
     let mut got: Vec<String> = Vec::new();
-    for site in ["https://example.com/", "https://www.shop.co.uk/", "http://127.0.0.1/"] {
-        let header = jar.header_for(&Url::parse(site).unwrap(), false, SiteAccess::SameSite).unwrap_or_default();
+    let named = |site: &str| site.replace("shop.co.uk", shop);
+    for site in ["https://example.com/", "https://www.shop.co.uk/", "http://127.0.0.1/"].map(named) {
+        let header = jar.header_for(&Url::parse(&site).unwrap(), false, SiteAccess::SameSite).unwrap_or_default();
         got.extend(header.split("; ").filter(|c| !c.is_empty()).map(|c| format!("{site} {c}")));
     }
     let mut want: Vec<String> =
-        COOKIES.iter().filter(|c| c.3 || bad).map(|(site, name, ..)| format!("{site} {name}={value}")).collect();
+        COOKIES.iter().filter(|c| c.3 || bad).map(|(site, name, ..)| format!("{} {name}={value}", named(site))).collect();
     got.sort();
     want.sort();
     assert_eq!(got, want);
@@ -84,4 +90,15 @@ fn a_file_from_v1_7_0_keeps_its_cookies() {
     }
     check(dir.path(), "1", false);
     check(dir.path(), "1", false);
+}
+
+/// The file V1.8.0 wrote, closed as it closes it.
+#[test]
+fn a_file_from_v1_8_0_keeps_its_cookies() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/v1_8_0/cookies.sqlite");
+    std::fs::copy(from, dir.path().join("cookies.sqlite")).unwrap();
+    for _ in 0..2 {
+        check_with(dir.path(), "1", false, "made-up-shop.co.uk");
+    }
 }
