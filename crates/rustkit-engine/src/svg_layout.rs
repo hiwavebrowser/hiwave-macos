@@ -821,6 +821,7 @@ impl layout_ctx::LayoutCtx {
         // by the selector text.
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
+            ":default", ":indeterminate",
         ];
         let selector_of = |(source, index): (SheetRef, usize)| match source {
             SheetRef::Inline(i) => inline[i].rules[index].selector.as_str(),

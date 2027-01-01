@@ -48,6 +48,9 @@ const NAMES: usize = 4096;
 /// From how many sets of names on the ones that are gone are looked for.
 const SETS: usize = 64;
 
+/// The length in bytes of a `class` from which on its tokens are looked up in a set.
+const LONG_LIST: usize = 512;
+
 impl Followed {
     /// The place of `name` (`written_since` says how it is spelt), and the name there.
     fn place<'a>(&mut self, name: &'a str) -> (&mut HashMap<String, u64>, &'a str) {
@@ -57,8 +60,14 @@ impl Followed {
         }
     }
 
-    fn len(&self) -> usize {
-        self.attributes.len() + self.classes.len()
+    /// How many names there are with `names`.
+    fn len_with(&mut self, names: &HashSet<String>) -> usize {
+        let new = names.iter().filter(|name| {
+            let (place, name) = self.place(name);
+            !place.contains_key(name)
+        });
+        let new = new.count();
+        self.attributes.len() + self.classes.len() + new
     }
 
     fn add(&mut self, names: &HashSet<String>) {
@@ -94,10 +103,10 @@ pub fn follow_names(names: &Rc<HashSet<String>>) -> bool {
     FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
         let followed = followed.get_or_insert_with(Followed::default);
-        if followed.sets.len() >= SETS || followed.len() + names.len() > NAMES {
+        if followed.sets.len() >= SETS || followed.len_with(names) > NAMES {
             followed.sweep();
         }
-        if followed.len() + names.len() > NAMES {
+        if followed.len_with(names) > NAMES {
             return false;
         }
         followed.add(names);
@@ -142,8 +151,14 @@ fn note_named(old: &NodeType, new: &NodeType) {
                         let (was, now) = (classes(was), classes(now));
                         // Compared as written: outside quirks mode a class is another in another case.
                         let lost = |these: &str, those: &str, followed: &mut HashMap<String, u64>| {
+                            // A long list is asked as a set: token by token it would take the square of its length.
+                            let many: Option<HashSet<&str>> = (those.len() > LONG_LIST).then(|| those.split_ascii_whitespace().collect());
                             for token in these.split_ascii_whitespace() {
-                                if !those.split_ascii_whitespace().any(|t| t == token) {
+                                let stays = match &many {
+                                    Some(those) => those.contains(token),
+                                    None => those.split_ascii_whitespace().any(|t| t == token),
+                                };
+                                if !stays {
                                     Followed::wrote(followed, token, at);
                                 }
                             }
@@ -152,13 +167,24 @@ fn note_named(old: &NodeType, new: &NodeType) {
                         lost(&now, &was, &mut followed.classes);
                     }
                 };
-                for (name, value) in was.iter() {
+                // A write leaves the others where they are, before and after it: only what lies between is looked up.
+                let (mut a, mut b) = (was.iter().peekable(), now.iter().peekable());
+                while a.peek().is_some() && a.peek() == b.peek() {
+                    (a.next(), b.next());
+                }
+                let (mut a, mut b): (Vec<_>, Vec<_>) = (a.collect(), b.collect());
+                while a.last().is_some() && a.last() == b.last() {
+                    (a.pop(), b.pop());
+                }
+                for (name, value) in a {
                     if now.get(name) != Some(value) {
                         changed(name);
                     }
                 }
-                for name in now.keys().filter(|name| !was.contains_key(name)) {
-                    changed(name);
+                for (name, _) in b {
+                    if !was.contains_key(name) {
+                        changed(name);
+                    }
                 }
             }
             // An empty text is none to `:empty`.
