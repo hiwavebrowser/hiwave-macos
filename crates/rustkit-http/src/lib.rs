@@ -1734,7 +1734,7 @@ fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
 
 /// The most a response's status line and headers may take, interim 1xx responses included: Chrome's
 /// limit (256 KiB, net::ERR_RESPONSE_HEADERS_TOO_BIG).
-const HEAD_MAX: usize = 256 * 1024;
+pub const HEAD_MAX: usize = 256 * 1024;
 /// The most one chunk-size line, with its extensions, may take.
 const CHUNK_LINE_MAX: usize = 16 * 1024;
 

@@ -5,14 +5,14 @@ use std::time::{Duration, Instant};
 
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use mime::Mime;
-use rustkit_http::Client as HttpClient;
+use rustkit_http::{Client as HttpClient, HttpError, HEAD_MAX};
 use tracing::debug;
 
 use crate::cache::{
     cache_eligibility, capture_vary_headers, parse_cache_control, CacheKey, CacheLookup,
     CachedResponse, MAX_CACHEABLE_BODY_BYTES,
 };
-use crate::{hops_of, sends_cookies, vet_hop, Request, ResourceLoader, Response, ResponseBody};
+use crate::{hops_of, sends_cookies, vet_hop, NetError, Request, ResourceLoader, Response, ResponseBody};
 
 pub(crate) enum CacheProbe {
     Hit(Response),
@@ -34,14 +34,16 @@ fn stays_as_stored(name: &str) -> bool {
     STAY.contains(&name) || name.starts_with("x-content-") || name.starts_with("x-webkit-")
 }
 
-/// A 304's headers take the place of the stored ones of their names, all lines of a name for all lines.
-fn update_stored_headers(stored: &mut HeaderMap, sent: &HeaderMap) {
+/// A 304's headers take the place of the stored ones of their names, all lines of a name for all lines. A map holds
+/// a limited number of names, as for a response's own.
+fn update_stored_headers(stored: &mut HeaderMap, sent: &HeaderMap) -> Result<(), HttpError> {
     for name in sent.keys().filter(|name| !stays_as_stored(name.as_str())) {
         stored.remove(name);
         for value in sent.get_all(name) {
-            stored.append(name.clone(), value.clone());
+            stored.try_append(name.clone(), value.clone()).map_err(|_| HttpError::HeadersTooLarge(HEAD_MAX))?;
         }
     }
+    Ok(())
 }
 
 impl ResourceLoader {
@@ -141,7 +143,8 @@ impl ResourceLoader {
         )
     }
 
-    /// Merge a `304 Not Modified` response onto a revalidated cached entry and refresh its TTL.
+    /// Merge a `304 Not Modified` response onto a revalidated cached entry and refresh its TTL. An entry it cannot be
+    /// merged onto goes, and the request fails.
     pub(crate) fn apply_revalidation_304(
         &self,
         request: &Request,
@@ -149,8 +152,13 @@ impl ResourceLoader {
         mut stale: CachedResponse,
         cache_key: Option<CacheKey>,
         vary_req_headers: &HeaderMap,
-    ) -> Response {
-        update_stored_headers(&mut stale.headers, &http_response.headers);
+    ) -> Result<Response, NetError> {
+        if let Err(error) = update_stored_headers(&mut stale.headers, &http_response.headers) {
+            if let Some(key) = &cache_key {
+                self.cache.remove(key);
+            }
+            return Err(NetError::HttpError(error));
+        }
         if let Some(key) = cache_key {
             let ttl = if self.cache.respects_cache_control() {
                 parse_cache_control(&stale.headers).unwrap_or_else(|| self.cache.default_ttl())
@@ -173,7 +181,7 @@ impl ResourceLoader {
             .get("content-type")
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<Mime>().ok());
-        Response {
+        Ok(Response {
             request_id: request.id,
             url: stale.url.unwrap_or_else(|| request.url.clone()),
             status: stale.status,
@@ -186,7 +194,7 @@ impl ResourceLoader {
             redirect_chain: stale.redirect_chain,
             redirect_headers: stale.redirect_headers,
             body: ResponseBody::Full(stale.body),
-        }
+        })
     }
 
     /// Store an eligible GET response in the HTTP cache with its captured `Vary` headers.
@@ -265,14 +273,22 @@ mod tests {
             // Chrome fails a response with two of some, and gives a page or its cache none of some others.
             let (Some(chrome), false) = (row[3].as_str().or((row[1] == serde_json::json!([])).then_some("")), row[3] == "failed") else { continue };
             let mut stored = headers(&row[1]);
-            update_stored_headers(&mut stored, &headers(&row[2]));
+            update_stored_headers(&mut stored, &headers(&row[2])).unwrap();
             let ours: Vec<_> = stored.get_all(&name).iter().map(|v| v.to_str().unwrap()).collect();
             if ours.join(", ") != chrome {
                 wrong.push(format!("{row}: ours {ours:?}"));
             }
             ran += 1;
         }
-        assert!(ran >= 190, "the file has its rows ({ran})");
+        assert!(ran >= 200, "the file has its rows ({ran})");
         assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn more_names_than_a_map_holds_are_an_error() {
+        let many = |start: &str| -> HeaderMap {
+            (0..20_000).map(|i| (format!("{start}-{i}").parse::<http::HeaderName>().unwrap(), HeaderValue::from_static("x"))).collect()
+        };
+        assert!(update_stored_headers(&mut many("a"), &many("b")).is_err());
     }
 }

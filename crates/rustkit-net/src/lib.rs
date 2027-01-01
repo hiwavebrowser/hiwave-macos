@@ -1405,13 +1405,13 @@ impl ResourceLoader {
 
         if http_response.status == StatusCode::NOT_MODIFIED {
             if let Some(stale) = revalidate {
-                return Ok(self.apply_revalidation_304(
+                return self.apply_revalidation_304(
                     &request,
                     &http_response,
                     stale,
                     cache_key,
                     &vary_req_headers,
-                ));
+                );
             }
         }
 
