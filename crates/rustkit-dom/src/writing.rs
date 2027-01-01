@@ -267,6 +267,11 @@ impl Writing {
         node.raw() < self.doc.parsed_until.get()
     }
 
+    /// Whether `node` is of the page's own text behind the script that writes: for the parser it is not there yet.
+    pub fn is_ahead(&self, node: NodeId) -> bool {
+        self.of_page(node) && self.script.is_some_and(|script| node.raw() > script.raw())
+    }
+
     /// Whether `node`, of the page's own text, is no longer made by it: an earlier script opened a comment, for one.
     pub fn is_swallowed(&self, node: NodeId) -> bool {
         self.live.as_ref().is_some_and(|live| live.sink().dropped.contains(&node.raw()))

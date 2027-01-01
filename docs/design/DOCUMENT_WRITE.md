@@ -4,8 +4,8 @@ What a script of the page writes goes into the parser at the place of that scrip
 script's next statement, and it is parsed as if the page's text had contained it: a tag cut in the middle goes on with the next
 call, an element left open holds what the page has behind the script, a comment left open swallows it.
 
-The recording of Chrome for Testing 148.0.7778.216 is `docs/diagnostics/2026-12-31/document_write` (`record.mjs`, 70 pages);
-`document_write_tests.rs` in rustkit-engine loads each of them and compares the log, the tree and the requests.
+The recording of Chrome for Testing 148.0.7778.216 is `docs/diagnostics/2026-12-31/document_write` (`record.mjs`, 71 pages);
+`document_write_tests.rs` in rustkit-engine loads each of them but the XHTML one, compares the log, the tree and the requests, and names those that differ (`GAPS`).
 
 ## The problem
 
@@ -59,7 +59,9 @@ write ends the parser: what was read and the rest of the page stay.
 - A write to the document of another window, `load_html` pages: `unsupported` too. Frames have their own `write`.
 - A node that a script appended to an element that was still open stands behind the page's rest, not in front of it.
 - Async scripts run after the others here, so one never runs while the parser waits.
-- Chrome calls a custom element's `connectedCallback` at its start tag; here its children are already there.
+- Chrome calls a custom element's `connectedCallback` at its start tag; here it comes when the text is read up to the next script.
+- Chrome's parser stops at a stylesheet that is written in the body; here it goes on to the next script, which waits.
+- A written `<iframe>` has no `contentWindow` before the script is over, and `srcdoc` is not loaded.
 - `<template shadowrootmode>` in written text makes a plain template.
 - XHTML pages are read by the HTML parser here, so `write` does not throw in them.
 - The error of a written script with a syntax error lacks Chrome's "Failed to execute 'write' on 'Document':".

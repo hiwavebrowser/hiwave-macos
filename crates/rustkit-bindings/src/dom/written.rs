@@ -172,10 +172,14 @@ impl Written {
 
     /// For the script: what to run, which nodes came, and what was changed, if somebody watches.
     fn told(&mut self, script: Option<NodeId>) -> String {
+        let writing = &self.writing;
         let changes: Vec<serde_json::Value> = std::mem::take(&mut self.changes)
             .into_iter()
             .map(|change| match change {
-                Change::Node { parent, node, previous, next } => serde_json::json!(["node", parent, node, previous, next]),
+                Change::Node { parent, node, previous, next } => {
+                    let next = next.filter(|next| !writing.is_ahead(NodeId::new(*next)));
+                    serde_json::json!(["node", parent, node, previous, next])
+                }
                 Change::Text { node, old } => serde_json::json!(["text", node, old]),
                 Change::Attribute { node, name } => serde_json::json!(["attribute", node, name]),
             })
