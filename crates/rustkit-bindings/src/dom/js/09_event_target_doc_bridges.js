@@ -457,23 +457,27 @@
     // tree never reaches outside it, and an event at a host whose relatedTarget is inside it
     // reaches no listener at all (an empty path).
     function shadowPath(t, event) {
-        var SE = HOOKS.shadowEvent, nodes = [];
+        // Lists, and no array's `push`: what a page put on `Array.prototype` is not asked.
+        var SE = HOOKS.shadowEvent, nodes = entryList(null);
         var rt0 = hasOwn(event, 'relatedTarget') ? event.relatedTarget : null;
         if (rt0 !== null && rt0 !== g && rt0 !== doc && !(typeof rt0 === 'object' && rt0[SLOT])) rt0 = null;
-        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], shadowed: [], rt0: rt0 };
+        var info = objCreate(null);
+        info.tgt = entryList(null); info.rt = entryList(null); info.adj = entryList(null);
+        info.rootClosed = entryList(null); info.slotClosed = entryList(null); info.shadowed = entryList(null); info.rt0 = rt0;
         // The parent chain, in one host call; the Window after the document (not for `load`).
         var chain = t === g || t === doc ? null : SE.path(t, !!event.composed);
         if (!chain) return null;
         var n = chain.nodes.length;
         if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
-            chain.nodes.push(g); chain.flags.push(0); chain.ids.push(-1); chain.roots.push(-1);
+            fixed(chain.nodes, n, g); fixed(chain.flags, n, 0); fixed(chain.ids, n, -1); fixed(chain.roots, n, -1);
         }
         var total = chain.nodes.length;
         var related = rt0 ? HOOKS.retarget(rt0, t) : null;
         if (t === related && t !== rt0) return { nodes: nodes, info: info };
         function add(k, adj, rel, cur) {
-            nodes.push(chain.nodes[k]); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
-            info.shadowed.push((chain.flags[k] & 16) !== 0); info.rootClosed.push((chain.flags[k] & 2) !== 0); info.slotClosed.push((chain.flags[k] & 4) !== 0);
+            var flags = chain.flags[k];
+            addEntry(nodes, chain.nodes[k]); addEntry(info.tgt, cur); addEntry(info.adj, adj); addEntry(info.rt, rel);
+            addEntry(info.shadowed, (flags & 16) !== 0); addEntry(info.rootClosed, (flags & 2) !== 0); addEntry(info.slotClosed, (flags & 4) !== 0);
         }
         add(0, t, related, t);
         var cur = t, troot = chain.roots[0], inside = true;
@@ -733,7 +737,7 @@
         if (!pi) return arrayOf(path);
         var current = mapGet(EV_CURRENT, this);
         if (!current || !path.length) return [];
-        var out = [current], level = 0, at = 0, idx;
+        var inner = entryList(null), out = entryList(null), level = 0, at = 0, idx;
         for (idx = path.length - 1; idx >= 0; idx--) {
             if (pi.rootClosed[idx]) level++;
             if (path[idx] === current) { at = idx; break; }
@@ -742,16 +746,18 @@
         var now = level, max = level;
         for (idx = at - 1; idx >= 0; idx--) {
             if (pi.rootClosed[idx]) now++;
-            if (now <= max) out.unshift(path[idx]);
+            if (now <= max) addEntry(inner, path[idx]);
             if (pi.slotClosed[idx]) { now--; if (now < max) max = now; }
         }
+        for (idx = inner.length - 1; idx >= 0; idx--) addEntry(out, inner[idx]);
+        addEntry(out, current);
         now = level; max = level;
         for (idx = at + 1; idx < path.length; idx++) {
             if (pi.slotClosed[idx]) now++;
-            if (now <= max) out.push(path[idx]);
+            if (now <= max) addEntry(out, path[idx]);
             if (pi.rootClosed[idx]) { now--; if (now < max) max = now; }
         }
-        return out;
+        return arrayOf(out);
     };
     Event.prototype.stopPropagation = function () { this[STOP] = true; };
     // DOM §2.2: the legacy alias. Reading it is the stop-propagation flag;

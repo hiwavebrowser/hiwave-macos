@@ -120,7 +120,7 @@
         // node is in a shadow tree.
         HOOKS.shadowEvent = {
             path: function (n, composed) { return S.path(n, composed); },
-            inShadow: function (n) { var r = n === g ? g : rootNode(n); return r !== g && r.nodeType === 11 && initOf(r) !== null; }
+            inShadow: function (n) { var r = n === g ? g : rootNode(n); return r !== g && r.nodeType === 11 && S.call('init', r) !== null; }
         };
     }
     // A newly bound document may come with declarative shadow roots.

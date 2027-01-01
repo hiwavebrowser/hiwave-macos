@@ -408,6 +408,7 @@ fn a_wheel_listener_counts_for_the_window_of_its_target() {
 fn the_engines_events_pass_by_what_a_page_replaced() {
     let (b, _doc) = parent();
     b.set_location(&Url::parse("https://site.test/").unwrap()).unwrap();
+    b.set_web_storage(Box::new(|_, _, _, _| rustkit_js::JsValue::Null)).unwrap();
     ev(
         &b,
         "var ran = [], heard = {}, send = EventTarget.prototype.dispatchEvent; \

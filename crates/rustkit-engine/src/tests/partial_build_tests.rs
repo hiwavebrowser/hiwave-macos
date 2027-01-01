@@ -213,6 +213,19 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
     None
 }
 
+/// Pages whose rules find their icons through siblings, for the kept svg paint map (`svg_prepass::check_kept`): the
+/// pages below have hardly any.
+const WITH_ICONS: [&str; 2] = [
+    "<!doctype html><style>path{fill:#111}.bar .on ~ .icon path{fill:#c00}[title] + .icon path{stroke:#00c}.icon:first-child path{fill:#080}\
+     p:empty ~ .icon path{fill:#840}.hidden{display:none}</style><h1>Heading</h1><p>One</p><div class=bar><button title=t>a</button>\
+     <span class=icon><svg width=16 height=16><path d='M0 0h9v9z'/></svg></span><button class=on>b</button><span class=icon><svg width=16 height=16>\
+     <g><path d='M0 0h9v9z'/><path d='M2 2h9v9z'/></g></svg></span></div><ul><li>x</li><li>y <b>z</b></li></ul><p>Two</p>",
+    "<!doctype html><style>:root{--c:#246}.row{color:#a00}.row:has(> .new) svg{--c:#b20}.row + .row path{fill:var(--c)}li:nth-child(2n) use{stroke:#00f}\
+     #x ~ ul circle{fill:currentColor}</style><svg width=0 height=0><symbol id=s><circle r=4 cx=5 cy=5 /></symbol></svg><div id=x>text</div>\
+     <div class=row><i>1</i><svg width=12 height=12><path d='M0 0h5v5z'/></svg></div><div class=row><i class=new>2</i><svg width=12 height=12>\
+     <path d='M0 0h5v5z'/></svg></div><ul><li>q</li><li><svg width=12 height=12><use href='#s'/></svg></li><li>r</li></ul>",
+];
+
 /// The pages: the repository's own small ones and those of its css cases, or those of `RUSTKIT_PARTIAL_DIR`.
 fn pages() -> Vec<(String, String)> {
     let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -254,8 +267,10 @@ fn check(nth: usize, seeds: u64) {
     // Seeds that are asked for are for every page.
     let (nth, seeds) = asked.map_or((nth, seeds), |seeds| (1, seeds));
     let mut wrong = Vec::new();
-    let pages: Vec<_> = pages().into_iter().step_by(nth).collect();
+    let mut pages: Vec<_> = pages().into_iter().step_by(nth).collect();
+    pages.extend(WITH_ICONS.iter().map(|html| ("icons".to_string(), html.to_string())));
     let mut partial = 0;
+    crate::svg_prepass::KEPT_CHECKED.with(|c| c.set(Some((0, 0))));
     for (name, html) in &pages {
         for seed in 1..=seeds {
             if let Some(found) = compare(html, seed, 4, &kinds, None, &mut partial) {
@@ -263,6 +278,11 @@ fn check(nth: usize, seeds: u64) {
             }
         }
     }
+    let (maps, wrong_maps) = crate::svg_prepass::KEPT_CHECKED.with(|c| c.take()).unwrap_or_default();
+    eprintln!("SVG {maps} kept paint maps checked, {wrong_maps} differ");
+    assert_eq!(wrong_maps, 0, "a kept svg paint map differs from one worked out now");
+    let drawn = pages.iter().filter(|(_, html)| html.contains("<svg") && html.contains("<style")).count();
+    assert!(maps >= drawn * seeds as usize, "{maps} kept svg paint maps in {drawn} pages with svgs: too few were compared");
     eprintln!("PARTIAL {kinds:?}: {} pages, {seeds} seeds, {partial} layouts of a part, {} runs differ", pages.len(), wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     assert!(partial > 0, "every layout was of the whole page: nothing was compared");
