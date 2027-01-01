@@ -1426,6 +1426,7 @@ mod selector_match;
 mod selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
+mod selector_place;
 use selector_index::*;
 mod rule_index;
 mod scrollbar_rules;

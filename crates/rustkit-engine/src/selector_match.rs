@@ -188,32 +188,8 @@ impl SelectorMatcher {
             return true;
         }
 
-        // A compound with `:has()` is decided against the DOM element its
-        // chain entry stands for, found from the subject's (still the one
-        // in `RELATIONAL_NODE`: each scope below ends with its test).
-        let subject_node = || RELATIONAL_NODE.with(|n| n.borrow().clone());
-        let at_ancestor = |compound: &AncestorCompound, idx: usize, anc: &AncestorKey| {
-            if compound.needs_node() && !compound.names_fit(&anc.0, &anc.1, anc.2.as_ref()) {
-                return false;
-            }
-            let _relational = compound.needs_node().then(|| {
-                #[cfg(test)]
-                ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
-                RelationalNodeScope::enter(subject_node().and_then(|n| chain_ancestor_node(&n, idx, anc)))
-            });
-            compound.matches_ancestor_in_chain(ancestors, idx)
-        };
-        let at_sibling = |compound: &AncestorCompound, idx: usize, prev: &SiblingKey| {
-            if compound.needs_node_as_sibling() && !compound.names_fit(&prev.0, &prev.1, prev.2.as_ref()) {
-                return false;
-            }
-            let _relational = compound.needs_node_as_sibling().then(|| {
-                #[cfg(test)]
-                ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
-                RelationalNodeScope::enter(subject_node().and_then(|n| chain_sibling_node(&n, idx, prev)))
-            });
-            compound.matches_sibling_in_chain(prev, ancestors)
-        };
+        let at_ancestor = |compound: &AncestorCompound, idx: usize| compound.holds_for_ancestor(ancestors, idx);
+        let at_sibling = |compound: &AncestorCompound, idx: usize| compound.holds_for_sibling(siblings_before, idx, ancestors);
 
         // Between descendant steps, ">" consumes exactly one level and
         // sibling steps stay at that level. If this segment fails we can try
@@ -231,7 +207,7 @@ impl SelectorMatcher {
             let compound = &compounds[i];
             match combinator {
                 " " => {
-                    let Some(j) = (ancestor_idx..ancestors.len()).find(|&j| at_ancestor(compound, j, &ancestors[j])) else {
+                    let Some(j) = (ancestor_idx..ancestors.len()).find(|&j| at_ancestor(compound, j)) else {
                         return false;
                     };
                     ancestor_idx = j + 1;
@@ -241,13 +217,11 @@ impl SelectorMatcher {
                     continue;
                 }
                 ">" => {
-                    if let Some(parent) = ancestors.get(ancestor_idx) {
-                        if at_ancestor(compound, ancestor_idx, parent) {
-                            ancestor_idx += 1;
-                            up = None;
-                            end = i;
-                            continue;
-                        }
+                    if ancestor_idx < ancestors.len() && at_ancestor(compound, ancestor_idx) {
+                        ancestor_idx += 1;
+                        up = None;
+                        end = i;
+                        continue;
                     }
                 }
                 "+" | "~" => {
@@ -260,14 +234,14 @@ impl SelectorMatcher {
                     }
                     if ancestor_idx == 0 {
                         let test = |j: usize| {
-                            if !at_sibling(compound, j, &siblings_before[j]) {
+                            if !at_sibling(compound, j) {
                                 return false;
                             }
                             if first == i {
                                 return true;
                             }
                             j >= i - first && (first..i).rev().zip((0..j).rev()).all(|(k, prev)| {
-                                at_sibling(&compounds[k], prev, &siblings_before[prev])
+                                at_sibling(&compounds[k], prev)
                             })
                         };
                         let found = if combinator == "+" {

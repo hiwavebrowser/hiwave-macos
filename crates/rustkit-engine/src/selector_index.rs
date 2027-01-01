@@ -2184,34 +2184,6 @@ impl AncestorCompound {
         self.relational || self.placed || self.any_of.iter().any(|alts| !alts.complex.is_empty())
     }
 
-    /// Whether the element's own tag, classes and id allow a match: asked before the element is looked up in the
-    /// tree for the parts that need it, as most rules end here for most ancestors.
-    pub(crate) fn names_fit(&self, tag_name: &str, classes: &[String], id: Option<&String>) -> bool {
-        !self.never
-            && self.tag.as_deref().is_none_or(|t| t.eq_ignore_ascii_case(tag_name))
-            && self.classes.iter().all(|req| classes.iter().any(|c| c == req))
-            && self.id.as_deref().is_none_or(|req| id.is_some_and(|el| el == req))
-    }
-
-    /// The compound as a member of `:is()` or `:not()` that reads the element's place ([`Undecided::ByPlace`]), for the
-    /// element the walk names. Such a member holds no combinator, here or deeper.
-    fn holds_in_place(
-        &self,
-        node: Option<&Rc<Node>>,
-        tag: &str,
-        classes: &[String],
-        id: Option<&String>,
-        attributes: Option<&rustkit_dom::AttrMap>,
-    ) -> bool {
-        self.matches_carried(tag, classes, id, attributes)
-            && node.is_none_or(|node| self.structural_holds_for(node))
-            && self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
-                alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, attributes))
-                    || alts.placed.iter().any(|a| a.holds_in_place(node, tag, classes, id, attributes))
-            })
-            && !self.not_placed.iter().any(|a| a.holds_in_place(node, tag, classes, id, attributes))
-    }
-
     /// The structural pseudo-classes against the DOM element the walk
     /// named for this ancestor (`RELATIONAL_NODE`); permissive without one.
     pub(crate) fn structural_hold_for_the_named_node(&self) -> bool {
