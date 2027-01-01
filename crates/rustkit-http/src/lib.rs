@@ -33,6 +33,8 @@ mod body_sink_tests;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
+mod head_bytes_tests;
+#[cfg(test)]
 mod host_header_tests;
 #[cfg(test)]
 mod no_body_tests;
