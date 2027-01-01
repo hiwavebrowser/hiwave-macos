@@ -32,42 +32,56 @@ fn run(engine: &mut Engine, view: EngineViewId, script: &str) -> String {
     raw.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&raw).to_string()
 }
 
-/// Chrome 148: the box of every element after each write, with the read in the write's task and in a later one.
+/// The answers after each of `turns`, and whether every splice was what the whole page builds.
+fn answers(mode: RetainedStyles, in_task: bool, html: &str, prelude: &str, writes: &[String]) -> (Vec<String>, bool) {
+    let _kept = Kept::new(mode);
+    let mismatches = splice_mismatches_for_test();
+    let (mut engine, view) = load(html);
+    run(&mut engine, view, prelude);
+    let said = writes.iter().map(|write| match in_task {
+        true => run(&mut engine, view, &format!("{write}; ask()")),
+        false => {
+            run(&mut engine, view, write);
+            run(&mut engine, view, "ask()")
+        }
+    });
+    let said = said.collect();
+    (said, splice_mismatches_for_test() == mismatches)
+}
+
+/// The first element whose box differs.
+fn difference(ours: &str, theirs: &str) -> Option<String> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (ours.split(' ').collect(), theirs.split(' ').collect());
+    let first = a.iter().zip(&b).position(|(a, b)| a != b).or((a.len() != b.len()).then(|| a.len().min(b.len())))?;
+    Some(format!("element {first}: {:?}, not {:?}", a.get(first), b.get(first)))
+}
+
+/// Chrome 148: the box of every element after each write, with the read in the write's task and in a later one. On a
+/// system with other fonts than the recording's, only the kept boxes are compared, with whole builds.
 #[test]
 fn boxes_are_where_chrome_has_them_after_children_come_go_and_move() {
     let recorded: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/kept_list_cases.json")).expect("cases");
     let text = |value: &serde_json::Value| value.as_str().expect("text").to_string();
     let html = format!("<!doctype html><style>{}</style><body>{}", text(&recorded["css"]), text(&recorded["body"]));
+    let turns = recorded["turns"].as_array().expect("turns");
+    let (writes, chrome): (Vec<String>, Vec<String>) = turns.iter().map(|turn| (text(&turn[0]), text(&turn[1]))).unzip();
+    let prelude = text(&recorded["prelude"]);
     let mut wrong = Vec::new();
-    for mode in [RetainedStyles::Off, RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
-        for in_task in [true, false] {
-            let _kept = Kept::new(mode);
-            let mismatches = splice_mismatches_for_test();
-            let (mut engine, view) = load(&html);
-            run(&mut engine, view, &text(&recorded["prelude"]));
-            for (at, turn) in recorded["turns"].as_array().expect("turns").iter().enumerate() {
-                let (write, chrome) = (text(&turn[0]), text(&turn[1]));
-                let got = match in_task {
-                    true => run(&mut engine, view, &format!("{write}; ask()")),
-                    false => {
-                        run(&mut engine, view, &write);
-                        run(&mut engine, view, "ask()")
-                    }
-                };
-                if got != chrome {
-                    let (ours, theirs) = (got.split(' ').collect::<Vec<_>>(), chrome.split(' ').collect::<Vec<_>>());
-                    let first = ours.iter().zip(&theirs).position(|(a, b)| a != b).unwrap_or(ours.len().min(theirs.len()));
-                    wrong.push(format!(
-                        "{mode:?}, in the task: {in_task}, {at} {write}: element {first}: {:?}, Chrome {:?}",
-                        ours.get(first),
-                        theirs.get(first)
-                    ));
-                }
+    for in_task in [true, false] {
+        let whole = answers(RetainedStyles::Off, in_task, &html, &prelude, &writes).0;
+        let mut compare = |what: &str, got: &[String], with: &[String]| {
+            for ((write, got), with) in writes.iter().zip(got).zip(with) {
+                wrong.extend(difference(got, with).map(|d| format!("{what}, in the task: {in_task}, {write}: {d}")));
             }
-            if splice_mismatches_for_test() != mismatches {
-                wrong.push(format!("{mode:?}, in the task: {in_task}: a splice is not what the whole page builds"));
-            }
+        };
+        if cfg!(target_os = "macos") {
+            compare("whole builds with Chrome", &whole, &chrome);
+        }
+        for mode in [RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
+            let (kept, same) = answers(mode, in_task, &html, &prelude, &writes);
+            compare(&format!("{mode:?}"), &kept, &whole);
+            assert!(same, "{mode:?}, in the task: {in_task}: a splice is not what the whole page builds");
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
