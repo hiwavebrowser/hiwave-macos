@@ -689,7 +689,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
@@ -1486,6 +1486,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // Ms until the earliest timer is due (0 when overdue), -1 with none set.
     // The virtual clock as it stands: the engine's animation clock.
     __rk.now = function () { return Q.now; };
+    // The clock a playing element's position goes by: in a real turn how far the turn has got.
+    // The media's step comes after the turn's scripts, and its sound did not wait for them.
+    __rk.mediaNow = function () { return Q.realTurn ? turnNow() : Q.now; };
     // `document.timeline.currentTime` (TIMELINE1, as Chrome's, `timeline_probe_cft148.json`): in a
     // frame its callbacks' stamp; in a task the stamp of the frame of the task's time, the latest
     // grid point at or before it, carried on the grid from the last frame's stamp (no clock read,
@@ -5720,11 +5723,16 @@ impl DomBindings {
     }
 
     pub fn clock_now_ms(&self) -> f64 {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_bookkeeping("return __rk.now()")
-        {
+        self.clock_ms("return __rk.now()")
+    }
+
+    /// The clock a playing element's position goes by: past a long task in the turn that runs.
+    pub fn media_now_ms(&self) -> f64 {
+        self.clock_ms("return __rk.mediaNow()")
+    }
+
+    fn clock_ms(&self, read: &str) -> f64 {
+        match self.runtime.borrow_mut().evaluate_host_bookkeeping(read) {
             Ok(JsValue::Number(n)) if n.is_finite() => n,
             _ => 0.0,
         }
