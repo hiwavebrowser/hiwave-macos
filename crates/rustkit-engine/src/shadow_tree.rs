@@ -270,6 +270,11 @@ pub(crate) fn is_defined(tag: &str) -> bool {
     DEFINED.with(|d| d.borrow().contains(tag)) || SETTLED.with(|s| s.borrow().contains(tag))
 }
 
+/// `:defined` for an element of this tag.
+pub(crate) fn tag_is_defined(tag: &str) -> bool {
+    !rustkit_dom::is_valid_custom_element_name(tag) || is_defined(tag)
+}
+
 /// Alive for one box-tree build: installs the document's defined custom
 /// element names, its settled names (for this build's cascade only) and,
 /// when the document has shadow roots, the scope stack with the document's

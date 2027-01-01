@@ -831,7 +831,7 @@ impl SelectorReads {
                         // alike in every key can differ in it.
                         " " | ">" => {
                             self.note_ancestor(compound);
-                            positional |= compound.relational || compound.has_structural();
+                            positional |= compound.relational || compound.placed;
                         }
                         _ => positional = true,
                     }
@@ -858,7 +858,7 @@ impl SelectorReads {
         }
         // A complex `:is()` member is matched against the ancestor's chain
         // like a rule; what it reads, a rule would.
-        for prepared in compound.any_of.iter().flat_map(|alts| &alts.complex) {
+        for prepared in compound.any_of.iter().flat_map(|alts| &alts.complex).chain(&compound.not_placed) {
             self.note(prepared);
         }
     }

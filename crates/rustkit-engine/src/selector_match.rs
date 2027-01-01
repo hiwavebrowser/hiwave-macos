@@ -1287,9 +1287,7 @@ impl SelectorMatcher {
             // whose definitions never run keeps `x:not(:defined)` rules in
             // force, as Chrome does, except in the cascade for the names a
             // load that lost a script settled (`shadow_tree::is_defined`).
-            "defined" => {
-                !rustkit_dom::is_valid_custom_element_name(tag) || shadow_tree::is_defined(tag)
-            }
+            "defined" => shadow_tree::tag_is_defined(tag),
             "lang" => arg.is_some_and(|a| {
                 let want = a
                     .trim()
