@@ -3435,6 +3435,7 @@ impl ComputedStyle {
         // reads the layers, compared on their own below. A hover `background: #eee` records them.
         self.background_longhands = from.background_longhands.clone();
         self.explicit_inherits = from.explicit_inherits;
+        self.pseudo_has_own_color = from.pseudo_has_own_color;
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3944,6 +3945,10 @@ pub struct ComputedStyle {
     /// here though they do not inherit by themselves. A frame that moves one on
     /// the parent moves it here too. Not a property.
     pub explicit_inherits: u64,
+
+    /// On a pseudo-element's style: its own rules gave it its `color`, it does
+    /// not have its element's. Not a property.
+    pub pseudo_has_own_color: bool,
 
     /// Custom properties (`--*`) in effect on this element, with `var()`
     /// already substituted (CSS Variables 1 §2: they inherit, and resolve at

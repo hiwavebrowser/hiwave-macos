@@ -2018,7 +2018,9 @@ impl layout_ctx::LayoutCtx {
                     // `inherit` takes the generating element's value, as an
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
-                    match self.resolve_declaration(&declaration.property, value_str, &*vars) {
+                    let resolved = self.resolve_declaration(&declaration.property, value_str, &*vars);
+                    css_wide::note_own_color(&mut pseudo_style, &declaration.property, resolved.as_deref());
+                    match resolved {
                         Some(resolved) => self.apply_cascaded(
                             &mut pseudo_style,
                             parent,

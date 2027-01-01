@@ -198,10 +198,11 @@ pub(crate) fn holds_fixed_or_sticky(b: &LayoutBox) -> bool {
 }
 
 /// The runs under element box `b` that take its colour: text and
-/// anonymous boxes, not other elements' boxes (or what is under them).
+/// anonymous boxes, not other elements' boxes (or what is under them), nor
+/// a pseudo-element with a colour of its own.
 pub(crate) fn for_inherited_runs(b: &mut LayoutBox, node: usize, f: &mut dyn FnMut(&mut LayoutBox)) {
     for child in &mut b.children {
-        if element_box_of_other(child, node) {
+        if element_box_of_other(child, node) || child.style.pseudo_has_own_color {
             continue;
         }
         f(child);
@@ -244,7 +245,7 @@ pub(crate) fn check_frame_over(
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
 /// pseudo-elements' styles take its values, and so does the record of an element without a box. A pseudo-element that
-/// shows its element's colour goes on showing it, as its box does (`apply_animation_frame`).
+/// has its element's colour goes on having it, as its box does (`apply_animation_frame`).
 pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout_ctx::FrameChange]) {
     fn take(style: &mut ComputedStyle, change: &layout_ctx::FrameChange) {
         for (index, _, is) in &change.props {
@@ -270,7 +271,7 @@ pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout
                 let colour = change.props.iter().find(|(index, _, _)| animations::prop_name(*index) == "color");
                 let Some((_, animations::AnimValue::Color(was), animations::AnimValue::Color(is))) = colour else { continue };
                 for pseudo in ["::before", "::after"] {
-                    if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)).filter(|style| style.color == *was) {
+                    if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)).filter(|style| !style.pseudo_has_own_color && style.color == *was) {
                         style.color = *is;
                     }
                 }
