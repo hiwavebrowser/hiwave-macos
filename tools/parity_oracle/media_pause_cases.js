@@ -41,7 +41,7 @@ window.PAUSE_CASES = (() => {
     cases[`${name}_pause_past_the_data`] = async () => {
       const v = await playing(track, 4, 1);
       const out = await held(v, pause, 4500);
-      return { paused: Math.round(v.currentTime * 10) / 10, end: Math.round(v.buffered.end(0) * 10) / 10 };
+      return { paused: Math.round(v.currentTime * 10) / 10, end: Math.round(v.buffered.end(0) * 10) / 10, ready: v.readyState };
     };
     // The position is another one by then.
     cases[`${name}_seek_and_pause`] = async () => {

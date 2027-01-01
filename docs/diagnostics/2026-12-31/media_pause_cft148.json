@@ -26,7 +26,8 @@
   },
   "sound_pause_past_the_data": {
    "paused": 4,
-   "end": 4
+   "end": 4,
+   "ready": 2
   },
   "sound_seek_and_pause": {
    "paused": 5,
@@ -57,7 +58,8 @@
   },
   "picture_pause_past_the_data": {
    "paused": 3.9,
-   "end": 4
+   "end": 4,
+   "ready": 2
   },
   "picture_seek_and_pause": {
    "paused": 5,

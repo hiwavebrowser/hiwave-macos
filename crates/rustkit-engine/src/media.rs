@@ -2303,11 +2303,16 @@ impl MediaElements {
     /// Script's `pause()`, in a task that may have run long: the element stops where it was then, not where
     /// the last step left it (Chrome 148, media_pause_cft148).
     fn pause_at(&mut self, node: usize, at: Option<f64>) {
-        if let Some(MediaElement { stage: Stage::Mse { clock, .. }, state, .. }) = self.elements.get_mut(&node) {
+        if let Some(MediaElement { stage: Stage::Mse { clock, near, source_ended, .. }, state, play, .. }) = self.elements.get_mut(&node) {
             // A `play()` in the same task starts anew.
             *clock = None;
             if let Some(at) = at.filter(|_| !state.paused && !state.seeking) {
                 state.current_time = at;
+                // The data ran out on the way: HAVE_CURRENT_DATA, with no `waiting`.
+                if !*source_ended && rustkit_media::mse::range_at(&state.buffered, at, *near).is_none() {
+                    state.ready_state = state.ready_state.min(2);
+                    play.stalled = true;
+                }
             }
         }
         self.pause(node);
