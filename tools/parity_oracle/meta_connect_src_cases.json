@@ -1,0 +1,119 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "none",
+   "head": "",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in the head",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "in the body",
+   "head": "",
+   "body": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "expect": "open"
+  },
+  {
+   "name": "in a template of the head",
+   "head": "<template><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></template>",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in a template of the body",
+   "head": "",
+   "body": "<template><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></template>",
+   "expect": "open"
+  },
+  {
+   "name": "in the head, in another case",
+   "head": "<meta HTTP-EQUIV=content-security-POLICY content=\"CONNECT-SRC 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "with spaces around its name",
+   "head": "<meta http-equiv=' Content-Security-Policy ' content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "two, the second refuses",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src *\"><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "two, the first refuses",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><meta http-equiv=Content-Security-Policy content=\"connect-src *\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "default-src",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "default-src with connect-src",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; connect-src 'self'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "two policies in one",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src *, connect-src 'none'\">",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "report only",
+   "head": "<meta http-equiv=Content-Security-Policy-Report-Only content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  },
+  {
+   "name": "in the head, taken out",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><script>document.querySelector('meta').remove();</script>",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "in the head, changed",
+   "head": "<meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"><script>document.querySelector('meta').content = 'connect-src *';</script>",
+   "body": "",
+   "expect": "error"
+  },
+  {
+   "name": "a script puts one in the head",
+   "head": "",
+   "body": "<script>var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.head.append(m);</script>",
+   "expect": "error"
+  },
+  {
+   "name": "a script puts one in the body",
+   "head": "",
+   "body": "<script>var m = document.createElement('meta'); m.httpEquiv = 'Content-Security-Policy'; m.content = \"connect-src 'none'\"; document.body.append(m);</script>",
+   "expect": "open"
+  },
+  {
+   "name": "in an svg of the head",
+   "head": "",
+   "body": "<svg><desc><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></desc></svg>",
+   "expect": "open"
+  },
+  {
+   "name": "with a name, no http-equiv",
+   "head": "<meta name=Content-Security-Policy content=\"connect-src 'none'\">",
+   "body": "",
+   "expect": "open"
+  }
+ ]
+}

@@ -115,7 +115,8 @@ fn page_with(headers: &str, markup: &str, script: &str) -> Page {
 }
 
 fn page_in(web_socket: bool, headers: &str, markup: &str, script: &str) -> Page {
-    let site = site(
+    page_of(
+        web_socket,
         headers,
         &format!(
             r#"{markup}<body><script>
@@ -130,7 +131,11 @@ function hear(ws) {{
 {script}
 </script>"#
         ),
-    );
+    )
+}
+
+fn page_of(web_socket: bool, headers: &str, markup: &str) -> Page {
+    let site = site(headers, markup);
     // Said, not the default: these tests are for the feature, whichever way it ships.
     let mut engine = Engine::new(EngineConfig { web_socket, ..EngineConfig::default() }).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
@@ -325,6 +330,38 @@ fn connect_src_is_enforced() {
     let mut s = p.asked();
     s.accept(b"");
     p.wait_log("open:1");
+}
+
+/// The policies a page's markup and its scripts bring, as Chrome 148 takes them
+/// (tools/parity_oracle/meta_connect_src_log.mjs): those of the `<meta>`s that went into the head.
+#[test]
+fn a_meta_in_the_head_holds_for_sockets() {
+    let file: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/parity_oracle/meta_connect_src_cases.json")).unwrap();
+    assert_eq!(file["chrome"], "148.0.7778.216");
+    let (cases, mut wrong) = (file["cases"].as_array().unwrap(), Vec::new());
+    assert!(cases.len() >= 19);
+    for case in cases {
+        let of = |name: &str| case[name].as_str().unwrap();
+        let (head, body) = (of("head"), of("body"));
+        let mut p = page_of(true, "", &format!("<!DOCTYPE html><html><head>{head}</head><body>{body}</body></html>"));
+        p.engine.execute_script(p.view, "var log = []; var ws = new WebSocket('/s'); ws.onerror = function () { log.push('error'); };").unwrap();
+        let started = Instant::now();
+        let ours = loop {
+            p.turn();
+            if p.site.asked.try_recv().is_ok() {
+                break "open";
+            }
+            if text(&mut p.engine, p.view, "log.join()") == "error" {
+                break "error";
+            }
+            assert!(started.elapsed() < GUARD, "{}", of("name"));
+        };
+        if ours != of("expect") {
+            wrong.push(format!("{}: chrome {}, ours {ours}", of("name"), of("expect")));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// More than one turn takes: all of it arrives, in order.
