@@ -56,3 +56,31 @@ fn deeply_nested_supports_conditions_get_an_answer() {
     let deep = format!("{}display: block{}", "(".repeat(100_000), ")".repeat(100_000));
     let _ = rules_on_main_sized_stack(supports(&deep));
 }
+
+/// A nested rule that names its parent twice, nested `n` deep: each level's selector is twice its parent's.
+fn doubling_rules(n: usize) -> String {
+    format!(".a {{ {}color: green{} }}", "&& { ".repeat(n), " }".repeat(n))
+}
+
+#[test]
+fn a_nested_selector_that_doubles_at_each_level_stays_bounded() {
+    // Three levels: `.a.a.a.a.a.a.a.a`, eight of them, as written out.
+    let css = doubling_rules(3);
+    let ast = parse_stylesheet(&css).unwrap();
+    assert_eq!(ast.rules.iter().map(|r| r.selector.as_str()).collect::<Vec<_>>(), [".a.a.a.a.a.a.a.a"]);
+    // Twenty levels would be a selector of two megabytes, and each level up to it is parsed again: a sheet of
+    // a hundred and thirty bytes must not cost that. Past the bound the rule is left out; nothing longer is kept.
+    // Chrome for Testing 148.0.7778.216 applies the rule at 3, 12, 16 and 20 levels (it does not expand the
+    // text), and gave no answer in two minutes for a sheet holding 40 and 99 levels: from 16 levels on, leaving
+    // the rule out is a stated difference.
+    let (rules, longest) = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| {
+            let ast = parse_stylesheet(&doubling_rules(20)).unwrap();
+            (ast.rules.len(), ast.rules.iter().map(|r| r.selector.len()).max().unwrap_or(0))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(longest <= 64 * 1024, "{rules} rules, the longest selector {longest} bytes");
+}
