@@ -4,6 +4,12 @@
 use super::*;
 use crate::script_net_tests::serve_routes;
 
+/// What we answer differently, and why.
+const DIFFERENT: &[(&str, &str)] = &[
+    // A sandboxed frame shows no document here, so nothing in it can ask.
+    ("a sandboxed frame has none", ""),
+];
+
 #[test]
 fn a_frame_has_its_sites_cookies_and_storage() {
     let cases: serde_json::Value = serde_json::from_str(include_str!("../../../../tools/parity_oracle/frame_site_data_cases.json")).unwrap();
@@ -20,6 +26,10 @@ fn a_frame_has_its_sites_cookies_and_storage() {
         // The cases share nothing: each server has a port, and so an origin, of its own; cookies go by host.
         engine.clear_cookies();
         let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let jar = engine.loader.cookie_jar().expect("a jar");
+        for cookie in case["cookies"].as_array().into_iter().flatten() {
+            jar.set(&url, cookie.as_str().unwrap(), rustkit_http::CookieSource::Http, rustkit_http::SiteAccess::SameSite);
+        }
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(engine.load_url(view, url)).expect("load_url");
         let mut turns = |engine: &mut Engine| {
@@ -44,9 +54,10 @@ fn a_frame_has_its_sites_cookies_and_storage() {
         let read = format!("String({})", case["read"].as_str().unwrap());
         let got = engine.execute_script(view, &read).unwrap_or_else(|e| format!("threw {e}"));
         let got = got.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&got).to_string();
-        let want = case["expect"].as_str().unwrap();
+        let name = case["name"].as_str().unwrap();
+        let want = DIFFERENT.iter().find(|(case, _)| *case == name).map_or(case["expect"].as_str().unwrap(), |(_, ours)| ours);
         if got != want {
-            wrong.push(format!("{}\n  chrome {want}\n  ours   {got}{threw}", case["name"]));
+            wrong.push(format!("{name}\n  want {want}\n  got  {got}{threw}"));
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));

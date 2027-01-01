@@ -111,6 +111,124 @@
    ],
    "read": "log.join('|')",
    "expect": "P:k,,1,about:blank,local|I:k,2,/|P:k,2,3,about:blank,local"
+  },
+  {
+   "name": "a sandboxed frame has none",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>window.got=[];onmessage=function(e){got.push(e.data)};localStorage.setItem('a','1');document.cookie='p=1'</script><iframe id=f sandbox=allow-scripts src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>parent.postMessage([function(){return localStorage.length},function(){return sessionStorage.length},function(){return document.cookie}].map(function(f){try{return 'had '+f()}catch(e){return e.name}}).join(' '),'*')</script>"
+   },
+   "read": "got.join()",
+   "expect": "SecurityError SecurityError SecurityError"
+  },
+  {
+   "name": "a srcdoc frame has its page's",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>localStorage.setItem('a','1');document.cookie='p=1'</script><iframe id=f srcdoc='<p>x'></iframe>",
+   "routes": {},
+   "run": "f.contentWindow.localStorage.setItem('b','2')",
+   "read": "[f.contentWindow.localStorage.getItem('a'),localStorage.getItem('b'),f.contentDocument.cookie].join(' ')",
+   "expect": "1 2 p=1"
+  },
+  {
+   "name": "document.domain changes nothing",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><script>localStorage.setItem('a','1');document.cookie='p=1'</script><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>document.domain=document.domain;window.seen=localStorage.getItem('a')+' '+document.cookie;localStorage.setItem('b','2')</script>"
+   },
+   "run": "document.domain=document.domain",
+   "read": "f.contentWindow.seen+' '+localStorage.getItem('b')",
+   "expect": "1 p=1 2"
+  },
+  {
+   "name": "HttpOnly cookies stay out of script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe><iframe id=g></iframe>",
+   "cookies": [
+    "h=1; Path=/; HttpOnly",
+    "s=1; Path=/"
+   ],
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>document.cookie='h=2';document.cookie='c=3'</script>"
+   },
+   "run": "g.contentDocument.cookie='h=4'",
+   "read": "[document.cookie,f.contentDocument.cookie,g.contentDocument.cookie].join(' / ')",
+   "expect": "s=1; c=3 / s=1; c=3 / s=1; c=3"
+  },
+  {
+   "name": "a frame taken out by its own listener",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('C:'+[e.key,e.oldValue,e.newValue].join(','));frameElement.remove()})</script>"
+   },
+   "run": [
+    "window.log=[];localStorage.setItem('k','1');localStorage.setItem('k','2')",
+    "localStorage.setItem('k','3')"
+   ],
+   "read": "log.join('|')",
+   "expect": "C:k,,1"
+  },
+  {
+   "name": "a frame taken out by the page's listener",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8>"
+   },
+   "run": [
+    "window.log=[];addEventListener('storage',function(e){log.push('P:'+[e.key,e.oldValue,e.newValue].join(','));f.remove()});var s=f.contentWindow.localStorage;s.setItem('k','1');s.setItem('k','2')",
+    "1"
+   ],
+   "read": "log.join('|')",
+   "expect": "P:k,,1|P:k,1,2"
+  },
+  {
+   "name": "a frame taken out and put back in one script",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>parent.log&&parent.log.push('again');addEventListener('storage',function(e){parent.log.push('C:'+[e.key,e.oldValue,e.newValue].join(','));})</script>"
+   },
+   "run": [
+    "window.log=[];var e=f;e.remove();localStorage.setItem('k','1');document.body.appendChild(e)",
+    "localStorage.setItem('k','2')"
+   ],
+   "read": "log.join('|')",
+   "expect": "again|C:k,1,2"
+  },
+  {
+   "name": "a frame led away by its own listener",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('C:'+[e.key,e.oldValue,e.newValue].join(','));frameElement.src='/d.html'})</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('D:'+[e.key,e.oldValue,e.newValue].join(','));})</script>"
+   },
+   "run": [
+    "window.log=[];localStorage.setItem('k','1');localStorage.setItem('k','2')",
+    "localStorage.setItem('k','3')"
+   ],
+   "read": "log.join('|')",
+   "expect": "C:k,,1|C:k,1,2|D:k,2,3"
+  },
+  {
+   "name": "a write in the script that leads the frame away",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('C:'+[e.key,e.oldValue,e.newValue].join(','));})</script>",
+    "/d.html": "<!doctype html><meta charset=utf-8><script>addEventListener('storage',function(e){parent.log.push('D:'+[e.key,e.oldValue,e.newValue].join(','));})</script>"
+   },
+   "run": [
+    "window.log=[];f.src='/d.html';localStorage.setItem('k','1')",
+    "localStorage.setItem('k','2')"
+   ],
+   "read": "log.join('|')",
+   "expect": "C:k,,1|D:k,1,2"
+  },
+  {
+   "name": "a window whose frame is gone",
+   "page": "<!doctype html><meta charset=utf-8><title>page</title><body><iframe id=f src=/c.html></iframe>",
+   "routes": {
+    "/c.html": "<!doctype html><meta charset=utf-8>"
+   },
+   "run": "var w=f.contentWindow,s=w.localStorage,c=w.document;f.remove();window.got=[function(){return String(w.localStorage)},function(){s.setItem('k','1');return 'kept '+localStorage.getItem('k')},function(){c.cookie='z=1';return 'cookie '+document.cookie}].map(function(f){try{return f()}catch(e){return e.name}}).join(' / ')",
+   "read": "got",
+   "expect": "null / SecurityError / cookie "
   }
  ]
 }
