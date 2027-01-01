@@ -157,7 +157,7 @@ fn two_videos_share_the_memory_for_pictures_and_neither_starves() {
         show(&mut media, &videos, 1);
         held(&media)
     });
-    let most = MOST_BYTES + 2 * (UHD + HD);
+    let most = MOST_BYTES + 4 * (UHD + HD);
     assert!(alone[0] + alone[1] > most, "{alone:?}: together they would take too much");
     let mut media = page(&videos);
     for tenth in 0..10 {

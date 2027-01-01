@@ -71,11 +71,16 @@ pub const NONE_AHEAD: Ahead = Ahead { pictures: 0, bytes: 0 };
 /// How many frames at most are decoded in one go.
 const BATCH: usize = 16;
 
+/// How many pictures a video may always have out: the one due, the one after it and two more. Two, because a
+/// pyramid of eight frames (8 4 2 1 3 6 5 7) has that many out besides when it shows its first. With fewer its
+/// group is decoded again from the start at each step back, 2856 frames for 145.
+const ALWAYS: usize = 4;
+
 /// How many pictures may be out besides the one due and the one after it when their order needs it: the
 /// most a decoder may hold in H.264 and HEVC. Of a stream that needs more some are decoded again.
 const MOST_OUT: usize = 16;
 
-/// The same in bytes, for all videos of a page together: at 4 bytes a pixel H.264 level 5.1's picture
+/// The same in bytes beyond [`ALWAYS`], for all videos of a page together: at 4 bytes a pixel H.264 level 5.1's picture
 /// buffer (184,320 macroblocks: five 4K pictures). [`Pictures::set_room`].
 pub const MOST_BYTES: usize = 184_320 * 256 * 4;
 
@@ -102,7 +107,7 @@ pub struct Pictures<P> {
     ready: Vec<(f64, P)>,
     /// The times of pictures let go because too many were out.
     let_go: Vec<f64>,
-    /// How many bytes may be out beyond the first two.
+    /// How many bytes may be out beyond the first [`ALWAYS`].
     room: usize,
     /// The time of the picture shown last in this run.
     shown: Option<f64>,
@@ -262,12 +267,11 @@ impl<P: Picture> Pictures<P> {
         }
         self.pass_over(self.asked);
         let mut bytes = 0usize;
-        // Besides the one due and the one after it.
-        let fits = self.ready.iter().skip(2).take(MOST_OUT).take_while(|(_, picture)| {
+        let fits = self.ready.iter().take(2 + MOST_OUT).skip(ALWAYS).take_while(|(_, picture)| {
             bytes = bytes.saturating_add(picture.bytes());
             bytes <= self.room
         });
-        let kept = self.ready.len().min(2) + fits.count();
+        let kept = self.ready.len().min(ALWAYS) + fits.count();
         for (t, picture) in self.ready.drain(kept..) {
             self.let_go.push(t);
             picture.unused();
