@@ -154,6 +154,11 @@ fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
 async fn by_hand(answered: &'static [usize], then: First) -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("https://localhost:{}/", listener.local_addr().unwrap().port());
+    (base, accept(listener, answered, then))
+}
+
+/// [`by_hand`], from now on.
+fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> Seen {
     let (seen, tls) = (Seen::default(), tls(b"h2"));
     let noted = seen.clone();
     tokio::spawn(async move {
@@ -161,7 +166,7 @@ async fn by_hand(answered: &'static [usize], then: First) -> (String, Seen) {
             let (socket, _) = listener.accept().await.unwrap();
             let (seen, tls) = (noted.clone(), tls.clone());
             tokio::spawn(async move {
-                let mut socket = tls.accept(socket).await.unwrap();
+                let Ok(mut socket) = tls.accept(socket).await else { return };
                 let mut preface = [0u8; 24];
                 socket.read_exact(&mut preface).await.unwrap();
                 socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
@@ -191,7 +196,7 @@ async fn by_hand(answered: &'static [usize], then: First) -> (String, Seen) {
             });
         }
     });
-    (base, seen)
+    seen
 }
 
 #[tokio::test]
@@ -223,6 +228,70 @@ async fn a_connection_that_ends_without_an_answer_repeats_what_changes_nothing()
         assert_eq!(send(&client, method.clone(), &base).await.is_ok(), again == 1, "{method}");
         assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, again), "{method}");
     }
+}
+
+#[tokio::test]
+async fn one_that_waits_for_a_handshake_makes_its_own_when_the_first_gives_up() {
+    // Connections are taken by the system, and nobody speaks to them yet.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("https://localhost:{}/", listener.local_addr().unwrap().port());
+    let client = client().with_timeout(Duration::from_secs(20));
+    let ask = || {
+        let (client, base) = (client.clone(), base.clone());
+        tokio::spawn(async move { client.get(&base).await })
+    };
+    let first = ask();
+    rest(200).await;
+    let second = ask();
+    rest(200).await;
+    first.abort();
+    rest(200).await;
+    let seen = accept(listener, &[], First::Close);
+    let answer = tokio::time::timeout(Duration::from_secs(10), second).await.expect("it does not wait for the first");
+    assert!(answer.unwrap().is_ok());
+    assert_eq!(seen.times("request on 1"), 1);
+}
+
+/// Wakes from a sleep as long as this, on every connection of `client`.
+fn sleep(client: &Client, time: Duration) {
+    let h2 = client.pool.h2_sessions();
+    assert!(!h2.is_empty());
+    h2.iter().for_each(|session| session.line.pulse.sleep(time));
+}
+
+#[test]
+fn after_a_sleep_a_new_request_gets_a_new_connection() {
+    // A short sleep: the connection is asked first. A long one: it is not used again.
+    for (asleep, within) in [(30, 3000), (3600, 600)] {
+        let (server, client) = (server(), asking());
+        let now = format!("{}/now", server.base);
+        page().block_on(async {
+            assert_eq!(text(client.get(&now).await), "c1");
+            server.die();
+            rest(100).await;
+            sleep(&client, Duration::from_secs(asleep));
+            let answer = tokio::time::timeout(Duration::from_millis(within), client.get(&now));
+            assert_eq!(text(answer.await.expect("within the limit")), "c2", "asleep for {asleep} s");
+        });
+    }
+}
+
+#[test]
+fn asking_for_a_connection_is_no_sign_that_it_lives() {
+    let (server, client) = (server(), client());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        server.die();
+        rest(100).await;
+        sleep(&client, Duration::from_secs(119));
+        // Each of these looks the connection up.
+        for _ in 0..3 {
+            let _ = tokio::time::timeout(Duration::from_millis(50), client.get(&now)).await;
+        }
+        sleep(&client, Duration::from_secs(2));
+        assert_eq!(text(client.get(&now).await), "c2");
+    });
 }
 
 /// An HTTP/1.1 server whose first connection answers once. Then it closes: at once, or when the next

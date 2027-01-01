@@ -1,9 +1,9 @@
 //! An HTTP/2 connection in the pool: whether it still lives, and which requests may be sent again
 //! (docs/NETWORK_RUNTIME.md, "Dead connections").
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use h2::client::{Connection, SendRequest};
@@ -15,25 +15,60 @@ use tokio::time::Instant;
 use crate::pool::{ConnectionPool, PoolKey};
 use crate::{HttpError, H2_INITIAL_CONNECTION_WINDOW, H2_INITIAL_STREAM_WINDOW};
 
-/// When a byte last came in on a connection.
-pub(crate) struct Pulse {
-    began: Instant,
-    /// Milliseconds from `began`.
-    heard: AtomicU64,
+/// A moment in the past. The clock for time limits stands still while the computer sleeps, and a
+/// connection does not outlast a long sleep, so the time of day is asked too.
+#[derive(Clone, Copy)]
+pub(crate) struct Moment {
+    awake: Instant,
+    of_day: SystemTime,
 }
+
+impl Moment {
+    pub(crate) fn now() -> Self {
+        Self { awake: Instant::now(), of_day: SystemTime::now() }
+    }
+
+    /// How long ago, with any sleep. Too much if the time of day was set forward: that costs a connection.
+    pub(crate) fn ago(&self) -> Duration {
+        self.awake.elapsed().max(self.of_day.elapsed().unwrap_or_default())
+    }
+
+    /// The older of two is the smaller.
+    pub(crate) fn order(&self) -> Instant {
+        self.awake
+    }
+}
+
+/// When a byte last came in on a connection.
+pub(crate) struct Pulse(Mutex<Moment>);
 
 impl Pulse {
     pub(crate) fn new() -> Self {
-        Self { began: Instant::now(), heard: AtomicU64::new(0) }
+        Self(Mutex::new(Moment::now()))
+    }
+
+    fn last(&self) -> MutexGuard<'_, Moment> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn beat(&self) {
-        self.heard.store(self.began.elapsed().as_millis() as u64, Ordering::Relaxed);
+        *self.last() = Moment::now();
     }
 
-    /// How long nothing came in.
-    pub(crate) fn silence(&self) -> Duration {
-        self.began.elapsed().saturating_sub(Duration::from_millis(self.heard.load(Ordering::Relaxed)))
+    /// For how long nothing came in, while the computer was awake.
+    fn silence(&self) -> Duration {
+        self.last().awake.elapsed()
+    }
+
+    /// The same, with any sleep.
+    pub(crate) fn age(&self) -> Duration {
+        self.last().ago()
+    }
+
+    /// As if the computer had slept since.
+    #[cfg(test)]
+    pub(crate) fn sleep(&self, time: Duration) {
+        self.last().of_day -= time;
     }
 }
 
@@ -57,7 +92,7 @@ const WAITING_MAX: u32 = 16;
 
 /// One connection, whichever origin it is for.
 pub(crate) struct Line {
-    pulse: Arc<Pulse>,
+    pub(crate) pulse: Arc<Pulse>,
     /// Wakes [`drive`].
     asked: Notify,
     check: Check,
@@ -101,7 +136,7 @@ impl Session {
 
     /// Before a request: after a long silence the connection is asked whether it lives.
     pub(crate) fn about_to_send(&self) {
-        if self.line.pulse.silence() >= self.line.check.after {
+        if self.line.pulse.age() >= self.line.check.after {
             self.line.asked.notify_one();
         }
     }
@@ -120,7 +155,7 @@ where
             _ = line.asked.notified() => {}
         }
         connection.set_target_window_size(line.window());
-        let Some(pings) = pings.as_mut().filter(|_| line.pulse.silence() >= line.check.after) else {
+        let Some(pings) = pings.as_mut().filter(|_| line.pulse.age() >= line.check.after) else {
             continue;
         };
         tokio::select! {

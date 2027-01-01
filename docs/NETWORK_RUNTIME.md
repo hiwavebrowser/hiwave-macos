@@ -50,6 +50,8 @@ whole. A new thread-local that this code reads has to be added in `network::run`
   Nothing at all within 5 s, and the connection is closed.
 - A connection takes no new requests once a request on it waited for its whole limit and nothing came in
   for about as long, on any stream.
+- A connection on which nothing came in for two minutes gets no new requests. A request on it does not
+  count, and time the computer slept does, here and for the PING.
 - An idle HTTP/1.1 connection that the server closed is seen before a request is written to it.
 - A connection is taken out of the pool by identity: another for the same origin stays.
 

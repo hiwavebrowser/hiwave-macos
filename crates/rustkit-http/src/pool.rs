@@ -20,7 +20,7 @@ use tokio_rustls::client::TlsStream;
 
 use crate::addr::{is_local_name, AddressPolicy, Resolve};
 use crate::exchange::{self, Connection};
-use crate::session::{self, changes_nothing, Check, Failed, Line, Session, Watch};
+use crate::session::{self, changes_nothing, Check, Failed, Line, Moment, Session, Watch};
 use crate::{
     network, add_header, answered, body_cap, decode_content_encoding_capped, h2_client_builder,
     h2_request_headers, Client, HttpError, NegotiatedProtocol, RawResponse,
@@ -39,7 +39,7 @@ const H1_MAX_IDLE_PER_HOST: usize = 6;
 const H1_MAX_IDLE_TOTAL: usize = 64;
 /// How long an idle HTTP/1.1 socket may sit in the pool before being discarded.
 const H1_IDLE_TTL: Duration = Duration::from_secs(60);
-/// How long an idle HTTP/2 session may sit unused before being evicted.
+/// How long an HTTP/2 connection may bring nothing before a new request goes to another.
 const H2_IDLE_TTL: Duration = Duration::from_secs(120);
 
 /// Distinguishes address-policy domains in pool keys so connections vetted under one policy
@@ -139,12 +139,7 @@ impl AsyncWrite for H1Stream {
 
 struct IdleH1 {
     reader: BufReader<H1Stream>,
-    stored_at: Instant,
-}
-
-struct H2Entry {
-    session: Session,
-    last_used: Instant,
+    stored_at: Moment,
 }
 
 struct DnsEntry {
@@ -264,7 +259,7 @@ struct H1PoolState {
 
 #[derive(Default)]
 struct H2PoolState {
-    sessions: HashMap<PoolKey, H2Entry>,
+    sessions: HashMap<PoolKey, Session>,
     /// Origins that recently negotiated HTTP/1.1 over TLS: skip H2 singleflight so parallel
     /// HTTP/1.1 HTTPS requests can open up to 6 concurrent sockets without waiting on each other.
     h1_known: HashMap<PoolKey, Instant>,
@@ -351,13 +346,12 @@ impl ConnectionPool {
     pub(crate) fn take_h1(&self, key: &PoolKey) -> Option<BufReader<H1Stream>> {
         let mut guard = self.h1.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *guard;
-        let now = Instant::now();
         let queue = state.by_key.get_mut(key)?;
         // LIFO favors the most recently used socket (least likely to have been closed by server).
         while let Some(idle) = queue.pop_back() {
             state.total = state.total.saturating_sub(1);
             let IdleH1 { mut reader, stored_at } = idle;
-            if now.saturating_duration_since(stored_at) < H1_IDLE_TTL && is_open(&mut reader) {
+            if stored_at.ago() < H1_IDLE_TTL && is_open(&mut reader) {
                 if queue.is_empty() {
                     state.by_key.remove(key);
                 }
@@ -376,13 +370,12 @@ impl ConnectionPool {
         }
         let mut guard = self.h1.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *guard;
-        let now = Instant::now();
         // Prune expired entries opportunistically when near the global cap.
         if state.total >= H1_MAX_IDLE_TOTAL {
             let mut removed = 0usize;
             state.by_key.retain(|_, q| {
                 let before = q.len();
-                q.retain(|idle| now.saturating_duration_since(idle.stored_at) < H1_IDLE_TTL);
+                q.retain(|idle| idle.stored_at.ago() < H1_IDLE_TTL);
                 removed += before - q.len();
                 !q.is_empty()
             });
@@ -394,7 +387,7 @@ impl ConnectionPool {
                 .by_key
                 .iter()
                 .filter_map(|(k, q)| q.front().map(|idle| (k.clone(), idle.stored_at)))
-                .min_by_key(|(_, t)| *t)
+                .min_by_key(|(_, t)| t.order())
                 .map(|(k, _)| k);
             if let Some(old_k) = oldest_key {
                 if let Some(q) = state.by_key.get_mut(&old_k) {
@@ -412,7 +405,7 @@ impl ConnectionPool {
             q.pop_front();
             state.total = state.total.saturating_sub(1);
         }
-        q.push_back(IdleH1 { reader, stored_at: now });
+        q.push_back(IdleH1 { reader, stored_at: Moment::now() });
         state.total += 1;
     }
 
@@ -421,10 +414,10 @@ impl ConnectionPool {
     pub(crate) fn lookup_or_connect_h2(self: &Arc<Self>, key: &PoolKey) -> H2Lookup {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        if let Some(entry) = state.sessions.get_mut(key) {
-            if now.saturating_duration_since(entry.last_used) < H2_IDLE_TTL {
-                entry.last_used = now;
-                return H2Lookup::Ready(entry.session.clone());
+        if let Some(session) = state.sessions.get(key) {
+            // What counts is what came in: a request is no sign that the connection lives.
+            if session.line.pulse.age() < H2_IDLE_TTL {
+                return H2Lookup::Ready(session.clone());
             }
             state.sessions.remove(key);
         }
@@ -454,19 +447,18 @@ impl ConnectionPool {
     pub(crate) fn put_h2(&self, key: PoolKey, session: Session) {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
         state.h1_known.remove(&key);
-        state.sessions.insert(
-            key,
-            H2Entry {
-                session,
-                last_used: Instant::now(),
-            },
-        );
+        state.sessions.insert(key, session);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn h2_sessions(&self) -> Vec<Session> {
+        self.h2.lock().unwrap().sessions.values().cloned().collect()
     }
 
     /// This connection takes no new requests; another that is there for `key` by now stays.
     pub(crate) fn remove_h2(&self, key: &PoolKey, line: &Arc<Line>) {
         let mut state = self.h2.lock().unwrap_or_else(|e| e.into_inner());
-        if state.sessions.get(key).is_some_and(|entry| Arc::ptr_eq(&entry.session.line, line)) {
+        if state.sessions.get(key).is_some_and(|session| Arc::ptr_eq(&session.line, line)) {
             state.sessions.remove(key);
         }
     }
