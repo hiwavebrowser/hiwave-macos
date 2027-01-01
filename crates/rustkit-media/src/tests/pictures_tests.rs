@@ -58,8 +58,8 @@ impl Decoder {
                     self.held.extend(frames.iter().map(|f| f.pts));
                     self.give(pictures, self.delay, keep_from);
                 }
-                Next::Finish => {
-                    self.give(pictures, 0, f64::NEG_INFINITY);
+                Next::Finish { keep_from } => {
+                    self.give(pictures, 0, keep_from);
                     pictures.finished();
                 }
                 Next::Wait => return self.decoded > before,
@@ -134,6 +134,61 @@ fn what_the_order_needs_is_kept_beyond_the_limit() {
     let all: Vec<u32> = (0..10).collect();
     assert_eq!(shown(&mut pictures, &mut decoder, FEW, &all), each(0..10));
     assert_eq!(decoder.decoded, 10);
+}
+
+/// 0.7 ms before a frame the one before it is shown, by a seek there (the run starts with it) and while the video
+/// plays. The decoder's own clock may be off by less than a millisecond.
+#[test]
+fn a_picture_is_due_at_its_own_time_and_not_before() {
+    let times: Vec<u32> = (0..10).collect();
+    for ahead in [NONE_AHEAD, FEW] {
+        for (now, shows) in [(0.4993, 0.4), (0.4999, 0.4), (0.5, 0.5), (0.4999995, 0.5)] {
+            let mut pictures = Pictures::default();
+            pictures.hand_over(frames(0, &times, &[0]), now);
+            Decoder::new(HD, 0).run(&mut pictures, now, ahead);
+            assert_eq!(pictures.show(now).map(|p| p.pts), Some(shows), "a seek to {now}");
+        }
+        let mut pictures = Pictures::default();
+        let mut decoder = Decoder::new(HD, 0);
+        pictures.hand_over(frames(0, &times, &[0]), 0.4);
+        for (now, shows) in [(0.4, Some(0.4)), (0.4993, None), (0.5, Some(0.5))] {
+            decoder.run(&mut pictures, now, ahead);
+            assert_eq!(pictures.show(now).map(|p| p.pts), shows, "played to {now}");
+        }
+    }
+    for off in [-0.0009, 0.0009] {
+        let mut pictures = Pictures::default();
+        pictures.hand_over(frames(0, &[0], &[0]), 0.0);
+        assert!(matches!(pictures.next(0.0, NONE_AHEAD), Next::Decode { .. }));
+        pictures.decoded([(off, Sample(HD))]);
+        assert_eq!(pictures.show(0.0).map(|p| p.pts), Some(0.0), "{off}");
+    }
+}
+
+/// The data starts after the position (sound comes first): the first picture is shown already.
+#[test]
+fn the_first_picture_is_shown_before_its_time_where_the_data_starts_late() {
+    let all = frames(0, &[1, 2, 3], &[0]);
+    let mut pictures = Pictures::default();
+    let mut decoder = Decoder::new(HD, 0);
+    for shows in [Some(0.1), None] {
+        pictures.hand_over(all.clone(), 0.0);
+        decoder.run(&mut pictures, 0.0, NONE_AHEAD);
+        assert_eq!(pictures.show(0.0).map(|p| p.pts), shows);
+    }
+    assert_eq!(decoder.decoded, 1, "the same data again is no new start");
+}
+
+/// Asked between two frames while the last ones are still held back by the decoder.
+#[test]
+fn the_last_pictures_come_when_asked_between_frames() {
+    let mut pictures = Pictures::default();
+    let mut decoder = Decoder::new(HD, 4);
+    pictures.hand_over(frames(0, &[0, 1, 2], &[0]), 0.05);
+    for (now, shows) in [(0.05, 0.0), (0.15, 0.1), (0.25, 0.2)] {
+        decoder.run(&mut pictures, now, NONE_AHEAD);
+        assert_eq!(pictures.show(now).map(|p| p.pts), Some(shows));
+    }
 }
 
 /// The time went on without a turn: the newest one due is shown, the others are counted.
@@ -270,7 +325,7 @@ fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
                     decoded += frames.len();
                     pictures.decoded(frames.iter().filter(|f| f.nr != 5).map(|f| (f.pts, Sample(HD))));
                 }
-                Next::Finish => pictures.finished(),
+                Next::Finish { .. } => pictures.finished(),
                 Next::Wait => return (decoded, pictures.show(0.5).map(|p| p.pts)),
             }
         }

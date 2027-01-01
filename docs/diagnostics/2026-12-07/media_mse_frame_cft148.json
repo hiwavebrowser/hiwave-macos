@@ -504,6 +504,61 @@
       ]
     },
     {
+      "label": "seg1-seek-0.9476",
+      "style": "",
+      "segments": [
+        "seg1"
+      ],
+      "seek": 0.9476,
+      "rs": 1,
+      "t": 0.9476,
+      "box": [
+        0,
+        0,
+        64,
+        48
+      ],
+      "centre": null,
+      "points": [
+        {
+          "x": 32,
+          "y": 24,
+          "rgb": [
+            255,
+            128,
+            0
+          ]
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "rgb": [
+            254,
+            127,
+            0
+          ]
+        },
+        {
+          "x": 61,
+          "y": 45,
+          "rgb": [
+            251,
+            124,
+            0
+          ]
+        },
+        {
+          "x": 100,
+          "y": 24,
+          "rgb": [
+            255,
+            255,
+            255
+          ]
+        }
+      ]
+    },
+    {
       "label": "seek-1.55-before-the-data",
       "style": "",
       "segments": [
@@ -572,7 +627,7 @@
       "seek": null,
       "then": "await rig.v.play(); while (rig.v.currentTime < 0.9 || rig.v.readyState > 2) await sleep(10); rig.v.pause(); await sleep(100); await rig.append(0, '/av/seg2.m4s'); await sleep(200);",
       "rs": 4,
-      "t": 0.965309,
+      "t": 0.964112,
       "box": [
         0,
         0,

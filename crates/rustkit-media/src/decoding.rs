@@ -65,7 +65,7 @@ impl<D: Decoder> Shared<D> {
                 return (state, false);
             }
             Next::Decode { frames, .. } => state.configs.get(frames[0].config as usize).cloned(),
-            Next::Finish => None,
+            Next::Finish { .. } => None,
         };
         let run = state.pictures.run();
         state.busy = Some(Instant::now());
@@ -74,7 +74,7 @@ impl<D: Decoder> Shared<D> {
         const SAME: f64 = 1e-3;
         let decoded = catch_unwind(AssertUnwindSafe(|| match (&next, &codec) {
             (Next::Decode { frames, keep_from, fresh }, Some(codec)) => decoder.decode(codec, frames, keep_from - SAME, *fresh),
-            (Next::Finish, _) => decoder.finish(now - SAME),
+            (Next::Finish { keep_from }, _) => decoder.finish(keep_from - SAME),
             _ => Err(Undecodable),
         }));
         let mut state = self.lock();
@@ -85,7 +85,7 @@ impl<D: Decoder> Shared<D> {
                 // What the page handed over meanwhile may have ended the run they belong to.
                 if state.pictures.run() == run {
                     state.pictures.decoded(pictures);
-                    if next == Next::Finish {
+                    if matches!(next, Next::Finish { .. }) {
                         state.pictures.finished();
                     }
                 } else {

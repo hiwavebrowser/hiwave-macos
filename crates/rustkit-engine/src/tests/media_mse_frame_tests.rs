@@ -233,6 +233,11 @@ fn the_first_media_segment_paints_frame_0() {
 }
 
 #[test]
+fn a_seek_to_just_before_a_frame_paints_the_one_before_it() {
+    check("seg1-seek-0.9476");
+}
+
+#[test]
 fn a_seek_paints_the_frame_at_the_new_position() {
     check("seg1-2-seek-1.55");
 }

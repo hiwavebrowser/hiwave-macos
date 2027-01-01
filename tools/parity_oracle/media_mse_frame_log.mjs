@@ -46,6 +46,8 @@ const CASES = [
   // Other data in the place of the frame that is shown, at its time and a little later.
   ['seg1-seek-0.55-replaced', '', ['seg1'], 0.55, NATURAL, "rig.sbs[0].timestampOffset = 0.5; await rig.append(0, '/av/seg1.m4s');"],
   ['seg1-seek-0.55-replaced-later', '', ['seg1'], 0.55, NATURAL, "rig.sbs[0].timestampOffset = 0.53; await rig.append(0, '/av/seg1.m4s');"],
+  // 0.7 ms before frame 9: frame 8 still.
+  ['seg1-seek-0.9476', '', ['seg1'], 0.9476, NATURAL],
   ['seek-1.55-before-the-data', '', ['seg1'], null, NATURAL, "rig.ms.duration = 3; rig.v.currentTime = 1.55; await sleep(200); await rig.append(0, '/av/seg2.m4s'); await sleep(200);"],
   // Played until the data ran out and stopped there, in frame 9, then there is more. Chrome goes on to frame 10
   // (requestVideoFrameCallback: mediaTime 1.048 at currentTime 0.965); after a seek to the same place it does not.
