@@ -900,6 +900,9 @@ mod kept_resize_tests;
 #[path = "tests/kept_animation_tests.rs"]
 mod kept_animation_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_pointer_tests.rs"]
+mod kept_pointer_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/kept_controls_tests.rs"]
 mod kept_controls_tests;
 #[cfg(all(test, feature = "headless"))]

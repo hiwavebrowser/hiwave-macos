@@ -108,6 +108,12 @@ fn write(random: &mut Random, kind: &str) -> String {
             3 => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].cancel();"),
             _ => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].finish();"),
         },
+        // Most of these are restyled without a layout.
+        "paint" => {
+            let name = random.of(&["color", "background-color", "border-top-color", "outline-color", "opacity"]);
+            let value = if name == "opacity" { format!("0.{}", 1 + m % 9) } else { format!("rgb({}, 9, 9)", m % 256) };
+            format!("e.style.setProperty('{name}', '{value}');")
+        }
         "part" => {
             let (target, change) = random
                 .of(&[
@@ -132,6 +138,7 @@ fn write(random: &mut Random, kind: &str) -> String {
                 .expect("a target and a change");
             format!("var q = S('{target}', {n}), v = {m}; try {{ {change}; }} catch (x) {{}}")
         }
+        "focus" => format!("var q = S('input, button, [tabindex], textarea, select', {n}); if ({m} % 3) q.focus(); else document.activeElement.blur();"),
         other => unreachable!("{other}"),
     };
     format!("{on}{body}}}")
@@ -157,6 +164,16 @@ const STILL: &str = "<style>*, *::before, *::after { transition: none !important
 /// child that follows its moving parent would depend on how many frames there were.
 const MOVING: &str = "<style>div, .f, .g, .q { transition: opacity .1s linear, background-color .1s linear, width .1s linear, margin-top .1s linear; }\
     .q { transition: opacity .1s linear, color .1s linear, padding-left .1s linear; }</style>";
+
+/// On the pages that get turns of the pointer: the pointer and the focus change only what is painted, of the element
+/// under it, of one beside it and of what is in it.
+const POINTED: &str = "<style>.q:hover{background-color:rgb(0,90,90)}.f:hover ~ *{border-top-color:rgb(90,0,90)}div:hover{color:rgb(9,9,200)}\
+    .c:active{background-color:rgb(200,200,0)}:focus{background-color:rgb(0,200,0)}</style>";
+
+/// Few places, so that the pointer comes back to one.
+fn turn_of_the_pointer(random: &mut Random) -> (usize, f32, f32) {
+    (random.below(7), [20.0, 60.0, 140.0, 700.0][random.below(4)], [10.0, 30.0, 60.0, 110.0, 500.0][random.below(5)])
+}
 
 struct Page {
     engine: Engine,
@@ -190,6 +207,22 @@ impl Page {
         let reused = forced_reuse::take_outcomes().iter().filter(|o| **o == "hit").count();
         *partly += splices_for_test().0 - spliced + (patches(self) - patched) as usize + reused;
         answer
+    }
+
+    /// Moves the pointer, takes it out of the view, presses, or lets go where nothing is clicked.
+    fn point(&mut self, (what, x, y): (usize, f32, f32)) {
+        match what {
+            0..=3 => self.engine.mouse_move_at_point(self.view, x, y),
+            4 => self.engine.mouse_leave(self.view),
+            5 => {
+                self.engine.mouse_move_at_point(self.view, x, y);
+                self.engine.mouse_down_at_point(self.view, x, y);
+            }
+            _ => {
+                self.engine.mouse_move_at_point(self.view, 790.0, 590.0);
+                self.engine.release_at_point(self.view, 790.0, 590.0);
+            }
+        }
     }
 
     /// Lets time pass, in frames.
@@ -239,13 +272,20 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
             script += &format!("(function () {{ {} }})();", write(&mut random, kind));
             done.push(kind);
         }
+        let pointed = html.contains(POINTED);
+        if pointed {
+            let turn = turn_of_the_pointer(&mut random);
+            partial.point(turn);
+            whole.point(turn);
+        }
         whole.run(&script);
         whole.engine.relayout(whole.view).expect("relayout");
         let want = whole.run(&ask);
         let made = if lost == Some(step) { "" } else { script.as_str() };
         // A write that its own task reads is laid out there, one that it does not after the task. In every mode `:focus`
-        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it.
-        let in_task = if random.below(2) == 0 && !made.contains(".focus()") {
+        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it. Nor with the pointer
+        // there: what is under it is found after the task.
+        let in_task = if random.below(2) == 0 && !made.contains(".focus()") && !pointed {
             partial.run_partly(&format!("{made}{ask}"), partly)
         } else {
             partial.run_partly(made, partly);
@@ -386,13 +426,19 @@ fn check_parts(page: usize, seeds: u64) {
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
     let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
     let found = |seed| {
+        // Half of the seeds with the pointer, and half of those with transitions.
+        let pointed = matches!(seed % 4, 1 | 2);
         let kinds = match seed % 3 {
+            _ if pointed => &["paint", "paint", "part", "focus", "style", "class"][..],
             0 => kinds.as_slice(),
             1 => &["part"][..],
             _ => &["part", "motion", "motion", "style", "text"][..],
         };
         // Every other seed with transitions.
-        let html = if seed % 2 == 0 { format!("{html}{MOVING}") } else { html.clone() };
+        let mut html = if seed % 2 == 0 { format!("{html}{MOVING}") } else { html.clone() };
+        if pointed {
+            html += POINTED;
+        }
         compare(&html, seed, 9, kinds, None, &mut partial)
     };
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();

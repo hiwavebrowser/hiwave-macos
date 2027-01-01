@@ -160,6 +160,7 @@ fn a_second_animation_hides_no_inherited_one() {
             ("s.style.width = '5px'", 0)];
         let ((whole, _), (kept, spliced)) = (end_of(RetainedStyles::Off, page, &steps), end_of(RetainedStyles::Boxes, page, &steps));
         assert!(spliced > 0, "nothing was built alone: {}", splices_for_test().1);
+        eprintln!("KEPT-SECOND {start}: {spliced} builds of a part, last miss {}", splices_for_test().1);
         assert_eq!(kept, whole, "{start}");
     }
 }
