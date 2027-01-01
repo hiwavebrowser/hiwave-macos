@@ -100,8 +100,9 @@ fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Opti
     }
     frames.truncate(times.len());
     let drawn: Vec<usize> = frames.iter().map(|f| (f.pts * 10.0).round() as usize % 10).collect();
-    for (frame, time) in frames.iter_mut().zip(times) {
+    for (n, (frame, time)) in frames.iter_mut().zip(times).enumerate() {
         frame.pts = *time as f64 / 10.0;
+        frame.sync = n == 0;
     }
     let gop: Vec<&CodedFrame> = frames.iter().collect();
     let mut decoder = None;

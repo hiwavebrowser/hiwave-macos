@@ -177,7 +177,8 @@ impl<P: Picture> Pictures<P> {
             return if self.finished || self.fed.is_empty() { Next::Wait } else { Next::Finish };
         }
         // The newest picture due by now is the only one of those that is still wanted.
-        let times = self.coded.iter().map(|f| f.pts).chain(self.ready.iter().map(|(t, _)| *t));
+        let out = self.ready.iter().map(|(t, _)| *t).chain(self.owed.iter().map(|(t, _)| *t));
+        let times = self.coded.iter().map(|f| f.pts).chain(out);
         let keep_from = times.filter(|t| *t <= now).fold(self.from, f64::max);
         let mut frames = Vec::new();
         while let Some(frame) = self.coded.pop_front() {
