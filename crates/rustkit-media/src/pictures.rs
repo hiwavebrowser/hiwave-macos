@@ -33,6 +33,14 @@ pub struct Counts {
     pub late: u64,
 }
 
+/// The picture to show, of the frame shown from `pts` until `until`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown<P> {
+    pub pts: f64,
+    pub until: f64,
+    pub picture: P,
+}
+
 /// A decoded picture.
 pub trait Picture {
     /// Its size in memory.
@@ -81,6 +89,7 @@ const HELD_BACK: u64 = 8;
 struct Fed {
     nr: u64,
     pts: f64,
+    duration: f64,
     sync: bool,
 }
 
@@ -105,6 +114,10 @@ pub struct Pictures<P> {
     fresh: bool,
     finished: bool,
     counts: Counts,
+    /// The number of this run of frames: a picture decoded for another one is not for this.
+    run: u64,
+    /// How many frames were given to the decoder in all runs.
+    all_given: u64,
 }
 
 /// The time of the frame of `frames` shown at `now`.
@@ -127,6 +140,8 @@ impl<P> Default for Pictures<P> {
             fresh: true,
             finished: false,
             counts: Counts::default(),
+            run: 0,
+            all_given: 0,
         }
     }
 }
@@ -163,6 +178,8 @@ impl<P: Picture> Pictures<P> {
             coded: frames.into(),
             counts: self.counts,
             room: self.room,
+            run: self.run + 1,
+            all_given: self.all_given,
             ..Pictures::default()
         };
     }
@@ -184,7 +201,9 @@ impl<P: Picture> Pictures<P> {
         while let Some(frame) = self.coded.pop_front() {
             self.give(&frame, keep_from);
             frames.push(frame);
-            if frames.len() == BATCH || !self.coded.iter().any(|f| f.pts >= keep_from && f.pts <= now) {
+            // One call to the decoder is for one configuration.
+            let other = self.coded.front().is_some_and(|f| f.config != frames[0].config);
+            if other || frames.len() == BATCH || !self.coded.iter().any(|f| f.pts >= keep_from && f.pts <= now) {
                 break;
             }
         }
@@ -196,8 +215,9 @@ impl<P: Picture> Pictures<P> {
     }
 
     fn give(&mut self, frame: &CodedFrame, keep_from: f64) {
-        self.fed.push(Fed { nr: frame.nr, pts: frame.pts, sync: frame.sync });
+        self.fed.push(Fed { nr: frame.nr, pts: frame.pts, duration: frame.duration, sync: frame.sync });
         self.given += 1;
+        self.all_given += 1;
         if frame.pts >= keep_from - SAME {
             self.owed.push((frame.pts, self.given));
         } else if frame.pts >= self.from - SAME {
@@ -269,14 +289,15 @@ impl<P: Picture> Pictures<P> {
     }
 
     /// The picture to show at `now`, when that is another one than was shown last.
-    pub fn show(&mut self, now: f64) -> Option<(f64, P)> {
+    pub fn show(&mut self, now: f64) -> Option<Shown<P>> {
         let due = self.ready.partition_point(|(t, _)| *t <= now + SAME / 2.0);
         let (t, picture) = self.ready.drain(due.checked_sub(1)?..due).next()?;
         self.counts.late += due as u64 - 1;
         self.ready.drain(..due - 1).for_each(|(_, late)| late.unused());
         self.counts.shown += 1;
         self.shown = Some(t);
-        Some((t, picture))
+        let frame = self.fed.iter().find(|f| (f.pts - t).abs() < SAME);
+        Some(Shown { pts: t, until: frame.map_or(t, |f| f.pts + f.duration), picture })
     }
 
     /// When the next picture that is ready is due.
@@ -296,6 +317,14 @@ impl<P: Picture> Pictures<P> {
 
     pub fn counts(&self) -> Counts {
         self.counts
+    }
+
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
+    pub fn given(&self) -> u64 {
+        self.all_given
     }
 }
 

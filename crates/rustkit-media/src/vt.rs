@@ -68,6 +68,12 @@ pub struct VideoDecoder {
     min_pts_bits: Arc<AtomicU64>,
 }
 
+// SAFETY: VideoToolbox ties a session to no thread, but it may not be used by two at once (its header marks it
+// not sendable in Swift). It is ours alone, each method that uses it takes `&mut self`, and there is no `Sync`:
+// whoever holds the decoder is the only one that calls. The format description never changes, and the
+// rest can be sent.
+unsafe impl Send for VideoDecoder {}
+
 /// The parameter sets and NAL length size of an AVCDecoderConfigurationRecord
 /// (ISO 14496-15 §5.3.3.1).
 fn avcc_parameter_sets(avcc: &[u8]) -> Option<(Vec<&[u8]>, i32)> {

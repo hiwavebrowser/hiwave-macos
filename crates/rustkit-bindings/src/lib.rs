@@ -3156,31 +3156,10 @@ impl DomBindings {
         self.media.borrow().with_mse_audio(id, from, to, f)
     }
 
-    /// MSE-M2 frames: `f` over attached MediaSource `id`'s video at playback position
-    /// `t` (its codec, the coded frames to decode in decode order, the shown frame's
-    /// presentation time), or None when no buffered video covers `t`. `f` runs while the
+    /// MSE-M2 frames: `f` over attached MediaSource `id`'s buffer with the video. It runs while the
     /// buffers are borrowed: it must not call into script.
-    pub fn with_mse_video<R>(
-        &self,
-        id: u32,
-        t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
-    ) -> Option<R> {
-        self.media.borrow().with_mse_video(id, t, f)
-    }
-
-    /// Zero-allocation fast path of [`Self::with_mse_video`]: skips GOP extraction when
-    /// the frame at `t` matches `skip_pts`.
-    pub fn with_mse_video_if_changed<R>(
-        &self,
-        id: u32,
-        t: f64,
-        skip_pts: Option<f64>,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
-    ) -> Option<R> {
-        self.media
-            .borrow()
-            .with_mse_video_if_changed(id, t, skip_pts, f)
+    pub fn with_mse_video<R>(&self, id: u32, f: impl FnOnce(&rustkit_media::mse::SourceBuffer) -> R) -> Option<R> {
+        self.media.borrow().with_mse_video(id, f)
     }
 
     /// Whether script called `load()` on media element `node` since the engine last took

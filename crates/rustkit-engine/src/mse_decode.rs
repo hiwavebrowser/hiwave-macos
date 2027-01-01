@@ -1,124 +1,69 @@
-//! MSE video frame decoding via VideoToolbox (`MseDecoder` and `decode_shown`).
+//! The decoder of a MediaSource's video ([`rustkit_media::decoding`]): VideoToolbox.
 
+use rustkit_media::decoding::{Decoded, Decoder, Decoding};
 use rustkit_media::fmp4::Codec;
 use rustkit_media::host::RgbaFrame;
 use rustkit_media::mse::CodedFrame;
-#[cfg(target_os = "macos")]
-use rustkit_media::pictures::{Next, Pictures, MOST_BYTES, NONE_AHEAD};
-#[cfg(target_os = "macos")]
-use rustkit_media::vt::{VideoDecoder, VtError};
 
-/// An attached MediaSource's video decoder, kept across frames: a run from the same sync frame decodes
-/// only its new frames, and a new run reuses the session while the stream's configuration stays the same.
-#[cfg(target_os = "macos")]
-pub(crate) struct MseDecoder {
-    config: Codec,
-    vt: rustkit_media::vt::VideoDecoder,
-    pictures: Pictures<RgbaFrame>,
-    /// How many frames were decoded.
-    #[cfg(test)]
-    decoded: usize,
+/// An attached MediaSource's video decoder with its pictures.
+pub(crate) type MseDecoder = Decoding<VideoToolbox>;
+
+/// The session, kept while the stream's configuration stays the same.
+#[derive(Default)]
+pub(crate) struct VideoToolbox {
+    #[cfg(target_os = "macos")]
+    session: Option<(Codec, rustkit_media::vt::VideoDecoder)>,
 }
 
 #[cfg(target_os = "macos")]
-impl MseDecoder {
-    /// How many bytes the pictures take that are decoded and not shown yet.
-    pub(crate) fn held(&self) -> usize {
-        self.pictures.held()
-    }
+impl Decoder for VideoToolbox {
+    type Picture = RgbaFrame;
 
-    fn new(config: &Codec) -> Result<Option<MseDecoder>, VtError> {
-        let vt = match config {
-            Codec::Avc(avcc) => VideoDecoder::h264(avcc)?,
-            Codec::Hevc(hvcc) => VideoDecoder::hevc(hvcc)?,
-            _ => return Ok(None),
-        };
-        Ok(Some(MseDecoder {
-            config: config.clone(),
-            vt,
-            pictures: Pictures::default(),
-            #[cfg(test)]
-            decoded: 0,
-        }))
-    }
-
-    /// Decode what the picture shown at `now` needs.
-    fn decode(&mut self, now: f64) -> Result<(), VtError> {
-        loop {
-            match self.pictures.next(now, NONE_AHEAD) {
-                Next::Decode { frames, keep_from, fresh } => {
-                    if fresh {
-                        // Of the frames before, nothing is wanted.
-                        self.vt.finish_delayed_frames(Some(f64::INFINITY))?;
-                    }
-                    #[cfg(test)]
-                    {
-                        self.decoded += frames.len();
-                    }
-                    let frames: Vec<&CodedFrame> = frames.iter().collect();
-                    self.pictures.decoded(self.vt.decode_batch_since(&frames, Some(keep_from - 1e-3))?);
-                }
-                Next::Finish => {
-                    self.pictures.decoded(self.vt.finish_delayed_frames(Some(now - 1e-3))?);
-                    self.pictures.finished();
-                }
-                Next::Wait => return Ok(()),
+    fn decode(&mut self, codec: &Codec, frames: &[CodedFrame], keep_from: f64, fresh: bool) -> Decoded<RgbaFrame> {
+        use rustkit_media::decoding::Undecodable;
+        use rustkit_media::vt::VideoDecoder;
+        let mut pictures = Vec::new();
+        if self.session.as_ref().is_some_and(|(config, _)| config == codec) {
+            if fresh {
+                self.finish(f64::INFINITY)?;
             }
+        } else {
+            if !fresh {
+                pictures = self.finish(keep_from)?;
+            }
+            self.session = None;
+            let vt = match codec {
+                Codec::Avc(avcc) => VideoDecoder::h264(avcc),
+                Codec::Hevc(hvcc) => VideoDecoder::hevc(hvcc),
+                _ => return Ok(pictures),
+            };
+            self.session = Some((codec.clone(), vt.map_err(|_| Undecodable)?));
         }
+        if let Some((_, vt)) = &mut self.session {
+            let frames: Vec<&CodedFrame> = frames.iter().collect();
+            pictures.extend(vt.decode_batch_since(&frames, Some(keep_from)).map_err(|_| Undecodable)?);
+        }
+        Ok(pictures)
+    }
+
+    fn finish(&mut self, keep_from: f64) -> Decoded<RgbaFrame> {
+        let Some((_, vt)) = &mut self.session else { return Ok(Vec::new()) };
+        vt.finish_delayed_frames(Some(keep_from)).map_err(|_| rustkit_media::decoding::Undecodable)
     }
 }
 
+/// No decoder: no pictures.
 #[cfg(not(target_os = "macos"))]
-pub(crate) struct MseDecoder;
+impl Decoder for VideoToolbox {
+    type Picture = RgbaFrame;
 
-#[cfg(not(target_os = "macos"))]
-impl MseDecoder {
-    pub(crate) fn held(&self) -> usize {
-        0
+    fn decode(&mut self, _: &Codec, _: &[CodedFrame], _: f64, _: bool) -> Decoded<RgbaFrame> {
+        Ok(Vec::new())
     }
-}
 
-/// The stream does not decode: `MEDIA_ERR_DECODE`.
-#[derive(Debug)]
-pub(crate) struct Undecodable;
-
-/// The picture of `gop` (from a sync frame through the end of its GOP, in decode order) shown at
-/// `now`, decoded with `decoder` (made, or remade for a new configuration). `held`: the bytes the page's
-/// other videos have decoded. `Ok(None)`: nothing new to show; `Err`: the configuration or a frame does
-/// not decode.
-#[cfg(target_os = "macos")]
-pub(crate) fn decode_shown(
-    decoder: &mut Option<MseDecoder>,
-    codec: &Codec,
-    gop: &[&CodedFrame],
-    now: f64,
-    held: usize,
-) -> Result<Option<RgbaFrame>, Undecodable> {
-    let mut d = match decoder.take().filter(|d| d.config == *codec) {
-        Some(d) => d,
-        None => match MseDecoder::new(codec).map_err(|_| Undecodable)? {
-            Some(d) => d,
-            None => return Ok(None),
-        },
-    };
-    d.pictures.set_room(MOST_BYTES.saturating_sub(held));
-    d.pictures.hand_over(gop.iter().copied().cloned().collect(), now);
-    // One that failed is not used again.
-    d.decode(now).map_err(|_| Undecodable)?;
-    let shown = d.pictures.show(now);
-    *decoder = Some(d);
-    Ok(shown.map(|(_, picture)| picture))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn decode_shown(
-    _: &mut Option<MseDecoder>,
-    _: &Codec,
-    _: &[&CodedFrame],
-    _: f64,
-    _: usize,
-) -> Result<Option<RgbaFrame>, Undecodable> {
-    Ok(None)
+    fn finish(&mut self, _: f64) -> Decoded<RgbaFrame> {
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -81,7 +81,7 @@ fn shown(pictures: &mut Pictures<Sample>, decoder: &mut Decoder, ahead: Ahead, a
     let one = |ask: &u32| {
         let now = f64::from(*ask) / 10.0;
         decoder.run(pictures, now, ahead);
-        pictures.show(now).map(|(t, _)| (t * 10.0).round() as u32)
+        pictures.show(now).map(|p| (p.pts * 10.0).round() as u32)
     };
     asks.iter().map(one).collect()
 }
@@ -145,14 +145,14 @@ fn a_late_picture_is_passed_over() {
     pictures.hand_over(frames(0, &times, &[0]), 0.0);
     assert_eq!(shown(&mut pictures, &mut decoder, FEW, &[0]), [Some(0)]);
     // Nothing is decoded meanwhile: what is ready is shown as far as it goes, then nothing older.
-    assert_eq!(pictures.show(0.5).map(|p| p.0), Some(0.5));
-    assert_eq!(pictures.show(2.0).map(|p| p.0), Some(0.8));
+    assert_eq!(pictures.show(0.5).map(|p| p.pts), Some(0.5));
+    assert_eq!(pictures.show(2.0).map(|p| p.pts), Some(0.8));
     assert_eq!(pictures.show(2.0), None);
     assert_eq!(pictures.counts(), Counts { shown: 3, late: 6 });
     // Then all are decoded, and only the newest is kept.
     decoder.run(&mut pictures, 2.0, NONE_AHEAD);
     assert_eq!(pictures.ready.len(), 1);
-    assert_eq!(pictures.show(2.0).map(|p| p.0), Some(2.0));
+    assert_eq!(pictures.show(2.0).map(|p| p.pts), Some(2.0));
     assert_eq!(pictures.counts(), Counts { shown: 4, late: 17 });
 }
 
@@ -253,7 +253,7 @@ fn a_frame_without_a_picture_is_not_waited_for_for_ever() {
     }
     assert_eq!(decoded, 1 + HELD_BACK as usize);
     assert_eq!(pictures.show(0.0), None);
-    assert_eq!(pictures.show(0.1).map(|p| p.0), Some(0.1));
+    assert_eq!(pictures.show(0.1).map(|p| p.pts), Some(0.1));
 }
 
 /// The decoder gives nothing for frame 5. Asked again, nothing is decoded; a frame in its place is shown.
@@ -271,7 +271,7 @@ fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
                     pictures.decoded(frames.iter().filter(|f| f.nr != 5).map(|f| (f.pts, Sample(HD))));
                 }
                 Next::Finish => pictures.finished(),
-                Next::Wait => return (decoded, pictures.show(0.5).map(|p| p.0)),
+                Next::Wait => return (decoded, pictures.show(0.5).map(|p| p.pts)),
             }
         }
     };
@@ -300,7 +300,7 @@ fn a_frame_appended_too_late_is_counted() {
     let all = frames(0, &[0, 2, 1, 3, 4, 5], &[0]);
     pictures.hand_over(all[..2].to_vec(), 0.2);
     decoder.run(&mut pictures, 0.2, NONE_AHEAD);
-    assert_eq!(pictures.show(0.2).map(|p| p.0), Some(0.2));
+    assert_eq!(pictures.show(0.2).map(|p| p.pts), Some(0.2));
     pictures.hand_over(all, 0.2);
     assert_eq!(pictures.next(0.2, NONE_AHEAD), Next::Wait);
 }

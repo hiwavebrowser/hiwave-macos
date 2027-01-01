@@ -1726,7 +1726,7 @@ impl Engine {
         }
         // The frame the new data shows decodes before its readiness events fire: one
         // that does not decode takes them back (Chrome 148 decode_error).
-        Self::show_mse(&mut view.doc.media, bindings);
+        Self::show_mse(&mut view.doc.media, bindings, view.page_hidden);
         if Self::fire_media_events(&mut view.doc.media, bindings, id) > 0 {
             inspector_glue::drain_errors(bindings, &view.inspector, "media");
         }

@@ -125,47 +125,9 @@ impl MediaStore {
         Some(f(codec, &frames))
     }
 
-    /// `f` over MediaSource `id`'s video GOP at `t`: the shown frame's codec, the full GOP
-    /// in decode order, the shown frame's index within that GOP, and its presentation time
-    /// ([`mse::SourceBuffer::video_gop`]), from its first buffer with a video track.
-    pub(crate) fn with_mse_video<R>(
-        &self,
-        id: u32,
-        t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
-    ) -> Option<R> {
-        let buffer = self
-            .sources
-            .get(&id)?
-            .iter()
-            .flatten()
-            .find(|b| b.codec(true).is_some())?;
-        // The shown frame's own configuration, not the latest init segment's (a frame
-        // buffered before a quality switch decodes with the configuration it was coded with).
-        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
-        Some(f(codec, &gop, shown_idx, shown))
-    }
-
-    /// Like [`Self::with_mse_video`], returning `None` without allocating a GOP slice when
-    /// the frame at `t` has the same presentation time as `skip_pts`.
-    pub(crate) fn with_mse_video_if_changed<R>(
-        &self,
-        id: u32,
-        t: f64,
-        skip_pts: Option<f64>,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
-    ) -> Option<R> {
-        let buffer = self
-            .sources
-            .get(&id)?
-            .iter()
-            .flatten()
-            .find(|b| b.codec(true).is_some())?;
-        if skip_pts.is_some() && buffer.video_pts_at(t) == skip_pts {
-            return None;
-        }
-        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
-        Some(f(codec, &gop, shown_idx, shown))
+    /// `f` over MediaSource `id`'s first buffer with a video track.
+    pub(crate) fn with_mse_video<R>(&self, id: u32, f: impl FnOnce(&mse::SourceBuffer) -> R) -> Option<R> {
+        self.sources.get(&id)?.iter().flatten().find(|b| b.codec(true).is_some()).map(f)
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {

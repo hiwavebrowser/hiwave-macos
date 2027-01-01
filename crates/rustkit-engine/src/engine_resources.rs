@@ -1433,10 +1433,12 @@ impl Engine {
     /// MSE-M2: each attached video shows the frame at its position (decoded, posted for
     /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
     /// video failed to decode is told, so it takes no more appends.
-    pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
-        media.show_mse_frames(|source, t, skip_pts, f| {
-            bindings.with_mse_video_if_changed(source, t, skip_pts, |codec, gop, shown_idx, pts| {
-                f(codec, gop, shown_idx, pts)
+    pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings, hidden: bool) {
+        media.show_mse_frames(hidden, |source, t, wanted, f| {
+            bindings.with_mse_video(source, |video| {
+                if video.video_pts_at(t).is_some_and(|pts| wanted(pts, video.changes())) {
+                    video.video_from(t).into_iter().for_each(f);
+                }
             });
         });
         for source in media.take_mse_decode_errors() {
@@ -1611,7 +1613,7 @@ impl Engine {
             for (node, sound) in sounds {
                 bindings.set_media_sound(node, sound);
             }
-            Self::show_mse(&mut view.doc.media, bindings);
+            Self::show_mse(&mut view.doc.media, bindings, view.page_hidden);
         }
         tick.resized |= view.media.take_mse_resized();
         tick.new_frames |= view.media.take_mse_posted();

@@ -3,12 +3,28 @@
 //! many frames it decodes for them.
 
 use super::*;
+use rustkit_media::decoding::Undecodable;
 use rustkit_media::mse::SourceBuffer;
+use rustkit_media::pictures::{Ahead, MOST_BYTES};
 
 const COLOURS: [[u8; 3]; 10] = [
     [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255],
     [255, 0, 255], [255, 255, 255], [0, 0, 0], [255, 128, 0], [128, 0, 255],
 ];
+
+/// The picture of `gop` shown at `now`, decoded here.
+fn decode_shown(
+    decoder: &mut Option<MseDecoder>,
+    codec: &Codec,
+    gop: &[&CodedFrame],
+    now: f64,
+    held: usize,
+) -> Result<Option<RgbaFrame>, Undecodable> {
+    let decoder = decoder.get_or_insert_with(|| MseDecoder::new(Default::default()));
+    decoder.set_room(MOST_BYTES.saturating_sub(held));
+    decoder.hand_over(std::slice::from_ref(codec), gop.iter().copied().cloned().collect(), now);
+    Ok(decoder.show(now, true)?.map(|shown| shown.picture))
+}
 
 fn stream(dir: &str) -> SourceBuffer {
     let mut buffer = SourceBuffer::new();
@@ -46,7 +62,7 @@ fn played(dir: &str, times: [usize; 10]) -> (Vec<Option<usize>>, usize) {
         shown(picture).and_then(|colour| drawn.iter().position(|d| *d == colour))
     });
     let pictures = pictures.collect();
-    (pictures, decoder.unwrap().decoded)
+    (pictures, decoder.unwrap().given())
 }
 
 /// The decode index of each time.
@@ -66,7 +82,7 @@ fn a_stream_with_b_frames_shows_each_frame_at_its_time() {
             pictures.push(shown(picture));
         }
         let expected: Vec<_> = (0..20).map(|n| Some(n % 10)).collect();
-        assert_eq!((dir, pictures, decoder.unwrap().decoded), (dir, expected, 20));
+        assert_eq!((dir, pictures, decoder.unwrap().given()), (dir, expected, 20));
     }
 }
 
@@ -110,7 +126,7 @@ fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Opti
     for ask in asks {
         let at = times.iter().position(|t| t == ask).unwrap();
         let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts, 0).expect("decodes");
-        seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().decoded));
+        seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().given()));
     }
     seen
 }
@@ -159,7 +175,7 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));
     buffer.append(&std::fs::read(&path).expect("fixture")).expect("append");
     assert_eq!(show(&buffer, 0.65), Some(6));
-    let decoded = decoder.as_ref().unwrap().decoded;
+    let decoded = decoder.as_ref().unwrap().given();
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }
 
@@ -207,4 +223,26 @@ fn a_picture_held_back_of_the_old_data_is_not_shown_in_the_new() {
             assert!(show(&mut decoder, &buffer, n).expect("a picture").rgba == want.rgba, "{n} after {until}");
         }
     }
+}
+
+/// A quality switch: the thread goes from one configuration to the other by itself, and each frame is the
+/// picture that was drawn.
+#[test]
+fn a_thread_goes_on_over_a_change_of_configuration() {
+    let mut buffer = stream("v64");
+    for name in ["init.mp4", "seg2.m4s"] {
+        let path = format!("{}/../../fixtures/media/mse/v128/{name}", env!("CARGO_MANIFEST_DIR"));
+        buffer.append(&std::fs::read(path).expect("fixture")).expect("append");
+    }
+    let coded = buffer.video_from(0.0).expect("frames");
+    assert_eq!((coded.configs.len(), coded.frames.len()), (2, 20));
+    let mut decoder = MseDecoder::new(Default::default());
+    decoder.hand_over(coded.configs, coded.frames.into_iter().cloned().collect(), 0.0);
+    decoder.start(Ahead { pictures: 8, bytes: usize::MAX });
+    for n in 0..20 {
+        let picture = decoder.show(n as f64 / 10.0 + 0.05, true).expect("decodes").expect("a picture").picture;
+        assert_eq!(picture.width, if n < 10 { 64 } else { 128 }, "{n}");
+        assert_eq!(shown(Some(picture)), Some(n % 10));
+    }
+    assert_eq!(decoder.given(), 20);
 }

@@ -87,6 +87,21 @@ pub struct SourceBuffer {
     group_end: f64,
     /// Where the next group starts in sequence mode, when script set it.
     group_start: Option<f64>,
+    /// Another number each time its frames may have changed, and than any other buffer's.
+    changes: u64,
+}
+
+/// How far past a position the frames are given that a decoder goes on with.
+const HANDED: f64 = 10.0;
+
+/// What shows the video at a position and after it ([`SourceBuffer::video_from`]).
+pub struct Coded<'a> {
+    /// The decoder configurations the frames' `config` counts in.
+    pub configs: &'a [Codec],
+    /// In the order they are decoded, from a sync frame on.
+    pub frames: Vec<&'a CodedFrame>,
+    /// When these frames may no longer be all ([`SourceBuffer::changes`]).
+    pub changes: u64,
 }
 
 #[derive(Debug)]
@@ -235,6 +250,7 @@ impl SourceBuffer {
     /// An error drops the unparsed bytes (the spec's reset parser state); what was
     /// buffered before stays.
     pub fn append(&mut self, bytes: &[u8]) -> Result<Appended, fmp4::Error> {
+        self.changed();
         let mut pending = std::mem::take(&mut self.pending);
         pending.extend_from_slice(bytes);
         match self.parse(&pending) {
@@ -514,6 +530,7 @@ impl SourceBuffer {
     /// lose the span from the end of the last frame kept before `start` to the first
     /// frame kept after.
     pub fn remove(&mut self, start: f64, end: f64) {
+        self.changed();
         for t in &mut self.tracks {
             remove_frames(t, start, end);
             if t.video {
@@ -561,6 +578,7 @@ impl SourceBuffer {
     /// its share of what the buffer holds). A stream over its limit drops whole GOPs from its front that end by `now`,
     /// as few as make room; frames at or after the playback position stay.
     pub fn evict(&mut self, now: f64, new_bytes: usize) -> bool {
+        self.changed();
         // The unparsed rest of earlier appends (a box still arriving) is charged too:
         // a header claiming gigabytes cannot grow it without limit.
         let new_bytes = new_bytes.saturating_add(self.pending.len());
@@ -695,6 +713,37 @@ impl SourceBuffer {
     pub fn video_run(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, f64)> {
         let (codec, gop, at, pts) = self.video_gop(t)?;
         Some((codec, gop[..=at].to_vec(), pts))
+    }
+
+    fn changed(&mut self) {
+        self.changes = NEXT_NR.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// The frames that show the video from `t` on, [`HANDED`] seconds of it or as far as there is no
+    /// gap: the group of frames shown at `t`, the one after it, and so on.
+    pub fn video_from(&self, t: f64) -> Option<Coded<'_>> {
+        let track = self.tracks.iter().find(|t| t.video)?;
+        let (_, mut frames, ..) = self.video_gop(t)?;
+        let mut group = 0;
+        loop {
+            if let Some(far) = frames[group..].iter().position(|f| f.pts > t + HANDED) {
+                frames.truncate(group + far);
+                break;
+            }
+            let end = frames[group..].iter().map(|f| f.pts + f.duration).fold(t, f64::max);
+            match self.video_gop(end + JOIN) {
+                Some((_, next, ..)) if next[0].pts >= end - JOIN => {
+                    group = frames.len();
+                    frames.extend(next);
+                }
+                _ => break,
+            }
+        }
+        Some(Coded { configs: &track.configs, frames, changes: self.changes })
     }
 
     /// Presentation time of the video frame shown at `t`, with zero allocations.
@@ -1674,6 +1723,12 @@ mod tests {
         assert_eq!((gop_p.len(), idx_p), (5, 1));
         assert!((pts_p - 0.3).abs() < 1e-6);
 
+        // From there on: both groups, and no further than there are frames.
+        let from = |t: f64| sb.video_from(t).map(|c| c.frames.iter().map(|f| (f.pts * 10.0).round() as u32).collect::<Vec<_>>());
+        assert_eq!(from(0.25), Some(vec![0, 3, 1, 2, 4, 5, 6]));
+        assert_eq!(from(0.55), Some(vec![5, 6]));
+        assert_eq!(from(0.75), None);
+
         // GOP 2 starts cleanly at the next sync frame (len 2).
         let (_, gop2, idx2, pts2) = sb.video_gop(0.55).expect("GOP 2");
         assert_eq!((gop2.len(), idx2), (2, 0));
@@ -1744,8 +1799,13 @@ mod tests {
         let (_, audio) = sb.audio_run(45.0, 46.0).expect("audio window");
         assert_eq!(audio.len(), 30);
 
+        let from = sb.video_from(45.5).expect("frames");
+        assert_eq!((from.frames[0].pts, from.frames.len()), (45.0, 316), "from the sync frame to 10 s ahead");
+        let before = sb.changes();
+
         // Removing the first 30 seconds keeps dts_index consistent.
         sb.remove(0.0, 30.0);
+        assert_ne!(sb.changes(), before);
         let (_, gop_after, idx_after, pts_after) = sb.video_gop(45.5).expect("post-remove GOP");
         assert_eq!(gop_after.len(), 30);
         assert_eq!(idx_after, 15);
