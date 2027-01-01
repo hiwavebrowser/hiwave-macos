@@ -159,8 +159,8 @@ impl Before {
         if node.as_ref().is_some_and(|node| node.parent().is_some()) {
             return node;
         }
-        let root = || shadow::declarative_root(&doc.get_node(*self.roots.get(&id.raw())?)?);
-        root().or(node)
+        let host = self.roots.get(&id.raw()).and_then(|host| doc.get_node(*host));
+        host.and_then(|host| shadow::declarative_root(&host)).or(node)
     }
 }
 
