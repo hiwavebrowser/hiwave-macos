@@ -45,7 +45,12 @@ pub enum MediaCall {
     Pause,
     /// A load starts here: `load()`, or a `src` that script set. The element's calls after it belong to
     /// the new resource.
-    Load { again: bool },
+    Load {
+        /// Another load has begun before it, which the engine may not have come to.
+        again: bool,
+        /// Script has not heard of the resource of the load before it: the one it still reads.
+        unheard: Option<String>,
+    },
     /// `currentTime = t`.
     Seek(f64),
     /// `playbackRate = r`.
@@ -424,9 +429,12 @@ pub(crate) fn install(
                         sound.stop_now();
                     }
                     store.loads.push(node);
-                    // args[3]: a load has begun before it, which the engine may not have come to.
                     let again = matches!(args.get(3), Some(JsValue::Boolean(true)));
-                    store.calls.push((node, MediaCall::Load { again }));
+                    let unheard = match args.get(4) {
+                        Some(JsValue::String(src)) => Some(src.to_string()),
+                        _ => None,
+                    };
+                    store.calls.push((node, MediaCall::Load { again, unheard }));
                     JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {

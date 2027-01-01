@@ -878,7 +878,7 @@ fn calls_that_wait_for_a_load_go_with_a_freed_element() {
     let host = page.host.as_ref().unwrap();
     let before = host.commands().len();
     let media = &mut view.media;
-    media.apply_calls(vec![(node, MediaCall::Load { again: true }), (node, MediaCall::Play(true))], true);
+    media.apply_calls(vec![(node, MediaCall::Load { again: true, unheard: None }), (node, MediaCall::Play(true))], true);
     assert!(media.awaits_load());
     let gone = Document::new();
     media.sync(&gone, &[node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);

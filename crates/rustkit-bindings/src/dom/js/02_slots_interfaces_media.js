@@ -248,7 +248,10 @@
             // The load algorithm sets playbackRate back to defaultPlaybackRate at once (Chrome 148, rate_limits).
             l.rate = l.defaultRate;
             var first = isFirst(el);
-            if (mcall(el, 'load', mval(el, 'ns') !== 0) !== 'ok') return;
+            // In a listener of an earlier load's `abort` or `emptied`, that load's source was never taken: this one
+            // starts from the source script still reads (media_new_source_cft148 another_source_when_it_aborts).
+            var st = mstate(el);
+            if (mcall(el, 'load', mval(el, 'ns') !== 0, st.between ? st.src : undefined) !== 'ok') return;
             if (first) { mover(el, { ns: 3 }); return; }
             l.owed = l.seq;
             l.over = { rs: 0, ns: 3, duration: null, buffered: [], seekable: [], w: 0, h: 0, t: t, paused: true, ended: false, seeking: false, error: null, mse: null };
@@ -270,7 +273,7 @@
         // Null: not known. A MediaSource's is read live: script reads it straight after `endOfStream()` or a
         // write of `duration` (Chrome 148, media_new_source_cft148).
         function lengthOf(el) {
-            var id = sourceOf(el), live = id === null ? null : __rk.mseDuration(id);
+            var id = sourceOf(el), live = id === null ? null : __rk.mseDuration(id, mval(el, 'rs') > 0);
             return live === null ? mval(el, 'duration') : live;
         }
         media.load = function load() { loadOwed(this); };
@@ -308,7 +311,7 @@
         getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
         getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
             v = finite(v, 'currentTime');
-            var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id);
+            var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, !none);
             var end = live ? (live.length ? live[0][1] : 0) : mval(this, 'duration');
             var to = Math.max(0, !none && end !== null && end < v ? end : v);
             if (mcall(this, 'seek', none ? v : to) !== 'ok') return;
@@ -445,7 +448,7 @@
             return ranges(live || mval(this, 'buffered'));
         });
         getter(media, 'seekable', function () {
-            var id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id);
+            var id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, mval(this, 'rs') > 0);
             return ranges(live || mval(this, 'seekable'));
         });
         var video = made.HTMLVideoElement.prototype;

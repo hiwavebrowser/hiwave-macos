@@ -610,6 +610,8 @@ pub(crate) struct MediaElement {
 struct Playback {
     /// Script asked for another load before the engine came to the first.
     again: bool,
+    /// [`MediaCall::Load::unheard`] of the load to come.
+    unheard: Option<String>,
     /// `play()` asked for data: `preload=none` loads anyway.
     wants_data: bool,
     /// The seek out: its target, and the host's seek count that completes it.
@@ -1716,6 +1718,9 @@ impl MediaElements {
             );
             // currentSrc is the old resource until the new one is chosen.
             let current_src = std::mem::take(&mut entry.state.current_src);
+            let unheard = entry.play.unheard.take();
+            let heard = unheard.is_none();
+            let current_src = unheard.unwrap_or(current_src);
             entry.state = MediaState { seq, current_src, ..MediaState::initial() };
             if start.is_some() {
                 // It reads that position until the new load seeks there.
@@ -1748,7 +1753,7 @@ impl MediaElements {
                 // A second load in the turn finds the first at NETWORK_NO_SOURCE and drops
                 // its `abort` (media_mse_autoplay_cft148 left_after_a_source_taken_back).
                 let twice = reload.iter().filter(|n| **n == raw).count() > 1;
-                if (had_data || old_source.is_some()) && !twice {
+                if (had_data || old_source.is_some()) && !twice && heard {
                     self.queue(raw, "abort");
                 }
                 if let Some(source) = old_source {
@@ -1763,7 +1768,12 @@ impl MediaElements {
             }
             if self.after_load.contains_key(&raw) {
                 // Not for play() to start: this load does it below.
-                self.elements.get_mut(&raw).expect("there").state.network_state = 3;
+                let entry = self.elements.get_mut(&raw).expect("there");
+                entry.state.network_state = 3;
+                // Their events read the new source already.
+                if let Some((url, _)) = selected.as_ref().filter(|s| !s.0.is_empty()) {
+                    entry.state.current_src = url.clone();
+                }
                 self.apply_calls_after_load(raw, true);
             }
             let entry = self.elements.get_mut(&raw).expect("there");
@@ -2209,11 +2219,12 @@ impl MediaElements {
     pub(crate) fn apply_calls(&mut self, calls: Vec<(usize, MediaCall)>, activated: bool) {
         self.activated = activated;
         for (node, call) in calls {
-            if let MediaCall::Load { again } = call {
+            if let MediaCall::Load { again, unheard } = call {
                 let e = self.element(node, false);
                 e.state.seq += 1;
                 e.play.dirty = true;
                 e.play.again |= again;
+                e.play.unheard = unheard.or(e.play.unheard.take());
                 // The first load keeps what was called before it (`sync`).
                 if e.serial > 0 || again {
                     // A load pauses, and drops the events that wait; the volume and the mute stay.
@@ -2548,6 +2559,12 @@ impl MediaElements {
         let playing = !e.state.paused;
         // Chrome 148: `timeupdate` and `seeked` already read the readyState it returns to.
         e.state.ready_state = back;
+        // At the end of an ended source; while it plays, `play_mse` ends it with its events (Chrome 148,
+        // media_new_source_cft148 the_end_of_the_stream).
+        let at_end = e.state.duration.is_some_and(|d| e.state.current_time >= d - 1e-3);
+        if matches!(e.stage, Stage::Mse { source_ended: true, .. }) && !playing && !e.play.looping && at_end {
+            e.state.ended = true;
+        }
         let now = self.wall();
         self.elements
             .get_mut(&node)

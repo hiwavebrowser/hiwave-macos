@@ -195,12 +195,15 @@
             var st = JSON.parse(state);
             // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
             if (st.duration === 'Infinity') st.duration = Infinity;
+            var l = mediaLocal.get(target), before = mediaStates.get(target), dropped = l && l.owed && st.seq < l.owed;
+            // From a load's first event to its `loadstart` the new source is not taken yet.
+            st.between = !dropped && /^(abort|emptied)$/.test(type || '') || !!(before && before.between) && (dropped || type !== 'loadstart');
+            if (dropped) st.src = before ? before.src : st.src;
             mediaStates.set(target, st);
-            var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;
             // Of the source before the one script has set since: a load drops the events still to come (HTML
             // §4.8.11.5; Chrome 148, media_new_source_cft148 another_source_when_it_aborts).
-            if (l && l.owed && st.seq < l.owed) return;
+            if (dropped) return;
             // The engine got to the call that owed a load (`owed`, its number) and found none to do: the source
             // is the one it has. A play() waits for nothing where that one plays.
             if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {

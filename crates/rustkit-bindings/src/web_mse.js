@@ -302,7 +302,10 @@
         if (highest) {
             // Ended, the MediaSource's last range runs to the highest end of any track.
             var list = JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, true) || '[]');
-            if (list.length) m.duration = list[list.length - 1][1];
+            if (list.length) {
+                m.duration = list[list.length - 1][1];
+                m.told = true;
+            }
         }
         m.readyState = 'ended';
         fireLater(ms, 'sourceended');
@@ -313,7 +316,9 @@
             var id = call(0, 0, 'mseNew');
             var st = {
                 readyState: 'closed', duration: NaN, buffers: new SourceBufferList(KEY), active: new SourceBufferList(KEY),
-                id: id, handle: makeHandle(id), errored: false
+                id: id, handle: makeHandle(id), errored: false,
+                // Script gave it a duration, or ended it: the element reads that before the metadata too.
+                told: false
             };
             STATE.set(this, st);
             wire(this, st, MS_EVENTS);
@@ -339,6 +344,7 @@
                 throw dom("Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.", 'InvalidStateError');
             }
             st.duration = v;
+            st.told = true;
         }
         addSourceBuffer(type) {
             var st = state(this);
@@ -472,6 +478,7 @@
         var m = STATE.get(ms);
         m.readyState = 'closed';
         m.duration = NaN;
+        m.told = false;
         m.init = false;
         m.video = null;
         var active = state(m.active).items;
@@ -501,14 +508,15 @@
         var m = STATE.get(ms);
         return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
-    // Its duration, for the element's `duration`; null once it is detached.
-    __rk.mseDuration = function (id) {
-        var ms = attached(id);
-        return ms ? STATE.get(ms).duration : null;
+    // Its duration, for the element's `duration`; null once it is detached. `metadata`: the element has it.
+    // Before that it is not known, unless script gave it (Chrome 148, a_duration_before_the_data).
+    __rk.mseDuration = function (id, metadata) {
+        var ms = attached(id), m = ms && STATE.get(ms);
+        return !m ? null : metadata || m.told ? m.duration : NaN;
     };
     // The element's `seekable` (MSE §2.4.4): the whole of it, or with no end as far as there is data.
-    __rk.mseSeekable = function (id) {
-        var d = __rk.mseDuration(id);
+    __rk.mseSeekable = function (id, metadata) {
+        var d = __rk.mseDuration(id, metadata);
         if (d === null) return null;
         if (d === Infinity) {
             var list = __rk.mseRanges(id);
