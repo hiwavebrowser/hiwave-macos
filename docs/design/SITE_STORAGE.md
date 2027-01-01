@@ -13,7 +13,7 @@ Status: PR 1 (localStorage). IndexedDB follows in later PRs on the same backend.
 - **localStorage.**
   - The in-memory area in `web_storage.rs` is still what script reads and writes.
   - The first time a document of a partition asks for its area, it is read from `local_storage.sqlite`, in the order the items were first set (`key(n)`).
-  - Every change (set, remove, clear) goes to one writer thread, which batches it into a transaction. Reads go through the same thread, so a read never sees data that a queued clear has removed.
+  - Every change (set, remove, clear) goes to one writer thread, which batches it into a transaction. A key that waits for it and is written again waits once, with its last value; a clear takes what waits for its area with it. Reads go through the same thread, so a read never sees data that a queued clear has removed.
   - The read runs with the process-wide storage lock released, so a slow disk holds up only the document that asked, not every tab.
   - Keys and values are JS strings. A lone surrogate crosses into Rust escaped (U+10FFFF and four hex digits; U+10FFFF itself is doubled) and is restored on the way back, so it round-trips in memory, on disk and in `storage` events. An escaped lone surrogate counts 3 code units toward the quota instead of 1.
   - The 10 MiB per-area quota is unchanged.
