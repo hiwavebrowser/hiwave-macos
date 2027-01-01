@@ -52,6 +52,48 @@ fn the_library_is_built_while_the_heap_moves() {
     }
 }
 
+/// Prints every object that can be reached from the global object, with its prototype and its own properties. Five
+/// properties stand for what this engine has not built; asking for one would stop the program.
+const WALK: &str = r#"
+var seen = new Map(), queue = [], id = function (v, path) {
+  if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return typeof v === 'symbol' ? v.toString() : Object.is(v, -0) ? '-0' : typeof v + ' ' + String(v);
+  if (!seen.has(v)) { seen.set(v, '#' + seen.size + ' ' + path); queue.push(v); }
+  return seen.get(v);
+};
+var notBuilt = new Map([['WebAssembly', globalThis], ['eval', globalThis], ['v8BreakIterator', Intl], ['context', console], ['memory', console]]);
+id(globalThis, 'globalThis');
+for (var at = 0; at < queue.length; at++) {
+  var o = queue[at], path = seen.get(o), line = [typeof o, Object.prototype.toString.call(o), Object.isExtensible(o), 'proto ' + id(Object.getPrototypeOf(o), path + '.__proto__')];
+  Reflect.ownKeys(o).forEach(function (k) {
+    if (notBuilt.has(k) && notBuilt.get(k) === o) { line.push(String(k) + ' not built'); return; }
+    var d = Object.getOwnPropertyDescriptor(o, k), p = path.replace(/^#\d+ /, '') + '.' + String(k);
+    line.push(String(k) + ' ' + (d.writable ? 'w' : '-') + (d.enumerable ? 'e' : '-') + (d.configurable ? 'c' : '-') + ' ' + ('value' in d ? id(d.value, p) : id(d.get, p + ' get') + ', ' + id(d.set, p + ' set')));
+  });
+  print(path + ': ' + line.join(' | '));
+}
+print(queue.length + ' objects');
+"#;
+
+/// The library that was built with a collection at every allocation is the one that was built without, object for
+/// object: a value that was not moved along while it was built would show as another one here.
+#[test]
+fn the_library_is_the_same_when_the_heap_moved_while_it_was_built() {
+    let [still, moved] = on_script_thread(|| {
+        [0, 1].map(|stress| {
+            let engine = SgEngine::over(HeapStore::with_seed(REGISTERS, stress, 1));
+            assert_eq!(collections_of_browsers(engine.store()) > 1000, stress == 1);
+            engine.store().hold_stress(); // the walk itself needs none
+            engine.with_global_names().try_run(WALK).expect("the walk runs").render()
+        })
+    });
+    let objects = |walk: &str| walk.lines().rev().find_map(|line| line.strip_suffix(" objects")?.parse::<usize>().ok());
+    assert!(objects(&still) > Some(500), "the walk found {:?}:\n{still}", objects(&still));
+    for (still, moved) in still.lines().zip(moved.lines()) {
+        assert_eq!(still, moved);
+    }
+    assert_eq!(still.lines().count(), moved.lines().count());
+}
+
 /// The URI functions, `escape` and `unescape`.
 const GLOBAL_URI: &[&str] = &[
     // Every character to 255 in the four that write, one at a time.
