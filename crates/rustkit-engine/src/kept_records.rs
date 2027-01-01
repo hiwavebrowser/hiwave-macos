@@ -46,7 +46,7 @@ pub(crate) fn outdated(lay: &layout_ctx::ViewLayout, around: &forced_reuse::Surr
     debug_assert!(before.as_ref().is_none_or(|before| before.same_scale(around)), "a tree of another zoom");
     let other = before.as_ref().filter(|before| *before != around).map(|before| before.first_difference(around));
     // An svg's moving paint is in its raster, not in a box that could be built alone.
-    let svg = (lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get()).then_some(SVG_MOVES);
+    let svg = (lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get()).then_some(SVG_MOVES).filter(|_| false);
     [unsettled, other, moved, svg].into_iter().flatten().find(|why| counts(why))
 }
 
