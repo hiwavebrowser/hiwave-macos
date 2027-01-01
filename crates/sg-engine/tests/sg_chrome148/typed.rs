@@ -238,17 +238,17 @@ T(function () { return Array.prototype.push.call(new Uint8Array(2), 1); }); T(fu
 var m = [new Float64Array([1, 2]), new Uint8Array([3, 4])]; function cell(m, i, j) { return m[i][j]; } function bump(m, i, j) { m[i][j] += 1.5; return m[i][j]++; } for (n = 0; n < 50; n++) { cell(m, n & 1, n % 3); bump(m, n & 1, n & 1); } print(all(m[0]), all(m[1]), cell(m, 0, 2)); var self = new Array(3); function own(a, i) { a = a[i]; return a; } for (n = 0; n < 40; n++) own(new Uint8Array([n]), 0); print(own(new Uint8Array([8]), 0), own(new Float32Array([0.1]), 0)); function keyed(a, k) { k = a[k]; return k; } for (n = 0; n < 40; n++) keyed(new Uint16Array([n, 1]), n & 1); print(keyed(new Uint16Array([513]), 0));
 function sum(a) { var t = 0; for (var i = 0; i < a.length; i++) t += a[i]; return t; } var big = new Float64Array(3000); for (n = 0; n < 3000; n++) big[n] = n / 2; print(sum(big), sum(big.subarray(2990)), sum(new Int16Array(big)));"#,
     // Any bits that are a NaN come out as NaN.
-    r#"var b = new ArrayBuffer(16), d = new DataView(b), f8 = new Float64Array(b), f4 = new Float32Array(b), f2 = new Float16Array(b), u4 = new Uint32Array(b); [[0x7ff80000, 1], [0xfff80000, 5], [0x7ff00000, 1], [0xfff8dead, 0xbeef], [0xfffe0000, 7], [0x80000000, 0], [0x7ff00000, 0], [1, 0]].forEach(function (p) { wr(u4, 1, p[0]); wr(u4, 0, p[1]); print(show(rd(f8, 0)), typeof rd(f8, 0), show(rd(f4, 0)), show(rd(f4, 1)), show(rd(f2, 3)), rd(u4, 1)); });"#,
+    r#"var b = new ArrayBuffer(16), d = new DataView(b), f8 = new Float64Array(b), f4 = new Float32Array(b), f2 = new Float16Array(b), u4 = new Uint32Array(b); [[0x7ff80000, 1], [0xfff80000, 5], [0x7ff00000, 1], [0xfff8dead, 0xbeef], [0xfffe0000, 7], [0x80000000, 0], [0x7ff00000, 0], [1, 0]].forEach(function (p) { wr(u4, 1, p[0]); wr(u4, 0, p[1]); print(show(rd(f8, 0)), typeof rd(f8, 0), show(rd(f4, 0)), show(rd(f4, 1)), show(rd(f2, 3)), rd(u4, 1)); wr(f8, 1, rd(f8, 0)); var c = rd(f8, 1); print(c !== c ? 'a NaN again' : rd(u4, 3) + ' ' + rd(u4, 2)); });"#,
 ];
 
-/// Arrays over a few buffers, read, written, resized and given away at random, all at the same places. No NaN is written:
-/// which bits one has is the engine's choice, and another array over the buffer shows them.
+/// Arrays over a few buffers, read, written, resized and given away at random, all at the same places. A NaN is read
+/// back and written over: which bits it has is the engine's choice, and another array over the buffer would show them.
 fn hot_random_programs() -> Vec<String> {
-    let body = r#"function dice(n) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; } var V = [0, -0, 1, 255, 256, -1, 1.5, -2.5, 65536, 4294967296, Infinity, true, null, '12', 0.1], B = [], A = [], out = [];
+    let body = r#"function dice(n) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; } var V = [0, -0, 1, 255, 256, -1, 1.5, -2.5, 65536, 4294967296, NaN, Infinity, true, null, undefined, '12', 0.1], B = [], A = [], out = [];
 function size(b, n) { if (b.resizable && !b.detached) b.resize(n); }
 function buffer() { return [new ArrayBuffer(32), new ArrayBuffer(16, {maxByteLength: 48}), new ArrayBuffer(3000), new ArrayBuffer(3000, {maxByteLength: 5000})][dice(4)]; } function array() { var b = B[dice(3)], k = K[dice(K.length)], z = k.BYTES_PER_ELEMENT; try { return dice(2) ? new k(b, z * dice(4)) : dice(3) ? new k(b, z * dice(2), dice(5)) : new k(dice(6)); } catch (e) { return new k(3); } }
 for (var i = 0; i < 3; i++) B.push(buffer()); for (i = 0; i < 6; i++) A.push(array());
-for (var step = 0; step < 900; step++) { var a = A[dice(6)], at = dice(8) ? dice(7) : dice(3000); switch (dice(16)) { case 0: A[dice(6)] = array(); break; case 1: B[dice(3)] = buffer(); break; case 2: i = dice(3); size(B[i], dice(4) ? dice(49) : 3000 > B[i].maxByteLength ? 0 : 3000 + dice(2000)); break; case 3: if (!dice(12)) { try { B[dice(3)].transfer(); } catch (e) {} } break; case 4: case 5: case 6: case 7: case 8: wr(a, at, V[dice(V.length)]); break; case 9: wr(a, at, {valueOf: function () { size(B[dice(3)], dice(33)); return 3.5; }}); break; default: out.push(a.length, show(rd(a, at))); } }
+for (var step = 0; step < 900; step++) { var a = A[dice(6)], at = dice(8) ? dice(7) : dice(3000); switch (dice(16)) { case 0: A[dice(6)] = array(); break; case 1: B[dice(3)] = buffer(); break; case 2: i = dice(3); size(B[i], dice(4) ? dice(49) : 3000 > B[i].maxByteLength ? 0 : 3000 + dice(2000)); break; case 3: if (!dice(12)) { try { B[dice(3)].transfer(); } catch (e) {} } break; case 4: case 5: case 6: case 7: case 8: var v = V[dice(V.length)]; wr(a, at, v); if (v === undefined || v !== v) { out.push(show(rd(a, at))); wr(a, at, 0); } break; case 9: wr(a, at, {valueOf: function () { size(B[dice(3)], dice(33)); return 3.5; }}); break; default: out.push(a.length, show(rd(a, at))); } }
 print(out.join()); A.forEach(function (a) { print(a[Symbol.toStringTag], a.length, a.length < 60 ? all(a) : ''); });"#;
     (1..=24).map(|n| format!("var seed = {};\n{body}", n * 15_485_863)).collect()
 }
@@ -265,4 +265,28 @@ fn elements_read_and_written_often_are_chromes() {
 #[test]
 fn random_reads_and_writes_while_buffers_change_are_chromes() {
     as_chrome("TYPED_HOT_RANDOM", hot(&hot_random_programs()));
+}
+
+/// Answers that were not Chrome's before elements had a way of their own in machine code, and have nothing to do with it.
+const TYPED_GAPS: &[Gap] = &[
+    Gap {
+        program: "BK.forEach(function (k) { var a = new k(2); T(function () { wr(a, 0, 1); }); T(function () { wr(a, 5, 1); }); T(function () { wr(a, 5, undefined); }); });",
+        engine: Ok("TypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \n# ok\n"),
+        why: "the error does not name the value",
+    },
+    Gap {
+        program: "class Short extends Array { constructor() { return new Uint8Array(1); } } T(function () { return Array.from.call(Uint8Array, [1, 2, 300]); }); T(function () { return Short.from([1, 2]); }); T(function () { return Short.of(1, 2); });",
+        engine: Ok("TypeError: Cannot set property length of [object Object] which has only a getter | \nTypeError: Cannot set property length of [object Object] which has only a getter | \nTypeError: Cannot set property length of [object Object] which has only a getter | \n# ok\n"),
+        why: "an element that a typed array has no place for is passed over, and the array's length is what fails; in Chrome the element does",
+    },
+    Gap {
+        program: "T(function () { return rd(null, 0); }); T(function () { return rd(undefined, 1); });",
+        engine: Err("a built-in that is not there yet"),
+        why: "the words of this error come from the browser's side, which these tests run without",
+    },
+];
+
+#[test]
+fn what_differed_before_is_a_known_gap() {
+    known_gaps("TYPED_GAPS", &format!("{PRELUDE}{HOT_HELP}"), TYPED_GAPS);
 }
