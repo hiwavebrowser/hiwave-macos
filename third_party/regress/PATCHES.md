@@ -86,6 +86,22 @@ before. The order in which alternatives are tried is the same, and a pattern of 
 
 **Tests.** `crates/rustkit-js/tests/regex_alternatives.rs`.
 
+## Patch: a search passes over places where no match can start (`regex-first-unit`)
+
+**Why.** With `utf16` every place of a text was an attempt. Finding the line ends of an editor's document
+(`/\r\n?|\n/`) ran the matcher once for each character of it.
+
+**What.** `src/firstunit.rs` (new): from the optimized pattern, the UTF-16 units a match can start with (a few units, a
+set, or a fixed text), and a scan for the next one. `Regex::find_in` and `Regex::find_polled` go from one such place to
+the next, unless they are asked for one place only (`sticky`, or a pattern anchored at the start). A pattern that can
+match without reading, or that can start with half of a surrogate pair, with a character beyond U+FFFF, with a back
+reference or with nearly anything (`.`, `[^a]`), is tried everywhere as before. The units that a scan passes over count
+as steps as those of a single-character run do (32 to a step), so `poll` is asked in a long scan too. Texts of one-byte
+characters are not scanned; HiWave's engine hands over two-byte units.
+
+**Tests.** `crates/sg-regexp/tests/first_unit.rs` compares each search with one sticky attempt per place, which never
+scans.
+
 ## Patches: what a pattern means, as Chrome 148 answers
 
 All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs` (and `crates/rustkit-js/tests/digits_without_sign.rs`): expressions and Chrome's recorded answers in
