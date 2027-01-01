@@ -82,6 +82,12 @@ impl<S: Store> SgEngine<S> {
         self.vm.scope().store()
     }
 
+    /// Gives a program every name of the global object, which it stops for otherwise: a browser has more of them.
+    pub fn with_global_names(self) -> Self {
+        self.vm.set_allow_global_names(true);
+        self
+    }
+
     /// Words the messages itself that it does not know from V8, as in a browser. Otherwise a program that reads one stops.
     pub fn in_our_words(self) -> Self {
         self.vm.set_allow_unworded_messages(true);
