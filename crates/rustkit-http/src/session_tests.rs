@@ -136,8 +136,21 @@ enum First {
     Close,
     /// Says GOAWAY, and that it has acted on no stream.
     GoAway,
-    /// Reads on, and says nothing any more.
-    Silent,
+    /// Reads on, and says nothing any more. Its first PING is answered so late, if at all.
+    Silent(Pong),
+    /// Says GOAWAY, and that it has acted on this one. Closes the connection.
+    Taken,
+    /// Waits for one more, and says that it has acted on the first of the two.
+    TakenOneOfTwo,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pong {
+    Nothing,
+    /// Another frame at once, and the answer never.
+    OtherBytes,
+    /// Another frame at once, and the answer when the client no longer waits for it.
+    Late,
 }
 
 fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
@@ -168,6 +181,7 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                 let mut preface = [0u8; 24];
                 socket.read_exact(&mut preface).await.unwrap();
                 socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
+                let (mut pings, mut taken) = (0, None);
                 let mut left = answered.get(connection).copied().unwrap_or(usize::MAX);
                 let mut head = [0u8; 9];
                 while socket.read_exact(&mut head).await.is_ok() {
@@ -176,14 +190,35 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                     let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
                     match head[3] {
                         4 if head[4] & 1 == 0 => socket.write_all(&frame(4, 1, 0, &[])).await.unwrap(),
-                        1 => {
-                            seen.note(format!("request on {connection}"));
-                            if left == 0 && then == First::Silent {
+                        6 if head[4] & 1 == 0 => {
+                            pings += 1;
+                            let First::Silent(pong @ (Pong::OtherBytes | Pong::Late)) = then else { continue };
+                            if pings > 1 {
                                 continue;
                             }
+                            socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
+                            if pong == Pong::Late {
+                                rest(900).await;
+                                socket.write_all(&frame(6, 1, 0, &payload)).await.unwrap();
+                            }
+                        }
+                        1 => {
+                            seen.note(format!("request on {connection}"));
                             if left == 0 {
-                                if then == First::GoAway {
-                                    socket.write_all(&frame(7, 0, 0, &[0; 8])).await.unwrap();
+                                let last = match then {
+                                    First::Silent(_) => continue,
+                                    First::TakenOneOfTwo if taken.is_none() => {
+                                        taken = Some(stream);
+                                        continue;
+                                    }
+                                    First::Close => None,
+                                    First::GoAway => Some(0),
+                                    First::Taken => Some(stream),
+                                    First::TakenOneOfTwo => taken,
+                                };
+                                if let Some(last) = last {
+                                    let payload = [last.to_be_bytes(), [0; 4]].concat();
+                                    socket.write_all(&frame(7, 0, 0, &payload)).await.unwrap();
                                 }
                                 return socket.shutdown().await.unwrap();
                             }
@@ -213,7 +248,7 @@ async fn a_request_the_server_says_it_did_not_act_on_is_sent_once_more() {
 
 #[tokio::test]
 async fn a_dead_connection_is_found_out_and_replaced() {
-    let (base, seen) = by_hand(&[1], First::Silent).await;
+    let (base, seen) = by_hand(&[1], First::Silent(Pong::Nothing)).await;
     let client = asking();
     client.get(&base).await.unwrap();
     rest(500).await;
@@ -221,6 +256,40 @@ async fn a_dead_connection_is_found_out_and_replaced() {
     let (post, other, get) = tokio::join!(send(&client, Method::POST, &base), send(&client, Method::POST, &base), client.get(&base));
     assert!(post.is_ok() && other.is_ok() && get.is_ok());
     assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 3));
+}
+
+#[tokio::test]
+async fn a_late_answer_to_a_ping_or_none_does_not_end_the_asking() {
+    for pong in [Pong::OtherBytes, Pong::Late] {
+        let (base, seen) = by_hand(&[2], First::Silent(pong)).await;
+        let client = asking();
+        client.get(&base).await.unwrap();
+        rest(500).await;
+        // It goes out with the PING; other bytes come, and no answer to the PING in time.
+        client.get(&base).await.unwrap();
+        rest(1500).await;
+        assert!(send(&client, Method::POST, &base).await.is_ok());
+        assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 1));
+    }
+}
+
+#[tokio::test]
+async fn a_request_the_server_acted_on_is_not_repeated() {
+    let (base, seen) = by_hand(&[1], First::Taken).await;
+    let client = client();
+    client.get(&base).await.unwrap();
+    assert!(send(&client, Method::POST, &base).await.is_err());
+    assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 0));
+}
+
+#[tokio::test]
+async fn of_two_requests_the_one_the_server_did_not_act_on_is_repeated() {
+    let (base, seen) = by_hand(&[1], First::TakenOneOfTwo).await;
+    let client = client();
+    client.get(&base).await.unwrap();
+    let (one, other) = tokio::join!(send(&client, Method::POST, &base), send(&client, Method::POST, &base));
+    assert!(one.is_ok() != other.is_ok(), "one of them");
+    assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (3, 1));
 }
 
 #[tokio::test]

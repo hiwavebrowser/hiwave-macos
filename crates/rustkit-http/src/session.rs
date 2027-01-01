@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
+use futures::future::{BoxFuture, FutureExt};
 use h2::client::{Connection, SendRequest};
+use h2::PingPong;
 use http::Method;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
@@ -62,7 +64,11 @@ impl Pulse {
         self.last().awake.elapsed()
     }
 
-    /// The same, with any sleep.
+    fn beats_since(&self, time: Instant) -> bool {
+        self.last().awake > time
+    }
+
+    /// The same as [`Self::silence`], with any sleep.
     pub(crate) fn age(&self) -> Duration {
         self.last().ago()
     }
@@ -177,31 +183,59 @@ impl Session {
     }
 }
 
-/// Runs a connection until it ends, or until it does not answer a PING. Ending it here ends every request
-/// still on it.
+/// A connection's PING. h2 has one at a time, and takes no other before it was told of the answer, which may
+/// come late or never.
+enum Pings {
+    Free(PingPong),
+    UnderWay(BoxFuture<'static, PingPong>),
+    /// The connection has none to give.
+    Gone,
+}
+
+impl Pings {
+    /// Sends a PING, unless one is without its answer still, and waits for the answer. May be dropped.
+    async fn ask(&mut self) {
+        if let Pings::UnderWay(answer) = self {
+            if let Some(pings) = answer.now_or_never() {
+                *self = Pings::Free(pings);
+            }
+        }
+        if let Pings::Free(mut pings) = std::mem::replace(self, Pings::Gone) {
+            *self = Pings::UnderWay(Box::pin(async move {
+                let _ = pings.ping(h2::Ping::opaque()).await;
+                pings
+            }));
+        }
+        match self {
+            Pings::UnderWay(answer) => *self = Pings::Free(answer.await),
+            _ => std::future::pending().await,
+        }
+    }
+}
+
+/// Runs a connection until it ends, or until nothing comes in after a PING. Ending it here ends every
+/// request still on it.
 pub(crate) async fn drive<S>(mut connection: Connection<S, Bytes>, line: &Line)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut pings = connection.ping_pong();
+    let mut pings = connection.ping_pong().map_or(Pings::Gone, Pings::Free);
     loop {
         tokio::select! {
             _ = &mut connection => return,
             _ = line.asked.notified() => {}
         }
         connection.set_target_window_size(line.window());
-        let Some(pings) = pings.as_mut().filter(|_| line.pulse.age() >= line.check.after) else {
-            line.settled.notify_waiters();
-            continue;
-        };
-        tokio::select! {
-            _ = &mut connection => return,
-            pong = tokio::time::timeout(line.check.within, pings.ping(h2::Ping::opaque())) => {
-                // Any byte is a sign of life, not the answer alone.
-                if pong.is_err() && line.pulse.silence() >= line.check.within {
-                    tracing::debug!("an HTTP/2 connection did not answer and is closed");
-                    return;
-                }
+        if line.pulse.age() >= line.check.after {
+            let asked = Instant::now();
+            tokio::select! {
+                _ = &mut connection => return,
+                _ = tokio::time::timeout(line.check.within, pings.ask()) => {}
+            }
+            // A byte that came in since is the sign of life, whatever became of the PING.
+            if !line.pulse.beats_since(asked) {
+                tracing::debug!("an HTTP/2 connection did not answer and is closed");
+                return;
             }
         }
         line.settled.notify_waiters();
