@@ -69,7 +69,7 @@ fn a_pseudo_element_of_the_same_colour_by_itself_keeps_it() {
         let page = format!(
             "<!doctype html><style>#a{{color:black;transition:color .2s linear}}#a::before{{content:'b';{own}}}#a::after{{content:'c'}}</style><div id=a>menu</div>"
         );
-        let shows = |engine: &mut Engine| {
+        let shows = |engine: &mut Engine, view: EngineViewId| {
             let ask = "[null, '::before', '::after'].map(function (p) { return getComputedStyle(a, p).color; }).join('|')";
             let painted: Vec<String> = engine.views[&view].display_list.as_ref().expect("painted").commands.iter().map(|c| format!("{c:?}")).collect();
             format!("{}\n{}", engine.execute_script(view, ask).expect("read"), painted.join("\n"))
@@ -83,9 +83,9 @@ fn a_pseudo_element_of_the_same_colour_by_itself_keeps_it() {
             let builds = engine.views[&view].lay.layout_builds.get();
             animation_test_support::pump(&mut engine, view, ms, 16);
             let built = engine.views[&view].lay.layout_builds.get() - builds;
-            let frames = shows(&mut engine);
+            let frames = shows(&mut engine, view);
             engine.relayout(view).expect("relayout");
-            let whole = shows(&mut engine);
+            let whole = shows(&mut engine, view);
             if frames != whole {
                 wrong.push(format!("{own:?} {when}, {built} builds:\n{frames}\nwhole {whole}"));
             }
