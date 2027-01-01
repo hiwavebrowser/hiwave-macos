@@ -420,3 +420,26 @@ fn a_counters_edge_spaces_follow_the_text_beside_it() {
     set_retained_styles_for_test(None);
     assert!(splices_for_test().0 > before, "nothing was spliced: {:?}", splices_for_test().1);
 }
+
+/// Whether the differences of the form-control page are there as well when no box tree is kept.
+#[test]
+fn focus_differs_the_same_without_kept_boxes() {
+    use crate::restyle_plan::{set_retained_styles_for_test, RetainedStyles};
+    let (_, mut kinds) = asked();
+    kinds.extend(["part".to_string(), "part".to_string()]);
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let html = with_parts(WITH_PARTS[1]);
+    let run = |mode, seeds: &[u64]| -> Vec<(u64, Option<String>)> {
+        set_retained_styles_for_test(Some(mode));
+        let out = seeds.iter().map(|&seed| (seed, compare(&html, seed, 9, if seed % 3 == 0 { kinds.as_slice() } else { &["part"][..] }, None, &mut 0))).collect();
+        set_retained_styles_for_test(None);
+        out
+    };
+    let eight = [2, 7, 14, 17, 19, 34, 50, 56];
+    let (off, kept) = (run(RetainedStyles::Off, &eight), run(RetainedStyles::Boxes, &eight));
+    for (a, b) in off.iter().zip(&kept) {
+        eprintln!("FOCUS seed {} same {} off {:?}", a.0, a == b, a.1);
+    }
+    assert!(off.iter().all(|(_, found)| found.is_some()), "a seed that differs only with kept boxes");
+    assert_eq!(off, kept);
+}
