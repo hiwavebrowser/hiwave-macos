@@ -82,5 +82,8 @@ fn compare(inside: &str, steps: &[&str], wrong: &mut Vec<String>) {
     }
     let before = (splice_mismatches_for_test(), retained_mismatches_for_test());
     answers(RetainedStyles::BoxesVerify, inside, steps);
-    assert_eq!((splice_mismatches_for_test(), retained_mismatches_for_test()), before, "{inside} {steps:?}");
+    let found = (splice_mismatches_for_test() - before.0, retained_mismatches_for_test() - before.1);
+    if found != (0, 0) {
+        wrong.push(format!("{inside}\n{}: {} boxes and {} styles are not what a whole build has", steps[1..5].join("\n"), found.0, found.1));
+    }
 }
