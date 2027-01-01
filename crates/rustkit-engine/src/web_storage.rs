@@ -303,7 +303,8 @@ fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &
 /// The disk behind `localStorage` ([`LocalStore`]; a fake in tests).
 pub(crate) trait Disk: Send + Sync {
     fn load(&self, partition: &Partition) -> Result<Vec<(String, String)>, String>;
-    fn set(&self, partition: &Partition, key: &str, value: &str);
+    /// `added`: the area did not have the key.
+    fn set(&self, partition: &Partition, key: &str, value: &Arc<str>, added: bool);
     fn remove(&self, partition: &Partition, key: &str);
     fn clear(&self, partition: &Partition);
     /// Queues the clear now; the answer waits for the file to confirm it.
@@ -315,8 +316,12 @@ impl Disk for LocalStore {
     fn load(&self, partition: &Partition) -> Result<Vec<(String, String)>, String> {
         LocalStore::load(self, partition).map_err(|e| e.to_string())
     }
-    fn set(&self, partition: &Partition, key: &str, value: &str) {
-        LocalStore::set(self, partition, key, value)
+    fn set(&self, partition: &Partition, key: &str, value: &Arc<str>, added: bool) {
+        if added {
+            self.add(partition, key, value.clone())
+        } else {
+            LocalStore::set(self, partition, key, value.clone())
+        }
     }
     fn remove(&self, partition: &Partition, key: &str) {
         LocalStore::remove(self, partition, key)
@@ -460,8 +465,8 @@ fn call_in(
             let old = area_items.set(key, value)?;
             let new = area_items.values.get(key).cloned();
             if old.as_deref() != Some(value) {
-                if let Some(disk) = disk_for(s, area, origin) {
-                    disk.set(origin, key, value);
+                if let (Some(disk), Some(new)) = (disk_for(s, area, origin), &new) {
+                    disk.set(origin, key, new, old.is_none());
                 }
                 notify(s, area, caller, origin, || StorageEvent {
                     area,
@@ -604,7 +609,7 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
         }
         for key in &area.order {
             if let Some(value) = area.values.get(key) {
-                opened.set(partition, key, value);
+                opened.set(partition, key, value.clone());
             }
         }
     }
@@ -763,7 +768,7 @@ mod tests {
             }
             Ok(self.saved.clone())
         }
-        fn set(&self, _: &Partition, key: &str, value: &str) {
+        fn set(&self, _: &Partition, key: &str, value: &Arc<str>, _: bool) {
             self.changes.lock().unwrap().push(format!("set {key}={value}"));
         }
         fn remove(&self, _: &Partition, key: &str) {

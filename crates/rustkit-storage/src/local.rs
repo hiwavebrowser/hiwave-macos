@@ -3,18 +3,20 @@
 //! The engine keeps each area in memory once read, and that copy is what script sees. This store
 //! is where an area is read from the first time and where every change goes after. One thread
 //! owns the connection, so a read is ordered after every write queued before it (a read after
-//! "clear site data" never sees what was cleared).
+//! "clear site data" never sees what was cleared). A key written again while it waits for that
+//! thread waits with its last value (`waiting`).
 //!
 //! The connection holds SQLite's exclusive lock for as long as it is open, so a second app
 //! instance on the same profile cannot open the file: it gets [`StorageError::Unavailable`] and
 //! runs memory-only. Deleted rows are overwritten (`secure_delete`) and a clear truncates the
 //! write-ahead log, so cleared values do not linger in the files.
 
+use crate::waiting::{Op, Waiting};
 use crate::Partition;
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 /// The file, in the directory handed to [`LocalStore::open`].
@@ -57,19 +59,9 @@ fn classify(error: rusqlite::Error) -> StorageError {
     }
 }
 
-enum Op {
-    Load(Partition, mpsc::Sender<Result<Vec<(String, String)>, StorageError>>),
-    Set(Partition, String, String),
-    Remove(Partition, String),
-    Clear(Partition),
-    ClearAll(mpsc::Sender<Result<(), StorageError>>),
-    Flush(mpsc::Sender<()>),
-    Close(mpsc::Sender<()>),
-}
-
 /// The `localStorage` file of one profile.
 pub struct LocalStore {
-    tx: Mutex<mpsc::Sender<Op>>,
+    waiting: Arc<Waiting>,
     path: PathBuf,
     healthy: Arc<AtomicBool>,
     /// A close was asked for (so `Drop` does not wait for it a second time).
@@ -83,14 +75,14 @@ impl LocalStore {
         let path = dir.join(FILE);
         crate::private_file(&path).map_err(|e| StorageError::Unavailable(e.to_string()))?;
         let conn = connect(&path)?;
-        let (tx, rx) = mpsc::channel();
+        let waiting = Arc::new(Waiting::default());
         let healthy = Arc::new(AtomicBool::new(true));
-        let writer_health = healthy.clone();
+        let (writes, writer_health) = (waiting.clone(), healthy.clone());
         std::thread::Builder::new()
             .name("site-storage-local".into())
-            .spawn(move || run(conn, rx, writer_health))
+            .spawn(move || run(conn, &writes, writer_health))
             .map_err(|e| StorageError::Unavailable(e.to_string()))?;
-        Ok(LocalStore { tx: Mutex::new(tx), path, healthy, close_sent: AtomicBool::new(false) })
+        Ok(LocalStore { waiting, path, healthy, close_sent: AtomicBool::new(false) })
     }
 
     /// The file's path.
@@ -104,7 +96,7 @@ impl LocalStore {
     }
 
     fn send(&self, op: Op) -> bool {
-        self.tx.lock().unwrap_or_else(|p| p.into_inner()).send(op).is_ok()
+        self.waiting.push(op)
     }
 
     /// The partition's items, in the order they were first set.
@@ -119,17 +111,22 @@ impl LocalStore {
     }
 
     /// Store `value` under `key`; a key already there keeps its place in the order.
-    pub fn set(&self, partition: &Partition, key: &str, value: &str) {
-        self.send(Op::Set(partition.clone(), key.to_string(), value.to_string()));
+    pub fn set(&self, partition: &Partition, key: &str, value: impl Into<Arc<str>>) {
+        self.waiting.set(partition, key, value.into(), false);
+    }
+
+    /// [`Self::set`] for a key the area does not have: removed before it was written, it is not written at all.
+    pub fn add(&self, partition: &Partition, key: &str, value: impl Into<Arc<str>>) {
+        self.waiting.set(partition, key, value.into(), true);
     }
 
     pub fn remove(&self, partition: &Partition, key: &str) {
-        self.send(Op::Remove(partition.clone(), key.to_string()));
+        self.waiting.remove(partition, key);
     }
 
     /// Empty the partition's area.
     pub fn clear(&self, partition: &Partition) {
-        self.send(Op::Clear(partition.clone()));
+        self.waiting.clear(partition);
     }
 
     /// Empty every area ("clear browsing data") and wait up to `timeout` for the values to be gone
@@ -244,16 +241,20 @@ fn connect(path: &Path) -> Result<Connection, StorageError> {
     Ok(conn)
 }
 
-fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
-    while let Ok(first) = rx.recv() {
+/// Tells the store that the writer is gone, also when it panicked.
+struct Ends<'a>(&'a Waiting);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+fn run(mut conn: Connection, waiting: &Waiting, healthy: Arc<AtomicBool>) {
+    let _ends = Ends(waiting);
+    loop {
         // Writes that queued up together go in one transaction.
-        let mut batch = vec![first];
-        while batch.len() < 512 {
-            match rx.try_recv() {
-                Ok(op) => batch.push(op),
-                Err(_) => break,
-            }
-        }
+        let batch = waiting.take();
         let mut replies = Vec::new();
         let mut cleared = false;
         let mut closing = None;
@@ -271,20 +272,18 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
                             .map_err(classify);
                         replies.push(Reply::Load(reply, rows));
                     }
-                    Op::Set(partition, key, value) => {
+                    Op::Set(partition, set) => {
+                        if set.removed_first {
+                            remove(&tx, &partition, &set.key)?;
+                        }
                         tx.execute(
                             "INSERT INTO items (top_site, origin, seq, key, value)
                              VALUES (?1, ?2, (SELECT coalesce(max(seq), 0) + 1 FROM items WHERE top_site = ?1 AND origin = ?2), ?3, ?4)
                              ON CONFLICT (top_site, origin, key) DO UPDATE SET value = excluded.value",
-                            params![partition.top_site, partition.origin, key, value],
+                            params![partition.top_site, partition.origin, &*set.key, &*set.value],
                         )?;
                     }
-                    Op::Remove(partition, key) => {
-                        tx.execute(
-                            "DELETE FROM items WHERE top_site = ?1 AND origin = ?2 AND key = ?3",
-                            params![partition.top_site, partition.origin, key],
-                        )?;
-                    }
+                    Op::Remove(partition, key) => remove(&tx, &partition, &key)?,
                     Op::Clear(partition) => {
                         cleared = true;
                         tx.execute(
@@ -344,6 +343,14 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Op>, healthy: Arc<AtomicBool>) {
     }
 }
 
+fn remove(conn: &Connection, partition: &Partition, key: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM items WHERE top_site = ?1 AND origin = ?2 AND key = ?3",
+        params![partition.top_site, partition.origin, key],
+    )?;
+    Ok(())
+}
+
 enum Reply {
     Load(mpsc::Sender<Result<Vec<(String, String)>, StorageError>>, Result<Vec<(String, String)>, StorageError>),
     Flush(mpsc::Sender<()>),
@@ -381,6 +388,59 @@ mod tests {
             [("b", "3"), ("a", "2"), ("\u{1F600}", "\u{0}nul and emoji \u{1F600}")]
                 .map(|(k, v)| (k.to_string(), v.to_string()))
         );
+    }
+
+    /// Writes in any order, as fast as they come, leave what the same writes leave one by one.
+    #[test]
+    fn the_file_ends_as_if_every_write_had_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let sites = [partition("https://a.test", "https://a.test"), partition("https://b.test", "https://a.test")];
+        let mut areas: [Vec<(String, String)>; 2] = Default::default();
+        let mut state = 7u32;
+        let mut next = |below: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) % below
+        };
+        let mut store = LocalStore::open(dir.path()).unwrap();
+        for n in 0..6000 {
+            let at = next(2) as usize;
+            let (site, area, key) = (&sites[at], &mut areas[at], format!("k{}", next(5)));
+            let place = area.iter().position(|(k, _)| *k == key);
+            match (next(200), place) {
+                (0, _) => {
+                    store.clear(site);
+                    area.clear();
+                }
+                (1, _) => {
+                    let cleared = store.begin_clear_all();
+                    areas.iter_mut().for_each(Vec::clear);
+                    store.add(&sites[0], "after", "the clear");
+                    areas[0].push(("after".into(), "the clear".into()));
+                    cleared.wait(FLUSH).unwrap();
+                }
+                (2, _) => assert_eq!(store.load(site).unwrap(), *area, "after {n} writes"),
+                (3, _) => assert!(store.flush(FLUSH)),
+                (4, _) => {
+                    drop(store);
+                    store = LocalStore::open(dir.path()).unwrap();
+                }
+                (5..80, Some(place)) => {
+                    store.remove(site, &key);
+                    area.remove(place);
+                }
+                (_, Some(place)) => {
+                    store.set(site, &key, n.to_string());
+                    area[place].1 = n.to_string();
+                }
+                (_, None) => {
+                    store.add(site, &key, n.to_string());
+                    area.push((key, n.to_string()));
+                }
+            }
+        }
+        drop(store);
+        let store = LocalStore::open(dir.path()).unwrap();
+        assert_eq!(sites.map(|site| store.load(&site).unwrap()), areas);
     }
 
     #[test]
@@ -443,7 +503,7 @@ mod tests {
         let b = partition("https://b.test", "https://b.test");
         let store = LocalStore::open(dir.path()).unwrap();
         for n in 0..50 {
-            store.set(&a, &format!("{KEY}{n}"), &format!("{VALUE}{n}"));
+            store.set(&a, &format!("{KEY}{n}"), format!("{VALUE}{n}"));
         }
         store.set(&b, "other", "kept");
         assert!(store.flush(FLUSH));
