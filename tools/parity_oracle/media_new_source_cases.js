@@ -75,7 +75,56 @@ window.NEW_SOURCE_CASES = (() => {
     const order = r.log.filter((l) => /^v:(emptied|loadstart|loadedmetadata|seeking|seeked|loadeddata|canplay|playing):/.test(l)).map((l) => l.split(':')[1]);
     return { order, at: v.paused ? +v.currentTime.toFixed(2) : v.currentTime > 1.2, seeking: v.seeking, rs: v.readyState, paused: v.paused };
   };
+  // A MediaSource with data, under a name.
+  const filled = (name) => {
+    const r = new Rig();
+    r.ms.addEventListener('sourceopen', async () => { r.add(AV); await fill(r); }, { once: true });
+    return blob(name, r.ms);
+  };
+  // What `v` fires, and how the plays that `plays` starts end, from now on.
+  const told = (v) => {
+    const order = [], on = () => names.get(v.currentSrc) || 'none';
+    for (const e of V_EVENTS) if (!/^(timeupdate|progress|suspend|stalled|durationchange|resize|waiting)$/.test(e)) v.addEventListener(e, () => order.push(`${e} of ${on()}`));
+    const play = (name) => v.play().then(() => order.push(`${name} plays ${on()}`), (e) => order.push(`${name}: ${e.name}`));
+    return { order, play };
+  };
+  const settled = async (v, order, done) => { for (let i = 0; i < 100 && !order.some(done); i++) await sleep(20); await sleep(100); return { order, source: names.get(v.currentSrc), paused: v.paused }; };
+  // Script changes the source again in a listener of an event, with others of the old source still to come.
+  const again = async (v, type, first) => {
+    const { order, play } = told(v);
+    v.addEventListener(type, () => { order.push('another'); v.src = filled('third'); play('p'); }, { once: true });
+    first();
+    return settled(v, order, (l) => l.startsWith('p '));
+  };
   return {
+    another_source_when_it_aborts: async () => { const v = await attached(); return again(v, 'abort', () => { v.src = blob('second'); }); },
+    another_source_when_it_empties: async () => { const v = await attached(); return again(v, 'emptied', () => { v.src = blob('second'); }); },
+    another_source_when_it_pauses: async () => { const v = await attached(); await v.play(); return again(v, 'pause', () => { v.pause(); v.play(); }); },
+    another_source_when_it_empties_after_two: async () => { const v = await attached(); return again(v, 'emptied', () => { v.src = blob('second'); v.volume = 0.5; v.src = blob('other'); }); },
+    two_sources_before_the_first_is_taken: async () => {
+      const v = document.createElement('video');
+      v.muted = true;
+      document.body.appendChild(v);
+      await sleep(100);
+      const { order, play } = told(v);
+      v.src = blob('first');
+      play('p');
+      v.src = filled('second');
+      play('q');
+      return settled(v, order, (l) => l.startsWith('q '));
+    },
+    two_sources_and_a_play_of_the_first: async () => {
+      const v = document.createElement('video');
+      v.muted = true;
+      document.body.appendChild(v);
+      await sleep(100);
+      const { order, play } = told(v);
+      v.src = blob('first');
+      play('p');
+      v.src = filled('second');
+      return settled(v, order, (l) => l.startsWith('canplaythrough'));
+    },
+    a_first_source_outside_the_document: async () => after(document.createElement('video'), { another, seek: (v) => { v.currentTime = 1.5; } }),
     another_source: async () => after(await attached(), { another }),
     the_same_source: async () => after(await file(), { again: (v) => { v.src = v.src; } }),
     a_source_by_attribute: async () => after(await attached(), { set: (v) => v.setAttribute('src', blob('second')) }),

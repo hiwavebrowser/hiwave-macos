@@ -198,6 +198,9 @@
             mediaStates.set(target, st);
             var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;
+            // Of the source before the one script has set since: a load drops the events still to come (HTML
+            // §4.8.11.5; Chrome 148, media_new_source_cft148 another_source_when_it_aborts).
+            if (l && l.owed && st.seq < l.owed) return;
             // The engine got to the call that owed a load (`owed`, its number) and found none to do: the source
             // is the one it has. A play() waits for nothing where that one plays.
             if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {
@@ -210,35 +213,22 @@
         // engine fires `ratechange` when that changed it); of a load script asked for, it was at once.
         var reset = mediaLocal.get(target);
         if (type === 'emptied' && reset && !reset.owed) reset.rate = reset.defaultRate;
-        // The load that calls waited for has come: a play() made after it is not ended by its `emptied`.
-        var after = [];
+        // The plays this event settles: those made before it, not those its listeners make. The load that
+        // calls waited for does not end the plays made after it: `loadOwed` ended the earlier ones.
+        var due = reset ? reset.pending.slice() : [];
         if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
             reset.owed = 0;
-            after = reset.pending;   // `loadOwed` ended the earlier ones
-            reset.pending = [];
+            due = [];
         }
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
-        var local = mediaLocal.get(target);
-        if (local && type === 'emptied') {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
-            });
-        }
-        if (after.length) local.pending = after.concat(local.pending);
-        if (!local || !local.pending.length) return;
-        if (type === 'playing') {
-            local.pending.splice(0).forEach(function (x) { x[0](); });
-        } else if (type === 'pause') {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
-            });
-        } else if (type === 'error' && mediaStates.get(target).error === 4) {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
-            });
-        }
+        var why = type === 'emptied' ? ['The play() request was interrupted by a new load request.', 'AbortError']
+            : type === 'pause' ? ['The play() request was interrupted by a call to pause().', 'AbortError']
+            : type === 'error' && mediaStates.get(target).error === 4 ? ['The element has no supported sources.', 'NotSupportedError'] : null;
+        if (!due.length || (!why && type !== 'playing')) return;
+        reset.pending = reset.pending.filter(function (x) { return due.indexOf(x) < 0; });
+        due.forEach(function (x) { if (why) x[1](new g.DOMException(why[0], why[1])); else x[0](); });
     };
     // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
     // (web_media_controls.js builds them).

@@ -247,17 +247,20 @@
             var l = mediaLocalOf(el), t = mval(el, 'rs') === 0 ? mval(el, 't') : 0;
             // The load algorithm sets playbackRate back to defaultPlaybackRate at once (Chrome 148, rate_limits).
             l.rate = l.defaultRate;
-            if (mcall(el, 'load') !== 'ok') return;
-            if (!mstate(el).src) { mover(el, { ns: 3 }); return; }   // no resource yet: this is the first load
+            var first = isFirst(el);
+            if (mcall(el, 'load', mval(el, 'ns') !== 0) !== 'ok') return;
+            if (first) { mover(el, { ns: 3 }); return; }
             l.owed = l.seq;
             l.over = { rs: 0, ns: 3, duration: null, buffered: [], seekable: [], w: 0, h: 0, t: t, paused: true, ended: false, seeking: false, error: null, mse: null };
             l.pending.splice(0).forEach(function (x) {
                 x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
             });
         }
-        // Script set `src`: a load, whatever the URL. The first one the engine finds by itself, in the document.
+        // No load of it has begun, here or in the engine.
+        function isFirst(el) { return !mstate(el).src && mval(el, 'ns') === 0; }
+        // Script set `src`: a load, whatever the URL. The first one in the document the engine finds by itself.
         __rk.mediaSourceWritten = function (el) {
-            if (mstate(el).src) loadOwed(el); else if (el.isConnected) mover(el, { ns: 3 });
+            if (isFirst(el) && el.isConnected) mover(el, { ns: 3 }); else loadOwed(el);
         };
         // The MediaSource the element is attached to, or null.
         function sourceOf(el) {

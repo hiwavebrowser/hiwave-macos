@@ -63,6 +63,25 @@ fn a_new_duration_reads_at_once() {
     same_as_chrome(&["the_end_of_the_stream", "another_duration", "a_duration_before_the_data"]);
 }
 
+/// The events of the old source that are still to come are dropped, and settle no play() of the new one.
+#[test]
+fn a_source_set_in_a_listener_is_the_only_one_heard_of() {
+    same_as_chrome(&[
+        "another_source_when_it_aborts", "another_source_when_it_empties", "another_source_when_it_pauses",
+        "another_source_when_it_empties_after_two",
+    ]);
+}
+
+#[test]
+fn another_source_before_the_first_is_taken_ends_its_play() {
+    same_as_chrome(&["two_sources_before_the_first_is_taken", "two_sources_and_a_play_of_the_first"]);
+}
+
+#[test]
+fn a_first_source_outside_the_document_is_loaded() {
+    same_as_chrome(&["a_first_source_outside_the_document"]);
+}
+
 #[test]
 fn an_empty_source_is_an_error() {
     same_as_chrome(&["an_empty_source"]);

@@ -608,6 +608,8 @@ pub(crate) struct MediaElement {
 /// An element's playback bookkeeping (M1.4).
 #[derive(Default)]
 struct Playback {
+    /// Script asked for another load before the engine came to the first.
+    again: bool,
     /// `play()` asked for data: `preload=none` loads anyway.
     wants_data: bool,
     /// The seek out: its target, and the host's seek count that completes it.
@@ -777,7 +779,7 @@ pub(crate) struct MediaElements {
     /// The MediaSources to detach, in the order their [`MSE_DETACH`] events were queued.
     detaches: std::collections::VecDeque<u32>,
     /// Elements script gave a new resource, with the calls it made after that: they run in the load.
-    after_load: HashMap<usize, Vec<MediaCall>>,
+    after_load: HashMap<usize, (usize, Vec<MediaCall>)>,
     /// An attached MediaSource's init segment sized a video since the engine last took
     /// it ([`MediaElements::take_mse_resized`]): its box is laid out again.
     mse_resized: bool,
@@ -1676,7 +1678,7 @@ impl MediaElements {
             // §4.8.11.5 load step 7; Chrome 148, media_mse_cft148 src_object
             // second_element).
             let was_empty = entry.state.network_state == 0;
-            let first = entry.serial == 0 || was_empty;
+            let first = (entry.serial == 0 || was_empty) && !std::mem::take(&mut entry.play.again);
             if first {
                 // HTML §4.8.11.5 load step 4: the element's queued media tasks are
                 // dropped. Script calls run before the load in a turn, so only a
@@ -2207,20 +2209,22 @@ impl MediaElements {
     pub(crate) fn apply_calls(&mut self, calls: Vec<(usize, MediaCall)>, activated: bool) {
         self.activated = activated;
         for (node, call) in calls {
-            if call == MediaCall::Load {
+            if let MediaCall::Load { again } = call {
                 let e = self.element(node, false);
                 e.state.seq += 1;
                 e.play.dirty = true;
+                e.play.again |= again;
                 // The first load keeps what was called before it (`sync`).
-                if e.serial > 0 {
+                if e.serial > 0 || again {
                     // A load pauses, and drops the events that wait; the volume and the mute stay.
-                    let waiting = self.after_load.entry(node).or_default();
-                    let before = waiting.len();
+                    // All of them are counted here: this load's events are after them.
+                    let (counted, waiting) = self.after_load.entry(node).or_default();
+                    let new = waiting.len() - *counted;
                     waiting.retain(|c| matches!(c, MediaCall::Volume(..) | MediaCall::DefaultRate(_)));
-                    let dropped = before - waiting.len();
-                    self.element(node, false).state.seq += dropped as u64;
+                    *counted = waiting.len();
+                    self.element(node, false).state.seq += new as u64;
                 }
-            } else if let Some(later) = self.after_load.get_mut(&node) {
+            } else if let Some((_, later)) = self.after_load.get_mut(&node) {
                 later.push(call);
             } else {
                 self.apply_call(node, call, true);
@@ -2251,8 +2255,10 @@ impl MediaElements {
 
     /// `may_play`: not for an element that left the document.
     fn apply_calls_after_load(&mut self, node: usize, may_play: bool) {
-        for call in self.after_load.remove(&node).unwrap_or_default() {
+        let (counted, calls) = self.after_load.remove(&node).unwrap_or_default();
+        for (n, call) in calls.into_iter().enumerate() {
             self.apply_call(node, call, may_play);
+            self.element(node, false).state.seq -= u64::from(n < counted);
         }
     }
 
@@ -2260,7 +2266,7 @@ impl MediaElements {
         let e = self.element(node, false);
         e.state.seq += 1;
         match call {
-            MediaCall::Load => {}
+            MediaCall::Load { .. } => {}
             MediaCall::Play(muted) => {
                 e.play.muted.get_or_insert(muted);
                 if may_play && (e.muted() || self.activated) {

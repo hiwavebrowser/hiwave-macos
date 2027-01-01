@@ -1,6 +1,179 @@
 {
  "chrome": "148.0.7778.216",
  "cases": {
+  "another_source_when_it_aborts": {
+   "order": [
+    "abort of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_empties": {
+   "order": [
+    "abort of first",
+    "emptied of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_pauses": {
+   "order": [
+    "pause of first",
+    "another",
+    "abort of first",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_empties_after_two": {
+   "order": [
+    "emptied of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "two_sources_before_the_first_is_taken": {
+   "order": [
+    "p: AbortError",
+    "emptied of none",
+    "play of second",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "playing of second",
+    "q plays second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": false
+  },
+  "two_sources_and_a_play_of_the_first": {
+   "order": [
+    "p: AbortError",
+    "emptied of none",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": true
+  },
+  "a_first_source_outside_the_document": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "seek": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
   "another_source": {
    "before": {
     "at": 1,
