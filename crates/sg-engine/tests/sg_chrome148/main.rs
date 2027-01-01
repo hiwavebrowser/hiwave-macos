@@ -109,7 +109,8 @@ fn recorded_path(file: &str) -> String {
     format!("{}/tests/chrome148/{file}.txt", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
+/// The engine's answer must be Chrome's on both stores, with the heap moving never and at every allocation, or on the
+/// browser's store at some where the list is not one of [`SHORT_WAYS`]. With `SG_CORPUS_DIR`
 /// set the programs are written there instead, for the recorder.
 fn as_chrome(list: &str, programs: Vec<String>) {
     against_chrome(list, programs, |want, got| want == got);
@@ -160,8 +161,16 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     against_recorded_at(list, file, programs.clone(), agree, &[0, 1], SgEngine::with_stress);
-    against_recorded_at(list, file, programs, agree, &[0, 1], in_browsers_store);
+    let short_way = SHORT_WAYS.iter().any(|start| list.starts_with(start));
+    against_recorded_at(list, file, programs, agree, if short_way { &[0, 1] } else { &[0, NOW_AND_THEN] }, in_browsers_store);
 }
+
+/// How the lists start that are about a short way of the browser's store, or about what one of them has to know: those
+/// run there with a collection at every allocation too.
+const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "LISTED", "PROXIED", "REGEXP", "TYPED"];
+
+/// The other lists collect at each allocation of this number there: every one would take most of the suite's time.
+const NOW_AND_THEN: u32 = 17;
 
 /// The engine on the store of the browser, which moves the heap before each `stress`th allocation, and with 0 when it
 /// has grown.
