@@ -48,34 +48,35 @@ pub enum Place {
     Foreign,
 }
 
-/// Which of a site's partitioned cookies a request reaches: the page's site, and whether another site is between the
-/// page and the request (or is the request's own). Values are Chrome's (tools/parity_oracle/cookie_partition_cases.json).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Partition {
-    page: String,
-    cross_site: bool,
+/// Whose cookies a request reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Those of the site, whatever page they are for.
+    Common,
+    /// In a frame with another site's document: only those kept in such frames of pages of this site. Chrome's
+    /// partition says too whether another site is between the page and the request; here one always is.
+    Partition(String),
+    /// None: such a frame, in a page that has no site.
+    Nothing,
 }
 
 /// What one request, or a document's script, reaches in the jar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CookieScope {
     pub access: SiteAccess,
-    /// `None`: not known, and then no partitioned cookie is sent or kept.
-    pub(crate) partition: Option<Partition>,
-    /// Only the partition's cookies, and every cookie is one: in a frame with another site's document.
-    pub(crate) apart: bool,
+    pub(crate) reach: Reach,
 }
 
 impl From<SiteAccess> for CookieScope {
     fn from(access: SiteAccess) -> Self {
-        Self { access, partition: None, apart: false }
+        Self { access, reach: Reach::Common }
     }
 }
 
 impl CookieScope {
-    /// Whether it reaches the cookies of its partition only.
+    /// Whether it reaches no cookie but those of a partition.
     pub fn apart(&self) -> bool {
-        self.apart
+        self.reach != Reach::Common
     }
 }
 
@@ -183,18 +184,15 @@ impl CookieSite {
     /// What the hop that sends `method` to `url` reaches in the jar. The one place that decides a partition.
     pub fn scope(&self, url: &Url, method: &Method) -> CookieScope {
         let access = self.access(url, method);
-        let (page, cross_site, place) = match self {
-            Self::Unstated => return access.into(),
+        let apart = match self {
             Self::Decided(scope) => return scope.clone(),
-            Self::User | Self::Navigation { .. } => (Some(url), false, Place::Page),
+            Self::Document { place: Place::Foreign, .. } => true,
             // Who sent a frame there does not count, as it does for `SameSite`.
-            Self::Document { top, page, place, .. } => (page.as_ref(), !top.as_ref().is_some_and(|top| one_site(top, url)), *place),
+            Self::Document { top, place: Place::Frame, .. } => !top.as_ref().is_some_and(|top| one_site(top, url)),
+            _ => false,
         };
-        CookieScope {
-            access,
-            partition: page.and_then(site).map(|page| Partition { page, cross_site }),
-            apart: place == Place::Foreign || (place == Place::Frame && cross_site),
-        }
+        let partition = || self.top_page().and_then(site).map_or(Reach::Nothing, Reach::Partition);
+        CookieScope { access, reach: if apart { partition() } else { Reach::Common } }
     }
 
     /// The access of `document.cookie` in the document at `url`.

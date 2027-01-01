@@ -18,5 +18,6 @@ tracing = { workspace = true }
 security-framework = "3"
 
 [dev-dependencies]
+http = "1"
 tempfile = "3.13"
 url = { workspace = true }

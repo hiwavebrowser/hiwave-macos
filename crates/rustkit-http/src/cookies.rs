@@ -9,8 +9,9 @@
 //! siblings. A `__Host-`, `__Secure-` or `__Http-` name is kept only as those promise
 //! ([`keeps_prefix`]). `SameSite` is held on every read and write ([`SiteAccess`]).
 //!
-//! A `Partitioned` cookie, and every cookie of another site's frame, is kept for the page it was set on
-//! ([`crate::same_site::Partition`]) and is not told to the owner: it lives for the run.
+//! A cookie of a frame with another site's document is kept for the page's site it was set on
+//! ([`crate::same_site::Reach`]), and not told to the owner: it lives for the run. The `Partitioned` attribute changes
+//! nothing yet: for a page's own cookies it waits for a place in the owner's file.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -18,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use url::Url;
 
-use crate::same_site::{CookieScope, Partition, SiteAccess};
+use crate::same_site::{CookieScope, Reach, SiteAccess};
 
 /// Most cookies the jar keeps; past it the least recently set go first.
 const MAX_COOKIES: usize = 3000;
@@ -64,8 +65,6 @@ struct Cookie {
     http_only: bool,
     /// `None` when not given, or not one of the three values.
     same_site: Option<SameSite>,
-    /// Given with `Partitioned`.
-    partitioned: bool,
     /// Set order, for the Cookie header's tie-break and eviction.
     created: u64,
     /// When it was set, for [`UNSET_POST_GRACE`]; `None` when restored.
@@ -151,21 +150,25 @@ struct CookieStore {
     partitioned: Partitioned,
 }
 
-/// The partitioned cookies, by registrable site and then by partition.
+/// The partitioned cookies, by registrable site and then by the page's site.
 #[derive(Debug, Default)]
-struct Partitioned(HashMap<String, HashMap<Partition, Vec<Cookie>>>);
+struct Partitioned {
+    lists: HashMap<String, HashMap<String, Vec<Cookie>>>,
+    counter: u64,
+}
 
 impl Partitioned {
-    fn get(&self, site: &str, partition: &Partition) -> &[Cookie] {
-        self.0.get(site).and_then(|of| of.get(partition)).map_or(&[], Vec::as_slice)
+    fn get(&self, site: &str, partition: &str) -> &[Cookie] {
+        self.lists.get(site).and_then(|of| of.get(partition)).map_or(&[], Vec::as_slice)
     }
 
-    /// Store `cookie`, or remove the one it replaces if it has expired. `number`: its place in the set order if it is new.
-    fn set(&mut self, partition: Partition, mut cookie: Cookie, source: CookieSource, now: SystemTime, number: u64) {
+    /// Store `cookie`, or remove the one it replaces if it has expired.
+    fn set(&mut self, partition: String, mut cookie: Cookie, source: CookieSource, now: SystemTime) {
+        self.counter += 1;
+        cookie.created = self.counter;
         let site = cookie_site(&cookie.domain).to_owned();
-        let list = self.0.entry(site.clone()).or_default().entry(partition).or_default();
+        let list = self.lists.entry(site.clone()).or_default().entry(partition).or_default();
         list.retain(Cookie::live_at(now));
-        cookie.created = number;
         if let Some(at) = list.iter().position(|old| old.key() == cookie.key()) {
             if list[at].http_only && source == CookieSource::Script {
                 return;
@@ -187,17 +190,17 @@ impl Partitioned {
     /// Keep the newest `most` cookies, of `site` or of all.
     fn trim(&mut self, site: Option<&str>, most: usize) {
         let counted = |of: &str| site.is_none_or(|site| site == of);
-        let lists = || self.0.iter().filter(|(of, _)| counted(of)).flat_map(|(_, partitions)| partitions.values());
+        let lists = || self.lists.iter().filter(|(of, _)| counted(of)).flat_map(|(_, partitions)| partitions.values());
         let count: usize = lists().map(Vec::len).sum();
         if count > most {
             let mut numbers: Vec<u64> = lists().flatten().map(|c| c.created).collect();
             let (_, last_out, _) = numbers.select_nth_unstable(count - most - 1);
             let last_out = *last_out;
-            for (_, partitions) in self.0.iter_mut().filter(|(of, _)| counted(of)) {
+            for (_, partitions) in self.lists.iter_mut().filter(|(of, _)| counted(of)) {
                 partitions.values_mut().for_each(|list| list.retain(|c| c.created > last_out));
             }
         }
-        self.0.retain(|_, partitions| {
+        self.lists.retain(|_, partitions| {
             partitions.retain(|_, list| !list.is_empty());
             !partitions.is_empty()
         });
@@ -213,6 +216,10 @@ impl CookieStore {
 
     fn iter(&self) -> impl Iterator<Item = &Cookie> {
         self.by_site.values().flat_map(|v| v.iter())
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Cookie> {
+        self.by_site.values_mut().flat_map(|v| v.iter_mut())
     }
 
     fn retain_all<F>(&mut self, mut keep: F)
@@ -340,7 +347,6 @@ impl CookieJar {
                 secure: kept.secure,
                 http_only: kept.http_only,
                 same_site: kept.same_site,
-                partitioned: false,
                 created: kept.created,
                 set_at: None,
             });
@@ -389,8 +395,7 @@ impl CookieJar {
         // The jar stays locked until the observer is in place, so no change is missed.
         // The saved ones were set first: their numbers stay the lowest.
         let last_saved = saved.iter().map(|c| c.created).max().unwrap_or(0);
-        let partitioned = store.partitioned.0.values_mut().flat_map(HashMap::values_mut).flatten();
-        for cookie in store.by_site.values_mut().flatten().chain(partitioned) {
+        for cookie in store.iter_mut() {
             cookie.created += last_saved;
         }
         store.counter += last_saved;
@@ -429,14 +434,13 @@ impl CookieJar {
         let now = SystemTime::now();
         let scope = scope.into();
         let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(scope.access)) else { return };
-        if scope.apart || cookie.partitioned {
-            if let Some(partition) = scope.partition {
+        match scope.reach {
+            Reach::Common => {}
+            Reach::Nothing => return,
+            Reach::Partition(partition) => {
                 let mut store = self.inner.write().unwrap_or_else(|e| e.into_inner());
-                store.counter += 1;
-                let number = store.counter;
-                store.partitioned.set(partition, cookie, source, now, number);
+                return store.partitioned.set(partition, cookie, source, now);
             }
-            return;
         }
         let mut set_at = Some(now);
         let site = cookie_site(&cookie.domain).to_owned();
@@ -559,11 +563,13 @@ impl CookieJar {
         let secure = is_secure(url);
         let now = SystemTime::now();
         let store = self.inner.read().unwrap_or_else(|e| e.into_inner());
-        let partitioned = scope.partition.as_ref().map_or(&[][..], |partition| store.partitioned.get(site, partition));
-        let others = store.by_site.get(site).filter(|_| !scope.apart).map_or(&[][..], Vec::as_slice);
-        let mut matching: Vec<&Cookie> = others
+        let bucket = match &scope.reach {
+            Reach::Common => store.by_site.get(site).map_or(&[][..], Vec::as_slice),
+            Reach::Partition(partition) => store.partitioned.get(site, partition),
+            Reach::Nothing => &[],
+        };
+        let mut matching: Vec<&Cookie> = bucket
             .iter()
-            .chain(partitioned)
             .filter(|c| c.expires.is_none_or(|e| e > now))
             .filter(|c| if c.host_only { host == c.domain } else { domain_matches(&host, &c.domain) })
             .filter(|c| path_matches(url.path(), &c.path))
@@ -759,7 +765,6 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
         secure: false,
         http_only: false,
         same_site: None,
-        partitioned: false,
         created: 0,
         set_at: None,
     };
@@ -790,7 +795,6 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
             "secure" => cookie.secure = true,
             "httponly" => cookie.http_only = true,
             "samesite" => cookie.same_site = SameSite::parse(val),
-            "partitioned" => cookie.partitioned = true,
             _ => {}
         }
     }
@@ -818,7 +822,7 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
     if cookie.http_only && source == CookieSource::Script {
         return None;
     }
-    if (cookie.secure && !is_secure(url)) || (cookie.partitioned && !cookie.secure) {
+    if cookie.secure && !is_secure(url) {
         return None;
     }
     if !keeps_prefix(&cookie.name, &cookie.value, cookie.secure, cookie.http_only, domain.is_none() && root_given) {

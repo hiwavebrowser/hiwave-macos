@@ -2525,6 +2525,7 @@ name = "hiwave-profile"
 version = "1.8.0"
 dependencies = [
  "aes-gcm",
+ "http",
  "rand 0.8.5",
  "rusqlite",
  "rustkit-http",

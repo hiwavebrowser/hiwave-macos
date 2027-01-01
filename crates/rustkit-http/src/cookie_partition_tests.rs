@@ -66,60 +66,80 @@ fn names(header: &str) -> Vec<&str> {
     header.split("; ").filter_map(|c| c.split('=').next()).filter(|name| !name.is_empty()).collect()
 }
 
+fn apart(name: &str) -> bool {
+    place(name).apart()
+}
+
+/// Chrome puts a `Partitioned` cookie of a page's own in a partition too. Here the attribute changes nothing for those
+/// places: they share the site's common cookies, and no other place sees them.
 #[test]
 fn a_cookie_is_seen_from_its_own_partition_only() {
     let cases = cases();
-    let places: Vec<&String> = cases["places"].as_object().unwrap().keys().collect();
-    assert!(places.len() > 20);
+    let places: Vec<&str> = cases["places"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert!(places.iter().filter(|name| apart(name)).count() == 13 && places.len() > 20);
     let jar = CookieJar::new();
     for (n, name) in places.iter().enumerate() {
         set(&jar, &place(name), &format!("p{n}=1{PARTITIONED}"));
     }
     for name in &places {
-        // The answer to a WebSocket's refused handshake set nothing in Chrome.
-        let socket = "WebSocket in page a";
         let header = sent(&jar, &place(name));
-        let mut seen: Vec<&str> = names(&header).iter().map(|n| places[n[1..].parse::<usize>().unwrap()].as_str()).filter(|n| *n != socket).collect();
+        let mut seen: Vec<&str> = names(&header).iter().map(|n| places[n[1..].parse::<usize>().unwrap()]).collect();
         seen.sort_unstable();
-        assert_eq!(serde_json::json!(seen), cases["places"][name.as_str()], "{name}");
+        let chrome = cases["places"][name].as_array().unwrap().iter().filter_map(Value::as_str);
+        let expected: Vec<&str> = if apart(name) { chrome.filter(|n| apart(n)).collect() } else { places.iter().copied().filter(|n| !apart(n)).collect() };
+        assert_eq!(seen, expected, "{name}");
     }
 }
 
 #[test]
-fn partitioned_needs_secure_and_what_else_a_cookie_needs() {
+fn a_partition_takes_what_another_sites_frame_may_set() {
     let cases = cases();
     for (attributes, by) in cases["attributes"].as_object().unwrap() {
-        for from in ["frame b in page a", "page b"] {
-            let jar = CookieJar::new();
-            set(&jar, &place(from), &format!("x=1; Path=/{attributes}"));
-            let mut expected = by[format!("set by {from}")].clone();
-            // What is ours and not Chrome's: in another site's frame a cookie without the attribute is partitioned too,
-            // and the page's own stays out of there.
-            if attributes == "; Secure; SameSite=None" {
-                expected = serde_json::json!([from]);
-            }
-            let seen: Vec<&str> = ["page b", "frame b in page a", "frame b in page c", "frame b in frame a in page b"].into_iter().filter(|p| !sent(&jar, &place(p)).is_empty()).collect();
-            assert_eq!(serde_json::json!(seen), expected, "{attributes}, set by {from}");
+        let jar = CookieJar::new();
+        set(&jar, &place("frame b in page a"), &format!("x=1; Path=/{attributes}"));
+        let mut expected = by["set by frame b in page a"].clone();
+        // Ours and not Chrome's: a cookie without the attribute stays in the partition too.
+        if attributes == "; Secure; SameSite=None" {
+            expected = serde_json::json!(["frame b in page a"]);
         }
+        let all = ["page b", "frame b in page a", "frame b in page c", "frame b in frame a in page b"];
+        let seen: Vec<&str> = all.into_iter().filter(|p| !sent(&jar, &place(p)).is_empty()).collect();
+        assert_eq!(serde_json::json!(seen), expected, "{attributes}");
     }
 }
 
+/// A page, its frames of its own site and what they load: nothing of theirs is partitioned, so the jar is as it was.
 #[test]
-fn a_page_has_both_kinds_of_one_name() {
-    let (cases, jar, here) = (cases(), CookieJar::new(), place("page b"));
-    let expect = |name: &str| assert_eq!(sent(&jar, &here), cases["one_name"][name].as_str().unwrap(), "{name}");
-    set(&jar, &here, "x=plain; Path=/; Secure; SameSite=None");
-    set(&jar, &here, &format!("x=part{PARTITIONED}"));
-    expect("one with and one without the attribute");
-    set(&jar, &here, "x=; Path=/; Max-Age=0; Secure; SameSite=None");
-    expect("after the one without was deleted");
-    set(&jar, &here, "x=again; Path=/; Secure; SameSite=None");
-    set(&jar, &here, &format!("x=; Max-Age=0{PARTITIONED}"));
-    expect("after the other was deleted");
-    for cookie in [format!("y=1{PARTITIONED}"), "z=1; Path=/; Secure; SameSite=None".into(), format!("w=1{PARTITIONED}")] {
-        set(&jar, &here, &cookie);
+fn a_page_without_another_sites_frame_has_no_partition() {
+    let user = [CookieSite::User, CookieSite::Unstated, CookieSite::Navigation { from: None }, CookieSite::Navigation { from: Url::parse(A).ok() }];
+    for to in [A, B] {
+        let to = Url::parse(to).unwrap();
+        for method in [Method::GET, Method::POST] {
+            assert!(user.iter().all(|site| !site.scope(&to, &method).apart()));
+        }
     }
-    expect("order of both kinds");
+    for documents in [&[B][..], &[B, B], &[B, "https://sub.b.test/"], &[B, "about:blank"], &[B, "about:srcdoc", B], &["data:,"], &["about:blank"], &["data:,", "about:srcdoc"]] {
+        for to in [A, B, "http://b.test/"] {
+            assert!(!scope_to(to, documents).apart(), "{to} in {documents:?}");
+        }
+    }
+    assert!(!scope_of_frame(&[B, B], B).apart() && !scope_of_frame(&[B], A).apart());
+    // The attribute is as if it were not there, for the page's file too.
+    let told = |cookie: &str| {
+        let (jar, told) = (CookieJar::new(), std::sync::Arc::new(Mutex::new(Vec::new())));
+        let log = told.clone();
+        jar.set_observer(Box::new(move |change| log.lock().unwrap().push(change)));
+        set(&jar, &place("page b"), cookie);
+        set(&jar, &place("image in page a"), cookie);
+        let told = told.lock().unwrap().iter().map(|change| match change {
+            CookieChange::Upsert(kept) => (CookieKey { name: kept.name.clone(), domain: kept.domain.clone(), path: kept.path.clone() }, kept.value.clone()),
+            CookieChange::Remove(key) => (key.clone(), "removed".into()),
+        }).collect::<Vec<_>>();
+        (sent(&jar, &place("page b")), sent(&jar, &place("image in page a")), told)
+    };
+    let with = told(&format!("x=1; Max-Age=600{PARTITIONED}"));
+    assert_eq!(with, told("x=1; Max-Age=600; Path=/; Secure; SameSite=None"));
+    assert_eq!(with.2.len(), 2);
 }
 
 /// How many cookies named `prefix` and a number are sent, and the first and last of them.
@@ -159,6 +179,11 @@ fn a_script_sees_its_documents_partition() {
     let reads = |documents: &[&str]| jar.header_for(&Url::parse(B).unwrap(), true, scope_to(B, documents)).unwrap();
     assert_eq!((reads(&[B]), reads(&[A, B])), ("s0=1; s2=1".to_string(), "s1=1".to_string()), "page b; frame b in page a");
     assert_eq!((reads(&[B, B]), reads(&[B, A, B])), ("s0=1; s2=1".to_string(), "s3=1".to_string()), "frame b in page b; frame b in frame a in page b");
+    // Nor over what the server keeps to itself.
+    let frame = place("frame b in page a");
+    set(&jar, &frame, "h=1; Path=/; Secure; SameSite=None; HttpOnly");
+    jar.set(&Url::parse(B).unwrap(), "h=2; Path=/; Secure; SameSite=None", CookieSource::Script, frame.clone());
+    assert_eq!((reads(&[A, B]), sent(&jar, &frame)), ("s1=1".to_string(), "s1=1; h=1".to_string()));
 }
 
 /// Ours: an embed has the cookies of the page it is on, and no others of its site.
@@ -173,21 +198,31 @@ fn another_sites_frame_is_apart_from_what_its_site_set_when_visited() {
     assert_eq!(sent(&jar, &place("image in frame b in page a")), "account=2", "nor what the frame loads");
     assert_eq!(sent(&jar, &place("frame b in page c")), "");
     assert_eq!(sent(&jar, &place("image in page a")), "account=1", "a page's own loads are as they were");
-    jar.clear();
-    assert_eq!(sent(&jar, &frame), "");
 }
 
 #[test]
-fn a_request_without_a_known_page_has_no_partition() {
+fn a_frame_in_a_page_without_a_site_has_no_cookies() {
     let jar = CookieJar::new();
-    let unknown = [CookieSite::Unstated.scope(&Url::parse(B).unwrap(), &Method::GET), scope_to(B, &["data:,"]), SiteAccess::SameSite.into()];
-    for scope in &unknown {
-        set(&jar, scope, &format!("x=1{PARTITIONED}"));
-        assert_eq!(sent(&jar, scope), "", "{scope:?}");
-    }
     let framed = scope_to(B, &["data:,", B]);
-    set(&jar, &framed, "x=1; Path=/; Secure; SameSite=None");
-    assert!(["page b", "frame b in page a"].iter().all(|p| sent(&jar, &place(p)).is_empty()) && sent(&jar, &framed).is_empty());
+    set(&jar, &place("page b"), "x=1; Path=/; Secure; SameSite=None");
+    set(&jar, &framed, "y=1; Path=/; Secure; SameSite=None");
+    assert!(framed.apart());
+    assert_eq!((sent(&jar, &framed), sent(&jar, &place("page b"))), ("".into(), "x=1".into()));
+}
+
+/// "Clear browsing data", also while the saved cookies are still awaited.
+#[test]
+fn clearing_reaches_every_partition() {
+    let jar = CookieJar::new();
+    jar.await_saved();
+    let everywhere = ["page b", "frame b in page a", "frame b in page c", "frame b in frame a in page b"];
+    for name in everywhere {
+        set(&jar, &place(name), "x=1; Path=/; Secure; SameSite=None; Max-Age=600");
+        assert_eq!(sent(&jar, &place(name)), "x=1");
+    }
+    jar.clear();
+    jar.restore_late(Vec::new(), Box::new(|_| {}));
+    assert!(everywhere.iter().all(|name| sent(&jar, &place(name)).is_empty()));
 }
 
 /// Ours: an embed of many pages pushes out its own cookies, and never those of the sites visited.
@@ -200,25 +235,28 @@ fn an_embed_has_a_limit_over_all_pages() {
         scope_of_frame(&[page.as_str()], &page)
     };
     set(&jar, &place("frame b in page a"), &format!("first=1{PARTITIONED}"));
-    jar.set(&Url::parse(C).unwrap(), &format!("other=1{PARTITIONED}"), CookieSource::Http, scope_to(C, &[A]));
+    jar.set(&Url::parse(C).unwrap(), &format!("other=1{PARTITIONED}"), CookieSource::Http, scope_to(C, &[A, C]));
     for n in 0..MAX_PARTITIONED_PER_SITE {
         set(&jar, &on(n), &format!("x=1{PARTITIONED}"));
     }
     assert_eq!(sent(&jar, &place("frame b in page a")), "", "the oldest is out");
     assert_eq!((sent(&jar, &on(0)), sent(&jar, &on(MAX_PARTITIONED_PER_SITE - 1))), ("x=1".into(), "x=1".into()));
     assert_eq!(sent(&jar, &place("page b")), "visited=1");
-    assert_eq!(jar.header_for(&Url::parse(C).unwrap(), false, scope_to(C, &[A])).as_deref(), Some("other=1"), "another site's is not counted");
+    assert_eq!(jar.header_for(&Url::parse(C).unwrap(), false, scope_to(C, &[A, C])).as_deref(), Some("other=1"), "another site's is not counted");
 }
 
-/// Until the profile has a place for the page, none is written: it would come back as a cookie of every page.
+/// Until the file has a place for the page's site, none is told: it would come back as a cookie of every page.
 #[test]
 fn a_partitioned_cookie_is_not_told_to_the_owner() {
     let jar = CookieJar::new();
     let told = std::sync::Arc::new(Mutex::new(Vec::new()));
     let log = told.clone();
     jar.set_observer(Box::new(move |change| log.lock().unwrap().push(change)));
-    set(&jar, &place("page b"), &format!("x=1; Max-Age=600{PARTITIONED}"));
-    set(&jar, &place("frame b in page a"), "x=1; Max-Age=600; Path=/; Secure; SameSite=None");
+    let frame = place("frame b in page a");
+    for cookie in ["x=1; Max-Age=600", "x=2; Max-Age=600", "x=; Max-Age=0", "y=1; Max-Age=600"] {
+        set(&jar, &frame, &format!("{cookie}; Path=/; Secure; SameSite=None"));
+    }
+    assert_eq!(sent(&jar, &frame), "y=1");
     jar.clear();
     assert!(told.lock().unwrap().is_empty());
 }

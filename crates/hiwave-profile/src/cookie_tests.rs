@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustkit_http::{CookieJar, CookieSource, SiteAccess};
+use rustkit_http::{CookieJar, CookieScope, CookieSite, CookieSource, SiteAccess};
 use url::Url;
 
 use crate::{CookieProfile, FixedKey, KeySource};
@@ -481,4 +481,50 @@ fn turning_off_keeps_the_files_until_the_writer_has_finished() {
     jar.set_observer(Box::new(|_| {}));
     crate::turn_off(profile, dir.path(), FLUSH).expect("the writer finished");
     assert!(!dir.path().join("cookies.sqlite").exists());
+}
+
+/// Every row of the closed file, its value opened: written twice, a file differs in the values' random nonces only.
+fn saved(dir: &Path) -> Vec<rustkit_http::PersistentCookie> {
+    let Ok(mut store) = crate::Store::open(dir, &key().key().unwrap()) else { panic!("the file opens") };
+    let (mut rows, dropped) = store.load();
+    assert_eq!(dropped, 0);
+    rows.sort_by_key(|row| row.created);
+    rows
+}
+
+/// A page's cookies and those of its own site's frames reach the file as they do without the page being known; those
+/// of a frame with another site's document leave nothing in it.
+#[test]
+fn only_another_sites_frame_changes_what_the_file_gets() {
+    let url = |url: &str| Url::parse(url).unwrap();
+    let get = http::Method::GET;
+    let scopes = |documents: &[&str]| {
+        let documents: Vec<Url> = documents.iter().map(|d| url(d)).collect();
+        CookieSite::of_documents(documents.iter().map(Some)).scope(&site(), &get)
+    };
+    let until = "; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT";
+    let written = |scope: CookieScope, embed: Option<CookieScope>| {
+        let dir = tempfile::tempdir().unwrap();
+        let (jar, profile) = start(dir.path(), &key());
+        for cookie in ["a=1", "b=2; Secure; SameSite=None; Partitioned", "c=3; HttpOnly", "a=4; SameSite=Strict"] {
+            jar.set(&site(), &format!("{cookie}{until}"), CookieSource::Http, scope.clone());
+            if let Some(embed) = &embed {
+                jar.set(&site(), &format!("embedded=5{until}; Secure; SameSite=None"), CookieSource::Http, embed.clone());
+            }
+        }
+        jar.set(&site(), "c=; Max-Age=0", CookieSource::Http, scope.clone());
+        flush(&profile);
+        jar.set_observer(Box::new(|_| {}));
+        drop(profile);
+        assert!(!contains(&raw_bytes(dir.path()), "embedded"));
+        saved(dir.path())
+    };
+    let before = written(SiteAccess::SameSite.into(), None);
+    assert_eq!(before.len(), 2, "{before:?}");
+    let embed = scopes(&["https://other.test/", "https://example.com/"]);
+    assert!(embed.apart());
+    for page in [&["https://example.com/"][..], &["https://example.com/", "https://example.com/"], &["https://example.com/", "about:srcdoc"]] {
+        assert_eq!(written(scopes(page), None), before, "{page:?}");
+        assert_eq!(written(scopes(page), Some(embed.clone())), before, "{page:?}, beside an embed");
+    }
 }
