@@ -385,6 +385,9 @@ pub use inspector::{
     InspectorSnapshot, InspectorSummary, SourceLocation, UnsupportedApiCount, FailureStage, ResourceType,
 };
 pub use rustkit_bindings::MutationKind;
+mod script_fetch;
+use script_fetch::ScriptFeed;
+mod script_written;
 mod script_net;
 mod script_sizes;
 pub use script_sizes::ScriptSizeLimits;
@@ -536,6 +539,9 @@ mod live_clock_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_stream_tests.rs"]
 mod script_stream_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/document_write_tests.rs"]
+mod document_write_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
@@ -3524,91 +3530,6 @@ pub const HTML_LOAD_RUNS_INLINE_CLASSIC_ONLY: &str = "an inline HTML load runs i
 /// Inspector facts)`. A module's label is the URL it was finally served
 /// from (`inline#n` for an inline one).
 type FetchedScript = (String, usize, Result<(ScriptTiming, String), ScriptOutcome>, bool, ScriptFetched);
-
-/// The page's `<script>`s as they arrive (LAT17). Each fetch fills its
-/// document-order slot when it lands, so the run can start a script as soon
-/// as it and the scripts before it are in, instead of after every fetch.
-///
-/// The driver owns the fetches. Whoever awaits on the load polls it: the
-/// subresource phase ([`ScriptFeed::alongside`]), and the script run while
-/// it waits for a slot or awaits anything else. Dropping the feed drops
-/// every fetch still out.
-struct ScriptFeed {
-    /// Per script, in document order: its label before any fetch, its
-    /// Inspector kind, and its pass (0 classic or not runnable, 1 `defer`
-    /// and module, 2 `async`).
-    entries: Vec<(String, &'static str, u8)>,
-    parser_sheets: Rc<rustkit_dom::ParserSheets>,
-    slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>>,
-    driver: Option<futures::future::LocalBoxFuture<'static, ()>>,
-    prefetch: module_prefetch::ModulePrefetch,
-    rules: Rc<module_prefetch::ModuleRules>,
-}
-
-impl ScriptFeed {
-    /// Poll the fetches once. `true` once they are all in.
-    fn poll_driver(&mut self, cx: &mut std::task::Context<'_>) -> bool {
-        if let Some(driver) = self.driver.as_mut() {
-            if std::future::Future::poll(driver.as_mut(), cx).is_ready() {
-                self.driver = None;
-            }
-        }
-        self.driver.is_none()
-    }
-
-    /// Script `index`, if it has arrived. A script whose fetch was lost
-    /// (the driver ended without it) is reported as skipped.
-    fn take(&mut self, index: usize) -> Option<FetchedScript> {
-        // The borrow ends with this statement: none is held across a poll.
-        let arrived = self.slots.borrow_mut()[index].take();
-        if arrived.is_some() {
-            return arrived;
-        }
-        if self.driver.is_some() {
-            return None;
-        }
-        let (label, kind, _) = &self.entries[index];
-        Some((
-            label.clone(),
-            0,
-            Err(ScriptOutcome::Skipped("script fetch lost")),
-            false,
-            ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: false },
-        ))
-    }
-
-    fn arrived(&self, index: usize) -> bool {
-        self.slots.borrow()[index].is_some()
-    }
-
-    /// Wait until script `index` arrives (`true`) or `tick` ends (`false`),
-    /// driving every fetch meanwhile.
-    async fn wait_for(&mut self, index: usize, tick: impl std::future::Future<Output = ()>) -> bool {
-        let mut tick = std::pin::pin!(tick);
-        std::future::poll_fn(|cx| {
-            let done = self.poll_driver(cx);
-            if done || self.arrived(index) {
-                return std::task::Poll::Ready(true);
-            }
-            if std::future::Future::poll(tick.as_mut(), cx).is_ready() {
-                return std::task::Poll::Ready(false);
-            }
-            std::task::Poll::Pending
-        })
-        .await
-    }
-
-    /// Await `fut`, driving the fetches alongside it, so the network does
-    /// not stall while the load awaits something else.
-    async fn alongside<F: std::future::Future>(&mut self, fut: F) -> F::Output {
-        let mut fut = std::pin::pin!(fut);
-        std::future::poll_fn(|cx| {
-            self.poll_driver(cx);
-            std::future::Future::poll(fut.as_mut(), cx)
-        })
-        .await
-    }
-}
 
 /// What the Inspector's `script` record says about how a page script was
 /// loaded (`inspector::ScriptEnd`).

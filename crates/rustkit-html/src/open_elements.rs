@@ -169,6 +169,35 @@ impl<N> OpenElements<N> {
         }
     }
 
+    /// The same stack over other nodes. A `Handle` finds its element in both.
+    pub fn map<M>(&self, node: impl Fn(&N) -> M) -> OpenElements<M> {
+        let place = |e: &Open<N>| Open {
+            node: node(&e.node),
+            name: e.name.clone(),
+            namespace: e.namespace,
+            class: e.class,
+            depth: e.depth,
+            listed: e.listed,
+            id: e.id,
+            key: e.key,
+            stack: e.stack,
+            chains: e.chains,
+        };
+        OpenElements {
+            places: self.places.iter().map(|e| e.as_ref().map(place)).collect(),
+            len: self.len,
+            next_id: self.next_id,
+            keys: self.keys.clone(),
+            top_named: self.top_named.clone(),
+            top_classed: self.top_classed,
+        }
+    }
+
+    /// The open elements, the root first.
+    pub fn iter(&self) -> impl Iterator<Item = &Open<N>> {
+        self.places.iter().flatten()
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

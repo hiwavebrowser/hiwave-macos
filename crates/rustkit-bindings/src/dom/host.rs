@@ -212,7 +212,9 @@ pub(crate) struct DomHost {
     pub(super) inserted_scripts: Vec<crate::InsertedScript>,
     /// HTML §4.12.3 template contents: each `<template>`'s content
     /// fragment, by the template's NodeId (see `adopt_template_contents`).
-    pub(super) templates: RefCell<HashMap<usize, Rc<Node>>>,
+    pub(super) templates: Rc<RefCell<HashMap<usize, Rc<Node>>>>,
+    /// What the page's scripts write into it while it is parsed (`document.write`).
+    pub(super) written: Option<super::written::Written>,
     /// The XML documents (DOMParser, responseXML): attribute names in them keep their case.
     pub(super) xml_documents: RefCell<std::collections::HashSet<usize>>,
     /// The `<img>` elements (by NodeId) whose `src` or `srcset` script has
@@ -349,12 +351,14 @@ impl DomHost {
             pending.extend(node.children());
         }
         self.xml_documents.get_mut().clear();
-        let templates = self.templates.get_mut();
+        self.written = None;
+        let mut templates = self.templates.borrow_mut();
         templates.clear();
         // The page's own document owns itself and every node it has; what
         // is made or moved in later takes its document from there.
         document.root().set_owner(document.root().id.raw());
-        adopt_template_contents(&document, document.root(), templates);
+        adopt_template_contents(&document, document.root(), &mut templates);
+        drop(templates);
         self.document = Some(document);
         self.generation += 1;
         // The engine installs one for the new document with its first layout.
@@ -425,6 +429,9 @@ impl DomHost {
         self.submit_requests.clear();
         self.submit_frames.clear();
         self.stop_requested = true;
+        if let Some(written) = &mut self.written {
+            written.stop();
+        }
         // What was written and has not settled: not only what the engine has yet to take (a
         // `stop()` from a handler or a timer comes turns after the engine took the write).
         let mut writes: HashSet<usize> = self.image_writes.get_mut().drain().collect();
