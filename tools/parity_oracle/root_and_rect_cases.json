@@ -21,6 +21,12 @@
    "chrome": "document"
   },
   {
+   "name": "attributes",
+   "html": "<!doctype html><body><p id=a title=t></p><div id=h></div></body>",
+   "js": "var out=[], a=document.getElementById('a'), at=a.getAttributeNode('title');\nfunction root(n,o){ try { var r=n.getRootNode(o); return r===n?'itself':r===document?'document':r===a?'element':'other' } catch(e) { return e.name } }\nout.push(root(at),root(at,{composed:true})); a.removeAttributeNode(at); out.push(root(at));\nvar s=document.getElementById('h').attachShadow({mode:'open'}); s.innerHTML='<b id=i></b>'; var inner=s.getElementById('i').getAttributeNode('id'), made=document.createAttribute('x'); out.push(root(made)); a.setAttributeNode(made); out.push(root(made),root(inner));\nvar f=Node.prototype.getRootNode;\nfunction call(t){ try { f.call(t); return 'no error' } catch(e) { return e.name } }\nout.push(call({}),call(null),call(Attr.prototype),call(Node.prototype)); out.join()",
+   "chrome": "itself,itself,itself,itself,itself,itself,TypeError,TypeError,TypeError,TypeError"
+  },
+  {
    "name": "rects",
    "html": "<!doctype html><style>body{margin:0}</style><body><div style='height:10.25px'></div><div id=a style='width:33.5px;height:20.75px;margin-left:5.25px'></div><div id=n style='display:none'></div><div style='height:5000px'></div></body>",
    "js": "var nm=function(n){return n===document?'document':n===null?'null':n.id||n.nodeName}; var r=function(id){var b=(typeof id=='string'?document.getElementById(id):id).getBoundingClientRect(); return [b.x,b.y,b.width,b.height,b.right,b.bottom].join()}; var out=[r('a'),r('n')]; scrollTo(0,7); out.push(r('a'),r(document.createElement('div')));\nwindow.scrollX=500; window.scrollY=500; out.push(r('a')); out.join(' | ')",

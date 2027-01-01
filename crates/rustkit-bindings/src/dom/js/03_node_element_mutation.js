@@ -274,11 +274,11 @@
         return false;
     };
     Node.prototype.isSameNode = function (other) { return this === other; };
-    // The top of a node's tree, in one host call; what is no node is its own.
+    // The top of a node's tree, in one host call; an Attr, which has no slot, and a window are their own.
     function rootOf(n) { return n[SLOT] ? related(n, 'root') || n : n; }
     HOOKS.rootOf = rootOf;
     Node.prototype.getRootNode = function (options) {
-        slotOf(this);
+        if (this == null || !this[SLOT] && !(HOOKS.isAttr && HOOKS.isAttr(this))) slotOf(this);
         var n = rootOf(this);
         // { composed: true } continues through shadow roots to their hosts.
         for (var host; options && options.composed && HOOKS.hostOf && (host = HOOKS.hostOf(n));) {

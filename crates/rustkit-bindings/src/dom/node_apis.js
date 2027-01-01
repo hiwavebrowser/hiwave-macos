@@ -117,6 +117,7 @@
         Object.defineProperty(a, OWNER, { value: el, writable: true });
         return a;
     }
+    if (HOOKS) HOOKS.isAttr = function (o) { return o[NAME] !== undefined; };
     // The stored name `name` refers to on `el`, or null (HTML lowercases).
     function storedName(el, name) {
         name = String(name);
