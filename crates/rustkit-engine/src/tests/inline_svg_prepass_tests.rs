@@ -268,6 +268,22 @@ fn paint_rules_on_an_ancestor_and_on_a_sibling_follow_changes() {
     assert!(fills(&engine, view).contains(&(0, 255, 0)), "sibling class: {:?}", fills(&engine, view));
 }
 
+/// A form's default button is the first of its submit buttons, so a write on one button can make it another: no
+/// element around the icon is written.
+#[test]
+fn an_icon_follows_the_default_button_of_its_form() {
+    let (mut engine, view) = view_with(
+        r##"<!DOCTYPE html><style>button{--c:#00ff00} button:default{--c:#0000ff}</style><body><form><button id="a">a</button><button><svg width="20" height="20"><rect width="10" height="10" style="fill:var(--c)"/></svg></button></form></body>"##,
+        200,
+        100,
+    );
+    assert!(!fills(&engine, view).contains(&BLUE), "{:?}", fills(&engine, view));
+    run(&mut engine, view, "document.getElementById('a').type = 'button'");
+    assert!(fills(&engine, view).contains(&BLUE), "the second is the default now: {:?}", fills(&engine, view));
+    run(&mut engine, view, "document.getElementById('a').type = 'submit'");
+    assert!(!fills(&engine, view).contains(&BLUE), "and no longer: {:?}", fills(&engine, view));
+}
+
 fn paint_computes() -> usize {
     SVG_PAINT_COMPUTES.with(std::cell::Cell::get)
 }

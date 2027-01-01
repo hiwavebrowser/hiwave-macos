@@ -61,6 +61,48 @@ fn a_write_is_told_by_the_names_it_changes() {
     });
 }
 
+/// As many tokens and attributes as a page cares to write: the same names are told.
+#[test]
+fn a_write_to_a_long_list_is_told_by_its_names() {
+    on_its_own(|| {
+        let doc = Document::parse_html("<!doctype html><p id=p>x</p>").expect("page");
+        let _names = follow(&[".a", ".b", "data-x", "data-7", "class"]);
+        let many: String = (0..2000).map(|n| format!("t{n} ")).collect();
+        for n in 0..50 {
+            write(&doc, "p", &format!("data-{n}"), Some("v"));
+        }
+        for (name, value, told) in [
+            ("class", Some(format!("{many}a")), ".a class"),
+            ("class", Some(format!("b {many}a")), ".b class"),
+            ("class", Some(format!("a {many}")), ".b class"),
+            ("class", Some("a".to_string()), "class"),
+            ("class", None, ".a class"),
+            ("data-x", Some("1".to_string()), "data-x"),
+            ("data-7", Some("w".to_string()), "data-7"),
+            ("data-7", None, "data-7"),
+            ("data-3", None, ""),
+        ] {
+            let at = mutation_generation();
+            write(&doc, "p", name, value.as_deref());
+            let found: Vec<&str> =
+                [".a", ".b", "class", "data-7", "data-x"].into_iter().filter(|n| written_since(n, at)).collect();
+            assert_eq!(found.join(" "), told, "{name}");
+        }
+    });
+}
+
+#[test]
+fn a_name_that_two_ask_about_counts_once() {
+    on_its_own(|| {
+        let names = || Rc::new((0..3000).map(|n| format!(".n{n}")).collect::<HashSet<String>>());
+        let (first, second) = (names(), names());
+        assert!(follow_names(&first));
+        assert!(follow_names(&second), "nothing new");
+        drop(first);
+        assert!(!written_since(".n1", mutation_generation()));
+    });
+}
+
 #[test]
 fn a_definition_of_a_custom_element_has_no_name() {
     on_its_own(|| {
