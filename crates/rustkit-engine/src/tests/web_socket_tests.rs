@@ -138,13 +138,14 @@ function hear(ws) {{
 }
 
 fn page_of(web_socket: bool, headers: &str, markup: &str) -> Page {
-    page_from(web_socket, [("/".to_string(), ("200 OK".to_string(), headers.to_string(), markup.to_string()))].into())
+    // Said, not the default: these tests are for the feature, whichever way it ships.
+    let config = EngineConfig { web_socket, ..EngineConfig::default() };
+    page_from(config, [("/".to_string(), ("200 OK".to_string(), headers.to_string(), markup.to_string()))].into())
 }
 
-fn page_from(web_socket: bool, pages: std::collections::HashMap<String, Answer>) -> Page {
+fn page_from(config: EngineConfig, pages: std::collections::HashMap<String, Answer>) -> Page {
     let site = site(pages);
-    // Said, not the default: these tests are for the feature, whichever way it ships.
-    let mut engine = Engine::new(EngineConfig { web_socket, ..EngineConfig::default() }).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let url = Url::parse(&format!("http://127.0.0.1:{}/", site.port)).unwrap();
@@ -368,18 +369,20 @@ fn sockets_are_held_to_their_own_documents_policies() {
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let frames = case["frames"].as_object().into_iter().flatten().map(|(path, page)| (path.clone(), answer(page)));
-        let mut p = page_from(true, frames.chain([("/".to_string(), answer(case))]).collect());
+        let config = EngineConfig { web_socket: true, nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+        let mut p = page_from(config, frames.chain([("/".to_string(), answer(case))]).collect());
         let turns = |p: &mut Page| (0..12).for_each(|_| drop(p.turn()));
         turns(&mut p);
         for script in case["run"].as_array().into_iter().flatten() {
-            p.run(script.as_str().unwrap());
+            p.engine.execute_script(p.view, script.as_str().unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
             turns(&mut p);
         }
         let (from, then) = (case["window"].as_str().unwrap_or("window"), case["then"].as_str().unwrap_or_default());
         let from = serde_json::to_string(from).unwrap();
-        p.run(&format!(
+        let open = format!(
             "var log = []; var ws = new ((0, eval)({from}).WebSocket)('ws://' + location.host + '/s'); ws.onerror = function () {{ log.push('error'); }}; {then}"
-        ));
+        );
+        p.engine.execute_script(p.view, &open).unwrap_or_else(|e| panic!("{name}: {e}"));
         let started = Instant::now();
         let ours = loop {
             p.turn();
