@@ -12,9 +12,9 @@
 //! the origin's within one tab: a view keeps its [`Tab`] across
 //! navigations, so its session areas outlive them and a reload.
 //!
-//! A `localStorage` write that changes the area queues a `storage` event
-//! for every other tab showing a document of that origin (Chrome 148; the
-//! writer gets none). Each engine takes its views' events at its next script
+//! A write that changes the area queues a `storage` event for every other
+//! document that has the area: for `localStorage` in every tab, for
+//! `sessionStorage` in the same one (Chrome 148; the writer gets none). Each engine takes its views' events at its next script
 //! turn and dispatches them ([`take_events`]).
 
 use rustkit_storage::{LocalStore, Partition};
@@ -26,6 +26,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// (`tools/parity_oracle/web_storage_log.mjs`: four 1 Mi-character values fit,
 /// the fifth throws `QuotaExceededError`).
 pub(crate) const QUOTA_BYTES: usize = 10 * 1024 * 1024;
+
+/// What may wait for one document ([`Waiting`]): six times what its area can hold.
+const MAX_WAITING_BYTES: usize = 64 * 1024 * 1024;
 
 /// Which storage a call is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +42,7 @@ pub(crate) enum Area {
 #[derive(Default, Clone)]
 struct Items {
     order: Vec<String>,
-    values: HashMap<String, String>,
+    values: HashMap<String, Arc<str>>,
     bytes: usize,
 }
 
@@ -49,11 +52,11 @@ fn utf16_bytes(s: &str) -> usize {
 
 impl Items {
     fn get(&self, key: &str) -> Option<String> {
-        self.values.get(key).cloned()
+        self.values.get(key).map(|value| value.to_string())
     }
 
     /// The old value, or `Err` when the area would go over quota.
-    fn set(&mut self, key: &str, value: &str) -> Result<Option<String>, ()> {
+    fn set(&mut self, key: &str, value: &str) -> Result<Option<Arc<str>>, ()> {
         let old = self.values.get(key).cloned();
         let before = old.as_deref().map_or(0, |v| utf16_bytes(key) + utf16_bytes(v));
         let after = utf16_bytes(key) + utf16_bytes(value);
@@ -64,11 +67,11 @@ impl Items {
         if old.is_none() {
             self.order.push(key.to_string());
         }
-        self.values.insert(key.to_string(), value.to_string());
+        self.values.insert(key.to_string(), value.into());
         Ok(old)
     }
 
-    fn remove(&mut self, key: &str) -> Option<String> {
+    fn remove(&mut self, key: &str) -> Option<Arc<str>> {
         let old = self.values.remove(key)?;
         self.bytes -= utf16_bytes(key) + utf16_bytes(&old);
         self.order.retain(|k| k != key);
@@ -76,22 +79,87 @@ impl Items {
     }
 }
 
-/// A `storage` event for one tab to dispatch.
-#[derive(Clone, Debug, PartialEq)]
+/// A `storage` event to dispatch: one for all the documents that hear it, its values the area's own.
+#[derive(Debug, PartialEq)]
 pub(crate) struct StorageEvent {
+    pub area: Area,
     pub key: Option<String>,
-    pub old_value: Option<String>,
-    pub new_value: Option<String>,
+    pub old_value: Option<Arc<str>>,
+    pub new_value: Option<Arc<str>>,
     /// The writing document's URL.
     pub url: String,
+}
+
+impl StorageEvent {
+    fn bytes(&self) -> usize {
+        let value = |v: &Option<Arc<str>>| v.as_ref().map_or(0, |v| v.len());
+        let key = self.key.as_ref().map_or(0, String::len);
+        std::mem::size_of::<Self>() + key + value(&self.old_value) + value(&self.new_value) + self.url.len()
+    }
+}
+
+/// The events a document has not taken yet, in the order of the writes. Full, it ends there: the later ones are let
+/// go until these are taken. So there is no gap within them, but there is one before the next ones.
+#[derive(Default)]
+struct Waiting {
+    events: Vec<Arc<StorageEvent>>,
+    bytes: usize,
+    full: bool,
+}
+
+impl Waiting {
+    /// Whether `event` was the first one without room. One of any size has room when nothing else waits.
+    fn push(&mut self, event: &Arc<StorageEvent>, limit: usize) -> bool {
+        if self.full {
+            return false;
+        }
+        let bytes = self.bytes + event.bytes();
+        self.full = bytes > limit && !self.events.is_empty();
+        if !self.full {
+            self.bytes = bytes;
+            self.events.push(event.clone());
+        }
+        self.full
+    }
+}
+
+impl IntoIterator for Waiting {
+    type Item = Arc<StorageEvent>;
+    type IntoIter = std::vec::IntoIter<Arc<StorageEvent>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.events.into_iter()
+    }
+}
+
+/// Who calls: the tab whose `sessionStorage` it has, and the document in that tab, by its view's key. A tab's own
+/// page has the tab's key.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Caller {
+    pub tab: u64,
+    pub document: u64,
+}
+
+impl From<u64> for Caller {
+    fn from(tab: u64) -> Self {
+        Self { tab, document: tab }
+    }
+}
+
+/// A live document: its partition, its tab and its undelivered events.
+struct Shown {
+    partition: Partition,
+    tab: u64,
+    events: Waiting,
+    /// The log has said that `events` was full.
+    told: bool,
 }
 
 #[derive(Default)]
 struct Store {
     local: HashMap<Partition, Items>,
     session: HashMap<(u64, Partition), Items>,
-    /// Each live tab's current document partition and its undelivered events.
-    tabs: HashMap<u64, (Partition, Vec<StorageEvent>)>,
+    /// The live documents, by [`Caller::document`].
+    shown: HashMap<u64, Shown>,
     /// Where `localStorage` is kept on disk; `None`: memory only.
     disk: Option<Arc<dyn Disk>>,
     /// The same store as `disk`, as the file it is (to close it when it is replaced).
@@ -105,6 +173,19 @@ struct Store {
     unreachable: Option<String>,
     /// Bumped by every clear of all areas: a disk read begun before it is stale.
     clear_generation: u64,
+    /// The tests' [`MAX_WAITING_BYTES`].
+    #[cfg(test)]
+    waiting_limit: Option<usize>,
+}
+
+impl Store {
+    fn waiting_limit(&self) -> usize {
+        #[cfg(test)]
+        if let Some(limit) = self.waiting_limit {
+            return limit;
+        }
+        MAX_WAITING_BYTES
+    }
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -140,7 +221,7 @@ impl Drop for Tab {
     fn drop(&mut self) {
         let id = self.0;
         with(|s| {
-            s.tabs.remove(&id);
+            s.shown.remove(&id);
             s.session.retain(|(tab, _), _| *tab != id);
         });
     }
@@ -162,7 +243,7 @@ pub(crate) fn app_tab_key(app_tab: u64) -> u64 {
 pub(crate) fn close_app_tab(app_tab: u64) {
     let key = app_tab_key(app_tab);
     with(|s| {
-        s.tabs.remove(&key);
+        s.shown.remove(&key);
         s.session.retain(|(tab, _), _| *tab != key);
     });
 }
@@ -171,7 +252,7 @@ pub(crate) fn close_app_tab(app_tab: u64) {
 /// hears no events until it shows one again.
 pub(crate) fn hide(tab: u64) {
     with(|s| {
-        s.tabs.remove(&tab);
+        s.shown.remove(&tab);
     });
 }
 
@@ -185,19 +266,29 @@ pub(crate) fn session_areas_of_app_tab(app_tab: u64) -> usize {
 /// The tab now shows a document of `partition`: it hears that partition's
 /// events from here on, and any it had not taken are dropped.
 pub(crate) fn show(tab: u64, partition: &Partition) {
+    show_in(tab.into(), partition);
+}
+
+/// [`show`] for any document of a tab, its page's or a frame's.
+pub(crate) fn show_in(caller: Caller, partition: &Partition) {
     with(|s| {
-        s.tabs.insert(tab, (partition.clone(), Vec::new()));
+        s.shown.insert(caller.document, Shown { partition: partition.clone(), tab: caller.tab, events: Waiting::default(), told: false });
     });
 }
 
-/// The events queued for `tab` since it last took them.
-pub(crate) fn take_events(tab: u64) -> Vec<StorageEvent> {
-    with(|s| s.tabs.get_mut(&tab).map(|(_, queue)| std::mem::take(queue)).unwrap_or_default())
+/// The events queued for `document` since it last took them.
+pub(crate) fn take_events(document: u64) -> impl Iterator<Item = Arc<StorageEvent>> {
+    with(|s| s.shown.get_mut(&document).map(|shown| std::mem::take(&mut shown.events)).unwrap_or_default()).into_iter()
 }
 
-/// True when some event waits for `tab`.
-pub(crate) fn has_events(tab: u64) -> bool {
-    with(|s| s.tabs.get(&tab).is_some_and(|(_, queue)| !queue.is_empty()))
+/// True when some event waits for `document`.
+pub(crate) fn has_events(document: u64) -> bool {
+    any_has_events(&[document])
+}
+
+/// True when some event waits for one of `documents`.
+pub(crate) fn any_has_events(documents: &[u64]) -> bool {
+    with(|s| documents.iter().any(|document| s.shown.get(document).is_some_and(|shown| !shown.events.events.is_empty())))
 }
 
 fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {
@@ -292,18 +383,27 @@ fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
     s.local.insert(partition.clone(), loaded);
 }
 
-/// Where a change to `partition`'s `localStorage` goes on disk: nowhere for a memory-only one.
-fn disk_for(s: &Store, partition: &Partition) -> Option<Arc<dyn Disk>> {
-    if s.memory_only.contains(partition) {
+/// Where a change to `partition`'s area goes on disk: nowhere for `sessionStorage` or a memory-only one.
+fn disk_for(s: &Store, area: Area, partition: &Partition) -> Option<Arc<dyn Disk>> {
+    if area == Area::Session || s.memory_only.contains(partition) {
         return None;
     }
     s.disk.clone()
 }
 
-fn notify(s: &mut Store, writer: u64, partition: &Partition, event: StorageEvent) {
-    for (tab, (shown, queue)) in s.tabs.iter_mut() {
-        if *tab != writer && shown == partition {
-            queue.push(event.clone());
+/// Queue what `event` makes for every other document that has the area. None: nothing is made.
+fn notify(s: &mut Store, area: Area, writer: Caller, partition: &Partition, event: impl FnOnce() -> StorageEvent) {
+    let hears = |document: &u64, shown: &Shown| {
+        *document != writer.document && shown.partition == *partition && (area == Area::Local || shown.tab == writer.tab)
+    };
+    if !s.shown.iter().any(|(document, shown)| hears(document, shown)) {
+        return;
+    }
+    let event = Arc::new(event());
+    let limit = s.waiting_limit();
+    for (document, shown) in s.shown.iter_mut() {
+        if hears(document, shown) && shown.events.push(&event, limit) && !std::mem::replace(&mut shown.told, true) {
+            tracing::warn!(document, limit, "site storage: a document has too many storage events waiting; it misses the next ones");
         }
     }
 }
@@ -319,27 +419,29 @@ pub(crate) enum Answer {
 
 pub(crate) fn call(
     area: Area,
-    tab: u64,
+    caller: impl Into<Caller>,
     origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
-    call_in(store(), area, tab, origin, url, op, key, value)
+    call_in(store(), area, caller, origin, url, op, key, value)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn call_in(
     shared: &Mutex<Store>,
     area: Area,
-    tab: u64,
+    caller: impl Into<Caller>,
     origin: &Partition,
     url: &str,
     op: &str,
     key: Option<&str>,
     value: Option<&str>,
 ) -> Result<Answer, ()> {
+    let caller = caller.into();
+    let tab = caller.tab;
     ensure_loaded(shared, area, origin);
     let mut guard = lock(shared);
     let s = &mut *guard;
@@ -354,29 +456,36 @@ fn call_in(
         }
         "set" => {
             let value = value.unwrap_or("");
-            let old = items(s, area, tab, origin).set(key, value)?;
-            if area == Area::Local && old.as_deref() != Some(value) {
-                if let Some(disk) = disk_for(s, origin) {
+            let area_items = items(s, area, tab, origin);
+            let old = area_items.set(key, value)?;
+            let new = area_items.values.get(key).cloned();
+            if old.as_deref() != Some(value) {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.set(origin, key, value);
                 }
-                let event = StorageEvent {
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
                     key: Some(key.to_string()),
                     old_value: old,
-                    new_value: Some(value.to_string()),
+                    new_value: new,
                     url: url.to_string(),
-                };
-                notify(s, tab, origin, event);
+                });
             }
             Answer::Done
         }
         "remove" => {
             let old = items(s, area, tab, origin).remove(key);
-            if area == Area::Local && old.is_some() {
-                if let Some(disk) = disk_for(s, origin) {
+            if old.is_some() {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.remove(origin, key);
                 }
-                let event = StorageEvent { key: Some(key.to_string()), old_value: old, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
+                    key: Some(key.to_string()),
+                    old_value: old,
+                    new_value: None,
+                    url: url.to_string(),
+                });
             }
             Answer::Done
         }
@@ -384,12 +493,17 @@ fn call_in(
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
             *area_items = Items::default();
-            if area == Area::Local && had {
-                if let Some(disk) = disk_for(s, origin) {
+            if had {
+                if let Some(disk) = disk_for(s, area, origin) {
                     disk.clear(origin);
                 }
-                let event = StorageEvent { key: None, old_value: None, new_value: None, url: url.to_string() };
-                notify(s, tab, origin, event);
+                notify(s, area, caller, origin, || StorageEvent {
+                    area,
+                    key: None,
+                    old_value: None,
+                    new_value: None,
+                    url: url.to_string(),
+                });
             }
             Answer::Done
         }
@@ -563,6 +677,46 @@ pub(crate) fn flush() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_waits_for_a_document_is_bounded_and_ends_at_the_bound() {
+        let site = p("https://a.test", "https://a.test");
+        let shared = Mutex::new(Store { waiting_limit: Some(4000), ..Default::default() });
+        for document in [2, 3] {
+            let shown = Shown { partition: site.clone(), tab: 1, events: Default::default(), told: false };
+            lock(&shared).shown.insert(document, shown);
+        }
+        let write = |n: usize, size: usize| {
+            let value = format!("{n}:{}", "x".repeat(size));
+            assert!(call_in(&shared, Area::Local, 1, &site, "", "set", Some("k"), Some(&value)).is_ok());
+        };
+        let heard = |document: u64| -> Vec<String> {
+            let mut s = lock(&shared);
+            let events = std::mem::take(&mut s.shown.get_mut(&document).unwrap().events);
+            events.into_iter().filter_map(|event| Some(event.new_value.as_deref()?.split(':').next()?.to_string())).collect()
+        };
+        (0..40).for_each(|n| write(n, 500));
+        // A small one after the bound would stand out of its order.
+        write(40, 1);
+        {
+            let s = lock(&shared);
+            let waiting = |document: u64| &s.shown[&document].events.events;
+            assert!(Arc::ptr_eq(&waiting(2)[0], &waiting(3)[0]), "one event for both");
+            let (new, old) = (waiting(2)[0].new_value.as_ref().unwrap(), waiting(2)[1].old_value.as_ref().unwrap());
+            assert!(Arc::ptr_eq(new, old), "one copy of a value");
+        }
+        let (one, other) = (heard(2), heard(3));
+        assert!((2..=7).contains(&one.len()), "{one:?}");
+        assert_eq!(one, (0..one.len()).map(|n| n.to_string()).collect::<Vec<_>>(), "the first ones, in order");
+        assert_eq!(one, other);
+        // Once they are taken there is room again.
+        write(41, 1);
+        assert_eq!(heard(2), ["41"]);
+        // One event larger than the bound is heard when nothing else waits.
+        write(42, 9000);
+        write(43, 1);
+        assert_eq!(heard(2), ["42"]);
+    }
 
     fn p(top: &str, origin: &str) -> Partition {
         Partition { top_site: top.into(), origin: origin.into() }

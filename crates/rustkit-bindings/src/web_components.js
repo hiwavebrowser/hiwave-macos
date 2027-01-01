@@ -264,6 +264,8 @@
             HOOKS.attrs = attrHook;
             HOOKS.createdElement = createdElement;
             HOOKS.appending = appending;
+            // Written into the document while it is parsed (js/10_document_write.js).
+            HOOKS.parsed = function (n) { if (names.length) reconcile(n, false); };
         }
         if (shadowHost) shadowHost.call('define', document, name);
         // Every connected element of that name that already exists upgrades,

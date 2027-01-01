@@ -18,7 +18,7 @@ pub mod tree_builder;
 mod work_tests;
 
 pub use foreign::Namespace;
-pub use tree_builder::{FragmentContext, QuirksMode};
+pub use tree_builder::{FragmentContext, Parser, QuirksMode, Unread};
 
 /// Makes the nodes the parser asks for and puts them in the tree.
 ///
@@ -59,6 +59,12 @@ pub trait TreeSink {
     /// Put text before `sibling`, joined to the text node just before it if
     /// there is one.
     fn insert_text_before(&mut self, sibling: &Self::NodeId, text: String);
+
+    /// A token was read, with so many bytes of input behind it (`Parser::run`). What it makes comes next.
+    fn at(&mut self, _left: usize) {}
+
+    /// The token just read begins a text, which `append_text` or `insert_text_before` gives when it is whole.
+    fn begin_text(&mut self) {}
 
     fn parent(&self, node: &Self::NodeId) -> Option<Self::NodeId>;
 
