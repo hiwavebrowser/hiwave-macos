@@ -383,7 +383,7 @@
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
-    function invoke(t, event, phase, capture, at) {
+    function invoke(t, event, phase, capture, at, state) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
         // A listener sees the target as its own tree sees it: a node inside a
@@ -392,7 +392,7 @@
         if (pinfo) {
             mapSet(EV_TARGET, event, pinfo.tgt[at]);
             if (pinfo.rt0) setRelated(event, pinfo.rt[at]);
-        } else if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
+        } else if (HOOKS.retarget && state.origin) mapSet(EV_TARGET, event, HOOKS.retarget(state.origin, t));
         var type = evType(event);
         var all = mapGet(LISTENERS, t), list = all && all[type];
         // A replayed `load` (below) reaches only what its record holds.
@@ -404,13 +404,13 @@
         if (legacy && mapHas(EVTYPE, event) && !(list && list.length) && typeof handlerOf(t, type) !== 'function' &&
             ((all && all[legacy] && all[legacy].length) || typeof handlerOf(t, legacy) === 'function')) {
             mapSet(EVTYPE, event, legacy);
-            try { invoke(t, event, phase, capture, at); } finally { mapSet(EVTYPE, event, type); }
+            try { invoke(t, event, phase, capture, at, state); } finally { mapSet(EVTYPE, event, type); }
             return;
         }
         if (list) {
             list.heard++;
             try {
-                for (var i = 0; i < list.length && !event[STOP_NOW]; i++) {
+                for (var i = 0; i < list.length && !state.stopNow; i++) {
                     var l = list[i];
                     if (l.removed || (capture !== null && l.capture !== capture)) continue;
                     if (only && !setHas(only.entries, l)) continue;
@@ -422,7 +422,7 @@
             } finally { list.heard--; }
         }
         // The on<type> handler runs with the non-capture listeners.
-        var h = capture || event[STOP_NOW] ? null
+        var h = capture || state.stopNow ? null
             : only ? (t === only.target ? only.handler : null) : handlerOf(t, type);
         if (typeof h !== 'function') return;
         // `window.onerror` (HTML §8.1.8.2, the OnErrorEventHandler): for an
@@ -570,24 +570,30 @@
             for (var n = t; n; n = eventParent(n, event)) addEntry(path, n);
         }
         mapSet(EV_TARGET, event, t);
-        event[ORIGIN] = t;
-        event[PATH] = path;
+        var state = stateOf(event);
+        state.origin = t;
+        state.path = path;
         var activated = path.length ? activationFor(t, event) : null;
         setAdd(DISPATCHING, event);
         try {
-            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
-            // At its target a node's capturing listeners are first; window and other targets call theirs in order.
-            if (t === g || !OWN.has(t)) { if (path.length && !event[STOP]) invoke(t, event, 2, null); }
-            else {
-                if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
-                if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
+            // A host the event reached from inside its shadow tree is a target too (`adj`).
+            for (i = path.length - 1; i > 0 && !state.stop; i--) {
+                invoke(path[i], event, pinfo && pinfo.adj[i] ? 2 : 1, true, pinfo ? i : undefined, state);
             }
-            if (event.bubbles) {
-                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
+            // At its target a node's capturing listeners are first; window and other targets call theirs in order.
+            if (t === g || !OWN.has(t)) { if (path.length && !state.stop) invoke(t, event, 2, null, undefined, state); }
+            else {
+                if (path.length && !state.stop) invoke(t, event, 2, true, pinfo ? 0 : undefined, state);
+                if (path.length && !state.stop) invoke(t, event, 2, false, pinfo ? 0 : undefined, state);
+            }
+            var bubbles = event.bubbles;
+            for (i = 1; i < path.length && !state.stop && (bubbles || pinfo); i++) {
+                if (pinfo && pinfo.adj[i]) invoke(path[i], event, 2, false, i, state);
+                else if (bubbles) invoke(path[i], event, 3, false, pinfo ? i : undefined, state);
             }
         } finally {
             setDrop(DISPATCHING, event);
-            event[STOP] = event[STOP_NOW] = false;
+            state.stop = state.stopNow = false;
             mapSet(EV_CURRENT, event, null);
             mapSet(EV_PHASE, event, 0);
             // After dispatch the target is the outermost host (the node
@@ -606,8 +612,8 @@
                 } else mapSet(EV_TARGET, event, pinfo.adj[last]);
                 mapSet(PINFO, event, null);
             } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
-            event[ORIGIN] = null;
-            event[PATH] = null;
+            state.origin = null;
+            state.path = null;
         }
         // The canceled flag, not a property a listener can redefine; an
         // object that is not an Event keeps its own.
@@ -731,7 +737,7 @@
     // DOM §2.2 composedPath(): the path as the current listener may see it. A node inside a closed
     // tree is hidden from a listener outside it (and a closed tree's slot, from the tree it slots into).
     Event.prototype.composedPath = function () {
-        var path = this[PATH];
+        var path = stateOf(this).path;
         if (!path) return [];
         var pi = mapGet(PINFO, this);
         if (!pi) return arrayOf(path);
@@ -759,15 +765,15 @@
         }
         return arrayOf(out);
     };
-    Event.prototype.stopPropagation = function () { this[STOP] = true; };
+    Event.prototype.stopPropagation = function () { stateOf(this).stop = true; };
     // DOM §2.2: the legacy alias. Reading it is the stop-propagation flag;
     // setting it true is stopPropagation(), setting it false does nothing.
     Object.defineProperty(Event.prototype, 'cancelBubble', {
-        get: function () { return this[STOP] === true; },
-        set: function (v) { if (v) this[STOP] = true; },
+        get: function () { return stateOf(this).stop; },
+        set: function (v) { if (v) stateOf(this).stop = true; },
         enumerable: true, configurable: true
     });
-    Event.prototype.stopImmediatePropagation = function () { this[STOP] = this[STOP_NOW] = true; };
+    Event.prototype.stopImmediatePropagation = function () { var s = stateOf(this); s.stop = s.stopNow = true; };
     getter(Event.prototype, 'srcElement', function () { return this.target; });
     getter(Event.prototype, 'target', function () { return mapHas(EV_TARGET, this) ? mapGet(EV_TARGET, this) : null; });
     getter(Event.prototype, 'currentTarget', function () { return mapHas(EV_CURRENT, this) ? mapGet(EV_CURRENT, this) : null; });

@@ -118,16 +118,20 @@
     // What describes an engine event (the embedder's literal) inherits
     // from nothing before the engine reads or writes a field of it.
     function bare(o) { return setProto(o, null); }
-    // An event's dispatch state under the engine's own keys: own
-    // properties of an engine event from the start (`make`). The event's
-    // bookkeeping is kept in private symbols (`define_private_symbols`).
-    // They are the frame tree's, like the event state above: an event stopped
-    // through one window's prototype is stopped in another's dispatch,
-    // and its path reads the same through either.
-    var STOP = SHARED.stop || (SHARED.stop = __rk.eventStop),
-        STOP_NOW = SHARED.stopNow || (SHARED.stopNow = __rk.eventStopNow);
-    var ORIGIN = SHARED.origin || (SHARED.origin = __rk.eventOrigin),
-        PATH = SHARED.path || (SHARED.path = __rk.eventPath);
+    // An event's dispatch state, kept apart from the event (a frozen one
+    // can be stopped too). It is the frame tree's, like the event state
+    // above: an event stopped through one window's prototype is stopped in
+    // another's dispatch, and its path reads the same through either.
+    var EV_STATE = SHARED.evState || (SHARED.evState = new WeakMap());
+    function stateOf(e) {
+        var s = mapGet(EV_STATE, e);
+        if (s === undefined) {
+            s = objCreate(null);
+            s.stop = false; s.stopNow = false; s.origin = null; s.path = null;
+            mapSet(EV_STATE, e, s);
+        }
+        return s;
+    }
     function getterDesc(get) {
         var d = objCreate(null);
         d.get = get; d.set = undefined; d.enumerable = true; d.configurable = false;
@@ -229,8 +233,6 @@
         stamp(ev);
         // On performance.now()'s clock, the page clock (`__rk.perfNow`, out of page script's reach).
         fixed(ev, 'timeStamp', typeof __rk.perfNow === 'function' ? __rk.perfNow() : dateNow());
-        fixed(ev, ORIGIN, null); fixed(ev, PATH, null);
-        fixed(ev, STOP, false); fixed(ev, STOP_NOW, false);
         // The fields, the root interface's first.
         var chain = objCreate(null), depth = 0, n;
         for (n = name; n !== 'Event' && FIELDS[n]; n = PARENT[n]) chain[depth++] = n;

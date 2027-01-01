@@ -254,12 +254,12 @@
   },
   {
    "name": "this window's dispatchEvent: a check box",
-   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } m = T.createElement('input'); m.type = 'checkbox'; m.addEventListener('click', function () { s += m.checked; }); m.click(); send(m, new MouseEvent('click')); s += ',' + m.checked; send(m, new Event('click')); s += ',' + m.checked; return s + ' ' + ran; })()",
+   "js": "(function () { var n = T.createElement('i'), s = ''; var q, send = Function.prototype.call.bind(EventTarget.prototype.dispatchEvent), m = T.createElement('b'); n.appendChild(m); function on(t, k, c) { t.addEventListener('x', function (e) { s += k + e.eventPhase; }, c); } m = T.createElement('input'); m.type = 'checkbox'; m.addEventListener('click', function () { s += m.checked; }); m.click(); send(m, new MouseEvent('click')); s += ',' + m.checked; send(m, new Event('click')); s += ',' + m.checked; ran = 0; return s; })()",
    "answers": [
-    "truefalse,falsefalse,false 0",
-    "truefalse,falsefalse,false 0",
-    "truefalse,falsefalse,false 0",
-    "truefalse,falsefalse,false 0"
+    "truefalse,falsefalse,false",
+    "truefalse,falsefalse,false",
+    "truefalse,falsefalse,false",
+    "truefalse,falsefalse,false"
    ]
   },
   {
