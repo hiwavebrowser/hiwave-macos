@@ -57,6 +57,12 @@ where
     /// This is true for ASCII and UTF8, but not for UCS2 or UTF16.
     const CODE_UNITS_ARE_BYTES: bool;
 
+    /// HIWAVE PATCH (regex-first-unit): the whole input, if it is of two-byte units.
+    #[cfg(feature = "utf16")]
+    fn units(&self) -> Option<&[u16]> {
+        None
+    }
+
     /// \return whether we are using unicode for case-folding.
     fn unicode(&self) -> bool;
 
@@ -908,6 +914,10 @@ impl<'a> InputIndexer for Utf16Input<'a> {
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
 
+    fn units(&self) -> Option<&[u16]> {
+        Some(self.input)
+    }
+
     #[inline(always)]
     fn unicode(&self) -> bool {
         self.unicode
@@ -1131,11 +1141,22 @@ impl<'a> InputIndexer for Utf16Input<'a> {
 #[cfg(feature = "utf16")]
 /// A unit of a [`Ucs2Input`]: two bytes, or one for a text whose characters are all below U+0100.
 /// HIWAVE PATCH (regex-one-byte)
-pub trait CodeUnit: core::fmt::Debug + Copy + Eq + Into<u32> {}
+pub trait CodeUnit: core::fmt::Debug + Copy + Eq + Into<u32> {
+    /// HIWAVE PATCH (regex-first-unit)
+    fn two_bytes(units: &[Self]) -> Option<&[u16]>;
+}
 #[cfg(feature = "utf16")]
-impl CodeUnit for u8 {}
+impl CodeUnit for u8 {
+    fn two_bytes(_: &[Self]) -> Option<&[u16]> {
+        None
+    }
+}
 #[cfg(feature = "utf16")]
-impl CodeUnit for u16 {}
+impl CodeUnit for u16 {
+    fn two_bytes(units: &[Self]) -> Option<&[u16]> {
+        Some(units)
+    }
+}
 
 #[cfg(feature = "utf16")]
 #[derive(Debug, Copy, Clone)]
@@ -1164,6 +1185,10 @@ impl<'a, U: CodeUnit> InputIndexer for Ucs2Input<'a, U> {
     type Element = u32;
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
+
+    fn units(&self) -> Option<&[u16]> {
+        U::two_bytes(self.input)
+    }
 
     #[inline(always)]
     fn unicode(&self) -> bool {
