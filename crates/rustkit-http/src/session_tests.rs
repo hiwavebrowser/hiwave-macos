@@ -5,7 +5,8 @@ use tokio::net::TcpListener;
 
 use super::network_tests::{client, page, server, text, tls, Seen, LIMIT};
 use super::*;
-use crate::session::Check;
+use crate::pool::{PolicyTag, PoolKey};
+use crate::session::{Check, Driven, Session};
 
 /// A client that asks a connection whether it lives after 300 ms of silence, and gives it 700 ms.
 fn asking() -> Client {
@@ -151,6 +152,8 @@ enum Pong {
     OtherBytes,
     /// Another frame in time, and the answer when the client no longer waits for it.
     Late,
+    /// Another frame in time, and the answer after the third request. Later ones are answered at once.
+    AfterTheThird,
 }
 
 fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
@@ -181,7 +184,7 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                 let mut preface = [0u8; 24];
                 socket.read_exact(&mut preface).await.unwrap();
                 socket.write_all(&frame(4, 0, 0, &[])).await.unwrap();
-                let (mut pings, mut taken) = (0, None);
+                let (mut pings, mut taken, mut owed) = (0, None, None);
                 let mut left = answered.get(connection).copied().unwrap_or(usize::MAX);
                 let mut head = [0u8; 9];
                 while socket.read_exact(&mut head).await.is_ok() {
@@ -192,8 +195,14 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                         4 if head[4] & 1 == 0 => socket.write_all(&frame(4, 1, 0, &[])).await.unwrap(),
                         6 if head[4] & 1 == 0 => {
                             pings += 1;
-                            let First::Silent(pong @ (Pong::OtherBytes | Pong::Late)) = then else { continue };
+                            let First::Silent(pong @ (Pong::OtherBytes | Pong::Late | Pong::AfterTheThird)) = then else {
+                                continue;
+                            };
                             if pings > 1 {
+                                if pong == Pong::AfterTheThird {
+                                    seen.note("another PING".into());
+                                    socket.write_all(&frame(6, 1, 0, &payload)).await.unwrap();
+                                }
                                 continue;
                             }
                             rest(300).await;
@@ -202,6 +211,7 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                                 rest(600).await;
                                 socket.write_all(&frame(6, 1, 0, &payload)).await.unwrap();
                             }
+                            owed = Some(payload);
                         }
                         1 => {
                             seen.note(format!("request on {connection}"));
@@ -226,6 +236,10 @@ fn accept(listener: TcpListener, answered: &'static [usize], then: First) -> See
                             left = left.saturating_sub(1);
                             // `:status: 200` is entry 8 of HPACK's table.
                             socket.write_all(&frame(1, 5, stream, &[0x88])).await.unwrap();
+                            if then == First::Silent(Pong::AfterTheThird) && seen.times("request on 0") == 3 {
+                                let payload = owed.take().expect("a PING came");
+                                socket.write_all(&frame(6, 1, 0, &payload)).await.unwrap();
+                            }
                         }
                         _ => {}
                     }
@@ -272,6 +286,88 @@ async fn a_late_answer_to_a_ping_or_none_does_not_end_the_asking() {
         assert!(send(&client, Method::POST, &base).await.is_ok());
         assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (2, 1));
     }
+}
+
+#[tokio::test]
+async fn a_connection_can_be_asked_again_after_an_answer_that_came_late() {
+    let (base, seen) = by_hand(&[], First::Silent(Pong::AfterTheThird)).await;
+    let client = asking();
+    client.get(&base).await.unwrap();
+    rest(500).await;
+    client.get(&base).await.unwrap();
+    rest(1500).await;
+    // Asked for the second time, and the first PING is without its answer still.
+    client.get(&base).await.unwrap();
+    rest(500).await;
+    assert!(send(&client, Method::POST, &base).await.is_ok());
+    assert_eq!((seen.times("request on 0"), seen.times("request on 1")), (4, 0));
+    assert_eq!(seen.times("another PING"), 1);
+}
+
+/// A connection of HTTP/2 without TLS, with small buffers, to a server that gives room for any body and
+/// reads 16 KiB of it each `pause` ms. It says nothing after its first frames.
+async fn slow(pause: u64, check: Check) -> (Session, h2::client::Connection<exchange::Connection, Bytes>) {
+    let small = || {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_send_buffer_size(128 * 1024).unwrap();
+        socket.set_recv_buffer_size(128 * 1024).unwrap();
+        socket
+    };
+    let socket = small();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let room = (1u32 << 30).to_be_bytes();
+        socket.write_all(&frame(4, 0, 0, &[&[0, 4][..], &room[..]].concat())).await.unwrap();
+        socket.write_all(&frame(8, 0, 0, &room)).await.unwrap();
+        let mut some = vec![0; 16 * 1024];
+        while socket.read_exact(&mut some).await.is_ok() {
+            rest(pause).await;
+        }
+    });
+    let stream = exchange::Connection::new(small().connect(address).await.unwrap());
+    let pulse = stream.pulse();
+    let (sender, connection) = h2_client_builder().handshake(stream).await.unwrap();
+    (Session::new(sender, pulse, check), connection)
+}
+
+#[tokio::test]
+async fn a_server_that_reads_an_upload_slowly_is_alive() {
+    // The PING is behind more than the server reads within the time for an answer.
+    let check = Check { after: Duration::ZERO, within: Duration::from_millis(1000) };
+    let (session, connection) = slow(100, check).await;
+    let line = Arc::clone(&session.line);
+    let driver = tokio::spawn(async move { crate::session::drive(connection, &line).await });
+    let mut sender = session.sender.clone().ready().await.unwrap();
+    let request = http::Request::post("https://localhost/").body(()).unwrap();
+    let (_answer, mut body) = sender.send_request(request, false).unwrap();
+    body.send_data(Bytes::from(vec![b'x'; 4 << 20]), true).unwrap();
+    rest(500).await;
+    for _ in 0..2 {
+        assert!(session.line.about_to_send(&Method::POST).await.is_ok());
+    }
+    assert!(!driver.is_finished());
+    driver.abort();
+}
+
+#[tokio::test]
+async fn a_driver_that_panics_leaves_nobody_waiting() {
+    let check = Check { after: Duration::ZERO, within: Duration::from_secs(5) };
+    let (session, _connection) = slow(0, check).await;
+    let (pool, line) = (Arc::new(ConnectionPool::with_check(check)), Arc::clone(&session.line));
+    let key = PoolKey::new("https", "localhost", 443, PolicyTag::Any);
+    pool.put_h2(key.clone(), session.clone());
+    let driven = Driven { pool: Arc::clone(&pool), key, line };
+    let driver = async move {
+        let _driven = driven;
+        rest(100).await;
+        panic!("on purpose");
+    };
+    let (driver, waited) = tokio::join!(tokio::spawn(driver), session.line.about_to_send(&Method::POST));
+    assert!(driver.is_err() && waited.is_err());
+    assert!(pool.h2_sessions().is_empty());
 }
 
 #[tokio::test]

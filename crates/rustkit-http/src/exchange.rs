@@ -115,12 +115,14 @@ pub(crate) fn moved() {
 pub(crate) struct Connection {
     stream: TcpStream,
     pulse: Arc<Pulse>,
+    /// The socket took no more, and has taken nothing since.
+    full: bool,
 }
 
 impl Connection {
     pub(crate) fn new(stream: TcpStream) -> Self {
         moved();
-        Self { stream, pulse: Arc::new(Pulse::new()) }
+        Self { stream, pulse: Arc::new(Pulse::new()), full: false }
     }
 
     pub(crate) fn pulse(&self) -> Arc<Pulse> {
@@ -131,10 +133,19 @@ impl Connection {
         self.stream.set_nodelay(nodelay)
     }
 
-    fn wrote(&self, bytes: usize) {
-        if bytes > 0 {
-            moved();
-            let _ = CURRENT.try_with(|progress| progress.sent.store(true, Ordering::Relaxed));
+    fn wrote(&mut self, wrote: &Poll<io::Result<usize>>) {
+        match wrote {
+            // Without a budget tokio did not ask the socket.
+            Poll::Pending => self.full |= tokio::task::coop::has_budget_remaining(),
+            Poll::Ready(Ok(1..)) => {
+                moved();
+                let _ = CURRENT.try_with(|progress| progress.sent.store(true, Ordering::Relaxed));
+                // Bytes a socket has room for say nothing of the other side; that it has room again does.
+                if std::mem::take(&mut self.full) {
+                    self.pulse.beat();
+                }
+            }
+            Poll::Ready(_) => {}
         }
     }
 }
@@ -154,17 +165,13 @@ impl AsyncRead for Connection {
 impl AsyncWrite for Connection {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let wrote = Pin::new(&mut self.stream).poll_write(cx, buf);
-        if let Poll::Ready(Ok(n)) = &wrote {
-            self.wrote(*n);
-        }
+        self.wrote(&wrote);
         wrote
     }
 
     fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[IoSlice<'_>]) -> Poll<io::Result<usize>> {
         let wrote = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
-        if let Poll::Ready(Ok(n)) = &wrote {
-            self.wrote(*n);
-        }
+        self.wrote(&wrote);
         wrote
     }
 

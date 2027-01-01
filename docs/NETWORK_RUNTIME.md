@@ -49,6 +49,7 @@ whole. A new thread-local that this code reads has to be added in `network::run`
 - A request on an HTTP/2 connection on which nothing came in for 10 s goes out with a PING, as in Chrome.
   Nothing at all within 5 s, and the connection is closed. A GET, HEAD or OPTIONS goes out with the
   PING; any other method waits for a sign of life first, so it is never written to a dead connection.
+  A socket that was full and takes bytes again is a sign of life too: a PING waits behind an upload.
 - A connection takes no new requests once a request on it waited for its whole limit and nothing came in
   for about as long, on any stream.
 - A connection on which nothing came in for two minutes gets no new requests. A request on it does not

@@ -43,7 +43,8 @@ impl Moment {
     }
 }
 
-/// When a byte last came in on a connection.
+/// When the other side of a connection was last heard of: a byte came in, or a socket that was full took
+/// bytes again, because the other side had read some.
 pub(crate) struct Pulse(Mutex<Moment>);
 
 impl Pulse {
@@ -59,7 +60,7 @@ impl Pulse {
         *self.last() = Moment::now();
     }
 
-    /// For how long nothing came in, while the computer was awake.
+    /// For how long nothing was heard, while the computer was awake.
     fn silence(&self) -> Duration {
         self.last().awake.elapsed()
     }
@@ -136,7 +137,7 @@ impl Line {
     }
 
     /// The connection is gone, and out of the pool.
-    pub(crate) fn end(&self) {
+    fn end(&self) {
         self.ended.store(true, Ordering::SeqCst);
         self.settled.notify_waiters();
     }
@@ -193,19 +194,23 @@ enum Pings {
 }
 
 impl Pings {
+    fn send(mut pings: PingPong) -> Self {
+        Pings::UnderWay(Box::pin(async move {
+            let _ = pings.ping(h2::Ping::opaque()).await;
+            pings
+        }))
+    }
+
     /// Sends a PING, unless one is without its answer still, and waits for the answer. May be dropped.
     async fn ask(&mut self) {
-        if let Pings::UnderWay(answer) = self {
-            if let Some(pings) = answer.now_or_never() {
-                *self = Pings::Free(pings);
-            }
-        }
-        if let Pings::Free(mut pings) = std::mem::replace(self, Pings::Gone) {
-            *self = Pings::UnderWay(Box::pin(async move {
-                let _ = pings.ping(h2::Ping::opaque()).await;
-                pings
-            }));
-        }
+        *self = match std::mem::replace(self, Pings::Gone) {
+            Pings::Free(pings) => Pings::send(pings),
+            Pings::UnderWay(mut answer) => match (&mut answer).now_or_never() {
+                Some(pings) => Pings::send(pings),
+                None => Pings::UnderWay(answer),
+            },
+            Pings::Gone => Pings::Gone,
+        };
         match self {
             Pings::UnderWay(answer) => *self = Pings::Free(answer.await),
             _ => std::future::pending().await,
@@ -213,7 +218,7 @@ impl Pings {
     }
 }
 
-/// Runs a connection until it ends, or until nothing comes in after a PING. Ending it here ends every
+/// Runs a connection until it ends, or until nothing is heard after a PING. Ending it here ends every
 /// request still on it.
 pub(crate) async fn drive<S>(mut connection: Connection<S, Bytes>, line: &Line)
 where
@@ -232,7 +237,7 @@ where
                 _ = &mut connection => return,
                 _ = tokio::time::timeout(line.check.within, pings.ask()) => {}
             }
-            // A byte that came in since is the sign of life, whatever became of the PING.
+            // What was heard since is the sign of life, whatever became of the PING.
             if !line.pulse.beats_since(asked) {
                 tracing::debug!("an HTTP/2 connection did not answer and is closed");
                 return;
@@ -265,6 +270,21 @@ impl Drop for Watch<'_> {
         if self.since.elapsed() >= long && self.line.pulse.silence() >= long {
             self.pool.remove_h2(self.key, &self.line);
         }
+    }
+}
+
+/// Held by what drives a connection: when that ends, by a panic too, the connection is out of the pool and
+/// nobody waits for it.
+pub(crate) struct Driven {
+    pub(crate) pool: Arc<ConnectionPool>,
+    pub(crate) key: PoolKey,
+    pub(crate) line: Arc<Line>,
+}
+
+impl Drop for Driven {
+    fn drop(&mut self) {
+        self.pool.remove_h2(&self.key, &self.line);
+        self.line.end();
     }
 }
 

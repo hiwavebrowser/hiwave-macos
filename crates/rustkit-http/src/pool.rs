@@ -20,7 +20,7 @@ use tokio_rustls::client::TlsStream;
 
 use crate::addr::{is_local_name, AddressPolicy, Resolve};
 use crate::exchange::{self, Connection};
-use crate::session::{self, changes_nothing, Check, Failed, Line, Moment, Session, Watch};
+use crate::session::{self, changes_nothing, Check, Driven, Failed, Line, Moment, Session, Watch};
 use crate::{
     network, add_header, answered, body_cap, decode_content_encoding_capped, h2_client_builder,
     h2_request_headers, Client, HttpError, NegotiatedProtocol, RawResponse,
@@ -623,12 +623,9 @@ impl Client {
                         .await
                         .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
                     let session = Session::new(sender, pulse, client.pool.check);
-                    let (pool, ended, line) = (Arc::clone(&client.pool), key.clone(), Arc::clone(&session.line));
-                    tokio::spawn(async move {
-                        session::drive(connection, &line).await;
-                        pool.remove_h2(&ended, &line);
-                        line.end();
-                    });
+                    let line = Arc::clone(&session.line);
+                    let driven = Driven { pool: Arc::clone(&client.pool), key: key.clone(), line };
+                    tokio::spawn(async move { session::drive(connection, &driven.line).await });
                     client.pool.put_h2(key, session.clone());
                     Dialed::H2(session)
                 }
