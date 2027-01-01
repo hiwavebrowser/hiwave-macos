@@ -271,7 +271,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
+pub use dom::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -1722,6 +1722,8 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// The kind of the last such mark, as in `cause`, for the logs.
+    unlogged_kind: Cell<&'static str>,
     /// How many unlogged marks there have been (never reset): the forced suffix of the
     /// `MutationLog` compares it with the count at the last forced build (#2945).
     unlogged_epoch: Cell<u64>,
@@ -1763,21 +1765,27 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.bump(bucket, kind);
         }
     }
 
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
-    pub(crate) fn note_unlogged(&self) {
+    pub(crate) fn note_unlogged(&self, kind: &'static str) {
         self.unlogged.set(true);
+        self.unlogged_kind.set(kind);
         self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
     }
 
     /// How many unlogged marks there have been (see `unlogged_epoch`).
     pub(crate) fn unlogged_epoch(&self) -> u64 {
         self.unlogged_epoch.get()
+    }
+
+    /// The kind of the last unlogged mark, if there was one since there had been `epoch` of them.
+    pub(crate) fn unlogged_since(&self, epoch: u64) -> Option<&'static str> {
+        (self.unlogged_epoch() != epoch).then(|| self.unlogged_kind.get())
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1806,6 +1814,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_layer(&self, bucket: DomDirty, kind: &'static str) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set(kind);
             self.bump(bucket, kind);
         }
     }
@@ -1819,6 +1828,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set("animation");
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
@@ -1836,7 +1846,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1875,7 +1885,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged("unseen");
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -2092,7 +2102,8 @@ pub struct MutationRecord {
     pub attr: Option<String>,
     /// The value before the write, kept for `class`, `id` and `style` only
     /// (`None` also when the attribute was absent, and for an animation's
-    /// restyle record, which has no `attr`).
+    /// restyle record, which has no `attr`). For a [`MutationKind::ChildList`] record that replaced
+    /// every child: [`REPLACED_SHEET`], [`REPLACED_TEXT`], or `None` for other elements.
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -2102,6 +2113,12 @@ pub struct MutationRecord {
     /// it was. `None` for an insert and for every other kind.
     pub gap: Option<Gap>,
 }
+
+/// [`MutationRecord::old`] of a write that replaced every child: some of them held a `<style>` or a
+/// `<link rel=stylesheet>`.
+pub const REPLACED_SHEET: &str = "sheet";
+/// [`MutationRecord::old`] of a write that replaced every child: none of them was an element.
+pub const REPLACED_TEXT: &str = "text";
 
 /// The place a node left: the element before it among its siblings, `None` if it was the first element.
 /// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
@@ -2268,7 +2285,8 @@ pub fn script_without_detail<'a>(
 /// What a page asked of its frames (web_frames.js): show `url` in the
 /// iframe element `node` (`Some`), or that element left the document
 /// (`None`). `sandbox` is the element's `sandbox` attribute for this
-/// navigation: its value when the request was made (`None`: no attribute).
+/// navigation: its value when the request was made (`None`: no attribute);
+/// `referrer_policy` its `referrerpolicy` in the same way.
 /// `initial`: the document is the about:blank of the frame's insertion,
 /// whose `load` goes to what could hear it then ([`DomBindings::frame_loaded`]).
 /// `quiet`: nothing could, so no `load` is fired at the element (Chrome
@@ -2278,6 +2296,7 @@ pub struct FrameRequest {
     pub node: usize,
     pub url: Option<String>,
     pub sandbox: Option<String>,
+    pub referrer_policy: Option<String>,
     pub initial: bool,
     pub quiet: bool,
     /// The page half attached the document's spare child (a pre-built
@@ -2473,12 +2492,12 @@ pub struct DomBindings {
     /// [`Self::fire_lifecycle_event`], so script cannot fake it): the engine
     /// builds a spare only after it (JETSTREAM-IFRAME-SYNC, off the load path).
     window_loaded: std::cell::Cell<bool>,
-    /// The `sandbox` attribute of each iframe of the document as it was
+    /// The attributes of each iframe of the document as it was
     /// bound (the parser's), until that frame is first asked for: a markup
     /// frame is asked for at the engine's scan, after the page's first
-    /// scripts, and its attribute as parsed counts for that navigation.
+    /// scripts, and its attributes as parsed count for that navigation.
     /// `None` (nothing kept) unless `enable_frames` ran.
-    frame_sandbox_parsed: Rc<RefCell<Option<std::collections::HashMap<usize, String>>>>,
+    frame_attributes_parsed: Rc<RefCell<Option<std::collections::HashMap<usize, dom::FrameAttributes>>>>,
     window: RefCell<WindowState>,
     /// The document `document`/`Node`/`Element` read from (see `dom`).
     dom_host: dom::SharedDomHost,
@@ -2619,8 +2638,8 @@ impl DomBindings {
     pub fn enable_frames(&self) -> Result<(), BindingError> {
         let queue = self.frame_requests.clone();
         let host = self.dom_host.clone();
-        let parsed = self.frame_sandbox_parsed.clone();
-        *parsed.borrow_mut() = Some(host.borrow().frames_with_sandbox());
+        let parsed = self.frame_attributes_parsed.clone();
+        *parsed.borrow_mut() = Some(host.borrow().frames_with_attributes());
         let mut runtime = self.runtime.borrow_mut();
         runtime.register_host_function(
             "__rustkit_frame_request",
@@ -2644,10 +2663,6 @@ impl DomBindings {
                     // asked for, the parser's. Whatever the request is, the
                     // parser's is spent by it.
                     let as_parsed = parsed.borrow_mut().as_mut().and_then(|kept| kept.remove(&node));
-                    let sandbox = match url {
-                        Some(_) => host.borrow().frame_sandbox(node).or(as_parsed),
-                        None => None,
-                    };
                     // 1: the insertion's blank document, heard by nothing;
                     // 2: heard by what the page half recorded.
                     let mode = match args.get(2) {
@@ -2656,8 +2671,19 @@ impl DomBindings {
                     };
                     // +4: the page half attached the spare (`prebuilt`).
                     let prebuilt = mode & 4 != 0;
+                    // +8: the scan's request for a frame of the markup, whose
+                    // `referrerpolicy` is the parser's and no later one.
+                    let from_markup = mode & 8 != 0;
                     let mode = mode & 3;
-                    queue.push(FrameRequest { node, url, sandbox, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
+                    let (sandbox, referrer_policy) = match url {
+                        Some(_) => {
+                            let now = host.borrow().frame_attributes(node);
+                            let parsed = as_parsed.unwrap_or_default();
+                            (now.sandbox.or(parsed.sandbox), if from_markup { parsed.referrer_policy } else { now.referrer_policy })
+                        }
+                        None => (None, None),
+                    };
+                    queue.push(FrameRequest { node, url, sandbox, referrer_policy, initial: mode == 1 || mode == 2, quiet: mode == 1, prebuilt });
                     // Kept: the page half may attach the spare (a refused
                     // request, past the bound, gets none).
                     return JsValue::Boolean(true);
@@ -3096,7 +3122,7 @@ impl DomBindings {
             spare: RefCell::new(None),
             inherited_origin: RefCell::new(None),
             window_loaded: std::cell::Cell::new(false),
-            frame_sandbox_parsed: Rc::new(RefCell::new(None)),
+            frame_attributes_parsed: Rc::new(RefCell::new(None)),
             window: RefCell::new(WindowState::default()),
             dom_host,
             ipc_queue,
@@ -3347,7 +3373,7 @@ impl DomBindings {
         // they do not make a geometry read lay the page out.
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
-            self.dirty.note_unlogged();
+            self.dirty.note_unlogged("engine");
             // Whatever the embedder changed, a style-only build from before it is not current
             // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
             self.dirty.style_fresh.set(false);
@@ -3358,9 +3384,10 @@ impl DomBindings {
     /// Whether the invalidation pending (until `take_dirty`) holds a mark with no `MutationLog`
     /// record behind it: a sheet adopted or disabled, a write the log does not record, Web
     /// Animations' layer, or a `mark_dirty` from the embedder. Read before `take_dirty`. A dirty
-    /// set computed from the log alone is then not the whole of what changed (LPF1).
-    pub fn dirty_unlogged(&self) -> bool {
-        self.dirty.unlogged()
+    /// set computed from the log alone is then not the whole of what changed (LPF1). Answers the
+    /// last such mark's kind, for the logs.
+    pub fn dirty_unlogged(&self) -> Option<&'static str> {
+        self.dirty.unlogged().then(|| self.dirty.unlogged_kind.get())
     }
 
     /// Whether the invalidation pending (until `take_dirty`) holds anything
@@ -4606,8 +4633,8 @@ impl DomBindings {
         // document stop resolving (their generation no longer matches).
         let generation = self.dom_host.borrow_mut().bind(document);
         // With frames on: the new document's iframes' `sandbox` as parsed.
-        if let Some(kept) = self.frame_sandbox_parsed.borrow_mut().as_mut() {
-            *kept = self.dom_host.borrow().frames_with_sandbox();
+        if let Some(kept) = self.frame_attributes_parsed.borrow_mut().as_mut() {
+            *kept = self.dom_host.borrow().frames_with_attributes();
         }
         self.canvases.borrow_mut().clear();
         runtime.evaluate_host_turn("return __rk.domReset(+__a[0]);", &[&generation.to_string()])?;
