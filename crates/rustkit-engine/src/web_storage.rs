@@ -127,6 +127,9 @@ struct Store {
     unreachable: Option<String>,
     /// Bumped by every clear of all areas: a disk read begun before it is stale.
     clear_generation: u64,
+    /// The tests' [`MAX_WAITING_BYTES`].
+    #[cfg(test)]
+    waiting_limit: Option<usize>,
 }
 
 fn store() -> &'static Mutex<Store> {
@@ -610,6 +613,39 @@ pub(crate) fn flush() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_waits_for_a_document_is_bounded_and_ends_at_the_bound() {
+        let site = p("https://a.test", "https://a.test");
+        let shared = Mutex::new(Store { waiting_limit: Some(4000), ..Default::default() });
+        for document in [2, 3] {
+            let shown = Shown { partition: site.clone(), tab: 1, events: Default::default() };
+            lock(&shared).shown.insert(document, shown);
+        }
+        let write = |n: usize, size: usize| {
+            let value = format!("{n}:{}", "x".repeat(size));
+            assert!(call_in(&shared, Area::Local, 1, &site, "", "set", Some("k"), Some(&value)).is_ok());
+        };
+        let heard = |document: u64| -> Vec<String> {
+            let mut s = lock(&shared);
+            let events = std::mem::take(&mut s.shown.get_mut(&document).unwrap().events);
+            events.into_iter().filter_map(|event| Some(event.new_value.as_deref()?.split(':').next()?.to_string())).collect()
+        };
+        (0..40).for_each(|n| write(n, 500));
+        // A small one after the bound would stand out of its order.
+        write(40, 1);
+        let (one, other) = (heard(2), heard(3));
+        assert!((2..=7).contains(&one.len()), "{one:?}");
+        assert_eq!(one, (0..one.len()).map(|n| n.to_string()).collect::<Vec<_>>(), "the first ones, in order");
+        assert_eq!(one, other);
+        // Once they are taken there is room again.
+        write(41, 1);
+        assert_eq!(heard(2), ["41"]);
+        // One event larger than the bound is heard when nothing else waits.
+        write(42, 9000);
+        write(43, 1);
+        assert_eq!(heard(2), ["42"]);
+    }
 
     fn p(top: &str, origin: &str) -> Partition {
         Partition { top_site: top.into(), origin: origin.into() }
