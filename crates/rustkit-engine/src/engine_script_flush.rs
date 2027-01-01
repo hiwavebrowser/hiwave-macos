@@ -977,6 +977,7 @@ impl Engine {
             let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
+            kept_records::drop_if_doubled(&lay, None, &document);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
             built.stamp_sticky((bounds.0 as f32, bounds.1 as f32));

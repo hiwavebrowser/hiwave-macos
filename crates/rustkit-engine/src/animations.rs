@@ -1308,6 +1308,19 @@ pub(crate) struct Captured {
     pub(crate) script: Option<Vec<(String, String, String)>>,
 }
 
+impl Captured {
+    /// The animatable properties (a bit each) that transitions, animations and script's layer gave another value than
+    /// the cascade did. All of them when a child takes one by inheriting, or the engine cannot tell.
+    pub(crate) fn laid_over(&self) -> u64 {
+        let known = |(property, _, _): &(String, String, String)| !prop_indices(&property.to_ascii_lowercase()).is_empty();
+        if !self.script.iter().flatten().all(known) {
+            return u64::MAX;
+        }
+        let moved = PROPS.iter().zip(&self.values).enumerate().filter(|(_, (p, now))| (p.get)(&self.cascaded) != **now);
+        moved.fold(0, |laid, (index, (p, _))| laid | if crate::is_inherited_property(p.name) { u64::MAX } else { 1 << index })
+    }
+}
+
 impl Animations {
     /// A new document: nothing of the old one's transitions carries over.
     /// Ids keep counting: a wrapper of the old document never names a

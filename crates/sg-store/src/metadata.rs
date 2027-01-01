@@ -22,6 +22,8 @@ pub(crate) struct CachedShapes {
     pub(crate) fn_proto: Cell<u64>,
     pub(crate) arguments_mapped: Cell<u64>,
     pub(crate) arguments_unmapped: Cell<u64>,
+    /// The shape of an `Object.prototype` that has none of the fields of a property descriptor.
+    pub(crate) no_descriptor_fields: Cell<Option<ShapeId>>,
 }
 
 impl CachedShapes {
@@ -34,6 +36,7 @@ impl CachedShapes {
         self.fn_proto.set(0);
         self.arguments_mapped.set(0);
         self.arguments_unmapped.set(0);
+        self.no_descriptor_fields.set(None);
     }
 }
 
@@ -108,6 +111,8 @@ pub(crate) struct MetadataState {
     pub(crate) last_swept_symbols: Cell<usize>,
     /// Bumped whenever `ShapeTable::sweep` frees any dead `ShapeId`s.
     pub(crate) shape_epoch: Cell<u64>,
+    /// How many sweeps have freed a `ShapeId`, up to `i32::MAX`. An id seen before one may name another shape after it.
+    pub(crate) shape_sweeps: Cell<i32>,
     /// 30-bit epoch bumped whenever `sweep_metadata_pass` frees any dead atoms, invalidating
     /// cached atom IDs stamped into `STRING_KIND` shape words.
     pub(crate) atom_epoch: Cell<u64>,
@@ -355,15 +360,20 @@ impl HeapStore {
         Ok(scope.get(function))
     }
 
+    /// The shape word of a new object, `Class::Ordinary` or `Class::Array`.
+    #[inline]
+    pub(crate) fn root_word(&self, class: Class) -> u64 {
+        let cache = if class == Class::Ordinary { &self.cached_shapes.ordinary_root } else { &self.cached_shapes.array_root };
+        if cache.get() == 0 {
+            let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
+            cache.set(u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT));
+        }
+        cache.get()
+    }
+
     pub(crate) fn new_object_impl(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
         if slots == 0 && matches!(class, Class::Ordinary | Class::Array) {
-            let cache = if class == Class::Ordinary { &self.cached_shapes.ordinary_root } else { &self.cached_shapes.array_root };
-            let mut word = cache.get();
-            if word == 0 {
-                let shape = self.shapes.borrow_mut().root(Root { proto: None, class: class as u8, inline_slots: INLINE });
-                word = u64::from(shape.to_bits()) | (u64::from(class as u8) << object::CLASS_AT);
-                cache.set(word);
-            }
+            let word = self.root_word(class);
             let arr_init = [(EXTRA + A, Value::int32(0))];
             let extra: &[(u32, Value)] = if class == Class::Array { &arr_init } else { &[] };
             if let Some(obj) = self.heap.alloc_nursery_object_fast(
@@ -631,6 +641,7 @@ impl HeapStore {
         if self.shapes.borrow().len() != shapes_before {
             self.cached_shapes.clear();
             self.meta.shape_epoch.set(self.meta.shape_epoch.get().wrapping_add(1));
+            self.meta.shape_sweeps.set(self.meta.shape_sweeps.get().saturating_add(1));
         }
 
         let atom_len = self.roots.atoms.borrow().len();

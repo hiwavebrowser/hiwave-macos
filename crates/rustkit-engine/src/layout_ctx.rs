@@ -347,6 +347,12 @@ impl LayoutCtx {
         anims.captured.get(&node).map(|c| c.cascaded.clone())
     }
 
+    /// What the animations of `node` laid over its cascaded style in this build (`Captured::laid_over`).
+    pub(crate) fn laid_over(&self, node: usize) -> u64 {
+        let lay = self.building.borrow().as_ref().and_then(|view| view.lay.clone());
+        lay.and_then(|lay| lay.animations.borrow().captured.get(&node).map(|c| c.laid_over())).unwrap_or(0)
+    }
+
     /// Script's animated-style entries for one element (Web Animations),
     /// composed on `style` in order.
     fn apply_script_layer(&self, style: &mut crate::ComputedStyle, entries: Option<&[(String, String, String)]>) {
@@ -1024,6 +1030,8 @@ impl LoadedImages {
 pub(crate) struct FailedImages {
     /// Absolute URLs.
     pub(crate) urls: std::collections::HashSet<String>,
+    /// How often `urls` changed: an `<img>` shows no older picture once its own failed (`LayoutCtx::image_generation`).
+    pub(crate) moves: u64,
     /// A failure arrived, or the document's images were looked over again,
     /// since `error` was last sent: the next live turn has events to send.
     pub(crate) due: bool,

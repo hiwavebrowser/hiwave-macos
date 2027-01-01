@@ -1355,6 +1355,7 @@ impl Engine {
                     again |= failed.urls.remove(url.as_str());
                 }
                 if again {
+                    failed.moves += 1;
                     let layout_ctx::FailedImages { urls, heard, .. } = &mut *failed;
                     heard.retain(|_, url| urls.contains(url));
                 }
@@ -1948,6 +1949,7 @@ impl Engine {
             if let Some(view) = self.views.get(&id) {
                 let mut failed = view.lay.failed_images.borrow_mut();
                 failed.urls.extend(fetched.failed);
+                failed.moves += 1;
                 failed.due = true;
             }
         }

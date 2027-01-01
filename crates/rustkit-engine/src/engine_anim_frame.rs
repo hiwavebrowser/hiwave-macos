@@ -457,7 +457,7 @@ impl Engine {
         memo.in_build = None;
         if let Some(view) = self.views.get_mut(&id) {
             if let Some(document) = view.document.as_deref() {
-                kept_records::drop_if_doubled(&view.lay, &mut memo, document);
+                kept_records::drop_if_doubled(&view.lay, Some(&mut memo), document);
             }
             view.retained_styles = Some(memo);
         }
