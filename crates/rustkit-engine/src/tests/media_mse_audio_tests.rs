@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 pub(crate) const IN_STEP: f64 = 0.06;
 
 /// A host that runs nothing: the engine has one (as in the app), no `<video src>` here.
-struct NoPlayers;
+pub(crate) struct NoPlayers;
 
 impl MediaBackend for NoPlayers {
     fn send(&self, _: Command) {}

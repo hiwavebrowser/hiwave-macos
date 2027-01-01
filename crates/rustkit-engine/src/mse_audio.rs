@@ -124,6 +124,12 @@ impl MseAudio {
         (clock <= self.fed_to || self.fed_to > t).then_some(clock.min(self.fed_to))
     }
 
+    /// How far the position goes by this output's clock alone, a `pause()` in the turn that follows included.
+    /// `None`: by the page's.
+    pub(crate) fn leads_to(&self) -> Option<f64> {
+        (self.running && !self.unheard && self.out.rendering()).then_some(self.fed_to)
+    }
+
     /// Whether what is queued is not what plays from `t` on: a seek, a jump back, a position past
     /// all of it, or a clock that ran on over sound that was not there (the data ran out, or a pause,
     /// while the page's thread was busy).
@@ -153,6 +159,10 @@ impl MseAudio {
     }
 
     pub(crate) fn heard_at(&mut self, _: f64, _: f64) -> Option<f64> {
+        None
+    }
+
+    pub(crate) fn leads_to(&self) -> Option<f64> {
         None
     }
 }

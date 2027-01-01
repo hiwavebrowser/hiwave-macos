@@ -42,12 +42,39 @@ pub struct CodedFrame {
     pub data: Box<[u8]>,
 }
 
+/// Where a playing element was at the last step, for a `pause()` before the next one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moving {
+    pub at: f64,
+    /// The page's clock then, in seconds.
+    pub since: f64,
+    pub rate: f64,
+    /// The data (the sound queued, where that is heard) ends here.
+    pub end: f64,
+    /// It goes by the sound output's clock, not the page's.
+    pub by_sound: bool,
+}
+
+impl Moving {
+    /// Where it is by now: `now` on the page's clock, `heard` on the output's.
+    pub fn position(&self, now: f64, heard: Option<f64>) -> f64 {
+        let position = match heard.filter(|_| self.by_sound) {
+            Some(heard) => heard,
+            None if self.by_sound => self.at,
+            None => self.at + (now - self.since) * self.rate,
+        };
+        if position.is_finite() { position.min(self.end).max(self.at) } else { self.at }
+    }
+}
+
 /// The output that plays a MediaSource's audio, for the calls that act on it at once, before the
 /// turn of the page they are made in ends.
 pub trait Sound {
     /// `pause()` or a seek: silent until it is started again.
     fn stop_now(&self);
     fn mute_now(&self);
+    /// Its clock.
+    fn clock(&self) -> f64;
 }
 
 /// The next [`CodedFrame::nr`].

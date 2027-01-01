@@ -42,7 +42,8 @@ pub enum MediaCall {
     /// `play()`, with whether the element is muted as script reads it: the engine
     /// holds the autoplay policy too (#1766 R1).
     Play(bool),
-    Pause,
+    /// Where it was then, if it played.
+    Pause(Option<f64>),
     /// A load starts here: `load()`, or a `src` that script set. The element's calls after it belong to
     /// the new resource.
     Load {
@@ -92,6 +93,8 @@ pub(crate) struct MediaStore {
     next_source: u32,
     /// The outputs that play the elements' MediaSources.
     pub(crate) sounds: HashMap<usize, std::rc::Weak<dyn mse::Sound>>,
+    /// The elements that play a MediaSource, as of the last step.
+    pub(crate) moving: HashMap<usize, mse::Moving>,
     /// The MediaSources a SourceBuffer with audio was taken from ([`Self::take_mse_audio_cut`]).
     lost_audio: Vec<u32>,
     /// Playback calls, in call order, by element.
@@ -466,6 +469,7 @@ pub(crate) fn install(
                     if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
                         sound.stop_now();
                     }
+                    store.moving.remove(&node);
                     store.loads.push(node);
                     let again = matches!(args.get(3), Some(JsValue::Boolean(true)));
                     let unheard = match args.get(4) {
@@ -498,7 +502,12 @@ pub(crate) fn install(
                             }
                             MediaCall::Play(flag(3))
                         }
-                        "pause" => MediaCall::Pause,
+                        // args[3]: the page's clock.
+                        "pause" => {
+                            let heard = store.sounds.get(&node).and_then(std::rc::Weak::upgrade).map(|s| s.clock());
+                            let moving = store.moving.remove(&node);
+                            MediaCall::Pause(moving.map(|m| m.position(num(3) / 1000.0, heard)))
+                        }
                         "seek" => MediaCall::Seek(num(3), flag(4)),
                         "rate" => MediaCall::Rate(num(3)),
                         "defaultRate" => MediaCall::DefaultRate(num(3)),
@@ -515,13 +524,17 @@ pub(crate) fn install(
                     };
                     if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
                         match call {
-                            MediaCall::Pause | MediaCall::Seek(..) => sound.stop_now(),
+                            MediaCall::Pause(_) | MediaCall::Seek(..) => sound.stop_now(),
                             MediaCall::Volume(_, true) => sound.mute_now(),
                             _ => {}
                         }
                     }
+                    if matches!(call, MediaCall::Seek(..)) {
+                        store.moving.remove(&node);
+                    }
+                    let at = if let MediaCall::Pause(at) = call { at } else { None };
                     store.calls.push((node, call));
-                    JsValue::String("ok".into())
+                    at.map_or(JsValue::String("ok".into()), JsValue::Number)
                 }
                 "defaultMuted" => JsValue::Boolean(
                     DomHost::node_of(&h, args).is_some_and(|node| h.borrow().default_muted(node)),

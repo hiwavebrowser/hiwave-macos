@@ -61,7 +61,7 @@ use rustkit_bindings::MediaCall;
 use rustkit_dom::{Document, Node, NodeType};
 use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
-use rustkit_media::mse::CodedFrame;
+use rustkit_media::mse::{CodedFrame, Moving};
 use rustkit_media::page_sound::PageSound;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -980,7 +980,7 @@ impl MediaElements {
             let cut = cut(*id, t);
             let queue = audio.as_mut().map(|a| {
                 let plays = a.running && a.starting.is_none() && !a.unheard && a.out.rendering();
-                a.queue.step(&*a.out, cut, t, &mut a.fed_to, plays)
+                a.queue.step(&*a.out, cut, t, &mut a.fed_to, if plays { f64::from(a.rate) } else { 0.0 })
             });
             if queue == Some(Queue::Lost) {
                 *audio = None;
@@ -2179,7 +2179,7 @@ impl MediaElements {
                     self.refuse_play(node);
                 }
             }
-            MediaCall::Pause => self.pause(node),
+            MediaCall::Pause(at) => self.pause_at(node, at),
             MediaCall::Seek(t, held) => {
                 // A held time is in the MediaSource as it was then, whose end may not be here yet.
                 if held && matches!(e.stage, Stage::Mse { .. }) {
@@ -2333,6 +2333,36 @@ impl MediaElements {
             }
             Err(_) => self.fail(node, SRC_NOT_SUPPORTED),
         }
+    }
+
+    /// Script's `pause()`, in a task that may have run long: the element stops where it was then, not where
+    /// the last step left it (Chrome 148, media_pause_cft148).
+    fn pause_at(&mut self, node: usize, at: Option<f64>) {
+        if let Some(MediaElement { stage: Stage::Mse { clock, near, source_ended, .. }, state, play, .. }) = self.elements.get_mut(&node) {
+            // A `play()` in the same task starts anew.
+            *clock = None;
+            if let Some(at) = at.filter(|_| !state.paused && !state.seeking) {
+                state.current_time = at;
+                // The data ran out on the way: HAVE_CURRENT_DATA, with no `waiting`.
+                if !*source_ended && rustkit_media::mse::range_at(&state.buffered, at, *near).is_none() {
+                    state.ready_state = state.ready_state.min(2);
+                    play.stalled = true;
+                }
+            }
+        }
+        self.pause(node);
+    }
+
+    /// Where the elements that play a MediaSource are after this step.
+    pub(crate) fn mse_moving(&self) -> impl Iterator<Item = (usize, Moving)> + '_ {
+        self.elements.iter().filter_map(|(node, e)| {
+            let Stage::Mse { clock: Some((since, rate)), audio, near, .. } = &e.stage else { return None };
+            let at = e.state.current_time;
+            let data = rustkit_media::mse::range_at(&e.state.buffered, at, *near)?.1;
+            let sound = audio.as_ref().and_then(MseAudio::leads_to);
+            let end = sound.map_or(data, |queued| queued.min(data));
+            Some((*node, Moving { at, since: *since, rate: *rate, end, by_sound: sound.is_some() }))
+        })
     }
 
     /// HTML §4.8.11.8 `pause()`: `timeupdate`, then `pause`.

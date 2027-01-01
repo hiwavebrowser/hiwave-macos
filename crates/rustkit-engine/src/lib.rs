@@ -1309,6 +1309,9 @@ mod media_mse_autoplay_tests;
 #[path = "tests/media_new_source_tests.rs"]
 mod media_new_source_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+#[path = "tests/media_mse_pause_tests.rs"]
+mod media_mse_pause_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 #[path = "tests/media_mse_audio_reserve_tests.rs"]
 mod media_mse_audio_reserve_tests;
 #[cfg(all(test, feature = "headless"))]

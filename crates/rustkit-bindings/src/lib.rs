@@ -3214,12 +3214,21 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
-    /// `sound` plays element `node`'s MediaSource from now on: script's `pause()`, a seek and
-    /// muting reach it at once.
-    pub fn set_media_sound(&self, node: usize, sound: std::rc::Weak<dyn rustkit_media::mse::Sound>) {
-        let sounds = &mut self.media.borrow_mut().sounds;
-        sounds.retain(|_, s| s.strong_count() > 0);
-        sounds.insert(node, sound);
+    /// The step is done: each of `sounds` plays its element's MediaSource from now on, so that script's
+    /// `pause()`, a seek and muting reach it at once, and `moving` is where the elements that play one are,
+    /// which a `pause()` before the next step goes on from.
+    pub fn set_media_playing(
+        &self,
+        sounds: impl IntoIterator<Item = (usize, std::rc::Weak<dyn rustkit_media::mse::Sound>)>,
+        moving: impl Iterator<Item = (usize, rustkit_media::mse::Moving)>,
+    ) {
+        let store = &mut *self.media.borrow_mut();
+        for (node, sound) in sounds {
+            store.sounds.retain(|_, s| s.strong_count() > 0);
+            store.sounds.insert(node, sound);
+        }
+        store.moving.clear();
+        store.moving.extend(moving);
     }
 
     /// The first time at or after `t` whose audio left MediaSource `id`'s buffers since the last

@@ -1614,9 +1614,7 @@ impl Engine {
             let sounds = view.doc.media.feed_mse_audio(&self.page_sound, cut, |id, from, to, f| {
                 bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));
             });
-            for (node, sound) in sounds {
-                bindings.set_media_sound(node, sound);
-            }
+            bindings.set_media_playing(sounds, view.doc.media.mse_moving());
             Self::show_mse(&mut view.doc.media, bindings);
         }
         tick.resized |= view.media.take_mse_resized();
