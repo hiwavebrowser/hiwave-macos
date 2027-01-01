@@ -161,6 +161,7 @@ mod validity_bubble_tests;
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
 mod has_reach;
+mod form_groups;
 mod forced_read_log;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/has_reach_tests.rs"]
@@ -2404,7 +2405,7 @@ struct DocState {
     /// with no restyle (`identity_roots`). Taken by `relayout` with `pending_dirty`.
     pending_identity: Vec<usize>,
     /// TREE-REUSE (a): the per-element styles of this view's last build, kept for the next one
-    /// while `RUSTKIT_RETAINED_STYLES` is on (`RetainedStylesScope`).
+    /// unless `RUSTKIT_RETAINED_STYLES=off` (`RetainedStylesScope`).
     retained_styles: Option<StyleMemo>,
     /// Script wrote to the DOM since the title was last compared with the
     /// document's (`Engine::follow_script_title`).

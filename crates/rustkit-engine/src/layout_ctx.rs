@@ -792,8 +792,8 @@ pub(crate) struct ViewLayout {
     pub(crate) script_unlaid: RefCell<Option<rustkit_layout::LayoutBox>>,
     pub(crate) want_script_unlaid: Cell<bool>,
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
-    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
-    /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
+    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it,
+    /// unless `RUSTKIT_RETAINED_STYLES` turns kept boxes off; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
     /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
     /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
@@ -810,8 +810,8 @@ pub(crate) struct ViewLayout {
     pub(crate) script_unlaid_images: Cell<u64>,
     /// What else the build of the kept tree read that no write is on record for.
     pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
-    /// Set while a forced layout saves a pre-layout tree for later edits. In
-    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
+    /// Set while a forced layout saves a pre-layout tree for later edits. Unless
+    /// `RUSTKIT_RETAINED_STYLES` turns kept boxes off, that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.

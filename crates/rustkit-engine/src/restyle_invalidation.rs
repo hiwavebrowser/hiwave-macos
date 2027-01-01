@@ -584,10 +584,8 @@ impl InvalidationIndex {
                         // `:lang(en)`, `:dir(rtl)`, `:nth-of-type(2n)`: the
                         // argument is no selector.
                         _ => {
-                            // A checkbox and a progress bar answer for themselves.
                             self.form_groups |= matches!(name.as_str(), "default" | "indeterminate")
-                                && !compound.contains("checkbox")
-                                && !compound.starts_with("progress");
+                                && !crate::form_groups::answers_for_itself(compound);
                             self.in_has_argument(at, ':', &name);
                             *self.pseudos.entry(name).or_default() |= flags;
                         }
@@ -799,6 +797,7 @@ pub(crate) struct DirtySet {
     root_at: Option<(usize, &'static str, Option<&'static str>)>,
     /// The child-list path `child_list` is placing marks for.
     path: Option<&'static str>,
+    named_forms: crate::form_groups::NamedForms,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
@@ -829,6 +828,7 @@ impl DirtySet {
             at: 0,
             root_at: None,
             path: None,
+            named_forms: Default::default(),
         }
     }
 
@@ -1147,7 +1147,8 @@ impl DirtySet {
                     };
                     set.mark(&node, bits);
                     set.apply(index, &node, index.attribute_state_flags(None));
-                    if index.form_groups && node.get_attribute("type").is_some_and(|t| t.eq_ignore_ascii_case("radio")) {
+                    let radio = || node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio"));
+                    if index.form_groups && radio() {
                         set.set_full("form_group");
                     }
                     // An option's selectedness is drawn by its select (the
@@ -1228,6 +1229,9 @@ impl DirtySet {
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
                     self.apply_token(index, node, read(&index.ids, id), Some(('#', id)), Some(turn));
+                    if index.form_groups && self.named_forms.names(document, id) {
+                        self.set_full("form_group");
+                    }
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
@@ -1254,7 +1258,10 @@ impl DirtySet {
             for image in node.parent().iter().flat_map(|p| p.children()).filter(|c| is_tag(c, "img")) {
                 self.mark(&image, STYLE | BOX);
             }
-        } else if index.form_groups && matches!(name, "type" | "name" | "form" | "checked") && is_grouped(node) {
+        } else if index.form_groups
+            && matches!(name, "type" | "name" | "form" | "checked")
+            && crate::form_groups::is_grouped(node)
+        {
             self.set_full("form_group");
         }
     }
@@ -1300,7 +1307,7 @@ impl DirtySet {
             self.set_full("sheet");
             return;
         }
-        if index.form_groups && (replaced || subtree.iter().any(contains_grouped)) {
+        if index.form_groups && (replaced || subtree.iter().any(|n| self.named_forms.change_with(document, n))) {
             self.set_full("form_group");
             return;
         }
@@ -1458,15 +1465,6 @@ fn contains_sheet_owner(node: &Rc<Node>) -> bool {
 
 fn is_tag(node: &Rc<Node>, tag: &str) -> bool {
     node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(tag))
-}
-
-/// A control whose `:default` or `:indeterminate` can depend on others.
-fn is_grouped(node: &Rc<Node>) -> bool {
-    is_tag(node, "input") || is_tag(node, "button")
-}
-
-fn contains_grouped(node: &Rc<Node>) -> bool {
-    is_grouped(node) || node.children().iter().any(contains_grouped)
 }
 
 pub(crate) fn is_connected(document: &Document, node: &Rc<Node>) -> bool {

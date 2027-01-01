@@ -1086,7 +1086,7 @@ impl Engine {
         // The topmost written elements, and the elements above them: the build walks down those
         // and builds only what is under a root.
         // A miss before the patch below leaves the kept tree as it was: put it back, for a build
-        // that splices into it (PR 3, `RUSTKIT_RETAINED_STYLES=boxes`). A full build replaces it.
+        // that splices into it (PR 3). A full build replaces it.
         let RestylePlan { roots, path } = match restyle_plan(document, &written) {
             Ok(plan) => plan,
             Err(why) => {

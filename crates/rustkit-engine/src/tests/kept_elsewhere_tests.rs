@@ -221,3 +221,35 @@ fn writes_that_change_other_elements_third_part() {
 fn writes_that_change_other_elements_fourth_part() {
     same_as_whole_builds(3);
 }
+
+/// Only a test of the compound itself says that it matches nothing but checkboxes or progress bars.
+#[test]
+fn which_selectors_answer_for_themselves() {
+    let itself = crate::form_groups::answers_for_itself;
+    for compound in [
+        "[type=checkbox]:indeterminate",
+        "input.a[ type = 'Checkbox' ]:default",
+        ".form-check[type=\"checkbox\" i]:is(.a, .b):indeterminate",
+        "progress:indeterminate",
+        "PROGRESS.a:indeterminate",
+    ] {
+        assert!(itself(compound), "{compound}");
+    }
+    for compound in [
+        ":indeterminate",
+        ":is([type=radio],[type=checkbox]):indeterminate",
+        "input:not([type=checkbox]):indeterminate",
+        ".checkbox:indeterminate",
+        "#checkbox-group:default",
+        ".a\\[type=checkbox\\]:indeterminate",
+        "[data-type=checkbox]:indeterminate",
+        "[type^=checkbox]:indeterminate",
+        "[title='[type=checkbox]']:indeterminate",
+        "progress-x:indeterminate",
+        ":not(progress):indeterminate",
+        "[type=checkbox] & input:indeterminate",
+        "progress + :indeterminate",
+    ] {
+        assert!(!itself(compound), "{compound}");
+    }
+}
