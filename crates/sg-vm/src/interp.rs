@@ -230,6 +230,9 @@ pub struct Vm<S: Store> {
     calls: Cell<u64>,
     ops: Box<[Cell<u64>]>,
     counting: Cell<bool>,
+    /// Whether the embedder's own code (an origin with no `withheld`) is kept from `Function.prototype.caller` and
+    /// `.arguments`: see [`Vm::set_host_code_private`].
+    host_code_private: Cell<bool>,
     natives: RefCell<Vec<Native<S>>>,
     functions: Functions,
     interrupt: Option<(Arc<AtomicU64>, u64)>,
@@ -304,6 +307,7 @@ impl<S: Store> Vm<S> {
             calls: Cell::new(0),
             ops: (0..Op::NAMES.len()).map(|_| Cell::new(0)).collect(),
             counting: Cell::new(false),
+            host_code_private: Cell::new(false),
             natives: RefCell::new(Vec::new()),
             functions: Functions::new(),
             interrupt: None,
@@ -494,6 +498,20 @@ impl<S: Store> Vm<S> {
     /// compiled code has no opcodes to count.
     pub fn set_counting(&self, on: bool) {
         self.counting.set(on);
+    }
+
+    /// With `on`, a function of the embedder's own code (loaded with an origin whose `withheld` is `None`) is to
+    /// `Function.prototype.caller` and `.arguments` what a built-in is: never given as a caller, and a `TypeError`
+    /// when the two are read of it. An embedder whose own scripts call the page's sets it, so that a function of
+    /// the page's sees only functions and arguments of the page's own. Off by default: a program run alone has one
+    /// kind of code.
+    pub fn set_host_code_private(&self, on: bool) {
+        self.host_code_private.set(on);
+    }
+
+    /// Whether code `id` is the embedder's own and kept private ([`Vm::set_host_code_private`]).
+    pub(crate) fn is_private_code(&self, id: u32) -> bool {
+        self.host_code_private.get() && self.loaded(id).origin.withheld.is_none()
     }
 
     /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
