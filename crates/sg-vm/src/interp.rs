@@ -563,7 +563,7 @@ impl<S: Store> Vm<S> {
                     let _guard = RealmGuard::enter(&self.store, u32::from(realm));
                     return self.call_script_window(self.loaded(code), this, base, argc, construct, bridge);
                 }
-                Some(Callable::Native(n)) => {
+                Some(Callable::Native(n, realm)) => {
                     if !construct {
                         if n == self.fn_call.get() && argc >= 1 {
                             let target = self.store.registers()[base + 1].get();
@@ -586,7 +586,7 @@ impl<S: Store> Vm<S> {
                             }
                         }
                     }
-                    return self.invoke_native(n, base, argc, construct, None);
+                    return self.invoke_native(n, realm, base, argc, construct, None);
                 }
                 None => {
                     let what = if construct { "not a constructor" } else { "not a function" };
@@ -629,7 +629,9 @@ impl<S: Store> Vm<S> {
 
     /// `place`: the function of the interpreter that calls, by its number, and at which instruction. Any other caller has
     /// noted itself.
-    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, place: Option<(u32, u32)>) -> Result<S::V, Halt> {
+    /// Runs native code `n` on the window at `window`. `callee_realm`: the realm of the function in the window's
+    /// first register, as [`Store::callable`] gave it with `n`.
+    fn invoke_native(&self, n: u32, callee_realm: u32, window: usize, argc: usize, construct: bool, place: Option<(u32, u32)>) -> Result<S::V, Halt> {
         let (function, constructor) = {
             let natives = self.natives.borrow();
             let native = &natives[n as usize];
@@ -643,7 +645,6 @@ impl<S: Store> Vm<S> {
             }
             return Err(halt);
         }
-        let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
         let scope = Scope::open(self);
         match function(&scope, Args::new(window, argc, construct)) {
@@ -682,7 +683,7 @@ impl<S: Store> Vm<S> {
     /// The name a function in native code was made with; `None` for a program's function.
     pub(crate) fn native_name(&self, value: S::V) -> Option<String> {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) => Some(self.natives.borrow()[n as usize].name.to_string()),
+            Some(Callable::Native(n, _)) => Some(self.natives.borrow()[n as usize].name.to_string()),
             _ => None,
         }
     }
@@ -690,7 +691,7 @@ impl<S: Store> Vm<S> {
     /// The function a bound function stands for (`[[BoundTargetFunction]]`).
     pub(crate) fn stands_for(&self, value: S::V) -> Option<S::V> {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) if self.natives.borrow()[n as usize].stands_for => Some(self.store.slot(value, 0)),
+            Some(Callable::Native(n, _)) if self.natives.borrow()[n as usize].stands_for => Some(self.store.slot(value, 0)),
             _ => None,
         }
     }
@@ -698,7 +699,7 @@ impl<S: Store> Vm<S> {
     /// `IsConstructor`.
     pub(crate) fn is_constructor(&self, value: S::V) -> bool {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
+            Some(Callable::Native(n, _)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
                 !flags.arrow && !flags.method && !flags.generator && !flags.async_fn
@@ -1457,8 +1458,8 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                                 try_jit_entry = !COUNT && jit_regs.is_some();
                             }
-                            Some(Callable::Native(n)) => {
-                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some((at.id, (pc as u32).wrapping_sub(1))))));
+                            Some(Callable::Native(n, realm)) => {
+                                set!(d, ok!(self.invoke_native(n, realm, from, usize::from(argc), construct, Some((at.id, (pc as u32).wrapping_sub(1))))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }

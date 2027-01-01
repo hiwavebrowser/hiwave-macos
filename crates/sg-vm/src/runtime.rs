@@ -1088,7 +1088,7 @@ impl<S: Store> Vm<S> {
                 return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
             }
             let method = self.get(b, Key::HAS_INSTANCE)?;
-            let ordinary = matches!(self.store.callable(method), Some(Callable::Native(n)) if n == self.has_instance.get());
+            let ordinary = matches!(self.store.callable(method), Some(Callable::Native(n, _)) if n == self.has_instance.get());
             if !method.is_nullish() && !ordinary {
                 let result = self.call(method, b, &[a])?;
                 return Ok(crate::interp::truthy(&self.store, result));

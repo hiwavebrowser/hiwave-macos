@@ -393,7 +393,9 @@ pub enum Callable<V> {
     /// Function `code` of the program, and the realm it was created in. An arrow function brings the `this` it was
     /// created with.
     Script { code: u32, realm: u16, this: Option<V> },
-    Native(u32),
+    /// Native code, by its number, and the realm the function was created in: what [`Store::function_realm`]
+    /// says of it, told with the same read.
+    Native(u32, u32),
 }
 
 macro_rules! names {

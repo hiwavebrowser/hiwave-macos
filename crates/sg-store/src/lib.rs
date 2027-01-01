@@ -709,7 +709,7 @@ impl Store for HeapStore {
         let raw = tag.as_int32()?;
         let code = id.as_int32().expect("a function's code") as u32;
         Some(match raw & TAG_MASK {
-            NATIVE => Callable::Native(code),
+            NATIVE => Callable::Native(code, (raw >> 2) as u32),
             SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
             _ => Callable::Script { code, realm: (raw >> 2) as u16, this: Some(self.fixed(object, C)) },
         })
