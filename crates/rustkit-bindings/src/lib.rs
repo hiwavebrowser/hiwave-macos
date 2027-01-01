@@ -271,7 +271,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
+pub use dom::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -689,7 +689,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
@@ -715,8 +715,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
 /// object itself. `host_object_tests` checks the list against the scripts.
 pub(crate) const SHARED_SLOTS: &[&str] = &[
     "canceled", "cancelables", "dispatching", "evCurrent", "evPhase", "evTarget", "evType", "eventProtos", "handoff",
-    "kind", "legacyType", "made", "origin", "path", "stamped", "stop", "stopNow", "timerQueue", "trustGet", "trusted",
-    "undispatched",
+    "kind", "legacyType", "listeners", "made", "origin", "passive", "path", "stamped", "stop", "stopNow", "timerQueue",
+    "trustGet", "trusted", "undispatched",
 ];
 
 const PAGE_LIFECYCLE_JS: &str = r#"
@@ -1486,6 +1486,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // Ms until the earliest timer is due (0 when overdue), -1 with none set.
     // The virtual clock as it stands: the engine's animation clock.
     __rk.now = function () { return Q.now; };
+    // The clock a playing element's position goes by: in a real turn how far the turn has got.
+    // The media's step comes after the turn's scripts, and its sound did not wait for them.
+    __rk.mediaNow = function () { return Q.realTurn ? turnNow() : Q.now; };
     // `document.timeline.currentTime` (TIMELINE1, as Chrome's, `timeline_probe_cft148.json`): in a
     // frame its callbacks' stamp; in a task the stamp of the frame of the task's time, the latest
     // grid point at or before it, carried on the grid from the last frame's stamp (no clock read,
@@ -1719,6 +1722,8 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// The kind of the last such mark, as in `cause`, for the logs.
+    unlogged_kind: Cell<&'static str>,
     /// How many unlogged marks there have been (never reset): the forced suffix of the
     /// `MutationLog` compares it with the count at the last forced build (#2945).
     unlogged_epoch: Cell<u64>,
@@ -1760,21 +1765,27 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.bump(bucket, kind);
         }
     }
 
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
-    pub(crate) fn note_unlogged(&self) {
+    pub(crate) fn note_unlogged(&self, kind: &'static str) {
         self.unlogged.set(true);
+        self.unlogged_kind.set(kind);
         self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
     }
 
     /// How many unlogged marks there have been (see `unlogged_epoch`).
     pub(crate) fn unlogged_epoch(&self) -> u64 {
         self.unlogged_epoch.get()
+    }
+
+    /// The kind of the last unlogged mark, if there was one since there had been `epoch` of them.
+    pub(crate) fn unlogged_since(&self, epoch: u64) -> Option<&'static str> {
+        (self.unlogged_epoch() != epoch).then(|| self.unlogged_kind.get())
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1803,6 +1814,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_layer(&self, bucket: DomDirty, kind: &'static str) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set(kind);
             self.bump(bucket, kind);
         }
     }
@@ -1816,6 +1828,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.unlogged_kind.set("animation");
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
@@ -1833,7 +1846,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged(kind);
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1872,7 +1885,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.note_unlogged();
+                self.note_unlogged("unseen");
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -2089,7 +2102,8 @@ pub struct MutationRecord {
     pub attr: Option<String>,
     /// The value before the write, kept for `class`, `id` and `style` only
     /// (`None` also when the attribute was absent, and for an animation's
-    /// restyle record, which has no `attr`).
+    /// restyle record, which has no `attr`). For a [`MutationKind::ChildList`] record that replaced
+    /// every child: [`REPLACED_SHEET`], [`REPLACED_TEXT`], or `None` for other elements.
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -2099,6 +2113,12 @@ pub struct MutationRecord {
     /// it was. `None` for an insert and for every other kind.
     pub gap: Option<Gap>,
 }
+
+/// [`MutationRecord::old`] of a write that replaced every child: some of them held a `<style>` or a
+/// `<link rel=stylesheet>`.
+pub const REPLACED_SHEET: &str = "sheet";
+/// [`MutationRecord::old`] of a write that replaced every child: none of them was an element.
+pub const REPLACED_TEXT: &str = "text";
 
 /// The place a node left: the element before it among its siblings, `None` if it was the first element.
 /// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
@@ -2207,7 +2227,8 @@ pub(crate) struct InRealm<'a> {
 
 impl PageRuntime {
     fn main(runtime: JsRuntime) -> Self {
-        Self { shared: Rc::new(RefCell::new(runtime)), realm: rustkit_js::RealmId::MAIN }
+        let realm = runtime.main_realm();
+        Self { shared: Rc::new(RefCell::new(runtime)), realm }
     }
 
     pub(crate) fn borrow_mut(&self) -> InRealm<'_> {
@@ -3343,7 +3364,7 @@ impl DomBindings {
         // they do not make a geometry read lay the page out.
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
-            self.dirty.note_unlogged();
+            self.dirty.note_unlogged("engine");
             // Whatever the embedder changed, a style-only build from before it is not current
             // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
             self.dirty.style_fresh.set(false);
@@ -3354,9 +3375,10 @@ impl DomBindings {
     /// Whether the invalidation pending (until `take_dirty`) holds a mark with no `MutationLog`
     /// record behind it: a sheet adopted or disabled, a write the log does not record, Web
     /// Animations' layer, or a `mark_dirty` from the embedder. Read before `take_dirty`. A dirty
-    /// set computed from the log alone is then not the whole of what changed (LPF1).
-    pub fn dirty_unlogged(&self) -> bool {
-        self.dirty.unlogged()
+    /// set computed from the log alone is then not the whole of what changed (LPF1). Answers the
+    /// last such mark's kind, for the logs.
+    pub fn dirty_unlogged(&self) -> Option<&'static str> {
+        self.dirty.unlogged().then(|| self.dirty.unlogged_kind.get())
     }
 
     /// Whether the invalidation pending (until `take_dirty`) holds anything
@@ -4062,9 +4084,6 @@ impl DomBindings {
 
         // HTMLInputElement prototype
         let input_element_js = r#"
-            // Save original createElement for internal use
-            var _origCreateElement = document.createElement.bind(document);
-            
             // Input element factory (does NOT call createElement)
             document._createInputElement = function(type) {
                 var elem = {
@@ -5720,11 +5739,16 @@ impl DomBindings {
     }
 
     pub fn clock_now_ms(&self) -> f64 {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_bookkeeping("return __rk.now()")
-        {
+        self.clock_ms("return __rk.now()")
+    }
+
+    /// The clock a playing element's position goes by: past a long task in the turn that runs.
+    pub fn media_now_ms(&self) -> f64 {
+        self.clock_ms("return __rk.mediaNow()")
+    }
+
+    fn clock_ms(&self, read: &str) -> f64 {
+        match self.runtime.borrow_mut().evaluate_host_bookkeeping(read) {
             Ok(JsValue::Number(n)) if n.is_finite() => n,
             _ => 0.0,
         }

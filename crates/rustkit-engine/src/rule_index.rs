@@ -590,7 +590,7 @@ impl layout_ctx::LayoutCtx {
                 css_ident(&r[..end]).into_owned()
             });
             let mut key = SubjectKey {
-                tag: (!tag_part.is_empty()).then(|| tag_part.to_ascii_lowercase()),
+                tag: (!tag_part.is_empty()).then(|| css_ident(tag_part).to_ascii_lowercase()),
                 class,
                 ..Default::default()
             };

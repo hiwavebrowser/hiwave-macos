@@ -296,11 +296,17 @@ impl Host for English {
 
 #[test]
 fn a_program_that_names_no_locale_gets_the_hosts() {
-    as_chrome_in("STRING_HERE", with_help(STRING_HERE), |_| {
-        let mut engine = SgEngine::with_stress(0);
+    as_chrome_prepared("STRING_HERE", with_help(STRING_HERE), InEnglish);
+}
+
+/// With [`English`] for the host.
+#[derive(Clone)]
+pub(super) struct InEnglish;
+
+impl Prepared for InEnglish {
+    fn prepare<S: Store>(&self, engine: &mut SgEngine<S>) {
         engine.set_host(Box::new(English));
-        engine
-    });
+    }
 }
 
 #[test]

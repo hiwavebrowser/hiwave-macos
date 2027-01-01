@@ -244,13 +244,12 @@
         Object.defineProperty(FontFace.prototype, Symbol.toStringTag, { value: 'FontFace', configurable: true });
         Object.defineProperty(g, 'FontFace', { value: FontFace, writable: true, configurable: true, enumerable: false });
     }
-    if (typeof g.FontFaceSet !== 'function') {
-        var FontFaceSet = function FontFaceSet() { throw new TypeError('Illegal constructor'); };
-        Object.defineProperty(g, 'FontFaceSet', { value: FontFaceSet, writable: true, configurable: true, enumerable: false });
-        Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, { value: 'FontFaceSet', configurable: true });
+    // A FontFaceSet has no interface object, as in Chrome.
+    {
+        var P = Object.create(g.EventTarget ? g.EventTarget.prototype : Object.prototype);
+        Object.defineProperty(P, Symbol.toStringTag, { value: 'FontFaceSet', configurable: true });
         var faces = [], ev = EventTargetLike();
-        var set = Object.create(FontFaceSet.prototype);
-        var P = FontFaceSet.prototype;
+        var set = Object.create(P);
         var m = function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); };
         Object.defineProperty(P, 'size', { get: function () { return faces.length; }, configurable: true, enumerable: true });
         Object.defineProperty(P, 'status', { get: function () { return 'loaded'; }, configurable: true, enumerable: true });

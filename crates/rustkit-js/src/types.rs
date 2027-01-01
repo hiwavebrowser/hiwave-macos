@@ -236,7 +236,7 @@ pub struct KeptFunction {
     pub(crate) index: usize,
 }
 
-/// A process-wide id for each runtime, which its kept-function handles carry.
+/// A process-wide id for each runtime, which its kept-function handles and realm ids carry.
 pub(crate) fn next_runtime_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -265,16 +265,29 @@ impl Default for JsRuntimeConfig {
 
 /// One global environment of a [`crate::JsRuntime`]: its own global object, its own
 /// `Object`, `Array` and every other intrinsic. A runtime starts with one
-/// ([`RealmId::MAIN`]); a same-origin nested document gets another
+/// ([`crate::JsRuntime::main_realm`]); a same-origin nested document gets another
 /// ([`crate::JsRuntime::create_realm`]). Realms of one runtime share its heap, its
 /// job queue and its limits, so their objects can hold each other and call
-/// each other directly (HTML: one agent, several realms).
+/// each other directly (HTML: one agent, several realms). The id names its
+/// runtime too; for another runtime it stands for no realm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RealmId(pub(crate) usize);
+pub struct RealmId {
+    runtime: u64,
+    index: usize,
+}
 
 impl RealmId {
-    /// The realm the runtime was created with.
-    pub const MAIN: RealmId = RealmId(0);
+    /// The index that no realm has.
+    pub(crate) const NONE: usize = usize::MAX;
+
+    pub(crate) fn of(runtime: u64, index: usize) -> Self {
+        RealmId { runtime, index }
+    }
+
+    /// The realm's index in `runtime`, [`Self::NONE`] if it is of another one.
+    pub(crate) fn within(self, runtime: u64) -> usize {
+        if self.runtime == runtime { self.index } else { Self::NONE }
+    }
 }
 
 /// Native stack for a thread that runs page script: 16MB.

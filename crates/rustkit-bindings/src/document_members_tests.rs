@@ -98,8 +98,8 @@ fn adoptnode_detaches_and_validates() {
 fn document_fonts_exists_resolves_and_holds_what_is_added() {
     let b = bound();
     assert_eq!(
-        ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, document.fonts.check('12px Foo'), document.fonts instanceof FontFaceSet].join()"),
-        "object,loaded,0,true,true"
+        ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, document.fonts.check('12px Foo'), document.fonts instanceof EventTarget, typeof FontFaceSet].join()"),
+        "object,loaded,0,true,true,undefined"
     );
     b.evaluate("var log = []; document.fonts.ready.then(function (s) { log.push('ready:' + (s === document.fonts)); });").unwrap();
     b.evaluate("var f = new FontFace('Foo', 'url(foo.woff2)', { weight: '700' }); document.fonts.add(f); f.load().then(function (x) { log.push('loaded:' + (x === f) + ':' + f.status); });").unwrap();
