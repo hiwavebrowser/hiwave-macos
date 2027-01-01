@@ -5677,6 +5677,8 @@ thread_local! {
     static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
+    /// How many times a match looked up the element of an ancestor or an earlier sibling in the tree.
+    static ELEMENTS_LOOKED_UP: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };

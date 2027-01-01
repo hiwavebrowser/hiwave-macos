@@ -47,6 +47,27 @@ fn defined_and_empty_hold_where_chrome_says_after_a_frame() {
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// A list member that reads an element's place costs no more questions than the same pseudo-class beside the class: no
+/// match of its own, and the tree is looked at only for elements whose class fits.
+#[test]
+fn a_list_member_that_reads_the_place_asks_no_more_than_the_pseudo_class_alone() {
+    let cost = |left: &str| {
+        let rules: String = (0..60).map(|i| format!(".k{}{left} .a{{z-index:{i}}}", i % 9).replace('Q', &i.to_string())).collect();
+        let rows: String = (0..180).map(|i| format!("<div class='r k{}'><p><span class=a>{i}</span></p></div>", i % 9)).collect();
+        let (matches, looked_up) = (FULL_SELECTOR_MATCHES.with(Cell::get), ELEMENTS_LOOKED_UP.with(Cell::get));
+        let (_engine, _view, _server) = load(&format!("<!doctype html><style>{rules}</style><div>{rows}</div>"));
+        (FULL_SELECTOR_MATCHES.with(Cell::get) - matches, ELEMENTS_LOOKED_UP.with(Cell::get) - looked_up)
+    };
+    let alone = cost(":nth-child(2n)");
+    assert!(alone.0 > 0 && alone.1 > 0, "{alone:?}");
+    for list in [":is(:nth-child(2n),.qQ)", ":not(.qQ:nth-child(2n))", ":not(:is(.qQ,:nth-child(2n)))"] {
+        let asked = cost(list);
+        assert!(asked.0 <= alone.0 && asked.1 <= alone.1, "{list}: {asked:?}, alone {alone:?}");
+    }
+    // Of the five ancestors of a name only its row has a class that fits, so a match looks up one element at most.
+    assert!(alone.1 <= alone.0, "{alone:?}");
+}
+
 /// The frame after a definition shows what waited for it, with no write and no read beside it.
 #[test]
 fn what_waits_for_a_definition_is_painted_after_it() {

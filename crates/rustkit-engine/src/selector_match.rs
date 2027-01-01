@@ -194,12 +194,16 @@ impl SelectorMatcher {
         let subject_node = || RELATIONAL_NODE.with(|n| n.borrow().clone());
         let at_ancestor = |compound: &AncestorCompound, idx: usize, anc: &AncestorKey| {
             let _relational = compound.needs_node().then(|| {
+                #[cfg(test)]
+                ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
                 RelationalNodeScope::enter(subject_node().and_then(|n| chain_ancestor_node(&n, idx, anc)))
             });
             compound.matches_ancestor_in_chain(ancestors, idx)
         };
         let at_sibling = |compound: &AncestorCompound, idx: usize, prev: &SiblingKey| {
             let _relational = compound.needs_node_as_sibling().then(|| {
+                #[cfg(test)]
+                ELEMENTS_LOOKED_UP.with(|n| n.set(n.get() + 1));
                 RelationalNodeScope::enter(subject_node().and_then(|n| chain_sibling_node(&n, idx, prev)))
             });
             compound.matches_sibling_in_chain(prev, ancestors)
