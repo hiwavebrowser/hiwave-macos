@@ -2471,8 +2471,7 @@ pub struct DomBindings {
     /// frame inside the insertion and the engine then adopts. Built by the
     /// engine at a drain ([`Self::offer_spare`]); one at a time.
     spare: RefCell<Option<Box<DomBindings>>>,
-    place: frame_place::FramePlace,
-    places: frame_place::SharedPlaces,
+    framing: frame_place::Framing,
     /// An about:blank document's creator's origin ([`Self::inherit_origin_from`]);
     /// cleared when a location is set.
     inherited_origin: RefCell<Option<String>>,
@@ -2480,12 +2479,6 @@ pub struct DomBindings {
     /// [`Self::fire_lifecycle_event`], so script cannot fake it): the engine
     /// builds a spare only after it (JETSTREAM-IFRAME-SYNC, off the load path).
     window_loaded: std::cell::Cell<bool>,
-    /// The `sandbox` attribute of each iframe of the document as it was
-    /// bound (the parser's), until that frame is first asked for: a markup
-    /// frame is asked for at the engine's scan, after the page's first
-    /// scripts, and its attribute as parsed counts for that navigation.
-    /// `None` (nothing kept) unless `enable_frames` ran.
-    frame_sandbox_parsed: Rc<RefCell<Option<std::collections::HashMap<usize, String>>>>,
     window: RefCell<WindowState>,
     /// The document `document`/`Node`/`Element` read from (see `dom`).
     dom_host: dom::SharedDomHost,
@@ -2574,7 +2567,7 @@ impl DomBindings {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
         let mut child =
             Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
-        child.place = self.place.inside();
+        child.framing.place = self.framing.place.inside();
         // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
         child.broadcast.set_partition(self.broadcast.partition());
         if let Some(ua) = self.user_agent.borrow().as_deref() {
@@ -2585,7 +2578,7 @@ impl DomBindings {
 
     /// This document's place in its page, which outlives a borrow of the bindings.
     pub fn place(&self) -> frame_place::FramePlace {
-        self.place.clone()
+        self.framing.place.clone()
     }
 
     /// Give this document's `navigator` the identity for the user agent its
@@ -2632,8 +2625,8 @@ impl DomBindings {
     pub fn enable_frames(&self) -> Result<(), BindingError> {
         let queue = self.frame_requests.clone();
         let host = self.dom_host.clone();
-        let parsed = self.frame_sandbox_parsed.clone();
-        let places = self.places.clone();
+        let parsed = self.framing.sandbox_parsed.clone();
+        let places = self.framing.places.clone();
         *parsed.borrow_mut() = Some(host.borrow().frames_with_sandbox());
         let mut runtime = self.runtime.borrow_mut();
         runtime.register_host_function(
@@ -2687,7 +2680,7 @@ impl DomBindings {
         // (SPARE-COST). False once the request has been drained (the engine
         // gave the frame its own window) or when there is none.
         let queue = self.frame_requests.clone();
-        let places = self.places.clone();
+        let places = self.framing.places.clone();
         runtime.register_host_function(
             "__rustkit_frame_prebuild",
             1,
@@ -2762,7 +2755,7 @@ impl DomBindings {
             let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(clear);
         }
         if matches!(attached, Ok(true)) {
-            self.places.borrow_mut().show(node, child.place());
+            self.framing.places.borrow_mut().show(node, child.place());
         } else {
             let _ = self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]);
         }
@@ -2859,7 +2852,7 @@ impl DomBindings {
         });
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("__rk.shared.handoff = null;");
         if matches!(taken, Ok(JsValue::Boolean(true))) {
-            self.places.borrow_mut().spare = Some(child.place());
+            self.framing.places.borrow_mut().spare = Some(child.place());
             *self.spare.borrow_mut() = Some(Box::new(child));
             Ok(true)
         } else {
@@ -2913,7 +2906,7 @@ impl DomBindings {
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(
             "if (__rk.dropTimers) __rk.dropTimers(); if (__rk.dropEventProto) __rk.dropEventProto();",
         );
-        child.place.leave();
+        child.framing.place.leave();
         let realm = child.runtime.realm;
         drop(child);
         self.runtime.shared.borrow_mut().drop_realm(realm)
@@ -3120,11 +3113,9 @@ impl DomBindings {
             user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
-            place: Default::default(),
-            places: Default::default(),
+            framing: Default::default(),
             inherited_origin: RefCell::new(None),
             window_loaded: std::cell::Cell::new(false),
-            frame_sandbox_parsed: Rc::new(RefCell::new(None)),
             window: RefCell::new(WindowState::default()),
             dom_host,
             ipc_queue,
@@ -4637,7 +4628,7 @@ impl DomBindings {
         // document stop resolving (their generation no longer matches).
         let generation = self.dom_host.borrow_mut().bind(document);
         // With frames on: the new document's iframes' `sandbox` as parsed.
-        if let Some(kept) = self.frame_sandbox_parsed.borrow_mut().as_mut() {
+        if let Some(kept) = self.framing.sandbox_parsed.borrow_mut().as_mut() {
             *kept = self.dom_host.borrow().frames_with_sandbox();
         }
         self.canvases.borrow_mut().clear();

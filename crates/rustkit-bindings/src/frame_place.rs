@@ -45,7 +45,18 @@ pub(crate) struct FramePlaces {
     pub(crate) spare: Option<FramePlace>,
 }
 
-pub(crate) type SharedPlaces = Rc<RefCell<FramePlaces>>;
+/// What a document's bindings keep for it as a frame and for the frames in it.
+#[derive(Default)]
+pub(crate) struct Framing {
+    pub(crate) place: FramePlace,
+    pub(crate) places: Rc<RefCell<FramePlaces>>,
+    /// The `sandbox` attribute of each iframe of the document as it was
+    /// bound (the parser's), until that frame is first asked for: a markup
+    /// frame is asked for at the engine's scan, after the page's first
+    /// scripts, and its attribute as parsed counts for that navigation.
+    /// `None` (nothing kept) unless `enable_frames` ran.
+    pub(crate) sandbox_parsed: Rc<RefCell<Option<HashMap<usize, String>>>>,
+}
 
 impl FramePlaces {
     /// Iframe `node` shows the document at `place` now, in place of the one it had.
