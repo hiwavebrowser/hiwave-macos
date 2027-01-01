@@ -1,5 +1,5 @@
 //! `Intl`, and the numbers' `toLocaleString`. In English, which is all there is.
-use super::string::{English, InEnglish};
+use super::string::InEnglish;
 use super::*;
 
 /// `s` prints what a format was told and what it makes of some numbers.
