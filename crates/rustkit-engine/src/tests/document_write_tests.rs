@@ -19,6 +19,7 @@ const GAPS: &[(&str, &str)] = &[
     ("from an inserted external script", "inserted scripts run after those of the page here"),
     ("written defer and async", "async scripts hold DOMContentLoaded back here"),
     ("something was put behind the script", "what was appended before the write stands behind the page's rest"),
+    ("held scripts are put into the page", "what a script appends stands behind the page's rest"),
     ("live collections", "collections are not live here, written to or not"),
     ("a syntax error", "the message is without the name of the method"),
     ("an image and a link", "a link's and an image's own events come after the load here"),
@@ -33,6 +34,15 @@ const GAPS: &[(&str, &str)] = &[
     ("after the load", DOCUMENT_IS_PARSED),
     ("open after the load", DOCUMENT_IS_PARSED),
 ];
+/// Pages of which one part differs, `log`, `tree` or `asked`. The other two are as recorded.
+const PARTS: &[(&str, &str, &str)] = &[
+    ("a written template that no end tag closes", "asked", FETCHED_AHEAD),
+    ("a module of the page in a written template", "asked", FETCHED_AHEAD),
+    ("an open element that was taken out holds scripts", "asked", FETCHED_AHEAD),
+    ("the element that holds scripts is put back by a deferred script", "asked", "its file is asked for again when the script runs"),
+    ("the element that holds scripts is put back", "tree", "what a script appends stands behind the page's rest"),
+];
+const FETCHED_AHEAD: &str = "Chrome has asked for the page's scripts before it knows that they do not run";
 const DOCUMENT_IS_PARSED: &str = "a write that opens a new document is not there yet";
 
 /// What each page is before its own text: `log`, and a mark the recorded tree starts at.
@@ -94,12 +104,13 @@ fn serve(page: String, files: Vec<(String, String)>) -> (u16, Asked) {
 
 /// Loads `page` and lets its timers run for a while.
 pub(crate) fn load(page: &str, files: &[(&str, &str)]) -> Served {
-    load_with(page, files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect(), 8)
+    let files = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+    load_with(page, files, 8, EngineConfig::default())
 }
 
-fn load_with(page: &str, files: Vec<(String, String)>, turns: usize) -> Served {
+fn load_with(page: &str, files: Vec<(String, String)>, turns: usize, config: EngineConfig) -> Served {
     let (port, asked) = serve(format!("{BEFORE}{page}"), files);
-    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..config }).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/c/page")).unwrap())).expect("loads");
@@ -151,20 +162,22 @@ fn recorded_pages(part: usize, parts: usize) {
     let mut wrong = Vec::new();
     for page in pages.iter().skip(part).step_by(parts) {
         let (name, Some(markup)) = (page["name"].as_str().unwrap(), page["page"].as_str()) else { continue };
-        let mut ours = load_with(markup, files.clone(), if markup.contains("setTimeout") { 24 } else { 4 });
+        // One page writes 20,000 times: a slow machine is to run it to its end too.
+        let config = EngineConfig { script_budget_ms: 60_000, ..EngineConfig::default() };
+        let mut ours = load_with(markup, files.clone(), if markup.contains("setTimeout") { 24 } else { 4 }, config);
         let mut theirs_asked = strings(&page["asked"]);
         theirs_asked.sort();
         let theirs = [strings(&page["log"]).join(" ; "), page["tree"].as_str().unwrap().to_string(), theirs_asked.join(" ")];
         let ours = [ours.log(), ours.tree(), ours.asked().join(" ")];
-        let gap = GAPS.iter().find(|(gap, _)| *gap == name);
-        match (gap, ours == theirs) {
-            (None, false) => {
-                let differs = ["log", "tree", "asked"].iter().zip(ours.iter().zip(&theirs)).filter(|(_, (o, t))| o != t);
-                let differs: Vec<_> = differs.map(|(what, (o, t))| format!("  {what}\n    ours   {o}\n    Chrome {t}")).collect();
-                wrong.push(format!("{name}\n{}", differs.join("\n")));
-            }
-            (Some(_), true) => wrong.push(format!("{name}: matches now, take it from GAPS")),
-            _ => {}
+        let differs: Vec<_> = ["log", "tree", "asked"].into_iter().zip(ours.iter().zip(&theirs)).filter(|(_, (o, t))| o != t).collect();
+        let gap = GAPS.iter().any(|(gap, _)| *gap == name);
+        let part: Vec<_> = PARTS.iter().filter(|(page, ..)| *page == name).map(|(_, part, _)| *part).collect();
+        if differs.is_empty() && (gap || !part.is_empty()) {
+            wrong.push(format!("{name}: matches now, take it from the lists above"));
+        }
+        if !gap && differs.iter().any(|(what, _)| !part.contains(what)) {
+            let differs: Vec<_> = differs.iter().map(|(what, (o, t))| format!("  {what}\n    ours   {o}\n    Chrome {t}")).collect();
+            wrong.push(format!("{name}\n{}", differs.join("\n")));
         }
     }
     assert!(wrong.is_empty(), "{} pages differ\n{}", wrong.len(), wrong.join("\n"));
@@ -239,10 +252,14 @@ fn the_pages_text_is_let_go_after_its_last_parser_script() {
 /// What is over the limit is not written, nor what comes after it, and the console says so once.
 #[test]
 fn a_document_writes_no_more_than_the_limit() {
-    let mut page = load(
+    let mut config = EngineConfig::default();
+    config.inspector.buffer = true;
+    let mut page = load_with(
         r"<body><script>document.write('<i id=a></i>'); document.write('<b id=b>' + 'x'.repeat(24 << 20)); document.write('<i id=c></i>');
           log(['a', 'b', 'c'].map((id) => !!document.getElementById(id)))</script><p id=d>",
-        &[],
+        Vec::new(),
+        4,
+        config,
     );
     assert_eq!(page.log(), "true,false,false");
     assert_eq!(page.json("!!document.getElementById('d')"), Value::from(true));

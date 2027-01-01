@@ -162,6 +162,8 @@ pub(super) struct Live {
     /// searched for: a page can have a parent with very many children.
     rest_in: HashMap<usize, Option<usize>>,
     rest_before: HashMap<usize, Option<usize>>,
+    /// The parser took it out to put it somewhere else, and nothing else may hold it in between.
+    taken: Option<Rc<Node>>,
     /// For an open element that was freed: not in any tree.
     stand_ins: HashMap<usize, Rc<Node>>,
     /// Nodes of the rest that the page does not make any more.
@@ -192,6 +194,7 @@ impl Live {
             early: Vec::new(),
             rest_in: HashMap::new(),
             rest_before: HashMap::new(),
+            taken: None,
             stand_ins: HashMap::new(),
             dropped: HashSet::new(),
             watched: false,
@@ -227,8 +230,11 @@ impl Live {
     }
 
     fn node(&mut self, id: usize) -> Rc<Node> {
-        let page = self.before.as_ref().map(|before| &before.doc);
-        if let Some(node) = self.doc.get_node(NodeId::new(id)).or_else(|| shadow_root_of(&self.doc, page?, id)) {
+        let node = match &self.before {
+            Some(before) => of_page(&self.doc, &before.doc, NodeId::new(id)),
+            None => self.doc.get_node(NodeId::new(id)),
+        };
+        if let Some(node) = node {
             return node;
         }
         let doc = &self.doc;
@@ -337,9 +343,8 @@ impl Live {
         let Some(now) = node.parent() else { return false };
         let Some(page) = self.before.as_ref().map(|before| &before.doc) else { return true };
         let Some(was) = page.get_node(NodeId::new(id)).and_then(|n| n.parent()) else { return true };
-        let was = self.doc.get_node(was.id).map(|was| self.home(was)).or_else(|| shadow_root_of(&self.doc, page, was.id.raw()));
         // No longer there: a script freed it, and has put the node where it is.
-        was.is_some_and(|was| was.id == now.id)
+        of_page(&self.doc, page, was.id).is_some_and(|was| self.home(was).id == now.id)
     }
 
     /// Whether `parent` is in the document, or in a shadow tree of it.
@@ -380,6 +385,7 @@ impl Live {
             Some(next) => parent.insert_before(node.clone(), next.clone()),
             None => parent.append_child(node.clone()),
         }
+        self.taken = None;
         if id < self.until {
             return;
         }
@@ -464,8 +470,7 @@ impl Live {
             if was.is_some_and(|was| self.dropped.contains(&was)) {
                 continue;
             }
-            let was = was.and_then(|was| self.doc.get_node(NodeId::new(was)).or_else(|| shadow_root_of(&self.doc, &before.doc, was)));
-            let was = was.map(|was| self.home(was));
+            let was = was.and_then(|was| of_page(&self.doc, &before.doc, NodeId::new(was))).map(|was| self.home(was));
             if let (Some(node), Some(was)) = (self.doc.get_node(*id), was) {
                 if is_child(&node, &was) {
                     node.remove_from_parent();
@@ -518,12 +523,19 @@ impl Live {
     }
 }
 
-/// The shadow root in `doc` that template `id` of `page` became (`shadow::attach_declarative`): the template is gone, and
-/// what the page has in it is there.
-fn shadow_root_of(doc: &Document, page: &Document, id: usize) -> Option<Rc<Node>> {
-    let template = page.get_node(NodeId::new(id))?;
-    template.get_attribute("shadowrootmode").filter(|_| template.tag_name() == Some("template"))?;
-    doc.get_node(template.parent()?.id)?.shadow_root()
+/// Node `id` of `page` in `doc`. For a template that became a shadow root (`shadow::attach_declarative`) it is that root:
+/// what the page has in the template is there. The template is out of the tree, and may be freed or not.
+fn of_page(doc: &Document, page: &Document, id: NodeId) -> Option<Rc<Node>> {
+    let node = doc.get_node(id);
+    if node.as_ref().is_some_and(|node| node.parent().is_some()) {
+        return node;
+    }
+    let root = || {
+        let template = page.get_node(id)?;
+        template.get_attribute("shadowrootmode").filter(|_| template.tag_name() == Some("template"))?;
+        doc.get_node(template.parent()?.id)?.shadow_root()
+    };
+    root().or(node)
 }
 
 fn is_child(node: &Rc<Node>, parent: &Rc<Node>) -> bool {
@@ -634,6 +646,7 @@ impl TreeSink for Live {
             self.placing.swap_remove(at);
         }
         taken.remove_from_parent();
+        self.taken = Some(taken);
     }
 
     fn reparent_children(&mut self, from: &usize, to: &usize) {

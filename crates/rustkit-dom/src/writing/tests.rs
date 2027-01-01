@@ -218,6 +218,7 @@ fn a_node_whose_parent_is_gone_stays_where_a_script_put_it() {
         page.doc.body().unwrap().first_child().unwrap().append_child(c);
         let freed = other.id;
         drop((list, other));
+        page.doc.clear_nursery();
         assert!(page.doc.get_node(freed).is_none());
         let tree = page.writes(&[written]).ends();
         assert!(tree.contains("<hr>(<li id=a>(\"b\") <li id=c>(\"d\" <b>(\"e\")))"), "{written} {tree}");
@@ -236,6 +237,19 @@ fn dump_shadow(node: &Rc<Node>) -> String {
     }
 }
 
+/// The parser takes a paragraph out of `<b>` and puts it elsewhere. Nothing else holds it in between.
+#[test]
+fn a_node_the_parser_moves_is_not_freed_on_the_way() {
+    for text in ["<div>", "<i>"] {
+        let rest = "<b>1<p id=p>2</b>3</p>4";
+        let mut page = page("<body>", rest);
+        page.doc.clear_nursery();
+        let before = page.doc.get_element_by_id("p").unwrap().id;
+        assert_eq!(page.writes(&[text]).ends(), parsed(&format!("<body><script>1</script>{text}{rest}")));
+        assert_eq!(page.doc.get_element_by_id("p").unwrap().id, before);
+    }
+}
+
 /// What the page has in a `<template shadowrootmode>` is in the shadow root, before the rest is read again and after.
 #[test]
 fn shadow_roots_of_the_page_keep_their_nodes() {
@@ -250,9 +264,16 @@ fn shadow_roots_of_the_page_keep_their_nodes() {
     let whole = |text: &str| dump_shadow(Document::parse_html_scripted(text, true).unwrap().root());
     for rest in &rests {
         for text in ["", "x", "<div>", "<b>", "<p>", "<ul><li>", "</body>", "<i><b><p>"] {
-            let mut page = page("<body>", rest);
-            page.writes(&[text]).ends();
-            assert_eq!(dump_shadow(page.doc.root()), whole(&format!("<body><script>1</script>{text}{rest}")), "{text:?} {rest}");
+            // With the templates still held by the parse, and with none.
+            for freed in [false, true] {
+                let mut page = page("<body>", rest);
+                if freed {
+                    page.doc.clear_nursery();
+                }
+                page.writes(&[text]).ends();
+                let whole = whole(&format!("<body><script>1</script>{text}{rest}"));
+                assert_eq!(dump_shadow(page.doc.root()), whole, "{freed} {text:?} {rest}");
+            }
         }
     }
     // The comment takes in the host, and what is behind the comment stands in the page.
