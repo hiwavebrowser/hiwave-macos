@@ -41,6 +41,7 @@ fn round(b: &DomBindings, i: usize) {
     let _ = b.frame_loaded(node, i % 2 == 0);
     let _ = b.frame_holds_window(node);
     let _ = b.fire_media_event(node, Some("play"), Some("{}"));
+    let _ = b.set_media_time(node, i as f64 * 0.04);
     let _ = b.mse_detach(i as u32);
     let _ = b.mse_status(i as u32, true);
     let _ = b.mse_decode_error(i as u32);

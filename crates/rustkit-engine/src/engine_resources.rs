@@ -1624,22 +1624,32 @@ impl Engine {
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
-        // A playing element's position moved with no event: pushed so its getters read
-        // it (taken before the events, which carry their own state).
-        let quiet = view.media.take_quiet_states();
-        if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
-            let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
-            for (node, state) in quiet {
-                if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
-                    debug!(?id, error = %e, "media state failed");
-                }
-            }
-            if fired > 0 {
-                inspector_glue::drain_errors(bindings, &view.inspector, "media");
-            }
-        }
+        Self::tell_media(view, id);
         self.sync_tab_audible(id);
         tick
+    }
+
+    /// The page's elements read what the media came to: the events, and what changed with none (a playing
+    /// element's position).
+    fn tell_media(view: &mut ViewState, id: EngineViewId) {
+        // Taken before the events, which carry their own state.
+        let quiet = view.media.take_quiet_updates();
+        let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) else { return };
+        let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
+        for (node, change) in quiet {
+            let told = match change {
+                media::Quiet::State(state) => bindings.fire_media_event(node, None, Some(&state)).map(|()| true),
+                media::Quiet::Position(at) => bindings.set_media_time(node, at),
+            };
+            match told {
+                Ok(true) => {}
+                Ok(false) => view.doc.media.untold(node),
+                Err(e) => debug!(?id, error = %e, "media state failed"),
+            }
+        }
+        if fired > 0 {
+            inspector_glue::drain_errors(bindings, &view.inspector, "media");
+        }
     }
 
     /// VT2: a tab playing sound keeps full-rate timers while hidden, as Chrome's does, whichever of

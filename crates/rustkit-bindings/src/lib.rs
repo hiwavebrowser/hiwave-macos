@@ -84,6 +84,8 @@ mod web_mse_tests;
 #[cfg(test)]
 mod web_mse_revision_tests;
 #[cfg(test)]
+mod media_time_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod web_beacon_tests;
@@ -695,7 +697,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseDuration", "mseErrored", "mseOpen", "mseRanges", "mseSeekable", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSourceWritten", "mediaTime", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseDuration", "mseErrored", "mseOpen", "mseRanges", "mseSeekable", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "mediaNow", "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "readWritten", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
@@ -3284,6 +3286,13 @@ impl DomBindings {
         let state = state.unwrap_or("");
         self.host_turn_with("return __rk.mediaEvent(+__a[0], __a[1] || null, __a[2] || null);", &[&node, &event, &state])?;
         Ok(())
+    }
+
+    /// Media element `node` is at `at` and nothing else of its state changed: what `currentTime` reads, without
+    /// the whole state as JSON. False where the page has no state of it.
+    pub fn set_media_time(&self, node: usize, at: f64) -> Result<bool, BindingError> {
+        let done = self.host_bookkeeping_with("return __rk.mediaTime(+__a[0], +__a[1]);", &[&node, &at])?;
+        Ok(matches!(done, JsValue::Boolean(true)))
     }
 
     /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource
