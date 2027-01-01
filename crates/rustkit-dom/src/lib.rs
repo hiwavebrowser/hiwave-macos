@@ -1013,8 +1013,10 @@ pub struct Document {
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
     /// Elements with an id that the table above gives to another (`shared_ids`).
     shared_ids: RefCell<shared_ids::SharedIds>,
-    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
+    /// Inserts into the two tables above since their freed entries were last dropped (`by_id_added`).
     by_id_since_prune: Cell<usize>,
+    /// How many entries were left then.
+    by_id_kept: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
@@ -1298,6 +1300,7 @@ impl Document {
             elements_by_id: RefCell::new(HashMap::new()),
             shared_ids: Default::default(),
             by_id_since_prune: Cell::new(0),
+            by_id_kept: Cell::new(0),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
             has_svg: Cell::new(false),
@@ -1531,25 +1534,29 @@ impl Document {
 
     /// Put `node` in the id table under `key`, whoever held it. Every insert goes through here
     /// (the tree builder's, fragments included, and a data write's), and every so often the
-    /// entries of freed elements go, amortised as `table_insert` does: a data write no longer
-    /// scans the table, which used to drop them (#1488).
+    /// entries of freed elements go (`by_id_added`), amortised as `table_insert` does: a data
+    /// write no longer scans the table, which used to drop them (#1488).
     fn by_id_put(&self, key: &str, node: &Rc<Node>) {
-        let mut by_id = self.elements_by_id.borrow_mut();
-        by_id.insert(key.to_string(), Rc::downgrade(node));
-        // Against the entries there were before these inserts, not the table's size: after a
-        // prune that keeps live entries the count starts again from 0 while the size does not, so
-        // `since >= len` would never come round again.
+        self.elements_by_id.borrow_mut().insert(key.to_string(), Rc::downgrade(node));
+        self.by_id_added();
+    }
+
+    /// An entry went into the id table or into `shared_ids`. Once there were as many as the last
+    /// prune left, the entries whose element is gone are dropped.
+    fn by_id_added(&self) {
         let since = self.by_id_since_prune.get() + 1;
-        if since >= by_id.len().saturating_sub(since).max(1024) {
-            by_id.retain(|_, w| {
-                #[cfg(test)]
-                BY_ID_VISITS.with(|v| v.set(v.get() + 1));
-                w.strong_count() > 0
-            });
-            self.by_id_since_prune.set(0);
-        } else {
+        if since < self.by_id_kept.get().max(1024) {
             self.by_id_since_prune.set(since);
+            return;
         }
+        let mut by_id = self.elements_by_id.borrow_mut();
+        by_id.retain(|_, w| {
+            #[cfg(test)]
+            BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+            w.strong_count() > 0
+        });
+        self.by_id_kept.set(by_id.len() + self.prune_shared_ids());
+        self.by_id_since_prune.set(0);
     }
 
     /// A `<video>` or `<audio>` made with a `muted` attribute is muted by default.

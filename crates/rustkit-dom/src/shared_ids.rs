@@ -14,19 +14,38 @@ const FEW: usize = 16;
 impl Document {
     /// `node` has the id `key`, and the id table does not say so.
     pub(crate) fn note_shared_id(&self, key: &str, node: &Rc<Node>) {
-        let mut shared = self.shared_ids.borrow_mut();
-        let Some(others) = shared.get_mut(key) else {
-            shared.insert(key.to_string(), HashSet::from([node.id]));
-            return;
+        let added = {
+            let mut shared = self.shared_ids.borrow_mut();
+            match shared.get_mut(key) {
+                None => shared.insert(key.to_string(), HashSet::from([node.id])).is_none(),
+                Some(others) if others.contains(&node.id) => false,
+                Some(others) => {
+                    // A look-up goes through all of them, so here the old ones go each time the list has doubled.
+                    if others.len() >= FEW && others.len().is_power_of_two() {
+                        others.retain(|id| self.still_has_id(*id, key));
+                    }
+                    others.insert(node.id)
+                }
+            }
         };
-        if others.contains(&node.id) {
-            return;
+        if added {
+            self.by_id_added();
         }
-        // Those that are gone or have another id by now, each time the list has doubled.
-        if others.len() >= FEW && others.len().is_power_of_two() {
-            others.retain(|id| self.get_node(*id).is_some_and(|n| n.get_attribute("id") == Some(key)));
-        }
-        others.insert(node.id);
+    }
+
+    fn still_has_id(&self, node: NodeId, key: &str) -> bool {
+        self.get_node(node).is_some_and(|n| n.get_attribute("id") == Some(key))
+    }
+
+    /// Drops the elements that are gone or have another id by now. Returns how many are left.
+    pub(crate) fn prune_shared_ids(&self) -> usize {
+        let mut left = 0;
+        self.shared_ids.borrow_mut().retain(|key, others| {
+            others.retain(|id| self.still_has_id(*id, key));
+            left += others.len();
+            !others.is_empty()
+        });
+        left
     }
 
     /// The first element of the document's tree with the id `key` (DOM §4.2.4), shadow trees left out. `None`
@@ -92,6 +111,36 @@ fn first_under(node: &Rc<Node>, key: &str) -> Option<Rc<Node>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noted(doc: &Document) -> usize {
+        doc.shared_ids.borrow().values().map(HashSet::len).sum()
+    }
+
+    /// Copies with ids of their own leave nothing behind once they are gone, and what is still there stays noted.
+    #[test]
+    fn freed_copies_leave_the_note_of_shared_ids() {
+        let doc = Document::parse_html("<body><i id=x></i><b id=x></b></body>").expect("html");
+        for i in 0..6_000 {
+            drop(doc.parse_fragment(&format!("<p id=item-{i}></p><p id=item-{i}></p>"), "div").expect("fragment"));
+            if i % 100 == 99 {
+                doc.clear_nursery();
+            }
+        }
+        assert!(noted(&doc) < 1_100, "{} elements noted", noted(&doc));
+        assert!(doc.elements_by_id.borrow().len() < 1_100);
+        assert_eq!(doc.first_element_with_id("x").and_then(|n| n.tag_name().map(str::to_string)).as_deref(), Some("i"));
+        doc.get_element_by_id("x").expect("i").remove_from_parent();
+        assert_eq!(doc.first_element_with_id("x").and_then(|n| n.tag_name().map(str::to_string)).as_deref(), Some("b"));
+    }
+
+    /// Many elements with one id, all in the document: the note is not gone through at each new one.
+    #[test]
+    fn an_id_on_every_element_is_noted_in_few_passes() {
+        let items: String = (0..5_000).map(|_| "<p id=x></p>").collect();
+        let doc = Document::parse_html(&format!("<body>{items}</body>")).expect("html");
+        assert_eq!(noted(&doc), 4_999);
+        assert!(doc.by_id_kept.get() >= 1_024);
+    }
 
     /// An id is looked for in the tree that asks: the same one may be in the document and in a shadow tree.
     #[test]
