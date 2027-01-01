@@ -24,9 +24,9 @@ pub use output::Cut;
 #[cfg(target_os = "macos")]
 mod output {
     use super::batch_len;
-    use crate::audio_sync::{cm_time, AacOutput};
+    use crate::audio_sync::AacOutput;
     use crate::mse::CodedFrame;
-    use crate::vt::{block_buffer, VtError};
+    use crate::vt::{block_buffer, cm_time, VtError};
     use objc2_core_audio_types::AudioStreamPacketDescription;
     use objc2_core_foundation::CFRetained;
     use objc2_core_media::{CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMSampleBuffer};
