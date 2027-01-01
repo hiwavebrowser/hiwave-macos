@@ -198,8 +198,7 @@ async fn pump_with(
             break;
         }
         if let Some((policy, loader)) = live {
-            let commands = bindings.take_socket_commands();
-            HANDED_SOCKETS.with(|sockets| web_sockets::run_commands(commands, policy, loader, inspector, &mut sockets.borrow_mut()));
+            HANDED_SOCKETS.with(|sockets| web_sockets::run_commands(bindings, policy, loader, inspector, &mut sockets.borrow_mut()));
         }
         let Ok(requests) = catch_unwind(AssertUnwindSafe(|| bindings.take_net_requests())) else {
             out.poisoned = true;

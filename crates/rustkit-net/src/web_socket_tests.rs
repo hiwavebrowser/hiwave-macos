@@ -129,7 +129,7 @@ fn start(policy: &Arc<FetchPolicy>, loader: &Arc<ResourceLoader>, url: Url) -> (
     let tell = told.clone();
     let (handle, connection) = policy.clone().start_web_socket(
         loader.clone(),
-        WebSocketRequest { url, protocols: Vec::new() },
+        WebSocketRequest { url, protocols: Vec::new(), metas: Default::default() },
         Arc::new(|| {}),
         move |how| *tell.lock().unwrap() = Some(how.map_err(Clone::clone)),
     );

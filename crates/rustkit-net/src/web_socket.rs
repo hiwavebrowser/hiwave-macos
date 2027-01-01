@@ -36,6 +36,8 @@ pub struct WebSocketRequest {
     /// `ws:` or `wss:`, no fragment.
     pub url: Url,
     pub protocols: Vec<String>,
+    /// What the policies of the page's `<meta>`s say when it asks, beside those the page began with.
+    pub metas: ConnectSrc,
 }
 
 /// A page's sockets, as its policy counts them.
@@ -217,6 +219,9 @@ impl FetchPolicy {
 
     async fn open_web_socket(&self, loader: &ResourceLoader, request: &WebSocketRequest) -> Result<Opened, Denial> {
         let target = self.check_web_socket(&request.url)?;
+        if !request.metas.allows(&self.page_url, &request.url) {
+            return Err(Denial::Csp);
+        }
         if !self.take_request_token() {
             return Err(Denial::BudgetExhausted);
         }

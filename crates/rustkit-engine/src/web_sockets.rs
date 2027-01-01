@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 
-use rustkit_bindings::{SocketCommand, SocketItem};
+use rustkit_bindings::{DomBindings, SocketCommand, SocketItem};
 use rustkit_net::policy::FetchPolicy;
-use rustkit_net::web_socket::{Command, Handle, Incoming, WebSocketRequest};
+use rustkit_net::web_socket::{Command, ConnectSrc, Handle, Incoming, WebSocketRequest};
 use rustkit_net::ResourceLoader;
 use url::Url;
 
@@ -29,7 +29,7 @@ pub(crate) struct Socket {
 
 /// Do what the page asked of its sockets.
 pub(crate) fn run_commands(
-    commands: Vec<SocketCommand>,
+    bindings: &DomBindings,
     policy: &Arc<FetchPolicy>,
     loader: &Arc<ResourceLoader>,
     inspector: &Arc<Inspector>,
@@ -40,12 +40,15 @@ pub(crate) fn run_commands(
             socket.handle.command(command);
         }
     };
-    for command in commands {
+    for command in bindings.take_socket_commands() {
         match command {
             SocketCommand::Open { id, url, protocols } => {
                 // The page side made it with `URL`: it parses.
                 let Ok(url) = Url::parse(&url) else { continue };
-                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols }, policy, loader, inspector) });
+                // A script may have put in more of them since the page began.
+                let metas = bindings.document().map(|document| document.meta_policies()).unwrap_or_default();
+                let metas = ConnectSrc::new(metas.iter().map(String::as_str));
+                sockets.push(Socket { id, handle: open(WebSocketRequest { url, protocols, metas }, policy, loader, inspector) });
             }
             SocketCommand::Text { id, text } => tell(sockets, id, Command::Text(text)),
             SocketCommand::Binary { id, bytes } => tell(sockets, id, Command::Binary(bytes)),
@@ -130,13 +133,8 @@ fn item_of(incoming: Incoming) -> SocketItem {
 }
 
 /// What this page's document may connect to: its `Content-Security-Policy` headers, then the
-/// `<meta http-equiv>`s its markup had.
-pub(crate) fn connect_src(headers: &[String], document: Option<&rustkit_dom::Document>) -> rustkit_net::web_socket::ConnectSrc {
-    let metas: Vec<String> = document
-        .into_iter()
-        .flat_map(|document| document.get_elements_by_tag_name("meta"))
-        .filter(|meta| meta.get_attribute("http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("content-security-policy")))
-        .filter_map(|meta| meta.get_attribute("content").map(|v| v.to_string()))
-        .collect();
-    rustkit_net::web_socket::ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str)).of_response(headers)
+/// `<meta http-equiv>`s in the head of its markup.
+pub(crate) fn connect_src(headers: &[String], document: Option<&rustkit_dom::Document>) -> ConnectSrc {
+    let metas = document.map(rustkit_dom::Document::meta_policies).unwrap_or_default();
+    ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str)).of_response(headers)
 }

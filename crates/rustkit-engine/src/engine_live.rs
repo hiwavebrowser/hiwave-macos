@@ -1703,7 +1703,7 @@ impl Engine {
         if let Some(policy) = policy {
             // Start what the page has asked for since the last turn. No turn
             // waits for an answer: this thread is the window's.
-            web_sockets::run_commands(bindings.take_socket_commands(), &policy, &loader, &inspector, sockets);
+            web_sockets::run_commands(bindings, &policy, &loader, &inspector, sockets);
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
                 Ok(requests) => {
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
@@ -1811,7 +1811,7 @@ impl Engine {
             }
             out.requests += heard;
             // What the listeners and the handlers of this turn sent leaves now.
-            web_sockets::run_commands(bindings.take_socket_commands(), &policy, &loader, &inspector, sockets);
+            web_sockets::run_commands(bindings, &policy, &loader, &inspector, sockets);
             out.in_flight = live_requests.len();
             // A fetch queued while a response was delivered (a beacon in
             // the same task as `location.href` or `link.click()`) is not
