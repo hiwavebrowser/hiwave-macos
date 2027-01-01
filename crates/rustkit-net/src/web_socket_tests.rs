@@ -65,6 +65,9 @@ fn every_policy_must_allow_and_default_src_stands_in() {
     assert!(allows(&["script-src 'none'; upgrade-insecure-requests"]));
     assert!(!allows(&["default-src 'self'"]));
     assert!(allows(&["default-src 'none'; connect-src wss:"]));
+    // Another character takes its directive away, not the others of its policy.
+    assert!(!allows(&["connect-src 'self'; report-uri /\u{fffd}"]));
+    assert!(allows(&["connect-src 'self' \u{fffd}"]));
     assert!(!allows(&["connect-src wss:", "connect-src 'self'"]));
     assert!(!allows(&["connect-src wss:, connect-src 'self'"]));
     assert!(!allows(&["connect-src"]));

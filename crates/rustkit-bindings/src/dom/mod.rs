@@ -38,7 +38,7 @@ mod typed_email;
 mod types;
 mod written;
 
-pub use dirty_reach::{inline_size_change, paint_property_reads, var_use_reads};
+pub use dirty_reach::{inline_size_change, inline_style_changes, paint_property_reads, var_use_reads};
 pub use host::INDETERMINATE_KEY_BIT;
 pub use types::{
     AnimatedStyles, BoxGeometry, ComputedLines, ControlWrites, CssAnimationControl,
@@ -47,7 +47,7 @@ pub use types::{
     TextRects,
 };
 
-pub(crate) use host::{DomHost, SharedDomHost};
+pub(crate) use host::{DomHost, FrameAttributes, SharedDomHost};
 pub(crate) use host_fns::install;
 pub(crate) use types::PendingGeometry;
 pub use written::{WrittenScript, MAX_WRITTEN_BYTES, MAX_WRITTEN_SCRIPTS};

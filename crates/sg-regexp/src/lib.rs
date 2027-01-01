@@ -15,12 +15,22 @@ pub trait Matcher: Sized {
     /// `source` has passed [`check`] with these flags.
     fn compile(source: &[u16], flags: Flags) -> Result<Self, Refused>;
 
-    /// The first match from unit `start` of `text` on, or the one exactly there with `y`. The captures are in `memory`.
-    /// `poll` is asked every few thousand steps whether to end.
+    /// [`Matcher::find_as`] as the flag `y` says.
     fn find(
         &self,
         text: Text<'_>,
         start: usize,
+        memory: &mut Memory,
+        poll: &dyn Fn() -> bool,
+    ) -> Result<Option<Range<usize>>, Stopped>;
+
+    /// The first match from unit `start` of `text` on, or with `sticky` the one exactly there, whatever the flags say. The
+    /// captures are in `memory`. `poll` is asked every few thousand steps whether to end.
+    fn find_as(
+        &self,
+        text: Text<'_>,
+        start: usize,
+        sticky: bool,
         memory: &mut Memory,
         poll: &dyn Fn() -> bool,
     ) -> Result<Option<Range<usize>>, Stopped>;
@@ -60,6 +70,17 @@ impl Matcher for Compiled {
         memory: &mut Memory,
         poll: &dyn Fn() -> bool,
     ) -> Result<Option<Range<usize>>, Stopped> {
-        self.regex.find_in(text, start, self.flags.sticky(), memory, poll)
+        self.find_as(text, start, self.flags.sticky(), memory, poll)
+    }
+
+    fn find_as(
+        &self,
+        text: Text<'_>,
+        start: usize,
+        sticky: bool,
+        memory: &mut Memory,
+        poll: &dyn Fn() -> bool,
+    ) -> Result<Option<Range<usize>>, Stopped> {
+        self.regex.find_in(text, start, sticky, memory, poll)
     }
 }

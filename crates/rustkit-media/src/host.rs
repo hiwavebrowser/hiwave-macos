@@ -214,21 +214,21 @@ impl VideoFrames {
 
 /// Bounded recycled pixel-buffer pool so 30-60 fps video decode does not repeatedly
 /// `mmap`/`munmap` 8-33 MiB RGBA/BGRA buffers on every frame. Holds at most 4 buffers
-/// of the active frame byte length and is cleared when all video elements detach.
+/// of the active frame byte length and 128 MiB, and is cleared when all video elements detach.
 static FRAME_BUFFER_POOL: std::sync::LazyLock<Mutex<Vec<Vec<u8>>>> =
     std::sync::LazyLock::new(Default::default);
 const MAX_POOLED_FRAME_BUFFERS: usize = 4;
+const MAX_POOLED_FRAME_BYTES: usize = 128 * 1024 * 1024;
 
-/// Acquire a recycled `Vec<u8>` of exact length `len` (or allocate one if the pool has none).
+/// An empty buffer with room for `len` bytes: a recycled one, or a new one if the pool has none. Not
+/// filled with zeros, as the copy of a picture writes every byte.
 pub fn take_frame_buffer(len: usize) -> Vec<u8> {
     if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
         if let Some(pos) = pool.iter().position(|b| b.capacity() >= len && b.capacity() <= len.saturating_mul(2)) {
-            let mut buf = pool.swap_remove(pos);
-            buf.resize(len, 0);
-            return buf;
+            return pool.swap_remove(pos);
         }
     }
-    vec![0u8; len]
+    Vec::with_capacity(len)
 }
 
 /// Return a finished video pixel buffer to the pool for reuse on the next decoded frame.
@@ -240,7 +240,7 @@ pub fn recycle_frame_buffer(mut buf: Vec<u8>) {
         // Keep only buffers matching the active frame size so resolution switches don't retain stale slabs.
         let cap = buf.capacity();
         pool.retain(|b| b.capacity() == cap);
-        if pool.len() < MAX_POOLED_FRAME_BUFFERS {
+        if pool.len() < MAX_POOLED_FRAME_BUFFERS && (pool.len() + 1).saturating_mul(cap) <= MAX_POOLED_FRAME_BYTES {
             buf.clear();
             pool.push(buf);
         }
@@ -262,12 +262,11 @@ pub fn copy_bgra_tight(bgra: &[u8], width: usize, height: usize, stride: usize) 
     let total = row_bytes * height;
     let mut out = take_frame_buffer(total);
     if stride == row_bytes {
-        out.copy_from_slice(&bgra[..total]);
+        out.extend_from_slice(&bgra[..total]);
         return out;
     }
-    for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
-        let src_row = &bgra[y * stride..y * stride + row_bytes];
-        dst_row.copy_from_slice(src_row);
+    for y in 0..height {
+        out.extend_from_slice(&bgra[y * stride..y * stride + row_bytes]);
     }
     out
 }
@@ -293,16 +292,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_buffer_pool_reuses_and_clears_buffers() {
+    fn a_picture_is_copied_into_the_memory_of_an_earlier_one() {
         clear_frame_buffer_pool();
-        let len = 128 * 1024;
-        let buf = take_frame_buffer(len);
-        let ptr = buf.as_ptr();
-        recycle_frame_buffer(buf);
-        let reused = take_frame_buffer(len);
-        assert_eq!(reused.len(), len);
-        assert_eq!(reused.as_ptr(), ptr, "pooled video frame buffer should reuse allocation");
-        recycle_frame_buffer(reused);
+        for stride in [256 * 4, 256 * 4 + 64] {
+            let (old, new) = (vec![0x5a; stride * 128], vec![0xa5; stride * 128]);
+            let first = copy_bgra_tight(&old, 256, 128, stride);
+            let at = first.as_ptr();
+            recycle_frame_buffer(first);
+            let empty = take_frame_buffer(256 * 128 * 4);
+            assert!(empty.is_empty(), "it was filled for nothing");
+            recycle_frame_buffer(empty);
+            let second = copy_bgra_tight(&new, 256, 128, stride);
+            assert_eq!(second.as_ptr(), at, "new memory");
+            assert_eq!(second, vec![0xa5; 256 * 128 * 4]);
+            recycle_frame_buffer(second);
+        }
+        // Few of the big ones, and none beyond the limit.
+        for size in [50 * 1024 * 1024, MAX_POOLED_FRAME_BYTES + 1] {
+            for _ in 0..4 {
+                recycle_frame_buffer(Vec::with_capacity(size));
+                let held: usize = FRAME_BUFFER_POOL.lock().unwrap().iter().map(Vec::capacity).sum();
+                assert!(held <= MAX_POOLED_FRAME_BYTES, "{held}");
+            }
+        }
         clear_frame_buffer_pool();
     }
 

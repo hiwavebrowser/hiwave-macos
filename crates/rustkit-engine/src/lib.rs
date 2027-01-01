@@ -110,6 +110,8 @@ pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod load_schedule;
+mod frame_checks;
+use frame_checks::FrameAnswer;
 mod svg_computed;
 mod media;
 mod console_log;
@@ -159,6 +161,11 @@ mod validity_bubble_tests;
 #[path = "tests/select_popup_overlay_tests.rs"]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod has_reach;
+mod forced_read_log;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/has_reach_tests.rs"]
+mod has_reach_tests;
 mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
@@ -406,6 +413,9 @@ mod script_net_body_size_tests;
 #[path = "tests/frame_size_tests.rs"]
 mod frame_size_tests;
 #[cfg(test)]
+#[path = "tests/frame_load_tests.rs"]
+mod frame_load_tests;
+#[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
 #[cfg(test)]
@@ -507,6 +517,9 @@ use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/load_cancel_tests.rs"]
 mod load_cancel_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/requests_go_on_tests.rs"]
+mod requests_go_on_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/load_turns_tests.rs"]
 mod load_turns_tests;
@@ -1501,6 +1514,9 @@ mod ancestor_attribute_tests;
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
 #[cfg(test)]
+#[path = "tests/query_escape_tests.rs"]
+mod query_escape_tests;
+#[cfg(test)]
 #[path = "tests/query_syntax_tests.rs"]
 mod query_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2444,6 +2460,9 @@ struct DocState {
     /// requests and the live loop's go through the same one, so its request
     /// counters cover both.
     script_policy: Option<Arc<FetchPolicy>>,
+    /// What the policies of a frame's document say of the frames in it, without its `<meta>`s
+    /// (`Engine::frame_src`). `None`: a page, whose own are with its `script_policy`.
+    frame_src: Option<Arc<rustkit_net::FrameSrc>>,
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
@@ -3744,11 +3763,6 @@ pub struct LivePump {
     pub next_timer_exact_us: Option<u64>,
 }
 
-/// The bindings of view `id`'s document (the drain's `parent_of`, outside it).
-fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-    engine.views.get(&id).and_then(|v| v.doc.live_bindings())
-}
-
 /// How many frames deep a page may nest (JETSTREAM-IFRAME-SYNC phase 2a: a
 /// frame's own frames are browsing contexts, so a chain must stop). JetStream
 /// needs 2, Speedometer 1. A stated deviation from Chrome, which caps the
@@ -4622,6 +4636,7 @@ impl Engine {
                 stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
+                frame_src: None,
                 live_requests: Vec::new(),
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),

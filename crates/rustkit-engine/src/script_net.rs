@@ -346,34 +346,14 @@ pub(crate) type LiveFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// A script request that is out: its id and, in the end, its outcome.
 pub(crate) type LiveRequest = LiveFuture<(u64, NetDelivery)>;
 
-/// Number of `rustkit-net` worker threads for live script requests, subresources, and media (T8).
-fn net_worker_count() -> usize {
-    std::thread::available_parallelism()
-        .map_or(2, |n| n.get().clamp(2, 4))
-}
-
-/// The process's network runtime (T7): `rustkit-net` workers that run live script requests,
-/// subresources, and media range fetches while the page thread is busy. Built on first use and
-/// stored directly in a static `OnceLock` (no extra parked keeper OS thread).
+/// The process's network runtime ([`rustkit_http::network`]) for the page's own work on it: live script
+/// requests, subresources and media range fetches, while the page thread is busy.
 fn net_runtime() -> Option<&'static tokio::runtime::Handle> {
-    static NET: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
     #[cfg(test)]
     if PAGE_POLLED.with(std::cell::Cell::get) {
         return None;
     }
-    NET.get_or_init(|| {
-        let mut builder = tokio::runtime::Builder::new_multi_thread();
-        builder
-            .worker_threads(net_worker_count())
-            .thread_name("rustkit-net");
-        builder
-            .enable_all()
-            .build()
-            .map_err(|e| tracing::warn!(error = %e, "network runtime not built; the page polls its requests"))
-            .ok()
-    })
-    .as_ref()
-    .map(tokio::runtime::Runtime::handle)
+    rustkit_http::network::runtime()
 }
 
 /// A task on the network runtime, aborted when its page side is dropped (a

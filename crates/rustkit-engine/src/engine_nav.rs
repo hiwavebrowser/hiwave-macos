@@ -959,12 +959,8 @@ impl Engine {
             .and_then(|v| v.to_str().ok())
             .and_then(ReferrerPolicy::parse_header);
 
-        let csp_headers: Vec<String> = response
-            .headers
-            .get_all("content-security-policy")
-            .iter()
-            .filter_map(|v| v.to_str().ok().map(str::to_string))
-            .collect();
+        let csp_headers: Vec<String> =
+            frame_checks::values(&response.headers, "content-security-policy").into_iter().map(Cow::into_owned).collect();
 
         // A 204 or 205 aborts the navigation (HTML, "process a navigate
         // response"): the document on screen stays and keeps running. It
