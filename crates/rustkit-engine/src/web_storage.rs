@@ -959,7 +959,6 @@ mod tests {
     }
 
     #[test]
-        #[test]
     fn a_read_begun_before_a_clear_of_all_site_data_does_not_bring_values_back() {
         let disk = Arc::new(FakeDisk { saved: vec![("token".into(), "old".into())], ..Default::default() });
         let shared = store_on(disk.clone());
