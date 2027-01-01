@@ -10,8 +10,6 @@ use super::*;
 use rustkit_net::frame_policy::{frame_embedding, FrameEmbedding};
 use rustkit_net::security::Origin;
 use rustkit_net::FrameSrc;
-use std::borrow::Cow;
-use std::sync::Arc;
 
 /// The iframe's own referrer policy (`None`: the page's holds). Chrome knows the four old names too, and trims nothing.
 fn referrer_policy(attribute: &str) -> Option<ReferrerPolicy> {
