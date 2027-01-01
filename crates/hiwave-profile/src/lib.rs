@@ -605,7 +605,7 @@ impl Store {
                     .map_err(|e| e.to_string())?;
                 }
                 CookieChange::Remove(CookieKey { name, domain, path }) => {
-                    tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![Name(&name), domain, path])
+                    tx.execute("DELETE FROM cookies WHERE name = ?1 AND domain = ?2 AND path = ?3", params![Name(name), domain, path])
                         .map_err(|e| e.to_string())?;
                 }
             }
