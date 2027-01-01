@@ -76,7 +76,11 @@ fn places_within(open_files: Option<u64>) -> usize {
 
 /// The `connect-src` of every policy a page came with (`default-src` where a policy has none).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ConnectSrc(Vec<Vec<String>>);
+pub struct ConnectSrc {
+    sources: Vec<Vec<String>>,
+    /// The policies of the page's response, whole: [`FetchPolicy::response_policies`].
+    response: Vec<String>,
+}
 
 impl ConnectSrc {
     /// `policies`: the values of the page's `Content-Security-Policy` headers and `<meta>`s.
@@ -91,12 +95,18 @@ impl ConnectSrc {
             };
             find("connect-src").or_else(|| find("default-src"))
         });
-        ConnectSrc(lists.collect())
+        ConnectSrc { sources: lists.collect(), response: Vec::new() }
+    }
+
+    /// Keeps the values of the page's `Content-Security-Policy` headers, for what else asks them.
+    pub fn of_response(mut self, headers: &[String]) -> Self {
+        self.response = headers.to_vec();
+        self
     }
 
     /// Whether each policy has a source that matches `url` (`ws:` or `wss:`), for a page at `page`.
     pub fn allows(&self, page: &Url, url: &Url) -> bool {
-        self.0.iter().all(|sources| sources.iter().any(|source| matches_socket(source, page, url)))
+        self.sources.iter().all(|sources| sources.iter().any(|source| matches_socket(source, page, url)))
     }
 }
 
@@ -182,6 +192,11 @@ impl FetchPolicy {
     pub fn with_connect_src(mut self, connect_src: ConnectSrc) -> Self {
         self.connect_src = connect_src;
         self
+    }
+
+    /// The values of the page's `Content-Security-Policy` headers.
+    pub fn response_policies(&self) -> &[String] {
+        &self.connect_src.response
     }
 
     /// What can be told before any of it reaches the network. The http(s) URL the socket goes by.

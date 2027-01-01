@@ -1,8 +1,9 @@
 //! `frame_policy::frame_embedding` against Chrome for Testing 148's answers
-//! (`tools/parity_oracle/frame_embed_policy_cases.json`). Run by
+//! (`tools/parity_oracle/frame_embed_policy_cases.json`), and `FrameSrc` against
+//! its answers in `frame_src_cases.json`. Run by
 //! `cargo test -p rustkit-net --lib`.
 
-use crate::frame_policy::{frame_embedding, FrameEmbedding};
+use crate::frame_policy::{frame_embedding, FrameEmbedding, FrameSrc};
 use crate::security::Origin;
 use url::Url;
 
@@ -147,4 +148,46 @@ fn the_parent_and_every_document_above_it_must_match() {
     assert!(!frame_embedding(&c, &b, &[a.clone()], &policy, &[]).is_allowed());
     assert!(!frame_embedding(&c, &a, &[b.clone()], &policy, &[]).is_allowed());
     assert!(frame_embedding(&c, &b, &[b.clone()], &policy, &[]).is_allowed());
+}
+
+/// Every `frame-src` source against every URL, from three pages, as Chrome 148 answers.
+#[test]
+fn every_frame_src_source_matches_what_it_does_in_chrome() {
+    let file: serde_json::Value = serde_json::from_str(include_str!("../../../tools/parity_oracle/frame_src_cases.json")).unwrap();
+    assert_eq!(file["chrome"], "148.0.7778.216");
+    let urls: Vec<Url> = file["urls"].as_array().unwrap().iter().map(|u| Url::parse(u.as_str().unwrap()).unwrap()).collect();
+    let rows = file["rows"].as_array().unwrap();
+    assert!(rows.len() >= 190, "the file has its rows ({})", rows.len());
+    let mut wrong = Vec::new();
+    for row in rows {
+        let (page, source, chrome) = (row[0].as_str().unwrap(), row[1].as_str().unwrap(), row[2].as_str().unwrap());
+        let policies = FrameSrc::new(&Url::parse(page).unwrap(), [format!("frame-src {source}").as_str()]);
+        for (url, chrome) in urls.iter().zip(chrome.chars()) {
+            if policies.allows(url, false) != (chrome == '1') {
+                wrong.push(format!("{page} `{source}` {url}: Chrome {chrome}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} answers differ from Chrome 148:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Which directive is asked, several policies, a redirect's path, and what makes no request. The pages of
+/// `frame_load_cases.json` have the same in the engine.
+#[test]
+fn a_page_s_policies_are_all_asked_by_their_first_directive() {
+    let page = Url::parse("http://a.test/").unwrap();
+    let file = Url::parse("http://a.test/f.html").unwrap();
+    let allows = |policies: &[&str]| FrameSrc::new(&page, policies.iter().copied()).allows(&file, false);
+    for shown in [&[][..], &["img-src x"], &["child-src 'none'; frame-src 'self'"], &["default-src 'none'; child-src 'self'"], &["frame-src 'self'; frame-src 'none'"], &["frame-src \u{e9}"]] {
+        assert!(allows(shown), "{shown:?}");
+    }
+    for refused in [&["frame-src"][..], &["default-src 'none'"], &["child-src 'none'; default-src *"], &["frame-src 'self'", "frame-src 'none'"], &["frame-src 'self', default-src 'none'"]] {
+        assert!(!allows(refused), "{refused:?}");
+    }
+    let one_file = FrameSrc::new(&page, ["frame-src a.test/other.html"]);
+    assert!(!one_file.allows(&file, false) && one_file.allows(&file, true));
+    assert!(!one_file.allows(&Url::parse("http://b.test/other.html").unwrap(), true));
+    assert!(FrameSrc::new(&page, ["frame-src 'none'"]).allows(&Url::parse("about:blank").unwrap(), false));
+    let with_meta = FrameSrc::new(&page, ["frame-src 'self'"]).and(["frame-src 'none'"]);
+    assert!(!with_meta.allows(&file, false));
 }

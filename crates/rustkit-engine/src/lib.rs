@@ -110,6 +110,8 @@ pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod load_schedule;
+mod frame_checks;
+use frame_checks::FrameAnswer;
 mod svg_computed;
 mod media;
 mod console_log;
@@ -2441,6 +2443,9 @@ struct DocState {
     /// requests and the live loop's go through the same one, so its request
     /// counters cover both.
     script_policy: Option<Arc<FetchPolicy>>,
+    /// What the policies of a frame's document say of the frames in it, without its `<meta>`s
+    /// (`Engine::frame_src`). `None`: a page, whose own are with its `script_policy`.
+    frame_src: Option<Arc<rustkit_net::FrameSrc>>,
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
@@ -3826,11 +3831,6 @@ pub struct LivePump {
     pub next_timer_exact_us: Option<u64>,
 }
 
-/// The bindings of view `id`'s document (the drain's `parent_of`, outside it).
-fn parent_of_view(engine: &Engine, id: EngineViewId) -> Option<&DomBindings> {
-    engine.views.get(&id).and_then(|v| v.doc.live_bindings())
-}
-
 /// How many frames deep a page may nest (JETSTREAM-IFRAME-SYNC phase 2a: a
 /// frame's own frames are browsing contexts, so a chain must stop). JetStream
 /// needs 2, Speedometer 1. A stated deviation from Chrome, which caps the
@@ -4704,6 +4704,7 @@ impl Engine {
                 stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
+                frame_src: None,
                 live_requests: Vec::new(),
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),

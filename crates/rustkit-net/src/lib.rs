@@ -32,6 +32,7 @@ pub mod download_name;
 pub mod encoding;
 pub mod fetch_metadata;
 pub mod frame_policy;
+pub use frame_policy::FrameSrc;
 #[cfg(test)]
 mod frame_policy_tests;
 pub mod har;
@@ -168,12 +169,22 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }))
 }
 
+/// Whether the page's `frame-src` lets a frame ask for `url`.
+fn admit_frame(request: &Request, url: &Url, redirected: bool) -> Result<(), NetError> {
+    if request.frame_src.as_ref().is_none_or(|policies| policies.allows(url, redirected)) {
+        return Ok(());
+    }
+    warn!(url = %url_for_log(url), "Refused by the page's frame-src");
+    Err(NetError::FrameSrc)
+}
+
 /// Whether the request may go out at all, and to which URL. Every request of a page passes here, whoever makes it.
 fn admit(request: &mut Request) -> Result<(), NetError> {
     // The replay proxy's leg of a request that passed; a navigation, which has no document over it.
     if request.is_replay_proxied || request.destination == RequestDestination::Document {
         return Ok(());
     }
+    admit_frame(request, &request.url, false)?;
     let document = match &request.container {
         Container::Unstated => {
             warn!(url = %origin_for_log(&request.url), destination = ?request.destination, "A request with no container stated");
@@ -203,6 +214,7 @@ fn admit(request: &mut Request) -> Result<(), NetError> {
 
 /// Whether a redirect of the request may lead to `next`.
 fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
+    admit_frame(request, next, true)?;
     let Container::Document(Some(document)) = &request.container else { return Ok(()) };
     match mixed_content(document, next, request.destination, true) {
         MixedContent::Blocked => {
@@ -320,6 +332,10 @@ pub enum NetError {
     #[error("Mixed content")]
     MixedContent,
 
+    /// The page's policies do not let a frame show the URL ([`Request::frame_src`]).
+    #[error("Refused by the page's frame-src")]
+    FrameSrc,
+
     /// The request does not say what holds the thing it loads ([`Request::container`]).
     #[error("A request with no container stated")]
     NoContainer,
@@ -434,6 +450,8 @@ pub struct Request {
     /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
     /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
     pub blob: Option<(Bytes, String)>,
+    /// A frame's document: what the policies of the document it is in say of it and of every redirect.
+    pub frame_src: Option<Arc<FrameSrc>>,
     /// Who asks, for `SameSite` cookies. Apart from `referrer`, which a page may hide. A request that does not
     /// say sends and keeps only `SameSite=None` cookies.
     pub cookie_site: CookieSite,
@@ -460,6 +478,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            frame_src: None,
             cookie_site: CookieSite::Unstated,
         }
     }
@@ -490,6 +509,7 @@ impl Request {
             user_activation: false,
             cache_site: None,
             blob: None,
+            frame_src: None,
             cookie_site: CookieSite::Unstated,
         }
     }

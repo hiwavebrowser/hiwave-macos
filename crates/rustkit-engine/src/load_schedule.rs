@@ -440,10 +440,10 @@ impl Engine {
         ancestry: &[Option<Url>],
         page_url: Option<&Url>,
         referrer: &SubresourceReferrer,
-        max_depth: usize,
+        frame_src: &Arc<rustkit_net::FrameSrc>,
     ) -> HashMap<usize, Result<rustkit_net::Response, rustkit_net::NetError>> {
         let mut prefetched = HashMap::new();
-        if requests.len() <= 1 || ancestry.len() > max_depth {
+        if requests.len() <= 1 || ancestry.len() > MAX_FRAME_DEPTH {
             return prefetched;
         }
         let unfragmented = |u: &Url| {
@@ -469,9 +469,7 @@ impl Engine {
             if ancestry.iter().flatten().filter(|u| unfragmented(u) == wanted).count() >= 2 {
                 continue;
             }
-            let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
-            asked.cache_site =
-                rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+            let asked = frame_checks::document_request(referrer, req, &target, frame_src);
             let loader = self.loader.clone();
             let node = req.node;
             to_fetch.push(async move {
