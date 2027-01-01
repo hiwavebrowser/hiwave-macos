@@ -3620,7 +3620,7 @@ impl DomBindings {
                 call(&area, &op, text(2), text(3))
             }),
         )?;
-        runtime.evaluate_with_host(WEB_STORAGE_JS)?;
+        runtime.install_with_host(WEB_STORAGE_JS)?;
         Ok(())
     }
 

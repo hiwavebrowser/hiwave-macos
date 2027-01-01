@@ -99,7 +99,7 @@ impl StorageEvent {
 }
 
 /// The events a document has not taken yet, in the order of the writes. Full, it ends there: the later ones are let
-/// go until these are taken, so what is heard has no gap in it.
+/// go until these are taken. So there is no gap within them, but there is one before the next ones.
 #[derive(Default)]
 struct Waiting {
     events: Vec<Arc<StorageEvent>>,
@@ -283,7 +283,12 @@ pub(crate) fn take_events(document: u64) -> impl Iterator<Item = Arc<StorageEven
 
 /// True when some event waits for `document`.
 pub(crate) fn has_events(document: u64) -> bool {
-    with(|s| s.shown.get(&document).is_some_and(|shown| !shown.events.events.is_empty()))
+    any_has_events(&[document])
+}
+
+/// True when some event waits for one of `documents`.
+pub(crate) fn any_has_events(documents: &[u64]) -> bool {
+    with(|s| documents.iter().any(|document| s.shown.get(document).is_some_and(|shown| !shown.events.events.is_empty())))
 }
 
 fn items<'a>(s: &'a mut Store, area: Area, tab: u64, partition: &Partition) -> &'a mut Items {

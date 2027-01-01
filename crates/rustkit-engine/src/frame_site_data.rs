@@ -25,6 +25,18 @@ impl FrameStorage {
 }
 
 impl Engine {
+    /// Whether a `storage` event waits for the document of view `id` or of a frame in it: one written after that
+    /// document's turn began.
+    pub(crate) fn storage_events_wait(&self, id: EngineViewId) -> bool {
+        let (mut views, mut documents) = (vec![id], Vec::new());
+        while let Some(id) = views.pop() {
+            let Some(view) = self.views.get(&id) else { continue };
+            documents.push(view.storage_key());
+            views.extend(view.frames.values().map(|frame| frame.view));
+        }
+        web_storage::any_has_events(&documents)
+    }
+
     /// Give `child`, the document at `target` in an iframe of view `id`, its cookies and site data, before its first
     /// script. `None`: it keeps its own Storage maps, as a page with no origin does.
     pub(crate) fn share_site_data(&self, id: EngineViewId, child: &DomBindings, target: &Url) -> Option<FrameStorage> {

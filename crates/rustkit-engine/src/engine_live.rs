@@ -1520,8 +1520,8 @@ impl Engine {
         }
     }
 
-    /// A frame request the page made during this turn, or a frame whose box this turn resized, asks for
-    /// the next turn at once (see [`Self::pump_live`]).
+    /// A frame request the page made during this turn, a frame whose box this turn resized, or a `storage` event
+    /// that came after its document's delivery, asks for the next turn at once (see [`Self::pump_live`]).
     pub(crate) fn frame_requests_wake(&mut self, id: EngineViewId, mut out: LivePump) -> LivePump {
         self.follow_frame_boxes(id);
         let resized = self
@@ -1533,7 +1533,7 @@ impl Engine {
             .get(&id)
             .and_then(|v| v.doc.live_bindings())
             .is_some_and(|bindings| bindings.has_frame_requests());
-        if asked || resized {
+        if asked || resized || self.storage_events_wait(id) {
             out.next_timer_ms = Some(0);
         }
         out
