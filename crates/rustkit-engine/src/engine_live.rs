@@ -723,8 +723,9 @@ impl Engine {
             // it is the blank document plus what script wrote into it since
             // the insertion, and `document.write` already ran those scripts.
             let was_adopted = adopted.is_some();
-            // A blank document has its creator's policies.
+            // A blank document has its creator's policies: for its sockets as they were when its frame was asked for.
             let mut own_frame_src = frame_src.clone();
+            let mut own_policies = request.policies.clone();
             // After the waits above, before the child is told its size and pixel ratio.
             self.enter_scale(id);
             let (child, document, target, width, height) = if let Some((child, (width, height))) = adopted {
@@ -749,7 +750,8 @@ impl Engine {
                 };
                 match self.frame_answer(fetched, &target, &ancestry).await {
                     FrameAnswer::Document(markup, url, policies) => {
-                        own_frame_src = Some(policies);
+                        own_frame_src = Some(Arc::new(rustkit_net::FrameSrc::new(&url, policies.iter().map(String::as_str))));
+                        own_policies = policies;
                         (markup, url)
                     }
                     FrameAnswer::Kept => continue,
@@ -788,6 +790,7 @@ impl Engine {
                     child.inherit_origin_from(parent);
                 }
             }
+            child.set_policies(own_policies);
             let attached = bound.is_ok()
                 && parent_of(self, id).is_some_and(|parent| matches!(parent.attach_frame(request.node, &child), Ok(true)));
             if !attached {

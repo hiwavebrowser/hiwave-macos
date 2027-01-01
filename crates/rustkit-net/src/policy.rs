@@ -331,9 +331,8 @@ pub struct FetchPolicy {
     /// `request_refill_per_sec`): the tokens left, as of when.
     budget: Mutex<(f64, Instant)>,
     pub(crate) cancel: tokio::sync::watch::Sender<bool>,
-    /// The page's WebSockets, and the `connect-src` they are held to.
+    /// The page's WebSockets.
     pub(crate) sockets: crate::web_socket::PageSockets,
-    pub(crate) connect_src: crate::web_socket::ConnectSrc,
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
@@ -561,7 +560,6 @@ impl FetchPolicy {
             budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
             sockets: Default::default(),
-            connect_src: Default::default(),
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),

@@ -1283,13 +1283,13 @@ impl Engine {
             let page_policy = FetchPolicy::for_page(url.clone(), None)
                 .with_cache_site(self.cache_site(id))
                 .held_to(self.subresource_referrer(id).document)
-                .with_cookie_site(CookieSite::of_documents([Some(&url)]))
-                .with_connect_src(web_sockets::connect_src(&csp_headers, Some(&document)));
+                .with_cookie_site(CookieSite::of_documents([Some(&url)]));
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
             // comes with each request (`NetRequest::document_referrer_policy`).
             page_policy.set_referrer_policy(self.subresource_referrer(id).policy);
             script_policy = Some(Arc::new(page_policy));
+            bindings.set_policies(csp_headers);
             bindings.set_module_base(url.as_str());
             // The script-network bridge exists only with a policy to
             // answer it, and only if enabled.
