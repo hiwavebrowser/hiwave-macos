@@ -87,6 +87,8 @@ struct Container {
 /// One element of the walk.
 #[derive(Debug, Clone)]
 struct Frame {
+    /// The element; `None` for the document's own frame.
+    node: Option<usize>,
     /// Content-box width estimate of the element; `None` when unknown.
     width: Option<f32>,
     /// The element is a size container; `None` when it is not one, or when
@@ -157,6 +159,12 @@ struct State {
     frames: Vec<Frame>,
     /// Some rule floats a `::first-letter` (see `first_letter_floats`).
     first_letter_floats: bool,
+    /// The elements a float comes out of: one that floats, and one that holds such an element or a
+    /// floated pseudo-element and starts no formatting context.
+    floats_out: HashSet<usize>,
+    /// The build makes only some elements (a `RestyleBuild`): `trusted` and `floats_out` start as
+    /// the kept tree's.
+    partial: bool,
 }
 
 thread_local! {
@@ -172,17 +180,23 @@ pub(crate) struct DocumentScope {
 impl DocumentScope {
     /// Installs the walk's state when there is a viewport and some rule
     /// carries a container condition; otherwise every such rule stays out.
-    /// `first_letter_floats`: some rule floats a `::first-letter`.
+    /// `first_letter_floats`: some rule floats a `::first-letter`. `kept`: for a build of some
+    /// elements only, what the builds before it left.
     pub(crate) fn install(
         viewport: Option<(f32, f32)>,
         any_container_rule: bool,
         first_letter_floats: bool,
         measured: MeasuredContainers,
+        kept: Option<Kept>,
     ) -> Self {
+        let partial = kept.is_some();
+        let Kept { trusted, floats_out } = kept.unwrap_or_default();
         let state = viewport.filter(|_| any_container_rule).map(|(w, h)| State {
             viewport: (w, h),
             measured,
-            trusted: HashSet::new(),
+            trusted,
+            floats_out,
+            partial,
             asked: HashMap::new(),
             fragile: HashSet::new(),
             cq_nodes: HashSet::new(),
@@ -190,6 +204,7 @@ impl DocumentScope {
             root_em: None,
             first_letter_floats,
             frames: vec![Frame {
+                node: None,
                 width: Some(w),
                 container: None,
                 unknown_names: Vec::new(),
@@ -226,6 +241,8 @@ impl Drop for DocumentScope {
                     rem: state.root_em.unwrap_or(16.0),
                     viewport: state.viewport,
                     replayed: state.replaying,
+                    floats_out: state.floats_out,
+                    partial: state.partial,
                 })
             });
         }
@@ -285,9 +302,24 @@ pub(crate) struct BuildFacts {
     /// The build replayed memoized styles: it asked only where the memo
     /// missed, so its record is partial.
     replayed: bool,
+    /// As in `State`.
+    floats_out: HashSet<usize>,
+    partial: bool,
+}
+
+/// What a build of some elements only takes over for the others.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    trusted: HashSet<usize>,
+    floats_out: HashSet<usize>,
 }
 
 impl BuildFacts {
+    /// For a build of some elements only that follows.
+    pub(crate) fn kept(&self) -> Kept {
+        Kept { trusted: self.trusted.clone(), floats_out: self.floats_out.clone() }
+    }
+
     /// The build these facts came from replayed memoized styles.
     pub(crate) fn replayed(&self) -> bool {
         self.replayed
@@ -297,14 +329,15 @@ impl BuildFacts {
     /// styles depend on: its record replaces the old one. A build that
     /// replayed memoized styles asked only where the memo missed (often
     /// nothing): what the recording build asked still describes the styles
-    /// it replayed, so the two records are merged. A record that is too
+    /// it replayed, so the two records are merged; so too after a build of some elements only. A record that is too
     /// large can only cost a re-pass, never skip a needed one.
     pub(crate) fn absorb(&mut self, later: BuildFacts) {
-        if !later.replayed {
+        if !later.replayed && !later.partial {
             *self = later;
             return;
         }
         self.trusted = later.trusted;
+        self.floats_out = later.floats_out;
         self.fragile.extend(later.fragile);
         self.cq_nodes.extend(later.cq_nodes);
         for (node, asked) in later.asked {
@@ -437,8 +470,10 @@ impl ElementScope {
                 });
             }
             if style.float != Float::None && style.display != Display::None {
-                mark_float(&mut state.frames);
+                mark_float(state);
+                state.floats_out.extend(node);
             }
+            frame.node = node;
             state.frames.push(frame);
             true
         });
@@ -447,36 +482,37 @@ impl ElementScope {
 }
 
 /// Records a float in the innermost frame's formatting context, up to the
-/// context's root.
-fn mark_float(frames: &mut [Frame]) {
-    for f in frames.iter_mut().rev() {
+/// context's root. It comes out of every element on the way.
+fn mark_float(state: &mut State) {
+    for f in state.frames.iter_mut().rev() {
         f.floats = true;
         if f.new_context {
             break;
         }
+        state.floats_out.extend(f.node);
     }
 }
 
-/// Whether a sibling built now, before the element whose frame comes next,
-/// can still change what the walk answers under that element: the walk is
-/// running and no float is on record yet in the innermost frame's
-/// formatting context. A float only ever sets `floats` from the innermost
-/// frame up to its context's root, and every later frame below it asks
-/// that same chain, so once one is there another changes nothing.
-pub(crate) fn earlier_siblings_matter() -> bool {
+/// `child` of the innermost frame's element is built again: what is on record of it goes.
+pub(crate) fn built_again(child: usize) {
     STATE.with(|s| {
-        s.borrow().as_ref().is_some_and(|state| {
-            for f in state.frames.iter().rev() {
-                if f.floats {
-                    return false;
-                }
-                if f.new_context {
-                    break;
-                }
+        if let Some(state) = s.borrow_mut().as_mut() {
+            state.trusted.remove(&child);
+            state.floats_out.remove(&child);
+        }
+    });
+}
+
+/// A build of some elements only leaves out these children of the innermost frame's element. Nothing in
+/// them was written, so a float comes out of one if one came out when it was built.
+pub(crate) fn left_out(mut children: impl Iterator<Item = usize>) {
+    STATE.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
+            if !state.floats_out.is_empty() && children.any(|child| state.floats_out.contains(&child)) {
+                mark_float(state);
             }
-            true
-        })
-    })
+        }
+    });
 }
 
 /// The walk is running and some rule floats a `::first-letter`, so an
@@ -503,7 +539,7 @@ pub(crate) fn floats_first_letter(rule: &rustkit_css::Rule) -> bool {
 pub(crate) fn note_first_letter_float() {
     STATE.with(|s| {
         if let Some(state) = s.borrow_mut().as_mut() {
-            mark_float(&mut state.frames);
+            mark_float(state);
         }
     });
 }
@@ -521,7 +557,7 @@ pub(crate) fn note_pseudo(style: &ComputedStyle) {
     }
     STATE.with(|s| {
         if let Some(state) = s.borrow_mut().as_mut() {
-            mark_float(&mut state.frames);
+            mark_float(state);
         }
     });
 }
@@ -640,6 +676,7 @@ fn frame_for(
         })),
     };
     Frame {
+        node: None,
         width,
         container,
         unknown_names: style.container_name.clone(),

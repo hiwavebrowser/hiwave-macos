@@ -782,7 +782,6 @@ impl layout_ctx::LayoutCtx {
             *build.borrow_mut() = Some(RestyleBuild {
                 path: plan.path,
                 roots: plan.roots.iter().copied().collect(),
-                pending: plan.pending,
                 found: HashMap::new(),
                 dropped: Default::default(),
                 refused: None,
@@ -1714,11 +1713,17 @@ impl layout_ctx::LayoutCtx {
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
+        // A build of some elements only goes on from what the builds before it noted.
+        let kept_facts = RESTYLE_BUILD
+            .with(|build| walk && build.borrow().is_some())
+            .then(|| self.with_building_lay(|lay| lay.container_facts.borrow().kept()))
+            .flatten();
         let _container_queries = container_query::DocumentScope::install(
             viewport,
             walk,
             prepared.container_first_letter,
             measured_containers,
+            kept_facts,
         );
 
         // A replayed style records no trace entries, so a traced build

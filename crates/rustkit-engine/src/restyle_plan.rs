@@ -886,10 +886,6 @@ impl Focused {
 pub(crate) struct RestyleBuild {
     pub(crate) path: std::collections::HashSet<usize>,
     pub(crate) roots: std::collections::HashSet<usize>,
-    /// For each element on `path`, how many of its children on `path` or in
-    /// `roots` the build has still to reach: after the last one its other
-    /// children are skipped, as nothing they hold is read under a root.
-    pub(crate) pending: HashMap<usize, usize>,
     pub(crate) found: HashMap<usize, LayoutBox>,
     /// BOXES-DIFF: the roots in `found` whose box their parent's build drops (a full build has no
     /// box for them), and why a splice of this build must not be made, if it must not.
@@ -966,8 +962,7 @@ pub(crate) enum RestyleChild {
 
 /// BOX-REBUILD-ON-STYLE: the index of the last of `children` (of `parent`) a build must reach. In a
 /// restyle build under a parent on its path, the last child that is on the path or a root (after
-/// it every child is skipped); otherwise the last child. Read only: `restyle_child` counts the
-/// children it reaches down in `pending`, so this must not call it.
+/// it every child is skipped); otherwise the last child.
 pub(crate) fn restyle_last_needed(parent: usize, children: &[Rc<rustkit_dom::Node>]) -> Option<usize> {
     RESTYLE_BUILD.with(|build| {
         let build = build.borrow();
@@ -989,9 +984,6 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
         let what = if !build.path.contains(&parent) {
             RestyleChild::Build
         } else if build.roots.contains(&child) || build.path.contains(&child) {
-            if let Some(left) = build.pending.get_mut(&parent) {
-                *left = left.saturating_sub(1);
-            }
             match build.roots.contains(&child) {
                 #[cfg(test)]
                 true if RESTYLE_SKIP_ROOTS.with(std::cell::Cell::get) => RestyleChild::Skip,
@@ -1001,23 +993,16 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 }
                 false => RestyleChild::Walk,
             }
-        } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
-            && container_query::earlier_siblings_matter()
-        {
-            // The `@container` walk reads earlier siblings (a float in one
-            // makes later containers unknown): a placeholder would hide it
-            // and the root's queries would answer otherwise than in the
-            // full build (#782 R2). Build the sibling; its box is dropped
-            // with its parent's. Not one after the last child that leads to
-            // a root, which the walk reads only after the roots, nor one
-            // once a float is on record, which another cannot change
-            // (#782 follow-up: each hover built the whole page twice).
-            RestyleChild::Build
         } else {
             RestyleChild::Skip
         };
-        if what != RestyleChild::Skip {
+        // The `@container` walk reads earlier siblings (a float in one makes the sizes of later
+        // containers unknown, #782): one left out counts as it did when it was built.
+        if what == RestyleChild::Skip {
+            container_query::left_out(std::iter::once(child));
+        } else {
             build.walked += 1;
+            container_query::built_again(child);
         }
         what
     })
@@ -1121,13 +1106,11 @@ pub(crate) fn root_scrollbar_overlay(
 }
 
 /// The build a set of written elements needs: the topmost of them (`roots`), the elements above
-/// them (`path`), and for each of those how many of its children on the way down the build has to
-/// reach (`pending`). Refused when a written element left the document or the root element or
+/// them (`path`). Refused when a written element left the document or the root element or
 /// body was written (they have no box of their own to put back).
 pub(crate) struct RestylePlan {
     pub(crate) roots: Vec<usize>,
     pub(crate) path: std::collections::HashSet<usize>,
-    pub(crate) pending: HashMap<usize, usize>,
 }
 
 /// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
@@ -1307,18 +1290,7 @@ pub(crate) fn restyle_plan(document: &Document, written: &[usize]) -> Result<Res
         }
         path.extend(above[root].iter().copied());
     }
-    let mut pending: HashMap<usize, usize> = HashMap::new();
-    let mut steps = std::collections::HashSet::new();
-    for root in &roots {
-        let mut child = *root;
-        for parent in &above[root] {
-            if steps.insert((*parent, child)) {
-                *pending.entry(*parent).or_insert(0) += 1;
-            }
-            child = *parent;
-        }
-    }
-    Ok(RestylePlan { roots, path, pending })
+    Ok(RestylePlan { roots, path })
 }
 
 /// Where two box trees as built (before layout) first differ, as the path of child indices to it

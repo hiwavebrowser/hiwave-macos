@@ -870,6 +870,9 @@ mod forced_subtree_build_tests;
 #[path = "tests/animated_splice_tests.rs"]
 mod animated_splice_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_floats_tests.rs"]
+mod kept_floats_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/flex_item_paint_order_tests.rs"]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]

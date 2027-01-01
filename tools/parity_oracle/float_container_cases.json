@@ -1,0 +1,312 @@
+{
+ "chrome": "148.0.0.0",
+ "css": "body{margin:0;font:10px/10px monospace}p{margin:0;height:10px}#w{width:400px}\n.c{container-type:inline-size}.s{container-type:size;height:20px}.f{float:left;width:100px;height:45px}.g{float:right;width:60px;height:45px}\n.o{overflow:hidden}.k{contain:layout}.e{display:contents}.h{display:none}.r{display:flow-root}.l{clear:left}.j{display:flex}\n.b::before{content:'';float:left;width:80px;height:45px}.a::after{content:'';float:left;width:80px;height:45px}\n@container (max-width:310px){.q{z-index:7}.n{float:left;width:50px;height:45px}}\n@container (min-width:311px) and (max-width:350px){.q{z-index:5}}\n@container style(--t:1){.q{text-indent:3px}}",
+ "prelude": "window.N = {}; [].forEach.call(document.querySelectorAll('[id]'), function (e) { N[e.id] = e; }); window.ask = function () { return ['m', 'z', 'v', 't'].map(function (k) { return N[k].offsetWidth; }).concat(['q1', 'q2', 'q3', 'q4'].map(function (k) { var s = getComputedStyle(N[k]); return s.zIndex + '/' + s.textIndent; })).join(' '); };",
+ "body": "<div id=w><div id=s1><div id=s2><b id=x>x</b></div></div><div id=m class=c><p id=q1 class=q>t</p></div><div id=n><div id=z class=c><p id=q2 class=q>t</p></div><i id=y>y</i></div><div id=v class=c><p id=q3 class=q>t</p><u id=u>u</u></div><div id=t class=c><p id=q4 class=q>t</p></div></div>",
+ "turns": [
+  [
+   "0",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q4.style.color = 'red'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.x.className = 'f'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q4.style.color = 'green'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q1.textContent = 'u'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q2.style.height = '11px'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'o'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '11px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'e'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '12px'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'k'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '13px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'r'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q1.style.height = '12px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.className = ''",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q1.style.height = '13px'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.s1.className = 'o'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q3.style.height = '12px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s1.className = 'e'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q3.style.height = '13px'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.s1.className = 'h'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q3.style.height = '14px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.x.className = ''",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s1.className = ''",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q3.style.height = '15px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'b'",
+   "320 320 320 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.q3.style.height = '16px'",
+   "320 320 320 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.s2.className = 'a'",
+   "320 320 320 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.q2.style.height = '12px'",
+   "320 320 400 400 5/0px 5/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.className = ''",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.x.className = 'f'; N.x.remove()",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q2.style.height = '13px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.s2.append(N.x)",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.q2.style.height = '14px'",
+   "300 300 300 400 7/0px 7/0px 7/0px auto/0px"
+  ],
+  [
+   "N.x.className = 'g'",
+   "340 340 340 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '14px'",
+   "340 340 340 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.m.className = 'c l'",
+   "340 340 340 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '15px'",
+   "340 340 340 400 5/0px 5/0px 5/0px auto/0px"
+  ],
+  [
+   "N.m.className = 'c'; N.x.className = ''",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.y.className = 'f'",
+   "400 400 300 300 auto/0px auto/0px 7/0px 7/0px"
+  ],
+  [
+   "N.q4.style.height = '16px'",
+   "400 400 300 300 auto/0px auto/0px 7/0px 7/0px"
+  ],
+  [
+   "N.q2.textContent = 'v'",
+   "400 400 300 300 auto/0px auto/0px 7/0px 7/0px"
+  ],
+  [
+   "N.n.className = 'o'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q4.style.height = '17px'",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.n.className = ''",
+   "400 400 300 300 auto/0px auto/0px 7/0px 7/0px"
+  ],
+  [
+   "N.q2.style.height = '15px'",
+   "400 400 300 300 auto/0px auto/0px 7/0px 7/0px"
+  ],
+  [
+   "N.m.className = 'c f'",
+   "100 300 200 200 7/0px 7/0px 7/0px 7/0px"
+  ],
+  [
+   "N.q4.style.height = '18px'",
+   "100 300 200 200 7/0px 7/0px 7/0px 7/0px"
+  ],
+  [
+   "N.m.className = 'c'; N.y.className = ''",
+   "400 400 400 400 auto/0px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.m.style.setProperty('--t', 1)",
+   "400 400 400 400 auto/3px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.q1.style.height = '14px'",
+   "400 400 400 400 auto/3px auto/0px auto/0px auto/0px"
+  ],
+  [
+   "N.w.style.setProperty('--t', 1)",
+   "400 400 400 400 auto/3px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '10px'",
+   "400 400 400 400 auto/3px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.m.style.setProperty('--t', 2); N.x.className = 'f'",
+   "300 300 300 400 7/0px 7/3px 7/3px auto/3px"
+  ],
+  [
+   "N.q3.style.height = '10px'",
+   "300 300 300 400 7/0px 7/3px 7/3px auto/3px"
+  ],
+  [
+   "N.w.style.width = '300px'",
+   "200 200 200 300 7/0px 7/3px 7/3px 7/3px"
+  ],
+  [
+   "N.q3.style.height = '11px'",
+   "200 200 200 300 7/0px 7/3px 7/3px 7/3px"
+  ],
+  [
+   "N.w.style.width = '440px'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.q3.style.height = '12px'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.u.className = 'n'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.w.style.width = '300px'",
+   "200 200 200 300 7/0px 7/3px 7/3px 7/3px"
+  ],
+  [
+   "N.q4.style.height = '11px'",
+   "200 200 200 300 7/0px 7/3px 7/3px 7/3px"
+  ],
+  [
+   "N.v.className = ''",
+   "200 200 300 300 7/0px 7/3px auto/3px 7/3px"
+  ],
+  [
+   "N.q4.style.height = '12px'",
+   "200 200 300 300 7/0px 7/3px auto/3px 7/3px"
+  ],
+  [
+   "N.w.style.width = '440px'",
+   "340 340 440 440 5/0px 5/3px auto/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '13px'",
+   "340 340 440 440 5/0px 5/3px auto/3px auto/3px"
+  ],
+  [
+   "N.v.className = 'c s'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '14px'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.w.append(N.s1)",
+   "440 440 440 440 auto/0px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '15px'",
+   "440 440 440 440 auto/0px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.w.insertBefore(N.s1, N.m)",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '16px'",
+   "340 340 340 440 5/0px 5/3px 5/3px auto/3px"
+  ],
+  [
+   "N.s1.innerHTML = '<b><b class=g>t</b></b>'",
+   "380 380 380 440 auto/0px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '17px'",
+   "380 380 380 440 auto/0px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.s1.textContent = ''",
+   "440 440 440 440 auto/0px auto/3px auto/3px auto/3px"
+  ],
+  [
+   "N.q4.style.height = '18px'",
+   "440 440 440 440 auto/0px auto/3px auto/3px auto/3px"
+  ]
+ ]
+}

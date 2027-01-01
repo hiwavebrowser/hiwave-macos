@@ -178,7 +178,8 @@ impl Engine {
                             && view.lay.forced_splice_stamp.borrow().is_some();
                         let idle = if measured { 0 } else { view.lay.script_idle.get().saturating_add(1) };
                         view.lay.script_idle.set(idle);
-                        if idle >= SCRIPT_RESTYLE_IDLE {
+                        // With kept box trees every relayout may build from it.
+                        if idle >= SCRIPT_RESTYLE_IDLE && !retained_styles_mode().keeps_boxes() {
                             view.lay.want_script_unlaid.set(false);
                             view.lay.script_unlaid.borrow_mut().take();
                             view.lay.forced_splice_stamp.borrow_mut().take();
@@ -1095,7 +1096,7 @@ impl Engine {
         // and builds only what is under a root.
         // A miss before the patch below leaves the kept tree as it was: put it back, for a build
         // that splices into it (PR 3, `RUSTKIT_RETAINED_STYLES=boxes`). A full build replaces it.
-        let RestylePlan { roots, path, pending } = match restyle_plan(document, &written) {
+        let RestylePlan { roots, path } = match restyle_plan(document, &written) {
             Ok(plan) => plan,
             Err(why) => {
                 *view.lay.script_unlaid.borrow_mut() = unlaid;
@@ -1109,7 +1110,6 @@ impl Engine {
                 *build.borrow_mut() = Some(RestyleBuild {
                     path,
                     roots: roots.iter().copied().collect(),
-                    pending,
                     found: HashMap::new(),
                     dropped: Default::default(),
                     refused: None,
@@ -1530,19 +1530,6 @@ impl Engine {
             }
             path.extend(above[root].iter().copied());
         }
-        // Each element on the path, with how many of its children lead to a
-        // root (or are one); `above[root]` runs from the root's parent up.
-        let mut pending: HashMap<usize, usize> = HashMap::new();
-        let mut steps = std::collections::HashSet::new();
-        for root in &roots {
-            let mut child = *root;
-            for parent in &above[root] {
-                if steps.insert((*parent, child)) {
-                    *pending.entry(*parent).or_insert(0) += 1;
-                }
-                child = *parent;
-            }
-        }
         let started = std::time::Instant::now();
         let mut built = Vec::with_capacity(2);
         let mut walked = 0;
@@ -1563,7 +1550,6 @@ impl Engine {
                 *build.borrow_mut() = Some(RestyleBuild {
                     path: path.clone(),
                     roots: roots.iter().copied().collect(),
-                    pending: pending.clone(),
                     found: HashMap::new(),
                     dropped: Default::default(),
                     refused: None,
