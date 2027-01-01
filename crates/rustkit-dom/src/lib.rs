@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod arrivals;
 mod autofocus;
 mod meta_csp;
 pub mod script_kind;
@@ -67,6 +68,7 @@ thread_local! {
     static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can affect window named access (`named_generation`).
     static NAMED_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LAST_EVENT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -135,13 +137,15 @@ pub(crate) fn note_mutation() {
 /// The next number for an insertion, a removal or a change of a child list. One sequence for all documents of the
 /// thread (nodes never leave it): a node can go from one to another.
 fn next_event() -> u64 {
-    thread_local! {
-        static LAST: Cell<u64> = const { Cell::new(0) };
-    }
-    LAST.with(|last| {
+    LAST_EVENT.with(|last| {
         last.set(last.get() + 1);
         last.get()
     })
+}
+
+/// The number `next_event` gave last.
+fn last_event() -> u64 {
+    LAST_EVENT.with(Cell::get)
 }
 
 thread_local! {
@@ -723,6 +727,7 @@ impl Node {
         self.note_meta_policies(&child);
         slot_changes::note_inserted(self, &child);
         self.note_autofocus(&child);
+        arrivals::inserted(&child);
     }
 
     /// `inserted` (now under this node) and what it holds, shadow trees too: each element with `autofocus` becomes its
@@ -893,6 +898,7 @@ impl Node {
             self.note_meta_policies(&new_child);
             slot_changes::note_inserted(self, &new_child);
             self.note_autofocus(&new_child);
+            arrivals::inserted(&new_child);
         } else {
             // Reference not found, append at end
             drop(children);
@@ -1910,6 +1916,7 @@ impl Document {
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
         let new_key = new.get_attribute("id").filter(|v| !v.is_empty());
         if old_key != new_key {
+            arrivals::renamed(&new);
             if let Some(key) = old_key {
                 let mut by_id = self.elements_by_id.borrow_mut();
                 if by_id.get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id) {
