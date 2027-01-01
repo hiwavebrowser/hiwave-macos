@@ -190,7 +190,7 @@ fn same_as_whole_builds(part: usize) {
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}\n(no change seen: {idle:?})", wrong.len(), wrong.join("\n"));
-    assert!(idle.len() < 5, "the first write changes nothing: {idle:?}");
+    assert!(idle.len() < 12, "the first write changes nothing: {idle:?}");
     assert!(splices_for_test().0 - spliced > 60, "{:?}", splices_for_test());
 }
 

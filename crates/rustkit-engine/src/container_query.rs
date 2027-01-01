@@ -238,10 +238,11 @@ impl Drop for DocumentScope {
         let previous = self.previous.take();
         let finished = STATE.with(|s| std::mem::replace(&mut *s.borrow_mut(), previous));
         if let Some(state) = finished {
-            let changed = |(node, before): &(usize, bool)| state.floats_out.contains(node) != *before;
+            let changed = state.made_again.iter().any(|(node, before)| state.floats_out.contains(node) != *before);
+            let floats_moved = changed && !(state.trusted.is_empty() && state.untrusted.is_empty());
             LAST_TRUSTED.with(|t| {
                 *t.borrow_mut() = Some(BuildFacts {
-                    floats_moved: state.made_again.iter().any(changed) && !(state.trusted.is_empty() && state.untrusted.is_empty()),
+                    floats_moved,
                     gained: false,
                     trusted: state.trusted,
                     untrusted: state.untrusted,
