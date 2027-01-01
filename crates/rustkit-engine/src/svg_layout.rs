@@ -386,6 +386,8 @@ impl layout_ctx::LayoutCtx {
     ) -> HashMap<usize, SvgPaintStyle> {
         #[cfg(test)]
         SVG_PAINT_MAPS.with(|c| c.set(c.get() + 1));
+        // Before the build that installs them: what `:defined` matches is this document's.
+        let _names = shadow_tree::NameScope::install(document);
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
         let inline_owned = self.inline_sheets(document, lay, javascript_enabled);

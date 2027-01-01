@@ -468,6 +468,7 @@ fn host_create_realm<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Lo
     let pinned = vm.with_realm(realm, || {
         sg_builtins::install(vm)?;
         sg_builtins::install_shared_array_buffer(vm)?;
+        sg_builtins::install_shadow_realm(vm)?;
         let child = vm.scope();
         let host = install_realm_host(&child, idx)?;
         Ok(child.pin(host))
@@ -674,6 +675,9 @@ impl Runner {
         }
         if let Err(h) = sg_builtins::install_shared_array_buffer(&vm) {
             return Outcome::Fail(format!("sab: {}", describe_halt(&vm, h).1));
+        }
+        if let Err(h) = sg_builtins::install_shadow_realm(&vm) {
+            return Outcome::Fail(format!("shadow realm: {}", describe_halt(&vm, h).1));
         }
         let main_realm = vm.main_realm();
         let base_dir = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();

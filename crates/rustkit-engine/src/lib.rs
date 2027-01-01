@@ -619,6 +619,9 @@ mod font_cascade_tests;
 #[path = "tests/svg_child_computed_style_tests.rs"]
 mod svg_child_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_root_aspect_tests.rs"]
+mod svg_root_aspect_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_shape_visual_rect_tests.rs"]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1358,6 +1361,9 @@ mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/global_names_tests.rs"]
+mod global_names_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/partial_transition_tests.rs"]
 mod partial_transition_tests;

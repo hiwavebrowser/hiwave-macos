@@ -45,6 +45,7 @@ mod symbol;
 pub(crate) mod temporal;
 mod typed;
 pub use error::own_frames;
+pub use shadow_realm::install as install_shadow_realm;
 pub use shared_buffer::install as install_shared_array_buffer;
 pub use temporal::tzdb_zone;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
@@ -121,7 +122,6 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     reflect::install(&cx)?;
     regexp::install(&cx)?;
     set::install(&cx)?;
-    shadow_realm::install(&cx)?;
     string::install(&cx)?;
     temporal::install(&cx)?;
     weak::install(&cx)?;
