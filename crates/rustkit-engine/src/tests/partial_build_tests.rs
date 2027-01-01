@@ -218,8 +218,9 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
         whole.engine.relayout(whole.view).expect("relayout");
         let want = whole.run(&ask);
         let made = if lost == Some(step) { "" } else { script.as_str() };
-        // A write that its own task reads is laid out there, one that it does not after the task.
-        let in_task = if random.below(2) == 0 {
+        // A write that its own task reads is laid out there, one that it does not after the task. In every mode `:focus`
+        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it.
+        let in_task = if random.below(2) == 0 && !made.contains(".focus()") {
             partial.run_partly(&format!("{made}{ask}"), partly)
         } else {
             partial.run_partly(made, partly);
