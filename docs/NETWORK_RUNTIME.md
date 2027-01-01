@@ -33,6 +33,9 @@ the bytes.
 Address policy, resolver, cookie jar, limits and user agent are fields of the `Client`, which goes along
 whole. A new thread-local that this code reads has to be added in `network::run`.
 
+`network::run` boxes the work. A future is as large as all that is inside it, and those of a page's load, which
+have a request inside, are made anew for each of its scripts.
+
 ## Ends
 
 - Dropping the caller's future aborts the work: an HTTP/2 stream is reset, an HTTP/1.1 connection closed.
@@ -42,7 +45,37 @@ whole. A new thread-local that this code reads has to be added in `network::run`
 - A panic goes on in the caller, as if the work had run there (PAGE-RECOVERY).
 - The runtime is never ended; what is under way ends with the process.
 
+## Dead connections
+
+`crates/rustkit-http/src/session.rs`. Tests: `session_tests`.
+
+- A request on an HTTP/2 connection on which nothing came in for 10 s goes out with a PING, as in Chrome.
+  Nothing at all within 10 s more, and the connection is closed. A GET, HEAD or OPTIONS goes out with the
+  PING; any other method waits for the first sign of life, so it is not written to a dead connection.
+  A socket that was full and takes bytes again is a sign of life too: a PING waits behind an upload. Linux
+  says so only when about a third of the socket's buffer is free. With a large buffer, on a slow line, to a
+  server that says nothing while it reads, that can be longer than 10 s, and the connection is closed.
+- A connection takes no new requests once a request on it waited for its whole limit and nothing came in
+  for about as long, on any stream.
+- A connection on which nothing came in for two minutes gets no new requests. A request on it does not
+  count, and time the computer slept does, here and for the PING: of the clock for limits and the time
+  of day the larger answer counts.
+- An idle HTTP/1.1 connection that the server closed is seen before a request is written to it.
+- A connection is taken out of the pool by identity: another for the same origin stays.
+
+A request is sent once more, and never twice more, on a new connection:
+
+| What happened | Which methods |
+| --- | --- |
+| no byte of it was handed to the socket (HTTP/2: its stream was never opened) | all |
+| REFUSED_STREAM, or a GOAWAY whose last stream is before it | all |
+| a connection that had served others ended, and nothing of an answer had come | GET, HEAD, OPTIONS |
+| a timeout, or anything else | none |
+
+**A sink that waits** before it takes a body leaves its HTTP/2 stream full, up to 6 MiB. While it waits
+the connection's window is larger by as much, for up to 16 such streams, so the others go on.
+
 ## Not changed
 
 Which requests may share a connection (scheme, host, port and address policy, in one pool for all tabs);
-a WebSocket's own connection; the largest body; which requests are sent again after an error.
+a WebSocket's own connection; the largest body.

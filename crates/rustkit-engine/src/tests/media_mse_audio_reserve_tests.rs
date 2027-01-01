@@ -245,10 +245,21 @@ fn removed_sound_is_not_heard() {
     run(&mut page, 100);
     assert_eq!(flushes(), 0, "the sound before the position went");
     script(&mut page, "window.cut = r.v.currentTime + 1.2; r.sbs[0].remove(cut, 100)");
-    run(&mut page, 60);
-    let (cut, (queued, ..)) = (number(&mut page, "cut"), queue(&page).expect("an output"));
+    let (cut, start) = (number(&mut page, "cut"), Instant::now());
+    // The output gives the sound back or is emptied, whichever, and well before it gets there.
+    while start.elapsed() < Duration::from_secs(5) {
+        run(&mut page, 1);
+        if queue(&page).unwrap().0 < cut + 0.05 && page.engine.views[&page.view].media.mse_audio_settled() {
+            break;
+        }
+    }
+    let ((clock, _), (queued, ..)) = (page.engine.views[&page.view].media.mse_audio().unwrap(), queue(&page).unwrap());
+    assert!(clock < cut - 0.1, "cut at {cut}: still in the output at {clock}");
     assert!(queued < cut + 0.05, "cut at {cut}, queued up to {queued}");
-    assert_eq!(flushes(), 1);
+    // And nothing plays on from there.
+    run(&mut page, 1700);
+    let (position, (queued, runs, _)) = (number(&mut page, "r.v.currentTime"), queue(&page).expect("an output"));
+    assert!(!runs && queued < cut + 0.05 && (position - cut).abs() < 0.1, "cut at {cut}: at {position}, queued up to {queued}, runs {runs}");
 }
 
 #[test]
@@ -265,6 +276,55 @@ fn replaced_sound_is_not_heard() {
     run(&mut page, 60);
     let (queued, ..) = queue(&page).expect("an output");
     assert!(before > 4.1 && queued < 4.1, "queued up to {before}, then {queued}");
+    assert_eq!((flushes(), starts()), (0, 1), "(flushed, started): the sound before it played on");
+}
+
+/// Sound taken away well ahead of what is heard, and other sound put there, twice: the output plays on.
+#[test]
+fn sound_ahead_is_taken_back_without_a_break() {
+    let mut page = playing(3);
+    for n in 0..2 {
+        script(&mut page, "window.cut = r.v.currentTime + 5; r.sbs[0].remove(cut, 100)");
+        run(&mut page, 150);
+        let (cut, (queued, runs, _)) = (number(&mut page, "cut"), queue(&page).expect("an output"));
+        assert!(runs && queued < cut + 0.05, "{n}: cut at {cut}, queued up to {queued}");
+        script(
+            &mut page,
+            "window.ready = false; (async () => { for (const at of [4, 8]) { r.sbs[0].timestampOffset = at; \
+             for (let s = 1; s <= 4; s++) await r.append(0, '/a/seg' + s + '.m4s'); } window.ready = true; })()",
+        );
+        until(&mut page, "ready");
+        run(&mut page, 150);
+        let (queued, ..) = queue(&page).expect("an output");
+        assert!(queued > cut + 2.0, "{n}: queued up to {queued} again");
+        assert_eq!((flushes(), starts()), (0, 1), "{n}: (flushed, started)");
+        in_step();
+    }
+}
+
+/// A pause or a seek in the turn after sound was asked back, the answer there or not: what the page has is
+/// heard afterwards, all of it.
+#[test]
+fn a_pause_or_a_seek_while_sound_is_asked_back() {
+    for (act, back) in [("r.v.pause()", "r.v.play()"), ("r.v.currentTime = 7", "0"), ("r.v.currentTime = 0.2", "0")] {
+        let mut page = playing(3);
+        script(&mut page, "r.sbs[0].remove(8, 100)");
+        run(&mut page, 1);
+        script(&mut page, act);
+        run(&mut page, 100);
+        script(&mut page, back);
+        script(
+            &mut page,
+            "window.ready = false; (async () => { r.sbs[0].timestampOffset = 8; \
+             for (let s = 1; s <= 4; s++) await r.append(0, '/a/seg' + s + '.m4s'); window.ready = true; })()",
+        );
+        until(&mut page, "ready");
+        run(&mut page, 600);
+        let (at, (queued, runs, _)) = (number(&mut page, "r.v.currentTime"), queue(&page).expect("an output"));
+        let end = number(&mut page, "r.v.buffered.end(0)").min(at + 9.5);
+        assert!(runs && queued > end - 0.1, "{act}: at {at}, queued up to {queued} of {end}");
+        in_step();
+    }
 }
 
 #[test]

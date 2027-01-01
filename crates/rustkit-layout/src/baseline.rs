@@ -397,7 +397,7 @@ impl LayoutBox {
     /// current geometry — read BEFORE the box is shifted.
     pub(crate) fn inline_block_baseline_y(&self) -> Option<f32> {
         match self.last_line_baseline() {
-            LineBaseline::At(y) => Some(y),
+            LineBaseline::At(y) => Some(y + self.content_drop()),
             LineBaseline::Stop | LineBaseline::None => None,
         }
     }
@@ -506,7 +506,7 @@ impl LayoutBox {
                         continue;
                     }
                     match c.last_line_baseline() {
-                        LineBaseline::At(b) => return LineBaseline::At(b),
+                        LineBaseline::At(b) => return LineBaseline::At(b + c.content_drop()),
                         LineBaseline::Stop if !flex && !grid => return LineBaseline::Stop,
                         LineBaseline::Stop | LineBaseline::None => {}
                     }

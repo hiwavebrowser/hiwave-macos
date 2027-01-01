@@ -12,7 +12,7 @@ use super::query::{
 };
 use super::serialize::is_descendant;
 use super::types::{scrolling_chain_ids, CssAnimationControl, StyleScope};
-use super::{node_apis, shadow, wrappers_js};
+use super::{node_apis, shadow, written, wrappers_js};
 use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
@@ -1142,6 +1142,8 @@ pub(crate) fn install(
         d.mark(DomDirty::Style, "sheet", crate::Logged::No);
         JsValue::Null
     })?;
+
+    reg.with_host_dirty("__rustkit_dom_writing", 2, |h, d, args| written::call(&mut h.borrow_mut(), d, args))?;
 
     // Its listener and handler errors go to the host natives (`__rk`).
     reg.runtime.install_with_host(wrappers_js())?;

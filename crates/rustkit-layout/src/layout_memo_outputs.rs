@@ -27,6 +27,7 @@ pub(crate) struct BoxOutputs {
     pub(crate) text_line_pitch: Option<f32>,
     pub(crate) inline_flow_end: Option<(usize, f32, f32)>,
     pub(crate) controls_height: Option<f32>,
+    pub(crate) content_height: f32,
     pub(crate) flags: u8,
 }
 
@@ -75,6 +76,7 @@ impl BoxOutputs {
             abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
             static_share_x: c.static_share_x,
             text_line_pitch: c.text_line_pitch,
+            content_height: c.content_height,
             inline_flow_end: c.inline_flow_end.map(|(n, x, lh)| (n, x - ox, lh)),
             controls_height: match (&parent.box_type, &c.style.height) {
                 (BoxType::Image { .. }, Length::Px(h)) => Some(*h),
@@ -143,6 +145,7 @@ impl BoxOutputs {
                 _ => false,
             }
             && self.used_grid_tracks == other.used_grid_tracks
+            && close(self.content_height, other.content_height)
             && match (self.text_line_pitch, other.text_line_pitch) {
                 (None, None) => true,
                 (Some(a), Some(b)) => close(a, b),
@@ -337,6 +340,7 @@ pub(crate) fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             c.children_laid_at = o.children_laid_at;
             c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
             c.text_line_pitch = o.text_line_pitch;
+            c.content_height = o.content_height;
             c.inline_flow_end = o.inline_flow_end.map(|(n, x, lh)| (n, x + ox, lh));
             if let Some(h) = o.controls_height {
                 c.style.height = Length::Px(h);

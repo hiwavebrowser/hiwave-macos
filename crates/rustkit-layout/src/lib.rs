@@ -47,6 +47,7 @@ pub(crate) use paint::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use paint::border_dash_pattern;
 mod baseline;
+mod button_content;
 pub use baseline::{half_leading, normal_line_height, resolve_line_height, run_line_height};
 #[allow(unused_imports)]
 pub(crate) use baseline::{
@@ -1019,6 +1020,8 @@ pub struct LayoutBox {
     /// line-height. Set by the block that places the run; the run's content
     /// height is then `line_height + (lines - 1) * pitch`.
     pub text_line_pitch: Option<f32>,
+    /// How much of its height the laid-out content of a `<button>` takes (`button_content.rs`).
+    pub(crate) content_height: f32,
     /// Whether anything under this box can be hit outside its border box,
     /// as `mark_hit_overflow` found it for this layout: 0 not known (the
     /// hit test looks), 1 nothing (the hit test stops here), 2 something.
@@ -1099,6 +1102,7 @@ impl LayoutBox {
             formatting_root: false,
             used_grid_tracks: None,
             text_line_pitch: None,
+            content_height: 0.0,
             hit_overflow: HitOverflowMark::default(),
             stack_order: StackOrderCache::default(),
             stack_gen: StackGen::default(),

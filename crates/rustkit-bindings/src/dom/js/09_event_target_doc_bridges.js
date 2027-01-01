@@ -1126,4 +1126,3 @@
         if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);
-})(globalThis);
