@@ -1,0 +1,52 @@
+==== sg-case 7c9dc4cd9ef98952
+true {"0":"x","1":"y","a":2,"b":3}
+3 object TypeError: Cannot assign to read only property '1' of object '[object String]' TypeError: Cannot assign to read only property 'length' of object '[object String]' "abc"
+{"a":1,"b":2}
+[1] [9,8,3]
+z,b,a
+# ok
+==== sg-case ebdca30bef15c31b
+["a1","b2","c3"]
+["a1","b2"]
+["a1","c3"]
+["a1","b9","c3"]
+["a1","b2"]
+["a1","bB","cC"]
+["a1","b7","c3"]
+["a1","c3"]
+["a1","b2","cgot"]
+["a1","c3"]
+["a1","b2","c3"]
+RangeError: stop
+# ok
+==== sg-case 50ffade7f9b435ea
+{"a":1,"c":3} ["get a"] 1
+{"a":1,"b":2} ["get a","get a","keys","desc a","get a","desc b","get b"]
+TypeError: 'set' on proxy: trap returned falsish for property 'c' ["set a","set b","set c"]
+# ok
+==== sg-case b41bd8ac1f41bc54
+TypeError: Cannot assign to read only property 'a' of object '#<Object>' TypeError: Cannot add property b, object is not extensible {"a":1}
+TypeError: Cannot assign to read only property 'r' of object '#<Object>' {"x":2}
+TypeError: Cannot set property g of #<Object> which has only a getter
+TypeError: Cannot assign to read only property 'length' of object '[object Array]' TypeError: Cannot assign to read only property 'length' of object '[object Array]' [1,2] undefined
+TypeError: Cannot assign to read only property 'sealed' of object '#<Object>'
+caught 5
+none
+{"y":2} 1
+# ok
+==== sg-case 6358ae72ec8782f5
+a,b,c 2 3
+a,c undefined 3
+a,c undefined 3
+a,b,c 2 3
+a,c,Symbol(s) 2 3
+a,c undefined 3
+a,c undefined 3
+a,c,Symbol(s) 2 3
+a,c undefined 3
+7,a,c 2 3
+a,c undefined 3
+7,a,c 2 3
+a,g,c 2
+a,c
+# ok
