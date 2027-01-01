@@ -162,3 +162,22 @@ fn a_second_animation_hides_no_inherited_one() {
         assert_eq!(kept, whole, "{start}");
     }
 }
+
+/// An element without a box reads what a frame made of its animation, too, in every mode: the frame builds nothing.
+#[test]
+fn an_element_without_a_box_reads_the_frame() {
+    let mut wrong = Vec::new();
+    for page in ["<div id=a style='display:contents'>menu</div>", "<div id=a style='display:none'>menu</div>"] {
+        for mode in [RetainedStyles::Off, RetainedStyles::Boxes] {
+            for end in ["m.cancel()", "m.finish()"] {
+                let start = "window.m = a.animate([{backgroundColor:'rgb(9,0,0)',opacity:0.5},{backgroundColor:'rgb(9,0,0)',opacity:0.5}], {duration:1e8})";
+                let (read, _) = end_of(mode, page, &[(start, 16), ("w.style.width = '10px'", 16), (end, 16)]);
+                let read = read.lines().next().unwrap_or_default().to_string();
+                if !read.starts_with("String(\"1rgb(0, 0, 0)rgba(0, 0, 0, 0)") {
+                    wrong.push(format!("{page} {mode:?} {end}: {read}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
