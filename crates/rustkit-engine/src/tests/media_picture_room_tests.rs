@@ -55,6 +55,7 @@ fn page(videos: &[Video]) -> MediaElements {
             changed: false,
             key: mse_video_key(node),
             shown: None,
+            shown_for: None,
             presented: false,
             decoder: None,
             audio: None,

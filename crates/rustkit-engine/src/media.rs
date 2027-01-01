@@ -542,6 +542,8 @@ enum Stage {
         key: MseFrameKey,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
+        /// The position it was looked up for: while the video stands there, it stays.
+        shown_for: Option<f64>,
         /// A decoded frame was posted (the stream has decoded once).
         presented: bool,
         /// The video decoder, once a frame was decoded.
@@ -1283,6 +1285,7 @@ impl MediaElements {
                 id,
                 key,
                 shown,
+                shown_for,
                 presented,
                 decoder,
                 ..
@@ -1293,6 +1296,11 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
+            // Other data in its place shows after a seek (Chrome 148, media_mse_frame_cft148 replaced).
+            if shown.is_some() && *shown_for == Some(e.state.current_time) {
+                continue;
+            }
+            *shown_for = Some(e.state.current_time);
             held -= decoder.as_ref().map_or(0, MseDecoder::held);
             with_video(*id, e.state.current_time, *shown, &mut |codec, gop, _, pts| {
                 if *shown == Some(pts) {
@@ -1775,6 +1783,7 @@ impl MediaElements {
                             changed: true,
                             key: mse_video_key(raw),
                             shown: None,
+                            shown_for: None,
                             decoder: None,
                             audio: None,
                             audio_failed: false,

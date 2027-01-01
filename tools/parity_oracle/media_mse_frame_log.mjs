@@ -35,13 +35,17 @@ const AV = 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"';
 // bottom rows at the centre.
 const NATURAL = [[32, 24], [2, 2], [61, 45], [100, 24]];
 const WIDE = [2, 30, 36, 100, 164, 170, 197].map((x) => [x, 50]).concat([[100, 2], [100, 97]]);
-// [label, style, segments appended after init.mp4, seek to (or null), points].
+// [label, style, segments appended after init.mp4, seek to (or null), points, where seg1 is appended again
+// after that (or nothing)].
 const CASES = [
   ['init-only', '', [], null, NATURAL],
   ['seg1', '', ['seg1'], null, NATURAL],
   ['seg1-2-seek-1.55', '', ['seg1', 'seg2'], 1.55, NATURAL],
   ['seg1-contain', 'width:200px;height:100px', ['seg1'], null, WIDE],
   ['seg1-2-seek-1.55-cover', 'width:200px;height:100px;object-fit:cover', ['seg1', 'seg2'], 1.55, WIDE],
+  // Other data in the place of the frame that is shown, at its time and a little later.
+  ['seg1-seek-0.55-replaced', '', ['seg1'], 0.55, NATURAL, 0.5],
+  ['seg1-seek-0.55-replaced-later', '', ['seg1'], 0.55, NATURAL, 0.53],
 ];
 
 const browser = await chromium.launch({
@@ -52,7 +56,7 @@ const browser = await chromium.launch({
 if (browser.version() !== PIN) throw new Error(`expected ${PIN}, got ${browser.version()}`);
 
 const cases = [];
-for (const [label, style, segments, seek, points] of CASES) {
+for (const [label, style, segments, seek, points, again] of CASES) {
   const page = await browser.newPage({ viewport: { width: 300, height: 200 }, deviceScaleFactor: 1 });
   await page.route('http://media.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -68,7 +72,7 @@ for (const [label, style, segments, seek, points] of CASES) {
   });
   await page.goto('http://media.test/');
   await page.evaluate(RIG);
-  const state = await page.evaluate(async ([style, segments, seek, AV]) => {
+  const state = await page.evaluate(async ([style, segments, seek, AV, again]) => {
     const rig = new Rig();
     rig.v.style.cssText = style;
     await rig.open();
@@ -80,6 +84,10 @@ for (const [label, style, segments, seek, points] of CASES) {
       rig.v.currentTime = seek;
       await seeked;
     }
+    if (again) {
+      rig.sbs[0].timestampOffset = again;
+      await rig.append(0, '/av/seg1.m4s');
+    }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const r = rig.v.getBoundingClientRect();
     return {
@@ -88,14 +96,14 @@ for (const [label, style, segments, seek, points] of CASES) {
       box: [r.x, r.y, r.width, r.height],
       centre: rig.v.readyState >= 2 ? rig.centre() : null,
     };
-  }, [style, segments, seek, AV]);
+  }, [style, segments, seek, AV, again]);
   await page.waitForTimeout(200);
   const png = PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }));
   const read = points.map(([x, y]) => {
     const i = (y * png.width + x) * 4;
     return { x, y, rgb: [png.data[i], png.data[i + 1], png.data[i + 2]] };
   });
-  cases.push({ label, style, segments, seek, ...state, points: read });
+  cases.push({ label, style, segments, seek, again, ...state, points: read });
   console.log(label, JSON.stringify(state), JSON.stringify(read.map((p) => `${p.x},${p.y}:${p.rgb}`)));
   await page.close();
 }

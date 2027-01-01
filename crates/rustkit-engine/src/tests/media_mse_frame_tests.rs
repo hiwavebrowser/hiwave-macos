@@ -96,17 +96,21 @@ impl Page {
     }
 
     /// Run the oracle's case script to its result, pumping the live loop for up to 10 s.
-    fn case(&mut self, style: &str, segments: &[String], seek: Option<f64>) -> serde_json::Value {
+    /// `again`: seg1 is appended there after the seek.
+    fn case(&mut self, style: &str, segments: &[String], seek: Option<f64>, again: Option<f64>) -> serde_json::Value {
         let body = format!(
             "const rig = new Rig(); window.__rig = rig; rig.v.style.cssText = {style:?};\
              await rig.open(); rig.add(AV); await rig.append(0, '/av/init.mp4');\
              for (const s of {segments:?}) await rig.append(0, `/av/${{s}}.m4s`);\
              const seek = {seek};\
              if (seek !== null) {{ const seeked = rig.until('seeked', 3000); rig.v.currentTime = seek; await seeked; }}\
+             const again = {again};\
+             if (again !== null) {{ rig.sbs[0].timestampOffset = again; await rig.append(0, '/av/seg1.m4s'); }}\
              await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));\
              const r = rig.v.getBoundingClientRect();\
              return {{ rs: rig.v.readyState, t: rig.v.currentTime, box: [r.x, r.y, r.width, r.height] }};",
             seek = seek.map_or("null".to_string(), |s| s.to_string()),
+            again = again.map_or("null".to_string(), |s| s.to_string()),
         );
         self.run(&body)
     }
@@ -187,6 +191,7 @@ fn check(label: &str) {
         case["style"].as_str().unwrap(),
         &segments,
         case["seek"].as_f64(),
+        case["again"].as_f64(),
     );
     let mut failures = Vec::new();
     for key in ["t", "box"] {
@@ -223,6 +228,13 @@ fn the_first_media_segment_paints_frame_0() {
 #[test]
 fn a_seek_paints_the_frame_at_the_new_position() {
     check("seg1-2-seek-1.55");
+}
+
+/// Until a seek the picture stays, whatever is appended in its place.
+#[test]
+fn other_data_at_the_position_leaves_the_picture_shown() {
+    check("seg1-seek-0.55-replaced");
+    check("seg1-seek-0.55-replaced-later");
 }
 
 #[test]
