@@ -1922,21 +1922,10 @@ impl AncestorCompound {
                         // carries its attributes, permissive for the rest.
                         // Read to the closing bracket and keep reading the
                         // compound.
-                        let mut j = i;
-                        let mut quote = None;
-                        while j < chars.len() {
-                            let c = chars[j];
-                            match quote {
-                                Some(q) if c == q => quote = None,
-                                Some(_) => {}
-                                None if c == '"' || c == '\'' => quote = Some(c),
-                                None if c == ']' => break,
-                                None => {}
-                            }
-                            j += 1;
-                        }
-                        out.attrs.push(text(i + 1, j.min(chars.len())).trim().to_string());
-                        i = (j + 1).min(chars.len());
+                        let rest = text(i + 1, chars.len());
+                        let test = &rest[..SelectorMatcher::attr_bracket_end(&rest)];
+                        out.attrs.push(test.trim().to_string());
+                        i = (i + test.chars().count() + 2).min(chars.len());
                         current_start = i;
                         continue;
                     }
