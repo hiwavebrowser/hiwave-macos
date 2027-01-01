@@ -1857,7 +1857,7 @@ impl Engine {
 
     /// Whether the node of raw id `raw` is in `document`'s tree, or in a shadow tree in it.
     pub(crate) fn node_connected(document: &Document, raw: usize) -> bool {
-        document.get_node(rustkit_dom::NodeId::new(raw)).is_some_and(|node| restyle_invalidation::is_connected(document, &node))
+        document.get_node(rustkit_dom::NodeId::new(raw)).is_some_and(|node| kept_records::is_connected(document, &node))
     }
 
     pub(crate) fn build_view(&self, id: EngineViewId) -> layout_ctx::BuildView {

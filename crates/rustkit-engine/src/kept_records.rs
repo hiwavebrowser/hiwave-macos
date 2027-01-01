@@ -6,6 +6,21 @@ use super::*;
 /// Fewer records than this are never looked through.
 const FEW: usize = 1024;
 
+/// Whether `node` is in `document`'s tree, or in a shadow tree in it.
+pub(crate) fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
+    let mut at = node.clone();
+    loop {
+        if Rc::ptr_eq(&at, document.root()) {
+            return true;
+        }
+        // A shadow tree is in the document through its host.
+        match at.parent().or_else(|| at.shadow_host()) {
+            Some(parent) => at = parent,
+            None => return false,
+        }
+    }
+}
+
 /// Drops what is on record of elements that left the document, when the records have doubled since it last did.
 pub(crate) fn drop_if_doubled(lay: &layout_ctx::ViewLayout, memo: &mut StyleMemo, document: &Document) {
     let held = |memo: &StyleMemo| {

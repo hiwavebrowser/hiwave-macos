@@ -16,6 +16,7 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
+use crate::kept_records::is_connected;
 use rustkit_bindings::{Gap, MutationKind, MutationLog};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
@@ -1423,20 +1424,6 @@ fn is_grouped(node: &Rc<Node>) -> bool {
 
 fn contains_grouped(node: &Rc<Node>) -> bool {
     is_grouped(node) || node.children().iter().any(contains_grouped)
-}
-
-pub(crate) fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
-    let mut at = node.clone();
-    loop {
-        if Rc::ptr_eq(&at, document.root()) {
-            return true;
-        }
-        // A shadow tree is in the document through its host.
-        match at.parent().or_else(|| at.shadow_host()) {
-            Some(parent) => at = parent,
-            None => return false,
-        }
-    }
 }
 
 /// Whether the attribute selector `test` (the text inside `[...]`) passes on a `style` attribute
