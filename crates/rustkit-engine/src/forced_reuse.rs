@@ -548,10 +548,11 @@ pub(crate) struct Laid {
 }
 
 impl Laid {
-    /// `built` was laid out from the tree `lay` keeps now. `None` when it keeps none with its boxes.
+    /// `built` was laid out from the tree `lay` keeps now. `None` when it keeps none with its boxes, or when something
+    /// animates: its boxes hold a value of this moment.
     pub(crate) fn of(lay: &ViewLayout, built: &Rc<LayoutBox>, stamp: impl FnOnce() -> Stamp) -> Option<Self> {
         let keeps = crate::retained_styles_mode().keeps_boxes() && lay.script_unlaid.borrow().is_some();
-        keeps.then(|| Laid { stamp: stamp(), layout: Rc::downgrade(built), serial: lay.script_unlaid_serial.get() })
+        (keeps && animations_refuse(lay).is_none()).then(|| Laid { stamp: stamp(), layout: Rc::downgrade(built), serial: lay.script_unlaid_serial.get() })
     }
 }
 

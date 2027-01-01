@@ -965,6 +965,7 @@ impl Engine {
             );
             drop(keep_tree);
             let numbering = lay.forced_numbering.borrow_mut().take();
+            lay.resize.borrow_mut().take();
             let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
