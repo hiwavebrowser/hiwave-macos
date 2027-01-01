@@ -6,6 +6,7 @@
 //! - `<link rel="preconnect">` origin extraction.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rustkit_css::{FontFaceRule, PropertyValue, Stylesheet};
 use rustkit_dom::{Document, Node, NodeType};
@@ -14,7 +15,7 @@ use rustkit_net::RequestDestination;
 use tracing::{debug, info, warn};
 use url::Url;
 
-use crate::{Engine, EngineViewId, RelayoutCause, SheetLink, SheetRequest, SubresourceReferrer, LIVE_FRAME_MS, LIVE_NETWORK_SLICE};
+use crate::{frame_checks, Engine, EngineViewId, RelayoutCause, SheetLink, SheetRequest, SubresourceReferrer, LIVE_FRAME_MS, LIVE_NETWORK_SLICE, MAX_FRAME_DEPTH};
 
 /// Vertical scroll-margin distance (in CSS px) within which `<img loading="lazy">` starts fetching.
 /// Matches Chrome's desktop fast-connection lazy-loading threshold (~1250 px).
@@ -440,10 +441,10 @@ impl Engine {
         ancestry: &[Option<Url>],
         page_url: Option<&Url>,
         referrer: &SubresourceReferrer,
-        max_depth: usize,
+        frame_src: &Option<Arc<rustkit_net::FrameSrc>>,
     ) -> HashMap<usize, Result<rustkit_net::Response, rustkit_net::NetError>> {
         let mut prefetched = HashMap::new();
-        if requests.len() <= 1 || ancestry.len() > max_depth {
+        if requests.len() <= 1 || ancestry.len() > MAX_FRAME_DEPTH {
             return prefetched;
         }
         let unfragmented = |u: &Url| {
@@ -469,9 +470,7 @@ impl Engine {
             if ancestry.iter().flatten().filter(|u| unfragmented(u) == wanted).count() >= 2 {
                 continue;
             }
-            let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
-            asked.cache_site =
-                rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+            let asked = frame_checks::document_request(referrer, req, &target, frame_src);
             let loader = self.loader.clone();
             let node = req.node;
             to_fetch.push(async move {
