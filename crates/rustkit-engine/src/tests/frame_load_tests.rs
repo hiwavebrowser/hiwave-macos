@@ -113,6 +113,6 @@ fn a_frame_shows_what_its_response_and_its_page_allow() {
         }
         ran += 1;
     }
-    assert!(ran >= 80, "the file has its cases ({ran})");
+    assert!(ran >= 96, "the file has its cases ({ran})");
     assert!(wrong.is_empty(), "{} of {ran} differ:\n{}", wrong.len(), wrong.join("\n"));
 }

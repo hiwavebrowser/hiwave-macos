@@ -884,6 +884,153 @@
    "expect": "load|none"
   },
   {
+   "name": "page: a meta in a template of the markup",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta http-equiv=Content-Security-Policy content=\"frame-src 'none'\"></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /",
+    "GET /f.html"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "page: a meta in a template inside another",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template><div><template><meta http-equiv=Content-Security-Policy content=\"frame-src 'none'\"></template></div></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /",
+    "GET /f.html"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "page: a meta in a template's markup set by a script",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var t = document.createElement('template'); document.head.append(t); t.innerHTML = \"<meta http-equiv=Content-Security-Policy content=\\\"frame-src 'none'\\\">\"",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /",
+    "GET /f.html"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "page: a meta in a template a script's markup brings",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.insertAdjacentHTML('beforeend', \"<template id=t><meta http-equiv=Content-Security-Policy content=\\\"frame-src 'none'\\\"></template>\")",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /",
+    "GET /f.html"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "page: a meta put by a script under the template itself",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var d = document.createElement('div'); d.innerHTML = \"<meta http-equiv=Content-Security-Policy content=\\\"frame-src 'none'\\\">\"; document.getElementById('t').append(d.firstChild)",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /"
+   ],
+   "expect": "load|none"
+  },
+  {
+   "name": "page: a meta changed in a template of the markup",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta http-equiv=Content-Security-Policy content=\"frame-src 'self'\"></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.getElementById('t').content.firstChild.content = \"frame-src 'none'\"",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /",
+    "GET /f.html"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "page: a meta in a clone of a template's contents",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta http-equiv=Content-Security-Policy content=\"frame-src 'none'\"></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.append(document.getElementById('t').content.cloneNode(true))",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /"
+   ],
+   "expect": "load|none"
+  },
+  {
+   "name": "page: a meta in a template's contents, moved out",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta http-equiv=Content-Security-Policy content=\"frame-src 'none'\"></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.append(document.getElementById('t').content)",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "seen": [
+    "GET /"
+   ],
+   "expect": "load|none"
+  },
+  {
    "name": "page: src set to what the policy refuses",
    "page": {
     "headers": {
@@ -1504,6 +1651,172 @@
    ],
    "referers": true,
    "path": "/dir/page.html?q=1",
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a template of the markup",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta name=referrer content=no-referrer></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from http://127.0.0.1:PORT/dir/page.html?q=1"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a template inside another",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template><div><template><meta name=referrer content=no-referrer></template></div></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from http://127.0.0.1:PORT/dir/page.html?q=1"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a template's markup set by a script",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var t = document.createElement('template'); document.head.append(t); t.innerHTML = \"<meta name=referrer content=no-referrer>\"",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from http://127.0.0.1:PORT/dir/page.html?q=1"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a template a script's markup brings",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.insertAdjacentHTML('beforeend', \"<template id=t><meta name=referrer content=no-referrer></template>\")",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from http://127.0.0.1:PORT/dir/page.html?q=1"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta put by a script under the template itself",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "var d = document.createElement('div'); d.innerHTML = \"<meta name=referrer content=no-referrer>\"; document.getElementById('t').append(d.firstChild)",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from nobody"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta changed in a template of the markup",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta name=referrer content=origin></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.getElementById('t').content.firstChild.content = \"no-referrer\"",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from http://127.0.0.1:PORT/dir/page.html?q=1"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a clone of a template's contents",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta name=referrer content=no-referrer></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.append(document.getElementById('t').content.cloneNode(true))",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from nobody"
+   ],
+   "expect": "load|shown"
+  },
+  {
+   "name": "referrer: a meta in a template's contents, moved out",
+   "page": "<!DOCTYPE html><html><head><script>var log = [];</script><template id=t><meta name=referrer content=no-referrer></template></head><body></body></html>",
+   "routes": {
+    "/f.html": {
+     "body": "<!DOCTYPE html><body>shown</body>"
+    }
+   },
+   "read": "(function () { var d = document.getElementById('f').contentDocument; return log.join() + '|' + (d ? d.body.textContent.trim() : 'none'); })()",
+   "run": [
+    "document.head.append(document.getElementById('t').content)",
+    "var f = document.createElement('iframe'); f.id = 'f'; f.onload = function () { log.push('load'); }; f.src = '/f.html'; document.body.append(f)"
+   ],
+   "path": "/dir/page.html?q=1",
+   "referers": true,
+   "seen": [
+    "GET /dir/page.html?q=1 from nobody",
+    "GET /f.html from nobody"
+   ],
    "expect": "load|shown"
   }
  ],

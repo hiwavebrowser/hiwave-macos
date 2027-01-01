@@ -28,6 +28,34 @@ fn a_policy_meta_counts_in_the_head_only_and_in_order() {
 }
 
 #[test]
+fn a_templates_contents_bring_no_policy() {
+    // As the parser puts them in, in a template inside another, and in a template the parser moves (the end tag
+    // of an element it is misnested in).
+    let referrer = r#"<meta name=referrer content=no-referrer>"#;
+    for holder in ["<template>@</template>", "<template><div><template>@</template></div></template>"] {
+        let doc = page(&holder.replace('@', &format!("{A}{referrer}")), "");
+        assert!(doc.meta_policies().is_empty(), "{holder}");
+        assert_eq!(doc.meta_referrer_policy(), None, "{holder}");
+    }
+    let doc = page("", &format!("<b><p><template>{referrer}</template></b>x</p>"));
+    assert_eq!(doc.meta_referrer_policy(), None, "moved");
+    // What stands behind the template counts.
+    let doc = page(&format!("<template>x</template>{A}{referrer}"), "");
+    assert_eq!(doc.meta_policies(), ["frame-src a"]);
+    assert_eq!(doc.meta_referrer_policy(), Some("no-referrer"));
+}
+
+#[test]
+fn a_child_a_script_gives_the_template_itself_counts() {
+    let doc = page("<template id=t></template>", "");
+    let t = doc.get_element_by_id("t").unwrap();
+    t.append_child(meta(&doc, &[("http-equiv", "Content-Security-Policy"), ("content", "frame-src a")]));
+    t.append_child(meta(&doc, &[("name", "referrer"), ("content", "origin")]));
+    assert_eq!(doc.meta_policies(), ["frame-src a"]);
+    assert_eq!(doc.meta_referrer_policy(), Some("origin"));
+}
+
+#[test]
 fn one_a_script_puts_in_counts_and_stays_when_it_goes() {
     let (doc, other) = (page("", ""), page("", ""));
     let m = meta(&doc, &[("http-equiv", "Content-Security-Policy"), ("content", "frame-src a")]);
