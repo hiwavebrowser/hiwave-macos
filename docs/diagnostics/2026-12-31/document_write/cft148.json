@@ -1,0 +1,857 @@
+{
+ "browser": "Chrome for Testing 148.0.7778.216",
+ "files": {
+  "geo.js": "log('geo')",
+  "app.js": "log('app')",
+  "slow.js": "log('slow')",
+  "tail.js": "log('tail')",
+  "two.js": "document.write('<script src=/geo.js><\\/script>'); document.write('<script src=/app.js><\\/script>'); log('two')",
+  "inl.js": "document.write('<script>log(\"inl\")<\\/script>'); document.write('<script src=/app.js><\\/script>'); log('w')",
+  "sees.js": "log('sees ' + !!document.getElementById('p') + ' ' + document.currentScript.src.split('/').pop())",
+  "writes.js": "document.write('<b id=w>w</b>'); log('wrote ' + !!document.getElementById('w'))",
+  "slowtwo.js": "document.write('<script src=/geo.js?300><\\/script><script src=/app.js?300><\\/script>'); log('two')",
+  "nest.js": "document.write('<script src=/two.js><\\/script><i>'); log('nest')",
+  "mod.js": "log('mod ' + document.readyState)"
+ },
+ "pages": [
+  {
+   "name": "external writes two",
+   "page": "<script src=/two.js></script><script>log('inline')</script>",
+   "log": [
+    "two",
+    "geo",
+    "app",
+    "inline"
+   ],
+   "tree": "…<script src=\"/two.js\"></script><script src=\"/geo.js\"></script><script src=\"/app.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/two.js",
+    "/geo.js",
+    "/app.js",
+    "/favicon.ico"
+   ]
+  },
+  {
+   "name": "external writes inline and external",
+   "page": "<script src=/inl.js></script><script>log('inline')</script>",
+   "log": [
+    "inl",
+    "w",
+    "app",
+    "inline"
+   ],
+   "tree": "…<script src=\"/inl.js\"></script><script>log(\"inl\")</script><script src=\"/app.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/inl.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "slow, writer, another",
+   "page": "<script src=/slow.js?200></script><script src=/two.js></script><script src=/tail.js></script><script>log('inline')</script>",
+   "log": [
+    "slow",
+    "two",
+    "geo",
+    "app",
+    "tail",
+    "inline"
+   ],
+   "tree": "…<script src=\"/slow.js?200\"></script><script src=\"/two.js\"></script><script src=\"/geo.js\"></script><script src=\"/app.js\"></script><script src=\"/tail.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/slow.js?200",
+    "/two.js",
+    "/tail.js",
+    "/geo.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "inline writes two",
+   "page": "<script>document.write('<scr\\ipt src=/geo.js><\\/script>'); document.write('<scr\\ipt src=/app.js><\\/script>'); log('two')</script><script>log('inline')</script>",
+   "log": [
+    "two",
+    "geo",
+    "app",
+    "inline"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt src=/geo.js><\\/script>'); document.write('<scr\\ipt src=/app.js><\\/script>'); log('two')</script><script src=\"/geo.js\"></script><script src=\"/app.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/geo.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "a written script writes",
+   "page": "<script src=/nest.js></script><script>log('inline')</script>",
+   "log": [
+    "nest",
+    "two",
+    "geo",
+    "app",
+    "inline"
+   ],
+   "tree": "…<script src=\"/nest.js\"></script><script src=\"/two.js\"></script><script src=\"/geo.js\"></script><script src=\"/app.js\"></script></head><body><i><script>log('inline')</script></i></body></html>",
+   "asked": [
+    "/nest.js",
+    "/two.js",
+    "/geo.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "letter by letter",
+   "page": "<script>for (const c of '<div id=w>x&amp;y</div>') document.write(c); log(document.getElementById('w').textContent)</script>",
+   "log": [
+    "x&y"
+   ],
+   "tree": "…<script>for (const c of '<div id=w>x&amp;y</div>') document.write(c); log(document.getElementById('w').textContent)</script></head><body><div id=\"w\">x&amp;y</div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a tag in two pieces",
+   "page": "<script>document.write('<di'); log(document.querySelectorAll('div').length); document.write('v id=w>t'); log(w.textContent); document.write('u</div>'); log(w.textContent)</script>",
+   "log": [
+    "0",
+    "t",
+    "tu"
+   ],
+   "tree": "…<script>document.write('<di'); log(document.querySelectorAll('div').length); document.write('v id=w>t'); log(w.textContent); document.write('u</div>'); log(w.textContent)</script></head><body><div id=\"w\">tu</div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a reference at the end of a write",
+   "page": "<script>document.write('<p id=w>a&am'); log(w.textContent); document.write('p;b'); log(w.textContent)</script>c",
+   "log": [
+    "a",
+    "a&b"
+   ],
+   "tree": "…<script>document.write('<p id=w>a&am'); log(w.textContent); document.write('p;b'); log(w.textContent)</script></head><body><p id=\"w\">a&amp;bc</p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an open element holds what follows",
+   "page": "<body><p>a</p><script>document.write('<div id=w>')</script><p>b</p><script>log(w.children.length)</script>",
+   "log": [
+    "2"
+   ],
+   "tree": "…</head><body><p>a</p><script>document.write('<div id=w>')</script><div id=\"w\"><p>b</p><script>log(w.children.length)</script></div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an open comment holds what follows",
+   "page": "<body><script>document.write('<!-- ')</script><p>b</p><script>log('never')</script>--><p>c</p>",
+   "log": [],
+   "tree": "…</head><body><script>document.write('<!-- ')</script><!-- <p>b</p><script>log('never')</script>--><p>c</p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an open textarea",
+   "page": "<body><script>document.write('<textarea id=w>')</script><p>b</p></textarea><p>c</p><script>log(w.value)</script>",
+   "log": [
+    "<p>b</p>"
+   ],
+   "tree": "…</head><body><script>document.write('<textarea id=w>')</script><textarea id=\"w\">&lt;p&gt;b&lt;/p&gt;</textarea><p>c</p><script>log(w.value)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "the last tag is cut and the page goes on",
+   "page": "<body><script>document.write('<b')</script> id=w>t</b><script>log(w.textContent)</script>",
+   "log": [
+    "t"
+   ],
+   "tree": "…</head><body><script>document.write('<b')</script><b id=\"w\">t</b><script>log(w.textContent)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a body from the head",
+   "page": "<head><script>document.write('<div id=w>x</div>'); log(!!document.body + ' ' + w.parentNode.localName)</script><title>t</title></head><body class=c>y",
+   "log": [
+    "true body"
+   ],
+   "tree": "…<script>document.write('<div id=w>x</div>'); log(!!document.body + ' ' + w.parentNode.localName)</script></head><body class=\"c\"><div id=\"w\">x</div><title>t</title>y</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a table",
+   "page": "<body><table><tr><script>document.write('<td id=w>x<b>')</script><td>y</table>",
+   "log": [],
+   "tree": "…</head><body><table><tbody><tr><script>document.write('<td id=w>x<b>')</script><td id=\"w\">x<b></b></td><td>y</td></tr></tbody></table></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an end tag",
+   "page": "<body><div id=a><script>document.write('</div><p id=w>')</script>x</div>y",
+   "log": [],
+   "tree": "…</head><body><div id=\"a\"><script>document.write('</div><p id=w>')</script></div><p id=\"w\">xy</p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "formatting goes on",
+   "page": "<body><b><script>document.write('<p>x')</script>y</b>z",
+   "log": [],
+   "tree": "…</head><body><b><script>document.write('<p>x')</script></b><p><b>xy</b>z</p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "nested writes",
+   "page": "<body><script>document.write('<scr\\ipt>document.write(\"<i>i</i>\"); log(1)<\\/script><b>b</b>'); log(2)</script>",
+   "log": [
+    "1",
+    "2"
+   ],
+   "tree": "…</head><body><script>document.write('<scr\\ipt>document.write(\"<i>i</i>\"); log(1)<\\/script><b>b</b>'); log(2)</script><script>document.write(\"<i>i</i>\"); log(1)</script><i>i</i><b>b</b></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a script in pieces",
+   "page": "<script>document.write('<scr\\ipt>log(1)'); log(2); document.write('<\\/script>'); log(3)</script>",
+   "log": [
+    "2",
+    "1",
+    "3"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt>log(1)'); log(2); document.write('<\\/script>'); log(3)</script><script>log(1)</script></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "text after a written external script waits",
+   "page": "<script>document.write('<scr\\ipt src=/sees.js><\\/script><p id=p>x</p>'); log(!!document.getElementById('p')); document.write('<scr\\ipt>log(\"after \" + !!p)<\\/script>'); log('end')</script><script>log('inline ' + !!p)</script>",
+   "log": [
+    "false",
+    "end",
+    "sees false sees.js",
+    "after true",
+    "inline true"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt src=/sees.js><\\/script><p id=p>x</p>'); log(!!document.getElementById('p')); document.write('<scr\\ipt>log(\"after \" + !!p)<\\/script>'); log('end')</script><script src=\"/sees.js\"></script></head><body><p id=\"p\">x</p><script>log(\"after \" + !!p)</script><script>log('inline ' + !!p)</script></body></html>",
+   "asked": [
+    "/sees.js"
+   ]
+  },
+  {
+   "name": "two slow ones are fetched together",
+   "page": "<script src=/slowtwo.js></script><script>log('inline')</script>",
+   "log": [
+    "two",
+    "geo",
+    "app",
+    "inline"
+   ],
+   "tree": "…<script src=\"/slowtwo.js\"></script><script src=\"/geo.js?300\"></script><script src=\"/app.js?300\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/slowtwo.js",
+    "/geo.js?300",
+    "/app.js?300"
+   ]
+  },
+  {
+   "name": "written defer and async",
+   "page": "<script>document.addEventListener('DOMContentLoaded', () => log('dcl')); document.write('<scr\\ipt defer src=/geo.js><\\/script><scr\\ipt async src=/app.js?300><\\/script><p id=p>'); log(!!document.getElementById('p'))</script><script defer src=/tail.js></script><script>log('inline')</script>",
+   "log": [
+    "true",
+    "inline",
+    "geo",
+    "tail",
+    "dcl",
+    "app"
+   ],
+   "tree": "…<script>document.addEventListener('DOMContentLoaded', () => log('dcl')); document.write('<scr\\ipt defer src=/geo.js><\\/script><scr\\ipt async src=/app.js?300><\\/script><p id=p>'); log(!!document.getElementById('p'))</script><script defer=\"\" src=\"/geo.js\"></script><script async=\"\" src=\"/app.js?300\"></script></head><body><p id=\"p\"><script defer=\"\" src=\"/tail.js\"></script><script>log('inline')</script></p></body></html>",
+   "asked": [
+    "/tail.js",
+    "/geo.js",
+    "/app.js?300"
+   ]
+  },
+  {
+   "name": "a written module",
+   "page": "<script>document.addEventListener('DOMContentLoaded', () => log('dcl')); document.write('<scr\\ipt type=module src=/mod.js><\\/script><scr\\ipt type=module>log(\"m\")<\\/script><p id=p>'); log(!!document.getElementById('p'))</script><script>log('inline')</script>",
+   "log": [
+    "true",
+    "inline",
+    "mod interactive",
+    "m",
+    "dcl"
+   ],
+   "tree": "…<script>document.addEventListener('DOMContentLoaded', () => log('dcl')); document.write('<scr\\ipt type=module src=/mod.js><\\/script><scr\\ipt type=module>log(\"m\")<\\/script><p id=p>'); log(!!document.getElementById('p'))</script><script type=\"module\" src=\"/mod.js\"></script><script type=\"module\">log(\"m\")</script></head><body><p id=\"p\"><script>log('inline')</script></p></body></html>",
+   "asked": [
+    "/mod.js"
+   ]
+  },
+  {
+   "name": "from an async script",
+   "page": "<script async src=/writes.js></script><script src=/slow.js?200></script><script>log('inline')</script>",
+   "log": [
+    "wrote false",
+    "slow",
+    "inline"
+   ],
+   "tree": "…<script async=\"\" src=\"/writes.js\"></script><script src=\"/slow.js?200\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/slow.js?200",
+    "/writes.js"
+   ],
+   "console": [
+    "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened."
+   ]
+  },
+  {
+   "name": "from a deferred script",
+   "page": "<script defer src=/writes.js></script><script>log('inline')</script>",
+   "log": [
+    "inline",
+    "wrote false"
+   ],
+   "tree": "…<script defer=\"\" src=\"/writes.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/writes.js"
+   ],
+   "console": [
+    "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened."
+   ]
+  },
+  {
+   "name": "from a module",
+   "page": "<script type=module src=/writes.js></script><script type=module>document.write(\"<b id=v>\"); log(!!document.getElementById(\"v\"))</script>",
+   "log": [
+    "wrote false",
+    "false"
+   ],
+   "tree": "…<script type=\"module\" src=\"/writes.js\"></script><script type=\"module\">document.write(\"<b id=v>\"); log(!!document.getElementById(\"v\"))</script></head><body></body></html>",
+   "asked": [
+    "/writes.js"
+   ],
+   "console": [
+    "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened.",
+    "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened."
+   ]
+  },
+  {
+   "name": "from an inserted external script",
+   "page": "<script>const e = document.createElement('script'); e.src = '/writes.js'; document.head.append(e)</script><script src=/slow.js?200></script><script>log('inline')</script>",
+   "log": [
+    "wrote false",
+    "slow",
+    "inline"
+   ],
+   "tree": "…<script>const e = document.createElement('script'); e.src = '/writes.js'; document.head.append(e)</script><script src=\"/writes.js\"></script><script src=\"/slow.js?200\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/slow.js?200",
+    "/writes.js"
+   ],
+   "console": [
+    "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened."
+   ]
+  },
+  {
+   "name": "from an inserted inline script",
+   "page": "<body><script>const e = document.createElement('script'); e.text = 'document.write(\"<b id=w>w</b>\"); log(!!document.getElementById(\"w\"))'; document.head.append(e); log(w.parentNode.localName)</script>x",
+   "log": [
+    "true",
+    "body"
+   ],
+   "tree": "…<script>document.write(\"<b id=w>w</b>\"); log(!!document.getElementById(\"w\"))</script></head><body><script>const e = document.createElement('script'); e.text = 'document.write(\"<b id=w>w</b>\"); log(!!document.getElementById(\"w\"))'; document.head.append(e); log(w.parentNode.localName)</script><b id=\"w\">w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "from a listener in a parser script",
+   "page": "<body><a id=a></a><script>a.onclick = () => document.write('<b id=w>w</b>'); a.click(); log(!!document.getElementById('w'))</script>x",
+   "log": [
+    "true"
+   ],
+   "tree": "…</head><body><a id=\"a\"></a><script>a.onclick = () => document.write('<b id=w>w</b>'); a.click(); log(!!document.getElementById('w'))</script><b id=\"w\">w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "from a microtask",
+   "page": "<body><script>Promise.resolve().then(() => { document.write('<b id=w>w</b>'); log('micro ' + !!document.getElementById('w')) }); log('end')</script>x",
+   "log": [
+    "end",
+    "micro true"
+   ],
+   "tree": "…</head><body><script>Promise.resolve().then(() => { document.write('<b id=w>w</b>'); log('micro ' + !!document.getElementById('w')) }); log('end')</script><b id=\"w\">w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "microtasks and a written script",
+   "page": "<script>Promise.resolve().then(() => log('micro')); document.write('<scr\\ipt>log(\"in\"); Promise.resolve().then(() => log(\"in micro\"))<\\/script>'); log('end')</script>",
+   "log": [
+    "in",
+    "end",
+    "micro",
+    "in micro"
+   ],
+   "tree": "…<script>Promise.resolve().then(() => log('micro')); document.write('<scr\\ipt>log(\"in\"); Promise.resolve().then(() => log(\"in micro\"))<\\/script>'); log('end')</script><script>log(\"in\"); Promise.resolve().then(() => log(\"in micro\"))</script></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "the script has moved",
+   "page": "<body><div id=a></div><script>a.append(document.currentScript); document.write('<b>w</b>')</script>x",
+   "log": [],
+   "tree": "…</head><body><div id=\"a\"><script>a.append(document.currentScript); document.write('<b>w</b>')</script></div><b>w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "the script is gone",
+   "page": "<body><p>a</p><script>document.currentScript.remove(); document.write('<b>w</b>')</script>x",
+   "log": [],
+   "tree": "…</head><body><p>a</p><b>w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "its parent is gone",
+   "page": "<body><div id=a><script>a.remove(); document.write('<b>w</b>'); log(a.innerHTML.length)</script>x</div>y<script>log(a.textContent)</script>",
+   "log": [],
+   "tree": "…</head><body>y<script>log(a.textContent)</script></body></html>",
+   "asked": [],
+   "console": [
+    "Uncaught ReferenceError: a is not defined",
+    "Uncaught ReferenceError: a is not defined"
+   ]
+  },
+  {
+   "name": "something was put behind the script",
+   "page": "<body><script>document.body.append(document.createElement('hr')); document.write('<b>w</b>')</script>x",
+   "log": [],
+   "tree": "…</head><body><script>document.body.append(document.createElement('hr')); document.write('<b>w</b>')</script><hr><b>w</b>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a script that throws",
+   "page": "<script>onerror = (m) => { log(m); return true }; document.write('<scr\\ipt>log(1); null.x<\\/script>'); log(2)</script>",
+   "log": [
+    "1",
+    "Uncaught TypeError: Cannot read properties of null (reading 'x')",
+    "2"
+   ],
+   "tree": "…<script>onerror = (m) => { log(m); return true }; document.write('<scr\\ipt>log(1); null.x<\\/script>'); log(2)</script><script>log(1); null.x</script></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a syntax error",
+   "page": "<script>onerror = (m) => { log(m); return true }; document.write('<scr\\ipt>a b<\\/script>'); log(2)</script>",
+   "log": [
+    "Uncaught SyntaxError: Failed to execute 'write' on 'Document': Unexpected identifier 'b'",
+    "2"
+   ],
+   "tree": "…<script>onerror = (m) => { log(m); return true }; document.write('<scr\\ipt>a b<\\/script>'); log(2)</script><script>a b</script></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a written script that is not there",
+   "page": "<script>document.write('<scr\\ipt src=/none.js onerror=\"log(1)\" onload=\"log(2)\"><\\/script><scr\\ipt>log(3)<\\/script>'); log(4)</script><script>log('inline')</script>",
+   "log": [
+    "4",
+    "1",
+    "3",
+    "inline"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt src=/none.js onerror=\"log(1)\" onload=\"log(2)\"><\\/script><scr\\ipt>log(3)<\\/script>'); log(4)</script><script src=\"/none.js\" onerror=\"log(1)\" onload=\"log(2)\"></script><script>log(3)</script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/none.js"
+   ]
+  },
+  {
+   "name": "load of a written script",
+   "page": "<script>document.write('<scr\\ipt src=/app.js onload=\"log(1)\"><\\/script>'); log(4)</script><script>log('inline')</script>",
+   "log": [
+    "4",
+    "app",
+    "1",
+    "inline"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt src=/app.js onload=\"log(1)\"><\\/script>'); log(4)</script><script src=\"/app.js\" onload=\"log(1)\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/app.js"
+   ]
+  },
+  {
+   "name": "currentScript",
+   "page": "<script>const me = document.currentScript; document.write('<scr\\ipt id=w>log(document.currentScript.id)<\\/script>'); log(me === document.currentScript); log(document.scripts.length)</script>",
+   "log": [
+    "w",
+    "true",
+    "3"
+   ],
+   "tree": "…<script>const me = document.currentScript; document.write('<scr\\ipt id=w>log(document.currentScript.id)<\\/script>'); log(me === document.currentScript); log(document.scripts.length)</script><script id=\"w\">log(document.currentScript.id)</script></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "arguments",
+   "page": "<body><script>log(String(document.write('a', 1, null, undefined, {}))); document.write(); document.writeln('b'); document.writeln(); log(document.write.length + ' ' + document.writeln.length + ' ' + document.write.name)</script>",
+   "log": [
+    "undefined",
+    "0 0 write"
+   ],
+   "tree": "…</head><body><script>log(String(document.write('a', 1, null, undefined, {}))); document.write(); document.writeln('b'); document.writeln(); log(document.write.length + ' ' + document.writeln.length + ' ' + document.write.name)</script>a1nullundefined[object Object]b\n\n</body></html>",
+   "asked": []
+  },
+  {
+   "name": "open and close while it is parsed",
+   "page": "<body><script>log(document.open() === document); document.write('<b>w</b>'); document.close(); document.write('<i>i</i>'); log(document.readyState)</script>x",
+   "log": [
+    "true",
+    "loading"
+   ],
+   "tree": "…</head><body><script>log(document.open() === document); document.write('<b>w</b>'); document.close(); document.write('<i>i</i>'); log(document.readyState)</script><b>w</b><i>i</i>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "stop, then write",
+   "page": "<body><script>stop(); document.write('<b id=w>w</b>'); log(!!document.getElementById('w')); setTimeout(done, 50)</script>x",
+   "log": [
+    "false"
+   ],
+   "tree": "…</head><body><script>stop(); document.write('<b id=w>w</b>'); log(!!document.getElementById('w')); setTimeout(done, 50)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a style",
+   "page": "<body><script>document.write('<style>#w{color:rgb(1,2,3)}</style><p id=w>'); log(getComputedStyle(w).color)</script>",
+   "log": [
+    "rgb(1, 2, 3)"
+   ],
+   "tree": "…</head><body><script>document.write('<style>#w{color:rgb(1,2,3)}</style><p id=w>'); log(getComputedStyle(w).color)</script><style>#w{color:rgb(1,2,3)}</style><p id=\"w\"></p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an image and a link",
+   "page": "<script>document.write('<img id=w src=/none.png onerror=\"log(1)\"><link rel=stylesheet href=/s.css onload=\"log(2)\"><scr\\ipt>log(3 + getComputedStyle(w).color)<\\/script>'); log(4)</script><script>log('inline')</script>",
+   "log": [
+    "4",
+    "1",
+    "2",
+    "3rgb(4, 5, 6)",
+    "inline"
+   ],
+   "tree": "…<script>document.write('<img id=w src=/none.png onerror=\"log(1)\"><link rel=stylesheet href=/s.css onload=\"log(2)\"><scr\\ipt>log(3 + getComputedStyle(w).color)<\\/script>'); log(4)</script></head><body><img id=\"w\" src=\"/none.png\" onerror=\"log(1)\"><link rel=\"stylesheet\" href=\"/s.css\" onload=\"log(2)\"><script>log(3 + getComputedStyle(w).color)</script><script>log('inline')</script></body></html>",
+   "asked": [
+    "/s.css",
+    "/none.png"
+   ]
+  },
+  {
+   "name": "a frame",
+   "page": "<body><script>document.write('<iframe id=w srcdoc=\"<scr\\ipt>parent.log(1)<\\/script>\"></iframe>'); log(!!w.contentWindow)</script>",
+   "log": [
+    "true",
+    "1"
+   ],
+   "tree": "…</head><body><script>document.write('<iframe id=w srcdoc=\"<scr\\ipt>parent.log(1)<\\/script>\"></iframe>'); log(!!w.contentWindow)</script><iframe id=\"w\" srcdoc=\"&lt;script&gt;parent.log(1)&lt;/script&gt;\"></iframe></body></html>",
+   "asked": []
+  },
+  {
+   "name": "prefers the base",
+   "page": "<script>document.write('<base href=/deep/><scr\\ipt src=geo.js><\\/script>')</script><script src=app.js></script>",
+   "log": [
+    "geo",
+    "app"
+   ],
+   "tree": "…<script>document.write('<base href=/deep/><scr\\ipt src=geo.js><\\/script>')</script><base href=\"/deep/\"><script src=\"geo.js\"></script><script src=\"app.js\"></script></head><body></body></html>",
+   "asked": [
+    "/c/app.js",
+    "/deep/geo.js",
+    "/deep/app.js"
+   ]
+  },
+  {
+   "name": "ready states",
+   "page": "<script>document.onreadystatechange = () => log(document.readyState); document.write('<scr\\ipt src=/app.js><\\/script>')</script><body>x",
+   "log": [
+    "app",
+    "interactive",
+    "complete"
+   ],
+   "tree": "…<script>document.onreadystatechange = () => log(document.readyState); document.write('<scr\\ipt src=/app.js><\\/script>')</script><script src=\"/app.js\"></script></head><body>x</body></html>",
+   "asked": [
+    "/app.js"
+   ]
+  },
+  {
+   "name": "a timer while a script is out",
+   "page": "<body><i>a</i><script>setTimeout(() => { document.write('<b id=w>w</b>'); log('timer ' + document.readyState + ' ' + document.body.innerHTML.length); setTimeout(done, 300) }, 20)</script><script src=/slow.js?200></script>x",
+   "log": [
+    "timer loading 15"
+   ],
+   "tree": "<html><head></head><body><b id=\"w\">w</b></body></html>",
+   "asked": [
+    "/slow.js?200"
+   ]
+  },
+  {
+   "name": "a listener of DOMContentLoaded",
+   "page": "<body><i>a</i><script>window.kept = 1; document.addEventListener('DOMContentLoaded', () => { document.write('<b id=w>w</b><scr\\ipt>log(\"in \" + window.kept + document.readyState)<\\/script>'); log('wrote ' + document.documentElement.outerHTML.length); setTimeout(done, 300) })</script>x",
+   "log": [
+    "in 1loading",
+    "wrote 117"
+   ],
+   "tree": "<html><head></head><body><b id=\"w\">w</b><script>log(\"in \" + window.kept + document.readyState)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a listener of load",
+   "page": "<body><i>a</i><script>addEventListener('load', () => { document.write('<b id=w>w</b>'); log('wrote ' + document.readyState); setTimeout(done, 300) })</script>x",
+   "log": [
+    "wrote loading"
+   ],
+   "tree": "<html><head></head><body><b id=\"w\">w</b></body></html>",
+   "asked": []
+  },
+  {
+   "name": "after the load",
+   "page": "<body onclick=\"log(9)\"><i id=i>a</i><script>var kept = 1; const lex = 2; Array.prototype.mine = 3; const old = document.body, d = document;\n    document.addEventListener('t', () => log('doc listener')); addEventListener('t', () => log('window listener')); i.addEventListener('t', () => log('old node'));\n    document.onreadystatechange = () => log('rs ' + document.readyState); setTimeout(() => log('old timer'), 400); addEventListener('load', () => log('load')); addEventListener('unload', () => log('unload')); addEventListener('pagehide', () => log('pagehide'));\n    setTimeout(() => { const w = window; document.write('<title>n</title><b id=w>w</b>'); log([d === document, w === window, kept, lex, [].mine, document.readyState, old.isConnected, document.title, location.pathname.length > 1].join());\n      document.write('<scr\\ipt>log(\"in \" + kept + lex + document.readyState); addEventListener(\"load\", () => log(\"new load\")); addEventListener(\"DOMContentLoaded\", () => log(\"new dcl\"))<\\/script><scr\\ipt src=/app.js><\\/script><i>'); log('written');\n      document.dispatchEvent(new Event('t')); dispatchEvent(new Event('t')); old.firstChild.dispatchEvent(new Event('t')); setTimeout(() => { log(document.readyState + document.documentElement.outerHTML); document.close(); log('closed ' + document.readyState); setTimeout(done, 500); }, 200); }, 150)</script>",
+   "log": [
+    "rs interactive",
+    "rs complete",
+    "load",
+    "true,true,1,2,3,loading,false,n,true",
+    "in 12loading",
+    "written",
+    "app",
+    "loading<html><head><title>n</title></head><body><b id=\"w\">w</b><script>log(\"in \" + kept + lex + document.readyState); addEventListener(\"load\", () => log(\"new load\")); addEventListener(\"DOMContentLoaded\", () => log(\"new dcl\"))</script><script src=\"/app.js\"></script><i></i></body></html>",
+    "new dcl",
+    "new load",
+    "closed complete",
+    "old timer"
+   ],
+   "tree": "<html><head><title>n</title></head><body><b id=\"w\">w</b><script>log(\"in \" + kept + lex + document.readyState); addEventListener(\"load\", () => log(\"new load\")); addEventListener(\"DOMContentLoaded\", () => log(\"new dcl\"))</script><script src=\"/app.js\"></script><i></i></body></html>",
+   "asked": [
+    "/app.js"
+   ],
+   "console": [
+    "Permissions policy violation: unload is not allowed in this document."
+   ]
+  },
+  {
+   "name": "open after the load",
+   "page": "<body><i>a</i><script>var kept = 1; setTimeout(() => { log(String(document.open() === document) + document.childNodes.length + document.readyState); document.close(); log(document.readyState + document.documentElement?.outerHTML); setTimeout(done, 300) }, 150)</script>",
+   "log": [
+    "true0loading",
+    "complete<html><head></head><body></body></html>"
+   ],
+   "tree": "<html><head></head><body></body></html>",
+   "asked": []
+  },
+  {
+   "name": "one write for ever",
+   "page": "<body><script>var n = 0; try { (function f() { n++; if (n < 100) document.write('<scr\\ipt>f()<\\/script>') ; window.f = f })() } catch (e) { log(e.name) } log(n)</script>",
+   "log": [
+    "1"
+   ],
+   "tree": "…</head><body><script>var n = 0; try { (function f() { n++; if (n < 100) document.write('<scr\\ipt>f()<\\/script>') ; window.f = f })() } catch (e) { log(e.name) } log(n)</script><script>f()</script></body></html>",
+   "asked": [],
+   "console": [
+    "Uncaught ReferenceError: f is not defined"
+   ]
+  },
+  {
+   "name": "a script that writes itself again",
+   "page": "<body><script>var n = 0; window.f = () => { n++; if (n < 100) document.write('<scr\\ipt>f()<\\/script>') }; f(); log(n); log(document.scripts.length)</script>",
+   "log": [
+    "22",
+    "23"
+   ],
+   "tree": "…</head><body><script>var n = 0; window.f = () => { n++; if (n < 100) document.write('<scr\\ipt>f()<\\/script>') }; f(); log(n); log(document.scripts.length)</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script><script>f()</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an observer",
+   "page": "<body><i id=i>a</i><script>const seen = []; const o = new MutationObserver((l) => l.forEach((r) => seen.push(r))); o.observe(document, { childList: true, subtree: true, characterData: true, characterDataOldValue: true, attributes: true }); document.write('<p id=w>x<b>y</b></p>z'); document.write('z2<scr\\ipt>log(1)<\\/script>'); for (const r of o.takeRecords()) log([r.type, r.target.nodeName, r.addedNodes.length ? r.addedNodes[0].nodeName + r.addedNodes.length : '', r.previousSibling?.nodeName, r.nextSibling?.nodeName, r.oldValue].join()); o.disconnect()</script>end",
+   "log": [
+    "1",
+    "childList,BODY,P1,SCRIPT,,",
+    "childList,P,#text1,,,",
+    "childList,P,B1,#text,,",
+    "childList,B,#text1,,,",
+    "childList,BODY,#text1,P,,",
+    "characterData,#text,,,,z",
+    "childList,BODY,SCRIPT1,#text,,",
+    "childList,SCRIPT,#text1,,,"
+   ],
+   "tree": "…</head><body><i id=\"i\">a</i><script>const seen = []; const o = new MutationObserver((l) => l.forEach((r) => seen.push(r))); o.observe(document, { childList: true, subtree: true, characterData: true, characterDataOldValue: true, attributes: true }); document.write('<p id=w>x<b>y</b></p>z'); document.write('z2<scr\\ipt>log(1)<\\/script>'); for (const r of o.takeRecords()) log([r.type, r.target.nodeName, r.addedNodes.length ? r.addedNodes[0].nodeName + r.addedNodes.length : '', r.previousSibling?.nodeName, r.nextSibling?.nodeName, r.oldValue].join()); o.disconnect()</script><p id=\"w\">x<b>y</b></p>zz2<script>log(1)</script>end</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a custom element",
+   "page": "<body><script>customElements.define('x-a', class extends HTMLElement { constructor() { super(); log('made') } connectedCallback() { log('in ' + this.parentNode.localName + ' ' + (this.id || '-') + ' ' + document.querySelectorAll('x-a').length) } attributeChangedCallback(n, o, v) { log(n + v) } static observedAttributes = ['k'] }); document.write('<x-a id=w k=1>t</x-a><x-a>'); log('wrote ' + w.textContent)</script>x",
+   "log": [
+    "made",
+    "k1",
+    "in body w 1",
+    "made",
+    "in body - 2",
+    "wrote t"
+   ],
+   "tree": "…</head><body><script>customElements.define('x-a', class extends HTMLElement { constructor() { super(); log('made') } connectedCallback() { log('in ' + this.parentNode.localName + ' ' + (this.id || '-') + ' ' + document.querySelectorAll('x-a').length) } attributeChangedCallback(n, o, v) { log(n + v) } static observedAttributes = ['k'] }); document.write('<x-a id=w k=1>t</x-a><x-a>'); log('wrote ' + w.textContent)</script><x-a id=\"w\" k=\"1\">t</x-a><x-a>x</x-a></body></html>",
+   "asked": []
+  },
+  {
+   "name": "live collections",
+   "page": "<body><p>a</p><script>const ps = document.getElementsByTagName('p'), kids = document.body.childNodes, n = ps.length, k = kids.length; document.write('<p>b</p><p>c'); log(n + ' ' + ps.length + ' ' + k + ' ' + kids.length + ' ' + ps[2].textContent + ' ' + document.querySelectorAll('p').length)</script>d",
+   "log": [
+    "1 3 2 4 c 3"
+   ],
+   "tree": "…</head><body><p>a</p><script>const ps = document.getElementsByTagName('p'), kids = document.body.childNodes, n = ps.length, k = kids.length; document.write('<p>b</p><p>c'); log(n + ' ' + ps.length + ' ' + k + ' ' + kids.length + ' ' + ps[2].textContent + ' ' + document.querySelectorAll('p').length)</script><p>b</p><p>cd</p></body></html>",
+   "asked": []
+  },
+  {
+   "name": "a stylesheet holds back an inline script",
+   "page": "<body><script>document.write('<link rel=stylesheet href=/s.css?200><p id=w>x</p><scr\\ipt>log(getComputedStyle(w).color)<\\/script><p id=v>'); log('wrote ' + !!document.getElementById('w') + !!document.getElementById('v'))</script><script>log('inline ' + getComputedStyle(w).color)</script>",
+   "log": [
+    "wrote falsefalse",
+    "rgb(4, 5, 6)",
+    "inline rgb(4, 5, 6)"
+   ],
+   "tree": "…</head><body><script>document.write('<link rel=stylesheet href=/s.css?200><p id=w>x</p><scr\\ipt>log(getComputedStyle(w).color)<\\/script><p id=v>'); log('wrote ' + !!document.getElementById('w') + !!document.getElementById('v'))</script><link rel=\"stylesheet\" href=\"/s.css?200\"><p id=\"w\">x</p><script>log(getComputedStyle(w).color)</script><p id=\"v\"><script>log('inline ' + getComputedStyle(w).color)</script></p></body></html>",
+   "asked": [
+    "/s.css?200"
+   ]
+  },
+  {
+   "name": "a stylesheet holds back a script of the page",
+   "page": "<body><p id=w>x</p><script>document.write('<link rel=stylesheet href=/s.css?200>'); log('wrote')</script><script>log(getComputedStyle(w).color)</script>",
+   "log": [
+    "wrote",
+    "rgb(4, 5, 6)"
+   ],
+   "tree": "…</head><body><p id=\"w\">x</p><script>document.write('<link rel=stylesheet href=/s.css?200>'); log('wrote')</script><link rel=\"stylesheet\" href=\"/s.css?200\"><script>log(getComputedStyle(w).color)</script></body></html>",
+   "asked": [
+    "/s.css?200"
+   ]
+  },
+  {
+   "name": "load of a script writes",
+   "page": "<body><script src=/app.js onload=\"document.write('<b id=w>w</b>'); log(!!document.getElementById('w'))\"></script>x<script>log(w.nextSibling.data)</script>",
+   "log": [
+    "app",
+    "true",
+    "x"
+   ],
+   "tree": "…</head><body><script src=\"/app.js\" onload=\"document.write('&lt;b id=w&gt;w&lt;/b&gt;'); log(!!document.getElementById('w'))\"></script><b id=\"w\">w</b>x<script>log(w.nextSibling.data)</script></body></html>",
+   "asked": [
+    "/app.js"
+   ]
+  },
+  {
+   "name": "error of a script writes",
+   "page": "<body><script src=/none.js onerror=\"document.write('<b id=w>w</b>'); log(!!document.getElementById('w'))\"></script>x<script>log(w.nextSibling.data)</script>",
+   "log": [
+    "true",
+    "x"
+   ],
+   "tree": "…</head><body><script src=\"/none.js\" onerror=\"document.write('&lt;b id=w&gt;w&lt;/b&gt;'); log(!!document.getElementById('w'))\"></script><b id=\"w\">w</b>x<script>log(w.nextSibling.data)</script></body></html>",
+   "asked": [
+    "/none.js"
+   ]
+  },
+  {
+   "name": "a script in a written template",
+   "page": "<body><script>document.write('<template id=w><scr\\ipt>log(1)<\\/script><i>i</i></template>'); log(w.childNodes.length + ' ' + w.content.childNodes.length)</script>x",
+   "log": [
+    "0 2"
+   ],
+   "tree": "…</head><body><script>document.write('<template id=w><scr\\ipt>log(1)<\\/script><i>i</i></template>'); log(w.childNodes.length + ' ' + w.content.childNodes.length)</script><template id=\"w\"><script>log(1)</script><i>i</i></template>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a data block",
+   "page": "<body><script>document.write('<scr\\ipt type=text/plain id=w>log(1)<\\/script><scr\\ipt nomodule>log(2)<\\/script><scr\\ipt type=\"\">log(3)<\\/script>'); log(w.text)</script>x",
+   "log": [
+    "3",
+    "log(1)"
+   ],
+   "tree": "…</head><body><script>document.write('<scr\\ipt type=text/plain id=w>log(1)<\\/script><scr\\ipt nomodule>log(2)<\\/script><scr\\ipt type=\"\">log(3)<\\/script>'); log(w.text)</script><script type=\"text/plain\" id=\"w\">log(1)</script><script nomodule=\"\">log(2)</script><script type=\"\">log(3)</script>x</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a comment over an external script",
+   "page": "<body><script>document.write('<!--')</script><script src=/geo.js></script><script>log('no')</script>--><script src=/app.js></script><script>log('yes')</script>",
+   "log": [
+    "app",
+    "yes"
+   ],
+   "tree": "…</head><body><script>document.write('<!--')</script><!--<script src=/geo.js></script><script>log('no')</script>--><script src=\"/app.js\"></script><script>log('yes')</script></body></html>",
+   "asked": [
+    "/geo.js",
+    "/app.js"
+   ]
+  },
+  {
+   "name": "two scripts of the page write",
+   "page": "<body><script>document.write('<div id=a>')</script><p>b</p><script>document.write('<i id=w>'); log(w.parentNode.id)</script><p>c</p></div><script>log(w.childNodes.length + ' ' + a.children.length)</script>",
+   "log": [
+    "a",
+    "1 3"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=a>')</script><div id=\"a\"><p>b</p><script>document.write('<i id=w>'); log(w.parentNode.id)</script><i id=\"w\"><p>c</p></i></div><script>log(w.childNodes.length + ' ' + a.children.length)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "stop after a write",
+   "page": "<body><script>document.write('<b id=w>w</b><scr\\ipt>stop(); log(1)<\\/script><i id=v>v</i>'); log(!!document.getElementById('w') + ' ' + !!document.getElementById('v')); setTimeout(done, 50)</script>x",
+   "log": [
+    "1",
+    "true false"
+   ],
+   "tree": "…</head><body><script>document.write('<b id=w>w</b><scr\\ipt>stop(); log(1)<\\/script><i id=v>v</i>'); log(!!document.getElementById('w') + ' ' + !!document.getElementById('v')); setTimeout(done, 50)</script><b id=\"w\">w</b><script>stop(); log(1)</script></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an import map",
+   "page": "<script>document.write('<scr\\ipt type=importmap>{\"imports\":{\"m\":\"/mod.js\"}}<\\/script><scr\\ipt type=module>import \"m\"; log(\"m\")<\\/script>'); log('w')</script>",
+   "log": [
+    "w",
+    "mod interactive",
+    "m"
+   ],
+   "tree": "…<script>document.write('<scr\\ipt type=importmap>{\"imports\":{\"m\":\"/mod.js\"}}<\\/script><scr\\ipt type=module>import \"m\"; log(\"m\")<\\/script>'); log('w')</script><script type=\"importmap\">{\"imports\":{\"m\":\"/mod.js\"}}</script><script type=\"module\">import \"m\"; log(\"m\")</script></head><body></body></html>",
+   "asked": [
+    "/mod.js"
+   ]
+  },
+  {
+   "name": "the text is cut in a character reference and the page goes on",
+   "page": "<body><script>document.write('a&l')</script>t;b",
+   "log": [],
+   "tree": "…</head><body><script>document.write('a&l')</script>a&lt;b</body></html>",
+   "asked": []
+  },
+  {
+   "name": "a written title and meta",
+   "page": "<head><script>document.write('<title>n</title><meta name=referrer content=no-referrer><scr\\ipt src=/geo.js><\\/script>'); log(document.title)</script><script>log('inline')</script>",
+   "log": [
+    "n",
+    "geo",
+    "inline"
+   ],
+   "tree": "…<script>document.write('<title>n</title><meta name=referrer content=no-referrer><scr\\ipt src=/geo.js><\\/script>'); log(document.title)</script><title>n</title><meta name=\"referrer\" content=\"no-referrer\"><script src=\"/geo.js\"></script><script>log('inline')</script></head><body></body></html>",
+   "asked": [
+    "/geo.js"
+   ]
+  },
+  {
+   "name": "what scripts did to the page stays",
+   "page": "<body><script>document.write('<div id=w>')</script><p id=a>b</p><input id=i><script>a.hidden = true; a.onclick = () => log('heard'); i.value = 'v'; document.write('<section>'); a.click(); log(a.parentNode.id + i.value + a.hidden)</script><p>c</p><script>a.click(); log(i.value)</script>",
+   "log": [
+    "heard",
+    "wvtrue",
+    "heard",
+    "v"
+   ],
+   "tree": "…</head><body><script>document.write('<div id=w>')</script><div id=\"w\"><p id=\"a\" hidden=\"\">b</p><input id=\"i\"><script>a.hidden = true; a.onclick = () => log('heard'); i.value = 'v'; document.write('<section>'); a.click(); log(a.parentNode.id + i.value + a.hidden)</script><section><p>c</p><script>a.click(); log(i.value)</script></section></div></body></html>",
+   "asked": []
+  },
+  {
+   "name": "an xml page",
+   "page": null,
+   "log": [
+    "InvalidStateError: Failed to execute 'write' on 'Document': Only HTML documents support write().",
+    "InvalidStateError: Failed to execute 'writeln' on 'Document': Only HTML documents support write().",
+    "InvalidStateError: Failed to execute 'open' on 'Document': Only HTML documents support open().",
+    "InvalidStateError: Failed to execute 'close' on 'Document': Only HTML documents support close()."
+   ],
+   "tree": "",
+   "asked": []
+  }
+ ]
+}

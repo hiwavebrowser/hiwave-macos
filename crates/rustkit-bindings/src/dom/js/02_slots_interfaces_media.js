@@ -22,7 +22,7 @@
     HOOKS.version = function () { return domVersion; };
     HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = HOOKS.slots = HOOKS.notifyObservers = HOOKS.deliver = undefined;
-    HOOKS.promote = undefined;
+    HOOKS.promote = HOOKS.parsed = undefined;
     HOOKS.twNext = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;

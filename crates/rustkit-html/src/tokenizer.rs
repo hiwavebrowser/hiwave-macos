@@ -295,11 +295,11 @@ impl Tokenizer {
     }
 
     /// Take off the input not read yet, and whether it ends in a CR.
-    pub(crate) fn take_unread(&mut self) -> (String, bool) {
+    pub(crate) fn take_unread(&mut self) -> (String, bool, bool) {
         let text = self.input.split_off(self.pos);
         self.input.clear();
         self.pos = 0;
-        (text, std::mem::take(&mut self.after_cr))
+        (text, std::mem::take(&mut self.after_cr), std::mem::take(&mut self.ended))
     }
 
     /// Put what `take_unread` gave behind the input there is now. Its line ends are normalized.

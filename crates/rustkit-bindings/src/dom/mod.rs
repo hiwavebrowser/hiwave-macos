@@ -36,6 +36,7 @@ mod serialize;
 mod shadow;
 mod typed_email;
 mod types;
+mod written;
 
 pub use dirty_reach::{inline_size_change, paint_property_reads, var_use_reads};
 pub use host::INDETERMINATE_KEY_BIT;
@@ -49,6 +50,7 @@ pub use types::{
 pub(crate) use host::{DomHost, SharedDomHost};
 pub(crate) use host_fns::install;
 pub(crate) use types::PendingGeometry;
+pub use written::{WrittenScript, MAX_WRITTEN_BYTES, MAX_WRITTEN_SCRIPTS};
 #[cfg(test)]
 pub(crate) use query::named_walks;
 #[cfg(test)]
@@ -78,6 +80,7 @@ pub(crate) fn wrappers_js() -> &'static str {
                 include_str!("js/07_selectors_range_selection.js"),
                 include_str!("js/08_hittest_resources_input.js"),
                 include_str!("js/09_event_target_doc_bridges.js"),
+                include_str!("js/10_document_write.js"),
             ]
             .concat()
         })

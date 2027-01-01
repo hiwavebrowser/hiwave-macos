@@ -143,6 +143,8 @@ pub(super) struct Live {
     /// Met, and not yet put anywhere.
     placing: Vec<usize>,
     before: Option<Before>,
+    /// How many bytes wait behind the scripts that run.
+    pub held: usize,
     left: usize,
     text_left: usize,
     /// A `<head>` or `<body>` of the page that was met before its own tag, and the attributes it was then made with.
@@ -175,6 +177,7 @@ impl Live {
             own: HashSet::new(),
             placing: Vec::new(),
             before: None,
+            held: 0,
             left: 0,
             text_left: 0,
             early: Vec::new(),
@@ -479,6 +482,7 @@ impl TreeSink for Live {
     }
 
     fn at(&mut self, left: usize) {
+        let left = left + self.held;
         self.left = left;
         if let Some(before) = &mut self.before {
             while before.made.get(before.now).is_some_and(|(made, _)| *made > left) {

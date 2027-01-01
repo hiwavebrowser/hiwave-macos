@@ -215,6 +215,10 @@
             var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
             return list.length === 0 ? null : list;
         },
+        // The parser put `node` in (js/10_document_write.js).
+        parsed: function (node) {
+            each(node, function (f) { if (!frames[HOOKS.nodeId(f)] && isConnected(f)) navigate(f, false, true); });
+        },
         // `parent`: where `node` went. A fragment's children are under it by now, the fragment empty;
         // `inside` is what `before` found in it.
         // `type`: `node`'s nodeType as the binding already holds it (an element or a fragment here).

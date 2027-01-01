@@ -4,7 +4,7 @@
 //! takes it there: the page's text is read once more as far as that script (`Page`), which gives the parser's state, and the
 //! state is carried over to the live tree (`live::Live`). What is written goes in front of what the parse put behind the
 //! script. When the parser is then in the state it was in, the rest of the page is as it was. When it is not (an element
-//! left open, a comment), the rest is read again over the nodes that are there: see `docs/rustkit/DOCUMENT_WRITE.md`.
+//! left open, a comment), the rest is read again over the nodes that are there: see `docs/design/DOCUMENT_WRITE.md`.
 
 mod live;
 
@@ -112,6 +112,7 @@ impl Writing {
         }
         let unread = self.live.as_mut().map(Parser::take_unread).unwrap_or_default();
         self.waiting.push(unread);
+        self.count_held();
         self.waiting.len()
     }
 
@@ -122,6 +123,13 @@ impl Writing {
             if let Some(live) = &mut self.live {
                 live.put_back(unread);
             }
+        }
+        self.count_held();
+    }
+
+    fn count_held(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.sink_mut().held = self.waiting.iter().map(Unread::bytes).sum();
         }
     }
 
@@ -194,9 +202,19 @@ impl Writing {
         self.blocked
     }
 
+    /// Whether something was written that is not read, or that changed how the page goes on: `read_rest` has to be asked.
+    pub fn is_open(&self) -> bool {
+        self.live.is_some() && !self.ended
+    }
+
     /// What was written and waits behind a script.
     pub fn unread(&self) -> &str {
         self.live.as_ref().map_or("", Parser::unread)
+    }
+
+    /// The same without the page's own text.
+    pub fn unread_written(&self) -> &str {
+        if self.reads_rest { "" } else { self.unread() }
     }
 
     /// All that the last script of the page wrote has been read and has run: go on with the page. Its nodes are right as

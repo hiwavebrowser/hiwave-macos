@@ -52,6 +52,34 @@ impl Page {
         self
     }
 
+    /// The page goes on, and each script `writes` tells of writes one text.
+    fn goes_on(&mut self, writes: &[(NodeId, &str)]) -> String {
+        let first = self.script.raw();
+        let all = scripts(&self.doc);
+        for script in all.into_iter().filter(|s| s.raw() > first) {
+            if self.writing.read_rest() {
+                break;
+            }
+            self.writes_from(script, writes);
+        }
+        while self.writing.reads_rest() || self.writing.read_rest() {
+            let Stop::Script(script) = self.writing.go_on() else { break };
+            self.writing.settle(false);
+            self.writes_from(script, writes);
+        }
+        self.writing.settle(true);
+        dump(self.doc.root())
+    }
+
+    fn writes_from(&mut self, script: NodeId, writes: &[(NodeId, &str)]) {
+        let level = self.writing.enter(script);
+        if let Some((_, text)) = writes.iter().find(|(s, _)| *s == script) {
+            assert!(self.writing.write(text));
+            while self.writing.go_on() != Stop::Used {}
+        }
+        self.writing.leave(level);
+    }
+
     /// All scripts of the page have run.
     fn ends(&mut self) -> String {
         while self.writing.go_on() != Stop::Used {}
@@ -107,6 +135,31 @@ fn the_tree_is_that_of_the_text_with_what_was_written_in_it() {
                     let tree = page(before, rest).writes(pieces).ends();
                     if tree != whole {
                         wrong.push(format!("{before:?} {text:?} {rest:?} in {}:\n  {tree}\n  {whole}", pieces.len()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+}
+
+/// Two scripts write, the second one also while the rest of the page is read again.
+#[test]
+fn the_tree_when_two_scripts_write() {
+    let rests = ["<p>a</p>", "b<p>c", "</b>d", "</div>e<i>f</i>", "<td>g</table>"];
+    let mut wrong = Vec::new();
+    for before in ["<body>", "<div><b>a", "<table><tr><td>a"] {
+        for first in TEXTS {
+            for second in TEXTS {
+                for rest in rests {
+                    let whole = parsed(&format!("{before}<script>1</script>{first}{rest}<script>2</script>{second}{rest}"));
+                    let mut page = page(before, &format!("{rest}<script>2</script>{rest}"));
+                    let later = scripts(&page.doc)[1];
+                    let tree = page.writes(&[first]).goes_on(&[(later, second)]);
+                    // What the first one writes can swallow the second.
+                    let whole = if page.writing.is_swallowed(later) || !tree.contains("(\"2\")") { parsed(&format!("{before}<script>1</script>{first}{rest}<script>2</script>{rest}")) } else { whole };
+                    if tree != whole {
+                        wrong.push(format!("{before:?} {first:?} {rest:?} {second:?}:\n  {tree}\n  {whole}"));
                     }
                 }
             }

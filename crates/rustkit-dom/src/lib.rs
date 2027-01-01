@@ -18,6 +18,7 @@ pub mod forms;
 pub mod images;
 pub mod shadow;
 mod autofocus;
+pub mod script_kind;
 pub mod slot_changes;
 mod svg_track;
 pub mod writing;
@@ -1476,6 +1477,11 @@ impl Document {
     /// Get the document root.
     pub fn root(&self) -> &Rc<Node> {
         &self.root
+    }
+
+    /// Whether the parser made `node` from the document's own text, and not a script.
+    pub fn is_parsed(&self, node: NodeId) -> bool {
+        node.raw() < self.parsed_until.get()
     }
 
     /// Get the document element (<html>).

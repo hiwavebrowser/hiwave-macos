@@ -14,6 +14,14 @@ pub struct Parser<S: TreeSink> {
 pub struct Unread {
     text: String,
     after_cr: bool,
+    /// Nothing comes behind it (`Parser::end`).
+    ended: bool,
+}
+
+impl Unread {
+    pub fn bytes(&self) -> usize {
+        self.text.len()
+    }
 }
 
 impl<S: TreeSink> Parser<S> {
@@ -128,16 +136,19 @@ impl<S: TreeSink> Parser<S> {
 
     /// Input that has not been read, which the text a script writes now goes in front of.
     pub fn take_unread(&mut self) -> Unread {
-        let (text, after_cr) = self.tokenizer.take_unread();
-        Unread { text, after_cr }
+        let (text, after_cr, ended) = self.tokenizer.take_unread();
+        Unread { text, after_cr, ended }
     }
 
     /// The end of `take_unread`.
     pub fn put_back(&mut self, unread: Unread) {
         self.tokenizer.put_back(&unread.text, unread.after_cr);
+        if unread.ended {
+            self.tokenizer.end();
+        }
     }
 
-    /// The input that has not been read.
+    /// The input that has not been read, without what was taken away.
     pub fn unread(&self) -> &str {
         self.tokenizer.unread(None)
     }

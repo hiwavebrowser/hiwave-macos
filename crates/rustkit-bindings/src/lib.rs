@@ -275,7 +275,7 @@ pub use dom::{inline_size_change, paint_property_reads, var_use_reads, INDETERMI
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, CssAnimations, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
-    SharedElementScrolls,
+    SharedElementScrolls, WrittenScript, MAX_WRITTEN_BYTES, MAX_WRITTEN_SCRIPTS,
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
@@ -636,7 +636,7 @@ pub struct HiddenStyles {
 /// The Web API members the bindings report as unimplemented when page
 /// script reaches them (`__rk.unsupported` in the bindings' scripts, a
 /// native page script cannot reach). Nothing else is ever reported.
-pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
+pub const UNSUPPORTED_MEMBERS: [(&str, &str); 13] = [
     ("Element", "animate(pseudoElement)"),
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
@@ -646,6 +646,10 @@ pub const UNSUPPORTED_MEMBERS: [(&str, &str); 9] = [
     ("ReadableStream", "getReader(byob)"),
     ("Window", "named access (iframe name)"),
     ("URL", "createObjectURL (blob store full)"),
+    ("Document", "write (no parser script runs)"),
+    ("Document", "write (too much written)"),
+    ("Document", "write (another document)"),
+    ("Document", "open (no parser script runs)"),
 ];
 
 /// The longest message an internal page's `window.ipc.postMessage` queues.
@@ -684,7 +688,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "nodeSlot", "now", "observedBox", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "readWritten", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
@@ -4040,10 +4044,7 @@ impl DomBindings {
                 
                 addEventListener: function(type, callback, options) {},
                 removeEventListener: function(type, callback, options) {},
-                dispatchEvent: function(event) { return true; },
-                
-                write: function(html) {},
-                writeln: function(html) {}
+                dispatchEvent: function(event) { return true; }
             };
             
             window.document = document;

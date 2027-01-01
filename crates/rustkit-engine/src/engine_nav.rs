@@ -1226,6 +1226,7 @@ impl Engine {
             bindings
                 .set_document(document.clone())
                 .map_err(|e| EngineError::JsError(e.to_string()))?;
+            bindings.set_page_text(html);
             // A film or a song they asked for plays, with its sound.
             if by_user && shown == DocumentType::Media {
                 bindings.notify_user_activation();
