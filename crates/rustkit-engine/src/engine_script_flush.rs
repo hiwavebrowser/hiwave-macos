@@ -168,7 +168,12 @@ impl Engine {
         let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.live_bindings()) else {
             return;
         };
+        let place = bindings.place();
         for event in events {
+            // Taken out by script, a listener of an earlier event included.
+            if place.left() {
+                break;
+            }
             if let Err(e) = bindings.dispatch_storage_event(
                 event.area == web_storage::Area::Session,
                 event.key.as_deref(),

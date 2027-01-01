@@ -10,6 +10,7 @@
 //! 4. **Extensibility**: Easy to add new APIs
 
 mod dom;
+mod frame_place;
 mod inner_text;
 
 thread_local! {
@@ -2335,6 +2336,7 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     }
     function host(area, op, key, value) {
         var answer = raw(area, op, enc(key), enc(value));
+        if (answer === undefined) denied();
         return op === 'get' || op === 'key' ? dec(answer) : answer;
     }
     var Storage = g.Storage;
@@ -2349,6 +2351,10 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
         try { e = new DOMException("Setting the value exceeded the quota.", 'QuotaExceededError'); }
         catch (x) { e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; }
         throw e;
+    }
+    // The document has left its page (`DomBindings::place`).
+    function denied() {
+        throw new DOMException('Access is denied for this document.', 'SecurityError');
     }
     function need(name, n, got) {
         if (got < n) throw new TypeError("Failed to execute '" + name + "' on 'Storage': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + got + " present.");
@@ -2465,6 +2471,8 @@ pub struct DomBindings {
     /// frame inside the insertion and the engine then adopts. Built by the
     /// engine at a drain ([`Self::offer_spare`]); one at a time.
     spare: RefCell<Option<Box<DomBindings>>>,
+    place: frame_place::FramePlace,
+    places: frame_place::SharedPlaces,
     /// An about:blank document's creator's origin ([`Self::inherit_origin_from`]);
     /// cleared when a location is set.
     inherited_origin: RefCell<Option<String>>,
@@ -2564,14 +2572,20 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        let child =
+        let mut child =
             Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        child.place = self.place.inside();
         // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
         child.broadcast.set_partition(self.broadcast.partition());
         if let Some(ua) = self.user_agent.borrow().as_deref() {
             child.set_user_agent(ua)?;
         }
         Ok(child)
+    }
+
+    /// This document's place in its page, which outlives a borrow of the bindings.
+    pub fn place(&self) -> frame_place::FramePlace {
+        self.place.clone()
     }
 
     /// Give this document's `navigator` the identity for the user agent its
@@ -2619,6 +2633,7 @@ impl DomBindings {
         let queue = self.frame_requests.clone();
         let host = self.dom_host.clone();
         let parsed = self.frame_sandbox_parsed.clone();
+        let places = self.places.clone();
         *parsed.borrow_mut() = Some(host.borrow().frames_with_sandbox());
         let mut runtime = self.runtime.borrow_mut();
         runtime.register_host_function(
@@ -2631,6 +2646,9 @@ impl DomBindings {
                         Some(JsValue::String(url)) => Some(url.clone()),
                         _ => None,
                     };
+                    if url.is_none() {
+                        places.borrow_mut().take_out(node);
+                    }
                     let mut queue = queue.borrow_mut();
                     // Bounds what a page can park between two drains. A
                     // request that is not kept spends nothing.
@@ -2669,6 +2687,7 @@ impl DomBindings {
         // (SPARE-COST). False once the request has been drained (the engine
         // gave the frame its own window) or when there is none.
         let queue = self.frame_requests.clone();
+        let places = self.places.clone();
         runtime.register_host_function(
             "__rustkit_frame_prebuild",
             1,
@@ -2680,6 +2699,10 @@ impl DomBindings {
                 match pending {
                     Some(r) if !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank") => {
                         r.prebuilt = true;
+                        let mut places = places.borrow_mut();
+                        if let Some(spare) = places.spare.take() {
+                            places.show(node, spare);
+                        }
                         JsValue::Boolean(true)
                     }
                     _ => JsValue::Boolean(false),
@@ -2738,7 +2761,9 @@ impl DomBindings {
         if self.runtime.borrow_mut().evaluate_host_bookkeeping(clear).is_err() {
             let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(clear);
         }
-        if !matches!(attached, Ok(true)) {
+        if matches!(attached, Ok(true)) {
+            self.places.borrow_mut().show(node, child.place());
+        } else {
             let _ = self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]);
         }
         attached
@@ -2834,6 +2859,7 @@ impl DomBindings {
         });
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("__rk.shared.handoff = null;");
         if matches!(taken, Ok(JsValue::Boolean(true))) {
+            self.places.borrow_mut().spare = Some(child.place());
             *self.spare.borrow_mut() = Some(Box::new(child));
             Ok(true)
         } else {
@@ -2887,6 +2913,7 @@ impl DomBindings {
         let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(
             "if (__rk.dropTimers) __rk.dropTimers(); if (__rk.dropEventProto) __rk.dropEventProto();",
         );
+        child.place.leave();
         let realm = child.runtime.realm;
         drop(child);
         self.runtime.shared.borrow_mut().drop_realm(realm)
@@ -3093,6 +3120,8 @@ impl DomBindings {
             user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
+            place: Default::default(),
+            places: Default::default(),
             inherited_origin: RefCell::new(None),
             window_loaded: std::cell::Cell::new(false),
             frame_sandbox_parsed: Rc::new(RefCell::new(None)),
@@ -3578,7 +3607,8 @@ impl DomBindings {
     /// (WEB-STORAGE-ORIGIN). `call(area, op, key, value)` answers one Storage
     /// operation for this document: `area` is `local` or `session`, `op` is
     /// `get`, `set`, `remove`, `clear`, `key`, `length` or `keys` (a JSON
-    /// array). A `set` over quota answers `false`. Without this, each area is
+    /// array). A `set` over quota answers `false`, and a document that may
+    /// not use its areas any more gets `Undefined`. Without this, each area is
     /// the document's own Map (a document with no origin, `load_html`).
     pub fn set_web_storage(
         &self,

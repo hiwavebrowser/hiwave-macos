@@ -1,5 +1,6 @@
 //! What a frame's document has of its site's data: the cookies of its own URL, and the Storage areas of its origin
-//! under the page's site (docs/design/SITE_STORAGE.md). An `about:` document has those of the document it is in.
+//! under the page's site (docs/design/SITE_STORAGE.md). An `about:` document has those of the document it is in, and
+//! one whose iframe has left the page has none.
 //! Expected answers: Chrome 148's (tools/parity_oracle/frame_site_data_cases.json).
 
 use super::*;
@@ -32,13 +33,22 @@ impl Engine {
             "about" => above.iter().flatten().find(|url| url.scheme() != "about")?.clone(),
             _ => target.clone(),
         };
+        let place = child.place();
         if let Some(jar) = self.loader.cookie_jar() {
             let (read, read_url, write_url) = (jar.clone(), url.clone(), url.clone());
+            let (reads, writes) = (place.clone(), place.clone());
             let documents = above.iter().rev().map(Option::as_ref).chain([Some(target)]);
             let access = CookieSite::of_documents(documents).script_access(&url);
             let given = child.set_cookie_access(
-                Box::new(move || read.header_for(&read_url, true, access).unwrap_or_default()),
-                Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script, access)),
+                Box::new(move || match reads.left() {
+                    true => String::new(),
+                    false => read.header_for(&read_url, true, access).unwrap_or_default(),
+                }),
+                Box::new(move |value| {
+                    if !writes.left() {
+                        jar.set(&write_url, value, rustkit_http::CookieSource::Script, access);
+                    }
+                }),
             );
             if let Err(e) = given {
                 debug!(error = %e, "frames: the frame has no document.cookie");
@@ -53,6 +63,9 @@ impl Engine {
         let storage = FrameStorage { tab: self.views.get(&top)?.storage_key(), partition, document: Rc::default() };
         let (tab, partition, document, page_url) = (storage.tab, storage.partition.clone(), storage.document.clone(), target.to_string());
         let given = child.set_web_storage(Box::new(move |area, op, key, value| {
+            if place.left() {
+                return rustkit_js::JsValue::Undefined;
+            }
             let caller = web_storage::Caller { tab, document: document.get() };
             storage_call(caller, &partition, &page_url, area, op, key, value)
         }));

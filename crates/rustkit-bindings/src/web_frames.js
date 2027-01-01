@@ -168,12 +168,14 @@
         }
         return r;
     }
-    // The window of a frame that left: closed, with no parent (Chrome 148).
+    // The window of a frame that left: closed, with no parent and no storage (Chrome 148).
     function left(r) {
         if (!r.win) return;
         try {
             defineOwn(r.win, 'closed', { value: true, enumerable: true, configurable: true });
             defineOwn(r.win, 'parent', { value: null, writable: true, enumerable: true, configurable: true });
+            defineOwn(r.win, 'localStorage', { value: null, enumerable: true, configurable: true });
+            defineOwn(r.win, 'sessionStorage', { value: null, enumerable: true, configurable: true });
         } catch (e) {}
     }
     function gone(el) {
