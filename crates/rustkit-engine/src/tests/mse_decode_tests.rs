@@ -165,3 +165,25 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let decoded = decoder.as_ref().unwrap().decoded;
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }
+
+/// A part of a moving pattern removed or replaced: each frame that is left is the picture that was drawn, and
+/// not one decoded without the frame it refers to.
+#[test]
+fn what_a_removal_leaves_is_shown_whole() {
+    let whole = stream("m128");
+    let picture = |buffer: &SourceBuffer, n: usize| {
+        let (codec, gop, at, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05)?;
+        assert_eq!((pts * 10.0).round() as usize, n);
+        decode_shown(&mut None, codec, &gop, at, pts).unwrap_or_else(|e| panic!("frame {n}: {e:?}"))
+    };
+    for from in 0..10 {
+        let mut buffer = stream("m128");
+        buffer.remove(from as f64 / 10.0, (from + 1) as f64 / 10.0);
+        let left: Vec<usize> = (0..20).filter(|n| buffer.buffered(false).iter().any(|r| (r.0..r.1).contains(&(*n as f64 / 10.0 + 0.05)))).collect();
+        assert!(left.ends_with(&(10..20).collect::<Vec<_>>()), "{from}: {left:?}");
+        for n in left {
+            let (got, want) = (picture(&buffer, n).expect("a picture"), picture(&whole, n).expect("a picture"));
+            assert!(got.rgba == want.rgba, "without frame {from}, frame {n} is another picture");
+        }
+    }
+}

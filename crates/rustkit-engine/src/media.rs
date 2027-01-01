@@ -185,6 +185,8 @@ struct MseAudio {
     /// The position the output was last anchored at (`set_rate_at`): its clock past it
     /// means the output plays.
     anchored: f64,
+    /// The output's clock when it was last seen to have moved, and the page's then ([`MseAudio::heard_at`]).
+    moved: (f64, f64),
 }
 
 #[cfg(all(test, feature = "headless"))]
@@ -242,6 +244,24 @@ impl MseAudio {
         AudioStart::Waiting
     }
 
+    /// How far the sound is heard, which is where the position is: the output does not wait for the page's
+    /// thread. `now` is the page's clock. `None` where nothing is heard and that clock counts: the output
+    /// is stopped, starting or stalled, or is past all that was queued. It is told once where that ends,
+    /// before the position passes it: if there is more by now, it is heard from there.
+    fn heard_at(&mut self, t: f64, now: f64) -> Option<f64> {
+        if !self.running || self.starting.is_some() || self.unheard || !self.out.rendering() {
+            return None;
+        }
+        let clock = self.out.time();
+        if clock != self.moved.0 {
+            self.moved = (clock, now);
+        }
+        if !clock.is_finite() || now - self.moved.1 > 0.25 {
+            return None;
+        }
+        (clock <= self.fed_to || self.fed_to > t).then_some(clock.min(self.fed_to))
+    }
+
     /// Whether what is queued is not what plays from `t` on: a seek, a jump back, a position past
     /// all of it, sound that left the buffers (from `cut` on), or a clock that ran on over sound
     /// that was not there (the data ran out, or a pause, while the page's thread was busy).
@@ -269,6 +289,10 @@ struct MseAudio;
 impl MseAudio {
     fn start(&mut self) -> AudioStart {
         AudioStart::Free
+    }
+
+    fn heard_at(&mut self, _: f64, _: f64) -> Option<f64> {
+        None
     }
 }
 
@@ -555,8 +579,8 @@ enum Stage {
         /// the duration.
         source_ended: bool,
         /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
-        /// while playing; None when it does not move (paused, seeking, waiting).
-        clock: Option<f64>,
+        /// while playing, and the rate then; None when it does not move (paused, seeking, waiting).
+        clock: Option<(f64, f64)>,
         /// How long before buffered data a position still plays it (`mse::range_at`).
         near: f64,
         /// What the MediaSource last said.
@@ -1124,6 +1148,7 @@ impl MediaElements {
                                 starting: None,
                                 unheard: false,
                                 anchored: t,
+                                moved: (f64::NAN, 0.0),
                             });
                         }
                         Err(_) => {
@@ -1366,7 +1391,10 @@ impl MediaElements {
                 continue;
             }
             let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
-            let Some(at) = clock.replace(now) else {
+            // A turn counts whole milliseconds: it can begin a part of one before the last one's end.
+            let now = clock.map_or(now, |(at, _)| now.max(at));
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
+            let Some((at, rate)) = clock.replace((now, rate)) else {
                 // Started (or resumed) now: `timeupdate` counts from here.
                 e.play.last_update = now;
                 continue;
@@ -1380,23 +1408,12 @@ impl MediaElements {
                 AudioStart::Heard(heard) => Some(heard),
             };
             let (source_ended, near) = (*source_ended, *near);
-            #[cfg(target_os = "macos")]
-            let audio_clock = audio.as_ref().and_then(|a| {
-                (a.running && a.starting.is_none() && !a.unheard && a.out.rendering())
-                    .then(|| a.out.time())
-                    .filter(|ac| ac.is_finite() && *ac >= 0.0)
-            });
-            #[cfg(not(target_os = "macos"))]
-            let audio_clock: Option<f64> = None;
-            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
-            let wall_next = (t + (now - at) * rate).max(0.0);
-            // Lock MSE video playback position to the hardware AAC render synchronizer
-            // clock when audio is actively rendering to eliminate A/V drift & hard seeks.
-            let next = match audio_clock {
-                _ if heard.is_some() => heard.map_or(t, |heard| heard.max(t)),
-                Some(ac) if (ac - wall_next).abs() < 0.25 && ac >= t - 0.05 => ac.max(t),
-                _ => wall_next,
+            // While sound is heard, the position is the output's; without it, the page's clock counts, at the
+            // rate there was: a new one counts from now on.
+            let next = match heard.or_else(|| audio.as_mut().and_then(|a| a.heard_at(t, now))) {
+                Some(heard) => heard.max(t),
+                None => (t + (now - at) * rate).max(0.0),
             };
             let range_end = rustkit_media::mse::range_at(&e.state.buffered, t, near).map(|r| r.1);
             let duration = e.state.duration.filter(|d| d.is_finite());
@@ -1428,6 +1445,8 @@ impl MediaElements {
                         e.state.current_time = end;
                     }
                     e.play.stalled = true;
+                    // The next turn may bring data, and have taken long.
+                    *clock = None;
                     e.state.ready_state = 2;
                     e.play.last_update = now;
                     self.queue(node, "timeupdate");
