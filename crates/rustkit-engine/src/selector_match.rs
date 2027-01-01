@@ -257,7 +257,7 @@ impl SelectorMatcher {
 
                     // Above the subject, walk the ancestor's own siblings.
                     let k = ancestor_idx - 1;
-                    let from = up.take().or_else(|| subject_node().and_then(|n| chain_ancestor_node(&n, k, &ancestors[k])));
+                    let from = up.take().or_else(|| RELATIONAL_NODE.with(|n| n.borrow().clone()).and_then(|n| chain_ancestor_node(&n, k, &ancestors[k])));
                     let test = |mut node: Rc<Node>| {
                         for index in (first..=i).rev() {
                             let part = &compounds[index];
