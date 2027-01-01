@@ -1041,7 +1041,8 @@ pub enum Listed {
     Names,
     /// Their values: a getter cannot be listed.
     Values,
-    /// Everything `Object.assign` copies: neither can a symbol.
+    /// Everything `Object.assign` copies: neither can a symbol, nor what is not enumerable, which a setter of the target
+    /// may make enumerable before its turn.
     Copy,
 }
 

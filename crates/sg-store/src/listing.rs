@@ -49,10 +49,10 @@ impl HeapStore {
         let shapes = self.shapes.borrow();
         out.reserve(shapes.listed_count(id)? as usize);
         let taken = shapes.each_shared(id, |key, property| {
-            if key.is_private() || !property.attributes.contains(Attributes::ENUMERABLE) {
+            if key.is_private() {
                 return true;
             }
-            if key.is_symbol() {
+            if key.is_symbol() || !property.attributes.contains(Attributes::ENUMERABLE) {
                 return what != Listed::Copy;
             }
             out.push((vm_key(key), place(property.slot)));
