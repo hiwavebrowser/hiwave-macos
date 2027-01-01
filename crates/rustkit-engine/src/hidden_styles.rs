@@ -161,7 +161,7 @@ pub(crate) fn style_hidden_reads(
     // `<body>` hidden itself is built like any hidden element. For `<head>` alone, `<body>` is gone
     // through with nothing in it to build.
     let plan = match roots.iter().any(|root| Some(*root) == body) {
-        true => Ok(RestylePlan { roots: Vec::new(), path: Default::default(), pending: HashMap::new() }),
+        true => Ok(RestylePlan { roots: Vec::new(), path: Default::default() }),
         false => restyle_plan(document, &roots),
     };
     let Ok(mut plan) = plan else {
