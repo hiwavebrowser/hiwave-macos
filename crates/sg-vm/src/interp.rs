@@ -1883,7 +1883,10 @@ impl<S: Store> Vm<S> {
         if handle != u32::MAX {
             return Ok(self.store.pinned(handle));
         }
-        let s = self.store.new_string(&utf16(text)).map_err(OutOfMemory::halt)?;
+        // The same string a literal of this text is, so that `typeof x === 'number'` compares one string with itself.
+        let atom = self.store.intern(&utf16(text)).map_err(OutOfMemory::halt)?;
+        self.store.pin_atom(atom);
+        let s = self.store.atom(atom);
         self.typeof_strings[idx].set(self.store.pin(s));
         Ok(s)
     }
