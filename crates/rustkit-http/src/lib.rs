@@ -23,7 +23,9 @@ use url::Url;
 
 mod addr;
 mod exchange;
+pub mod network;
 mod pool;
+mod session;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
@@ -35,11 +37,15 @@ mod cookies_persist_tests;
 #[cfg(test)]
 mod host_header_tests;
 #[cfg(test)]
+mod network_tests;
+#[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
 mod pool_tests;
 #[cfg(test)]
 mod redirect_method_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
@@ -468,7 +474,7 @@ pub fn default_user_agent() -> String {
 async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
     static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
     #[cfg(any(test, feature = "test-hooks"))]
-    if let Some((cell, load)) = ROOTS_OVERRIDE.with(|o| o.borrow().as_ref().map(|(c, l, _)| (c.clone(), l.clone()))) {
+    if let Some((cell, load, _)) = roots_override() {
         return cell.get(load, ROOT_LOAD_FAILURE_HOLD).await;
     }
     ROOTS.get(Arc::new(load_platform_roots), ROOT_LOAD_FAILURE_HOLD).await
@@ -591,6 +597,12 @@ thread_local! {
     static ROOTS_OVERRIDE: std::cell::RefCell<RootsOverride> = const { std::cell::RefCell::new(None) };
 }
 
+/// The override of the thread a connection is made for.
+#[cfg(any(test, feature = "test-hooks"))]
+fn roots_override() -> RootsOverride {
+    network::roots_or(|| ROOTS_OVERRIDE.with(|o| o.borrow().clone()))
+}
+
 /// The attempts to load the platform roots on this thread since
 /// [`fail_platform_roots_on_this_thread`]; the override ends when this is dropped.
 #[cfg(any(test, feature = "test-hooks"))]
@@ -617,10 +629,9 @@ impl Drop for PlatformRootsProbe {
 /// Test seam (NET-LAZY-TLS; the `test-hooks` feature, never in a shipped build): until the
 /// returned probe is dropped, every load of the platform roots for a connection made ON THIS
 /// THREAD finds none and fails with `reason` (the keychain read that flakes under load), and is
-/// counted. Its own store and failure hold, outside the process cache. The override is read on
-/// the connecting thread: a connection made on another thread (a multi-thread runtime's worker)
-/// does not see it, and `loads() == 0` would then hold for the wrong reason, so use it with a
-/// current-thread runtime.
+/// counted. Its own store and failure hold, outside the process cache. The override goes with a
+/// request to the network runtime ([`network::run`]); a request made on another thread does not see
+/// it, and `loads() == 0` would then hold for the wrong reason.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn fail_platform_roots_on_this_thread(reason: &str) -> PlatformRootsProbe {
@@ -1040,6 +1051,27 @@ impl Client {
         headers: &HeaderMap,
         body: &Option<Bytes>,
     ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
+        // A sink may wait for the user or a disk, which a network thread must not: its exchange stays here.
+        if self.sink.is_some() {
+            return self.exchange(host, port, method, url, headers, body).await;
+        }
+        let (client, host, method, url) = (self.clone(), host.to_string(), method.clone(), url.clone());
+        let (headers, body) = (headers.clone(), body.clone());
+        network::run(async move { Ok(client.exchange(&host, port, &method, &url, &headers, &body).await) })
+            .await
+            .unwrap_or_else(|e| (None, Err(e)))
+    }
+
+    /// One request and its answer, within the limit on silence.
+    async fn exchange(
+        &self,
+        host: &str,
+        port: u16,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
         let progress = Arc::new(Progress::new());
         let exchange = async {
             match url.scheme() {
@@ -1196,6 +1228,10 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        if reader.fill_buf().await?.is_empty() {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        exchange::heard();
         let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = String::new();

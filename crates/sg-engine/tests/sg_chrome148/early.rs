@@ -50,7 +50,10 @@ const RUNS: &[&str] = &[
 #[test]
 fn what_the_parser_learned_runs_as_in_chrome() {
     let programs = || RUNS.iter().map(|&program| program.to_owned()).collect();
-    none(wrong("EARLY_RUNS", programs(), |want, source| SgEngine::with_stress(1).try_run(source).map_or(true, |outcome| outcome.render() == want)));
+    none(wrong("EARLY_RUNS", programs(), |want, source| {
+        let runs = [SgEngine::with_stress(1).try_run(source), in_browsers_store(0).try_run(source), in_browsers_store(1).try_run(source)];
+        runs.into_iter().all(|run| run.map_or(true, |outcome| outcome.render() == want))
+    }));
 }
 
 /// This engine shares the fork's parser. It may stop at what it has not built, but not answer in another way.

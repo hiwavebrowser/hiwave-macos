@@ -1,6 +1,6 @@
 //! Integration tests for `JsRuntime` running on the Striped Gorilla backend.
 
-use rustkit_js::{JsRuntime, JsValue, LogLevel, RealmId};
+use rustkit_js::{JsRuntime, JsValue, LogLevel};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,24 +49,24 @@ fn multi_realm_isolation_exposure_and_drop() {
     let mut rt = JsRuntime::new().unwrap();
     rt.evaluate_script("let tag = 'main'; var g = 1;").unwrap();
 
-    let child = rt.create_realm().unwrap();
-    assert_ne!(child, RealmId::MAIN);
+    let (main, child) = (rt.main_realm(), rt.create_realm().unwrap());
+    assert_ne!(child, main);
     let prev = rt.enter_realm(child);
-    assert_eq!(prev, RealmId::MAIN);
+    assert_eq!(prev, main);
     rt.evaluate_script("let tag = 'child'; var g = 2;").unwrap();
     assert_str(rt.evaluate_script("tag").unwrap(), "child");
 
-    rt.enter_realm(RealmId::MAIN);
+    rt.enter_realm(main);
     assert_str(rt.evaluate_script("tag").unwrap(), "main");
 
-    rt.expose_realm_global(RealmId::MAIN, "frameWin", child).unwrap();
+    rt.expose_realm_global(main, "frameWin", child).unwrap();
     assert_num(rt.evaluate_script("frameWin.g").unwrap(), 2.0);
 
     assert!(rt.drop_realm(child));
-    assert!(!rt.drop_realm(RealmId::MAIN));
+    assert!(!rt.drop_realm(main));
     let _ = rt.enter_realm(child);
     assert!(rt.evaluate_script("1").is_err(), "dropped realm must reject evaluation");
-    rt.enter_realm(RealmId::MAIN);
+    rt.enter_realm(main);
 }
 
 #[test]
@@ -98,9 +98,9 @@ fn host_scripts_slots_private_symbols_and_caching() {
 
     // Shared slot visible from a second realm.
     let child = rt.create_realm().unwrap();
-    rt.enter_realm(child);
+    let main = rt.enter_realm(child);
     assert_str(rt.evaluate_with_host("return __rk.shared.bus;").unwrap(), "ok");
-    rt.enter_realm(RealmId::MAIN);
+    rt.enter_realm(main);
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn kept_function_console_promises_and_bytes() {
         "10,30,104,105,65,68",
     );
 
-    rt.set_realm_origin(RealmId::MAIN, "https://example.test");
+    rt.set_realm_origin(rt.main_realm(), "https://example.test");
     rt.set_sync_net_handler(Some(Rc::new(|req| format!("net:{req}"))));
     rt.set_modal_handler(Some(Rc::new(|origin, body| format!("{origin}|{body}"))));
     assert_str(
@@ -225,7 +225,7 @@ fn unobserved_rejections_release_their_reasons() {
 #[test]
 fn blobs_error_reporting_unsupported_and_default_locale() {
     let mut rt = JsRuntime::new().unwrap();
-    rt.set_realm_origin(RealmId::MAIN, "https://app.test");
+    rt.set_realm_origin(rt.main_realm(), "https://app.test");
     rt.set_blob_random(|n| Some(vec![0x42; n]));
     rt.set_blob_store_limit(16);
 
