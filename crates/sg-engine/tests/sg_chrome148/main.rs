@@ -11,7 +11,7 @@
 //! of the browser's short ways. The recorded lists run on both stores, through [`as_chrome`] and the functions beside it.
 use sg_engine::{SgEngine, REGISTERS};
 use sg_store::HeapStore;
-use sg_vm::Store;
+use sg_vm::{model::Model, Store};
 
 mod arguments;
 mod array;
@@ -74,7 +74,7 @@ fn same(programs: Vec<String>) {
         let mut bad = Vec::new();
         for source in programs {
             let want = SgEngine::with_stress(0).try_run(&source).expect("generated program").render();
-            let got = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            let got = in_simple_store(1).try_run(&source).map(|o| o.render());
             if got.as_deref() != Ok(&want) {
                 bad.push(format!("--- program\n{source}\n--- ordinary\n{want}--- stress\n{got:?}\n"));
             }
@@ -161,7 +161,7 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
-    against_recorded_at(list, file, programs.clone(), agree, &[0, 1], SgEngine::with_stress);
+    against_recorded_at(list, file, programs.clone(), agree, &[0, 1], in_simple_store);
     let stresses = if about_a_short_way(list) { &[0, 1] } else { &[0, NOW_AND_THEN] };
     against_recorded_in_browsers_store(list, file, programs, agree, stresses);
 }
@@ -202,15 +202,48 @@ const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX
 const NOW_AND_THEN: u32 = 17;
 
 /// The engine on the store of the browser, which moves the heap before each `stress`th allocation, and with 0 when it
-/// has grown.
+/// has grown. It does so from the program's start on: the library is built the same way each time, and building it under
+/// collections would take longer than most programs. `global.rs` has the list that builds it so. What the library builds
+/// only when a program asks for it is built under them here too.
 fn in_browsers_store(stress: u32) -> SgEngine<HeapStore> {
-    SgEngine::over(HeapStore::with_seed(REGISTERS, stress, 1))
+    let store = HeapStore::with_seed(REGISTERS, stress, 1);
+    store.hold_stress();
+    let engine = SgEngine::over(store);
+    engine.store().begin_stress();
+    engine
+}
+
+/// The same on the simple store.
+fn in_simple_store(stress: u32) -> SgEngine {
+    let store = Model::new(REGISTERS, stress);
+    store.hold_stress();
+    let engine = SgEngine::over(store);
+    engine.store().begin_stress();
+    engine
+}
+
+/// How often each store has collected so far.
+fn collections_of_browsers(engine: &SgEngine<HeapStore>) -> u64 {
+    let counted = engine.store().counters();
+    counted.collections_young + counted.collections_old
+}
+
+#[test]
+fn collections_begin_with_the_program() {
+    on_script_thread(|| {
+        let program = [("m.js", "var a = []; for (var i = 0; i < 50; i++) a.push({ i }); print(a.length);")];
+        let (simple, browsers) = (in_simple_store(1), in_browsers_store(1));
+        assert_eq!((simple.store().collections(), collections_of_browsers(&browsers)), (0, 0), "while the library was built");
+        assert_eq!(simple.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
+        assert_eq!(browsers.try_run_modules(&program).as_deref(), Ok("50\n# ok\n"));
+        assert!(simple.store().collections() > 50 && collections_of_browsers(&browsers) > 50, "one at every allocation");
+    });
 }
 
 /// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
-    against_recorded_at(list, list, programs.clone(), |want, got| want == got, &[0], SgEngine::with_stress);
+    against_recorded_at(list, list, programs.clone(), |want, got| want == got, &[0], in_simple_store);
     against_recorded_in_browsers_store(list, list, programs, |want, got| want == got, &[0]);
 }
 
@@ -223,7 +256,7 @@ trait Prepared: Clone + Send + 'static {
 fn as_chrome_prepared(list: &str, programs: Vec<String>, how: impl Prepared) {
     let browsers = how.clone();
     as_chrome_in(list, programs.clone(), move |stress| {
-        let mut engine = SgEngine::with_stress(stress);
+        let mut engine = in_simple_store(stress);
         how.prepare(&mut engine);
         engine
     });
@@ -299,7 +332,7 @@ fn known_gaps(list: &str, help: &str, gaps: &'static [Gap]) {
             assert_eq!(fnv64(&source), hash, "changed since it was recorded: {source}");
             assert_ne!(gap.engine, Ok(chrome.as_str()), "no gap: {}", gap.why);
             for stress in [0, 1] {
-                let simple = SgEngine::with_stress(stress).try_run(&source);
+                let simple = in_simple_store(stress).try_run(&source);
                 let browsers = in_browsers_store(stress).try_run(&source);
                 let compiled = in_browsers_store(stress).compiling_at_first_call().try_run(&source);
                 for (store, got) in [("Model", simple), ("HeapStore", browsers), ("HeapStore, compiled at the first call", compiled)] {
@@ -320,7 +353,7 @@ fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
         as_chrome(list, programs);
         return 0;
     }
-    let answered = as_chrome_or_stopped_in(list, programs.clone(), SgEngine::with_stress);
+    let answered = as_chrome_or_stopped_in(list, programs.clone(), in_simple_store);
     assert_eq!(as_chrome_or_stopped_in(list, programs, in_browsers_store), answered, "{list}: the stores answer different numbers of programs");
     answered
 }
@@ -379,7 +412,7 @@ fn must_stop(programs: &'static [&'static str]) {
         let mut bad = Vec::new();
         for source in programs {
             for stress in [0, 1] {
-                if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
+                if let Ok(outcome) = in_simple_store(stress).try_run(source) {
                     bad.push(format!("--- stress {stress}: answered\n{source}\n--- sg\n{}", outcome.render()));
                 }
             }

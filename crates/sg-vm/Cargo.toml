@@ -6,6 +6,9 @@ description = "sg engine: the interpreter, feedback and inline caches (SG3)"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
+[features]
+hold-stress = []
+
 [dependencies]
 sg-bigint = { path = "../sg-bigint" }
 sg-bytecode = { path = "../sg-bytecode" }

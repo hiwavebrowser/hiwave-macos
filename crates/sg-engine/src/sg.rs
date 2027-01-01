@@ -77,6 +77,11 @@ impl<S: Store> SgEngine<S> {
         SgEngine { vm }
     }
 
+    /// Its store, for a test to count with or to set.
+    pub fn store(&self) -> &S {
+        self.vm.scope().store()
+    }
+
     /// Words the messages itself that it does not know from V8, as in a browser. Otherwise a program that reads one stops.
     pub fn in_our_words(self) -> Self {
         self.vm.set_allow_unworded_messages(true);

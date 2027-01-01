@@ -3,7 +3,7 @@
 //! The programs are in `modules.txt`, `namespaces.txt` and, made at random, in the two `_generated.txt`: a line `==== <what it is about>`
 //! before each, then its files, each after a line `//// <name>`. The first one is loaded.
 use super::*;
-use sg_vm::{model::Model, Halt, Vm};
+use sg_vm::{Halt, Vm};
 use std::sync::{atomic::AtomicU64, Arc};
 
 fn programs(text: &str) -> Vec<String> {
@@ -27,7 +27,7 @@ fn modules_as_chrome(list: &'static str, programs: Vec<String>) {
         for (source, (hash, want)) in programs.iter().zip(cases) {
             assert_eq!(fnv64(source), hash, "changed since it was recorded; run tools/sg/oracle/record.py {list}\n{source}");
             for stress in [0, 1] {
-                let model = SgEngine::with_stress(stress).try_run_modules(&files(source));
+                let model = in_simple_store(stress).try_run_modules(&files(source));
                 let browsers = in_browsers_store(stress * NOW_AND_THEN).try_run_modules(&files(source));
                 for (store, got) in [("Model", model), ("HeapStore", browsers)] {
                     if got.as_ref() != Ok(&want) {
