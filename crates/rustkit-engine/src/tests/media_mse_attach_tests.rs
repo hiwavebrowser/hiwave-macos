@@ -60,6 +60,7 @@ impl Page {
             let path: &'static str = Box::leak(format!("/av/{name}").into_boxed_str());
             routes.push((path, "application/octet-stream", fixture(name)));
         }
+        routes.push(("/color-steps.mp4", "video/mp4", fixture_in("..", "color-steps.mp4")));
         // The video-only sets (64x48 and 128x96, the cases that corrupt slices and the
         // quality switch), the audio-only sets (44.1 kHz mono, 22.05 kHz stereo).
         for dir in ["v64", "v128", "a", "a22s"] {

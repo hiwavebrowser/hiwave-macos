@@ -114,6 +114,12 @@ enum Thrown {
     Told(ThrowSite),
 }
 
+/// Where an exception was thrown and its frames, while other code runs before it goes on.
+pub struct KeptThrow {
+    at: Option<Thrown>,
+    frames: Vec<Place>,
+}
+
 impl Thrown {
     fn site<S: Store>(&self, vm: &Vm<S>) -> ThrowSite {
         match self {
@@ -256,6 +262,16 @@ impl OriginState {
         }
     }
 
+    /// Takes what is noted of the last throw, for [`OriginState::put_throw`].
+    fn keep_throw(&self) -> KeptThrow {
+        KeptThrow { at: self.last_throw.borrow_mut().take(), frames: std::mem::take(&mut *self.last_throw_frames.borrow_mut()) }
+    }
+
+    fn put_throw(&self, kept: KeptThrow) {
+        *self.last_throw.borrow_mut() = kept.at;
+        *self.last_throw_frames.borrow_mut() = kept.frames;
+    }
+
     pub(crate) fn clear_throw(&self) {
         *self.last_throw.borrow_mut() = None;
         self.last_throw_frames.borrow_mut().clear();
@@ -390,6 +406,16 @@ impl<S: Store> Vm<S> {
 
     pub fn set_throw_site(&self, site: Option<ThrowSite>) {
         self.origin.set_throw(site);
+    }
+
+    /// Takes the place and the frames of an exception that was caught, for code that runs before it is thrown again.
+    pub fn keep_throw(&self) -> KeptThrow {
+        self.origin.keep_throw()
+    }
+
+    /// Puts back what [`Vm::keep_throw`] took: the exception goes on as if it had not been caught.
+    pub fn put_throw(&self, kept: KeptThrow) {
+        self.origin.put_throw(kept);
     }
 
     pub fn clear_throw_site(&self) {
