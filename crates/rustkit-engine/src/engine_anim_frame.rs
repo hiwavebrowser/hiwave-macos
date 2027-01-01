@@ -45,7 +45,7 @@ impl Engine {
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;
         let mut dirty = None;
-        let mut identity = Vec::new();
+        let mut identity = Default::default();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
                 view.restyle_only = view.pointer_restyle && view.relayout_pending.is_empty();

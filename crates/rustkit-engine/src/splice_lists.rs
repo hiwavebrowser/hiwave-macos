@@ -137,7 +137,7 @@ impl OpenLists {
 #[derive(Default, Debug, Clone)]
 pub(crate) struct IdentityWrites {
     /// Elements whose class or id was written (their own segment, or `#id`), and parents whose children were replaced.
-    own: Vec<usize>,
+    own: HashSet<usize>,
     /// Parents, and each child that came or went. `true`: it left from some place.
     lists: HashMap<usize, Vec<(usize, bool)>>,
 }
@@ -156,9 +156,7 @@ impl IdentityWrites {
                 (MutationKind::ChildList, None, _) => {}
                 _ => continue,
             }
-            if !writes.own.contains(&record.node) {
-                writes.own.push(record.node);
-            }
+            writes.own.insert(record.node);
         }
         writes
     }
@@ -169,9 +167,9 @@ impl IdentityWrites {
 
     /// The elements to name again, with what is under them (`refresh_identities`).
     pub(crate) fn roots(&self, document: &Document) -> Vec<usize> {
-        let mut roots = self.own.clone();
+        let mut roots: Vec<usize> = self.own.iter().copied().collect();
         for (parent, changed) in &self.lists {
-            if !roots.contains(parent) {
+            if !self.own.contains(parent) {
                 roots.extend(renamed_children(document, *parent, changed));
             }
         }
