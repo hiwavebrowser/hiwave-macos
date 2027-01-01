@@ -1501,6 +1501,9 @@ mod ancestor_attribute_tests;
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
 #[cfg(test)]
+#[path = "tests/query_escape_tests.rs"]
+mod query_escape_tests;
+#[cfg(test)]
 #[path = "tests/query_syntax_tests.rs"]
 mod query_syntax_tests;
 #[cfg(all(test, feature = "headless"))]
