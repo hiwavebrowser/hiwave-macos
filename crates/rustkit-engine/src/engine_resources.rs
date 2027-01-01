@@ -1605,7 +1605,7 @@ impl Engine {
         tick.resized |= view.media.poll(backend.as_ref());
         if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
-            view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
+            view.doc.media.play_mse(|| bindings.media_now_ms() / 1000.0);
             let cut = |id, t| bindings.take_mse_audio_cut(id, t);
             let sounds = view.doc.media.feed_mse_audio(&self.page_sound, cut, |id, from, to, f| {
                 bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));
