@@ -61,6 +61,8 @@ pub struct TextureCache {
     pub(crate) textures: HashMap<String, CachedTexture>,
     total_bytes: usize,
     access_tick: u64,
+    /// How many textures went to make room.
+    evicted: u64,
     pub(crate) sampler: wgpu::Sampler,
     pub(crate) repeat_samplers: image_repeat::Repeats<wgpu::Sampler>,
     /// Nearest filtering, for baked gradients (SCROLL-LAG-2 A2b).
@@ -95,6 +97,7 @@ impl TextureCache {
             textures: HashMap::new(),
             total_bytes: 0,
             access_tick: 0,
+            evicted: 0,
             sampler,
             repeat_samplers: Default::default(),
             nearest_sampler,
@@ -117,6 +120,7 @@ impl TextureCache {
                 .map(|(k, _)| k.clone());
             let Some(old_key) = victim else { break };
             if let Some(removed) = self.textures.remove(&old_key) {
+                self.evicted += 1;
                 self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
             }
         }
@@ -442,6 +446,10 @@ impl TextureCache {
         data: &[u8],
     ) {
         self.update_with_format(device, queue, key, width, height, data, wgpu::TextureFormat::Rgba8Unorm);
+    }
+
+    pub fn evicted(&self) -> u64 {
+        self.evicted
     }
 
     /// Check if a texture exists.

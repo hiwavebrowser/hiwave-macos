@@ -6905,6 +6905,12 @@ impl Renderer {
         self.texture_cache.contains(url)
     }
     
+    /// How many textures went so far to make room for others. While it stays the same, an image that was
+    /// uploaded is still there.
+    pub fn evicted_images(&self) -> u64 {
+        self.texture_cache.evicted()
+    }
+
     /// Remove an image from the cache.
     pub fn remove_image(&mut self, url: &str) {
         self.texture_cache.remove(url);
