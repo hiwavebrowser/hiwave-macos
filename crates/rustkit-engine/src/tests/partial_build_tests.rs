@@ -24,7 +24,8 @@ const PROPERTIES: &str = "display position visibility color backgroundColor back
 fn questions() -> String {
     let properties: Vec<&str> = PROPERTIES.split_whitespace().collect();
     format!(
-        "(function () {{ var P = {properties:?}, out = [], all = document.querySelectorAll('html, body, body *');
+        "(function () {{ var P = {properties:?}, out = [], all = [].slice.call(document.querySelectorAll('html, body, body *'));
+        for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) all.push.apply(all, all[i].shadowRoot.querySelectorAll('*'));
         for (var i = 0; i < all.length; i++) {{ var e = all[i], r = e.getBoundingClientRect(), s = getComputedStyle(e);
           var b = getComputedStyle(e, '::before'), a = getComputedStyle(e, '::after');
           out.push(i + ' ' + e.tagName + '#' + e.id + '.' + (e.getAttribute('class') || '') + ' rect=' +
@@ -56,8 +57,8 @@ impl Random {
 }
 
 /// The kinds of write there are, by name, for the failure's text.
-const KINDS: [&str; 11] =
-    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule"];
+const KINDS: [&str; 12] =
+    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule", "motion"];
 
 /// One write as script. `E` picks an element under body by number, `C` one of the class names the page uses.
 fn write(random: &mut Random, kind: &str) -> String {
@@ -97,13 +98,47 @@ fn write(random: &mut Random, kind: &str) -> String {
             "var s = document.getElementById('late') || document.head.appendChild(document.createElement('style')); s.id = 'late';
              s.textContent = '.' + C({n}) + '{{color:rgb(' + {m} % 256 + ', 0, 0)}} .' + C({m}) + ' > *{{margin-left:3px}}';"
         ),
+        // Of values that stand still: the two runs do not read at one time.
+        "motion" => match random.below(5) {
+            0 | 1 => format!("e.animate([{{ color: 'rgb({0}, 90, 3)' }}, {{ color: 'rgb({0}, 90, 3)' }}], {{ duration: 1e7 }});", m % 200),
+            2 => format!("e.animate([{{ fontSize: '{0}px' }}, {{ fontSize: '{0}px' }}], {{ duration: 1e7 }});", 15 + m % 9),
+            3 => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].cancel();"),
+            _ => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].finish();"),
+        },
+        "part" => {
+            let (target, change) = random
+                .of(&[
+                    ".f, .g|q.style.cssFloat = ['none', 'left', 'right', ''][v % 4]", ".f, .g|q.style.width = v % 90 + 'px'",
+                    ".f, .g|q.classList.toggle('f')", ".c, .s, .d|q.style.containerType = ['normal', 'inline-size', 'size', ''][v % 4]",
+                    ".c, .s, .d|q.style.width = ['', '90px', '210px', '60%'][v % 4]", ".c, .s, .d|q.classList.toggle(['c', 's', 'd'][v % 3])",
+                    "div|q.style.display = ['', 'flow-root', 'flex', 'contents', 'none'][v % 5]", "div, p|q.style.overflow = ['', 'hidden'][v % 2]",
+                    "div, p|q.style.clear = ['', 'both', 'left'][v % 3]", "div, p|q.style.position = ['', 'absolute', 'relative'][v % 3]",
+                    "source|q.setAttribute('width', v % 60)", "source|q.setAttribute('media', ['all', 'print'][v % 2])", "source|q.remove()",
+                    "img|q.setAttribute(['width', 'height', 'alt'][v % 3], v % 50)", "picture|q.prepend(Object.assign(document.createElement('source'), { srcset: q.lastElementChild.src, width: v % 40 }))",
+                    "input, button|q.type = ['radio', 'checkbox', 'submit', 'text', 'button'][v % 5]", "input|q.name = ['n', 'm', ''][v % 3]",
+                    "input, button, fieldset, select|q.disabled = !q.disabled", "input|q.required = !q.required", "input, textarea|q.value = ['', 'some value'][v % 2]",
+                    "input|q.checked = !q.checked", "input|q.toggleAttribute('checked')", "input|q.indeterminate = !q.indeterminate", "form|q.reset()",
+                    "option|q.selected = !q.selected", "option|q.textContent = T(v)", "option|q.remove()", "select|q.append(new Option(T(v)))",
+                    "select|q.size = v % 3", "select|q.multiple = !q.multiple", "details|q.open = !q.open", "progress|q.toggleAttribute('value')",
+                    "ol|q.start = v % 9", "ol|q.reversed = !q.reversed", "li|q.value = v % 9", "li|q.remove()", "td|q.colSpan = 1 + v % 2", "table|q.border = v % 2",
+                    "x-a > *|q.slot = ['', 'n'][v % 2]", "x-a|q.toggleAttribute('on')", "x-a|q.append(E(v).cloneNode(true))", "slot|q.name = ['', 'n'][v % 2]",
+                    "slot|q.remove()", "[part]|q.setAttribute('part', ['p', 'r'][v % 2])", "*|q.toggleAttribute('dir')", "*|q.style.setProperty('--v', v % 30 + 'px')",
+                    "*|q.style.counterIncrement = ['', 'k 3'][v % 2]", "textarea|q.rows = 1 + v % 4", "*|q.hidden = !q.hidden", "input, button, [tabindex]|q.focus()",
+                ])
+                .split_once('|')
+                .expect("a target and a change");
+            format!("var q = S('{target}', {n}), v = {m}; try {{ {change}; }} catch (x) {{}}")
+        }
         other => unreachable!("{other}"),
     };
     format!("{on}{body}}}")
 }
 
 /// The names the writes use, taken from the page before the first one, so that both runs have the same.
-const NAMES: &str = "window.E = function (n) { var a = document.body.querySelectorAll('*:not(script):not(style)'); return a[n % a.length]; };
+const NAMES: &str = "window.S = function (s, n) { var all = document.body, a = [].slice.call(all.querySelectorAll(s));
+      all.querySelectorAll('*').forEach(function (e) { if (e.shadowRoot) a.push.apply(a, e.shadowRoot.querySelectorAll(s)); });
+      return a[n % a.length] || document.createElement('i'); };
+    window.E = function (n) { return S('*:not(script):not(style)', n); };
     (function () { var c = {}, i = {}; document.querySelectorAll('*').forEach(function (e) {
       (e.getAttribute('class') || '').split(/\\s+/).forEach(function (n) { if (n) c[n] = 1; }); if (e.id) i[e.id] = 1; });
       var classes = Object.keys(c).concat('none'), ids = Object.keys(i).concat('none');
@@ -190,8 +225,9 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
         whole.engine.relayout(whole.view).expect("relayout");
         let want = whole.run(&ask);
         let made = if lost == Some(step) { "" } else { script.as_str() };
-        // A write that its own task reads is laid out there, one that it does not after the task.
-        let in_task = if random.below(2) == 0 {
+        // A write that its own task reads is laid out there, one that it does not after the task. In every mode `:focus`
+        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it.
+        let in_task = if random.below(2) == 0 && !made.contains(".focus()") {
             partial.run_partly(&format!("{made}{ask}"), partly)
         } else {
             partial.run_partly(made, partly);
@@ -224,6 +260,35 @@ const WITH_ICONS: [&str; 2] = [
      <div class=row><i>1</i><svg width=12 height=12><path d='M0 0h5v5z'/></svg></div><div class=row><i class=new>2</i><svg width=12 height=12>\
      <path d='M0 0h5v5z'/></svg></div><ul><li>q</li><li><svg width=12 height=12><use href='#s'/></svg></li><li>r</li></ul>",
 ];
+
+/// What one element gives to others that no box says: floats beside size containers, a picture's sources, the buttons and
+/// groups of a form, lists, a table and shadow trees. Each page's first part is its own, and all of them share the rest.
+const WITH_PARTS: [&str; 4] = [
+    "<div class=o><div><div id=x><b class=f>f</b></div></div><div class=c><p class=q>t</p></div><div><div class=s><p class=q>t</p><i class=w>w</i></div></div>\
+     <b class=g>g</b><div class=c><div class=d><p class=q>t</p></div></div></div><div class=pf>u</div><div class=c><p class=q>t <i class=w>w</i></p></div>",
+    "<form><fieldset><legend>l</legend><input type=radio name=n><input type=radio name=n checked><button>one</button><i class=q>t</i></fieldset>\
+     <input type=checkbox><input required placeholder=p><select><option>a<option selected>b c d</select><button>two</button><progress value=.5></progress>\
+     <textarea>t</textarea></form><p class=q>t</p><input type=radio name=n form=x><details><summary>s</summary><p>d</p></details>",
+    "<x-a><b>t</b><i slot=n class=q>n</i></x-a><p class=q>t</p><x-a class=k><div class=c><p class=q>t</p></div>text</x-a><div class=f>f</div><x-a></x-a>",
+    "<ol><li>a<li class=q>b<li>c<ol><li>d</ol></ol><table><tr><td>a<td class=q>b<tr><td>c<td><b class=f>f</b></table><div class=c><ol start=3><li>e<li>f</ol></div>",
+];
+
+/// The part the pages share.
+fn with_parts(own: &str) -> String {
+    let image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    format!(
+        "<!doctype html><style>.f{{float:left;width:50px;height:25px}}.g{{float:right;width:40px;height:25px}}.o{{display:flow-root}}.pf::before{{content:'b';float:left;height:30px}}\
+         .c{{container-type:inline-size;min-height:9px}}.s{{container:z / size;height:20px}}.d{{container-type:inline-size;width:50%}}.w{{display:block;width:10cqw;padding-left:var(--v)}}\
+         @container (min-width:1px){{.q{{z-index:7;color:#060}}}}@container (min-width:300px){{.q{{margin-left:9px}}}}@container z (max-height:30px){{.q{{top:3px}}}}\
+         :default{{margin-left:4px}}:indeterminate{{margin-right:5px}}:checked + *{{color:#600}}:disabled{{color:#999}}:invalid{{border-top-width:3px}}\
+         form:has(:checked) p, fieldset:disabled ~ *{{padding-left:2px}}:placeholder-shown{{width:77px}}details[open] + *{{color:#006}}[dir]{{margin-top:1px}}\
+         li{{counter-increment:k}}li::after{{content:counter(k) '/' counters(k, '.')}}.k::part(p){{padding-left:6px}}:focus{{color:#a0a}}</style>\
+         <body>{own}<picture><source srcset='{image}' width=30 height=12><img src='{image}' width=10></picture><div class=c><p class=q>t</p></div><script>\
+         document.querySelectorAll('x-a').forEach(function (e) {{ e.attachShadow({{ mode: 'open' }}).innerHTML = '<style>:host{{display:block}}:host([on]){{color:#a50}}\
+         ::slotted(*){{margin-left:3px}}::slotted(.q){{padding-top:2px}}.c{{container-type:inline-size}}@container (min-width:100px){{.q{{z-index:5}}}}.f{{float:left}}</style>\
+         <div class=c><p class=q part=p>s</p><slot></slot></div><b class=f>f</b><slot name=n>fallback</slot>'; }});</script>"
+    )
+}
 
 /// The pages: the repository's own small ones and those of its css cases, or those of `RUSTKIT_PARTIAL_DIR`.
 fn pages() -> Vec<(String, String)> {
@@ -290,6 +355,56 @@ fn check(nth: usize, seeds: u64) {
 #[test]
 fn partial_builds_answer_as_builds_of_the_whole_page() {
     check(7, 1);
+}
+
+/// Random turns on one of [`WITH_PARTS`]: nothing that a build of a part leaves out keeps what the writes changed of it.
+fn check_parts(page: usize, seeds: u64) {
+    let (asked, mut kinds) = asked();
+    kinds.extend(["part".to_string(), "part".to_string()]);
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
+    let found = |seed| {
+        let kinds = match seed % 3 {
+            0 => kinds.as_slice(),
+            1 => &["part"][..],
+            _ => &["part", "motion", "motion", "style", "text"][..],
+        };
+        compare(&html, seed, 9, kinds, None, &mut partial)
+    };
+    let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
+    eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(partial > seeds as usize, "only {partial} layouts were of a part");
+}
+
+/// For one of [`WITH_PARTS`].
+const SEEDS: u64 = 15;
+
+/// `cargo test -p rustkit-engine --features headless --lib partial_build_tests::sixty -- --ignored`
+#[test]
+#[ignore = "takes half an hour"]
+fn sixty_turns_on_each_page_with_parts_answer_as_builds_of_the_whole_page() {
+    (0..WITH_PARTS.len()).for_each(|page| check_parts(page, 60));
+}
+
+#[test]
+fn floats_and_size_containers_answer_as_in_builds_of_the_whole_page() {
+    check_parts(0, SEEDS);
+}
+
+#[test]
+fn form_controls_answer_as_in_builds_of_the_whole_page() {
+    check_parts(1, SEEDS);
+}
+
+#[test]
+fn shadow_trees_answer_as_in_builds_of_the_whole_page() {
+    check_parts(2, SEEDS);
+}
+
+#[test]
+fn lists_and_tables_answer_as_in_builds_of_the_whole_page() {
+    check_parts(3, SEEDS);
 }
 
 /// The long form, by hand.

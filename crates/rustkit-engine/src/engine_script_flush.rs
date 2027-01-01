@@ -343,7 +343,7 @@ impl Engine {
             view.doc.title_stale = true;
         }
         Self::note_forced_layouts(id, &mut view.doc.relayout_stats, bindings);
-        Self::apply_script_control_writes(&mut view.doc.lay.edit_states.borrow_mut(), &mut view.doc.lay.checked_states.borrow_mut(), bindings);
+        Self::apply_script_control_writes(&view.doc.lay, bindings, Some(&log));
         let max = Self::script_scroll_clamp(view.doc.max_scroll_offset, dirty);
         let scrolled = Self::apply_script_scroll(&mut view.doc.scroll_offset, max, bindings);
         let element_scrolled = std::mem::take(&mut view.doc.lay.element_scrolls.borrow_mut().unpainted);
@@ -382,10 +382,9 @@ impl Engine {
         let mut needs_relayout = dirty != DomDirty::Clean;
         if needs_relayout {
             // A mark with no log record behind it: the set from the log is not the whole.
-            let set = if unlogged {
-                restyle_invalidation::DirtySet::full("unlogged_mark")
-            } else {
-                view.dirty_set(&log)
+            let set = match unlogged {
+                Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                None => view.dirty_set(&log),
             };
             if set.full.is_none() && set.nodes.is_empty() && view.only_unread_metadata(&log) {
                 bindings.take_script_mutations();
@@ -503,9 +502,9 @@ impl Engine {
     /// Script-set control values and checkedness, copied into the view's
     /// edit and checked state, which is what layout paints from.
     pub(crate) fn apply_script_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         bindings: &DomBindings,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
         let mut writes = rustkit_bindings::ControlWrites {
             values: bindings.take_value_writes(),
@@ -516,16 +515,21 @@ impl Engine {
             log_since: None,
             probe: Default::default(),
         };
-        Self::apply_control_writes(edit_states, checked_states, &mut writes);
+        Self::apply_control_writes(lay, &mut writes, log);
     }
 
     /// [`Engine::apply_script_control_writes`] of writes already taken,
-    /// which are drained.
+    /// which are drained. `log`: the writes the next build places.
     pub(crate) fn apply_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         writes: &mut rustkit_bindings::ControlWrites,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
+        if writes.values.is_empty() && writes.checked.is_empty() {
+            return;
+        }
+        let recorded = forced_reuse::RecordedControls::of(lay, writes, log);
+        let (mut edit_states, mut checked_states) = (lay.edit_states.borrow_mut(), lay.checked_states.borrow_mut());
         // Script-set control values reach layout through edit state, the
         // same path typed text takes.
         for (raw, value) in writes.values.drain(..) {
@@ -548,6 +552,8 @@ impl Engine {
                 None => checked_states.remove(&raw),
             };
         }
+        drop((edit_states, checked_states));
+        recorded.written(lay);
     }
 
     /// The forced layouts of the script task that just settled: one log
@@ -680,11 +686,9 @@ impl Engine {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
                 built_since_publish.set(true);
-                Engine::apply_control_writes(
-                    &mut lay.edit_states.borrow_mut(),
-                    &mut lay.checked_states.borrow_mut(),
-                    writes,
-                );
+                let log = writes.log_since.take();
+                Engine::apply_control_writes(&lay, writes, log.as_ref());
+                writes.log_since = log;
                 lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
@@ -738,11 +742,9 @@ impl Engine {
             let baseline = AnimationBaseline::save(&lay);
             built_since_publish.set(true);
             let prepare = wgate::bucket(wgate::HoldBucket::Prepare);
-            Engine::apply_control_writes(
-                &mut lay.edit_states.borrow_mut(),
-                &mut lay.checked_states.borrow_mut(),
-                writes,
-            );
+            let log = writes.log_since.take();
+            Engine::apply_control_writes(&lay, writes, log.as_ref());
+            writes.log_since = log;
             lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
@@ -789,7 +791,8 @@ impl Engine {
                 }
                 let index = lay.rule_reads.borrow();
                 let rules = &index.as_ref()?.reads.invalidation;
-                if rules.has || rules.attributes.contains_key("style")
+                // A `:has()` answers a style write only through a `[style]` test, which counts here too.
+                if rules.attributes.contains_key("style")
                     || lay.attr_reads.borrow().as_ref().as_ref()?.iter().any(|a| a == "style")
                 {
                     return None;
@@ -843,19 +846,24 @@ impl Engine {
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
+            let log = writes.log_since.take().filter(|log| !log.full);
+            let logged = restyle_plan::forced_read_is_logged();
+            let set = log.as_ref().filter(|_| boxes || splice || logged).map(|log| {
+                let index = lay.rule_reads.borrow();
+                let trees = lay.tree_styles.borrow();
+                restyle_invalidation::DirtySet::compute_in_trees(
+                    log,
+                    &document,
+                    index.as_deref().map(|ix| &ix.reads.invalidation),
+                    Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                )
+            });
+            let after = match logged {
+                true => forced_read_log::after(log.as_ref(), set.as_ref(), writes.probe.unlogged, &document),
+                false => String::new(),
+            };
             if boxes || splice {
                 let laid = lay.laid.borrow_mut().take().filter(|laid| laid.serial == lay.script_unlaid_serial.get());
-                let log = writes.log_since.take().filter(|log| !log.full);
-                let set = log.as_ref().map(|log| {
-                    let index = lay.rule_reads.borrow();
-                    let trees = lay.tree_styles.borrow();
-                    restyle_invalidation::DirtySet::compute_in_trees(
-                        log,
-                        &document,
-                        index.as_deref().map(|ix| &ix.reads.invalidation),
-                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
-                    )
-                });
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the
                 // splice's path was empty and its walk built every child of body: a full build
@@ -905,7 +913,7 @@ impl Engine {
                             elements: 0,
                             passes: 0,
                         };
-                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &cost);
+                        forced_read_probe(id, &lay, &document, &writes.probe, "an empty dirty set: the last forced layout", &after, &cost);
                         let snapshot_of = built.clone();
                         let styled = lay.clone();
                         let styles_of = built.clone();
@@ -969,6 +977,7 @@ impl Engine {
             lay.splice_roots.borrow_mut().take();
             lay.splice_identity.borrow_mut().clear();
             drop(memo_aside);
+            kept_records::drop_if_doubled(&lay, None, &document);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
             built.stamp_sticky((bounds.0 as f32, bounds.1 as f32));
@@ -1065,7 +1074,7 @@ impl Engine {
                 elements + element_boxes(&built).saturating_sub(elements) / 8
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
-            forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
+            forced_read_probe(id, &lay, &document, &writes.probe, &why, &after, &cost);
             debug!(?id, ms = cost.took_ms, local_resize = resized.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
@@ -1113,7 +1122,7 @@ impl Engine {
         let mut element_scrolled = false;
         if let Some(view) = self.views.get_mut(&id) {
             Self::note_forced_layouts(id, &mut view.relayout_stats, bindings);
-            Self::apply_script_control_writes(&mut view.lay.edit_states.borrow_mut(), &mut view.lay.checked_states.borrow_mut(), bindings);
+            Self::apply_script_control_writes(&view.lay, bindings, Some(&log));
             let max = Self::script_scroll_clamp(view.max_scroll_offset, dirty);
             let scrolled = Self::apply_script_scroll(&mut view.scroll_offset, max, bindings);
             element_scrolled = std::mem::take(&mut view.lay.element_scrolls.borrow_mut().unpainted);
@@ -1123,10 +1132,9 @@ impl Engine {
             if dirty != DomDirty::Clean {
                 view.relayout_pending.note_script(None, writes);
                 // A mark with no log record behind it: the set from the log is not the whole.
-                view.pending_dirty = Some(if unlogged {
-                    restyle_invalidation::DirtySet::full("unlogged_mark")
-                } else {
-                    view.dirty_set(&log)
+                view.pending_dirty = Some(match unlogged {
+                    Some(kind) => restyle_invalidation::DirtySet::unlogged(kind),
+                    None => view.dirty_set(&log),
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
                 view.pending_identity = splice_lists::IdentityWrites::of(&log);

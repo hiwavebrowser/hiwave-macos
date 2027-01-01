@@ -452,7 +452,7 @@ impl Engine {
         memo.in_build = None;
         if let Some(view) = self.views.get_mut(&id) {
             if let Some(document) = view.document.as_deref() {
-                kept_records::drop_if_doubled(&view.lay, &mut memo, document);
+                kept_records::drop_if_doubled(&view.lay, Some(&mut memo), document);
             }
             view.retained_styles = Some(memo);
         }
@@ -1082,7 +1082,7 @@ impl Engine {
         // The topmost written elements, and the elements above them: the build walks down those
         // and builds only what is under a root.
         // A miss before the patch below leaves the kept tree as it was: put it back, for a build
-        // that splices into it (PR 3, `RUSTKIT_RETAINED_STYLES=boxes`). A full build replaces it.
+        // that splices into it (PR 3). A full build replaces it.
         let RestylePlan { roots, path } = match restyle_plan(document, &written) {
             Ok(plan) => plan,
             Err(why) => {
@@ -1283,6 +1283,7 @@ impl Engine {
             }
         }
         let started = std::time::Instant::now();
+        let around = forced_reuse::Surroundings::take(&view.lay, &self.build_view(id));
         let fresh = {
             let _build_time = time_stage(Stage::Build);
             self.build_layout_for_view(id, document, external_stylesheets)
@@ -1300,7 +1301,7 @@ impl Engine {
             return miss("no published kept tree");
         };
         let compare_started = std::time::Instant::now();
-        let differs = declared_restyle_needs_layout(&kept, &fresh);
+        let differs = script_restyle_needs_layout(&kept, &fresh);
         let compare_ms = compare_started.elapsed().as_secs_f64() * 1000.0;
         crate::frame_stages::add_paint_compare(compare_ms);
         {
@@ -1331,6 +1332,7 @@ impl Engine {
             view.lay.script_unlaid_animated.borrow_mut().clear();
             view.lay.script_unlaid_svg_moved.set(false);
             view.lay.script_unlaid_images.set(images);
+            *view.lay.script_unlaid_around.borrow_mut() = Some(around);
             view.lay.script_unlaid_serial.set(view.lay.script_unlaid_serial.get() + 1);
             *view.lay.script_unlaid.borrow_mut() = Some(fresh);
         }

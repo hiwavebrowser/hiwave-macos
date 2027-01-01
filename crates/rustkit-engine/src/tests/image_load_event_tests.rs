@@ -574,6 +574,27 @@ fn a_broken_data_url_image_hears_error() {
     assert!(log.contains("a.error{true,0,0,") && !log.contains("a.load"), "{log}");
 }
 
+/// A picture that fails before the window's `load` takes the older one down, also where a write elsewhere then builds a
+/// part of the page: that part's boxes stand on the kept ones, and the image is none of them.
+#[test]
+fn a_picture_that_fails_before_load_is_seen_by_a_partial_build() {
+    use crate::restyle_plan::{set_retained_styles_for_test, RetainedStyles};
+    let body = format!(
+        "<div><img id=a></div><div id=w>w</div><script>watch($('a'),'a');\
+         $('a').onload=function(){{$('w').style.width='30px';ev('old'+$('a').offsetWidth);$('a').src='data:image/png;base64,AAAAAAAA';}};\
+         $('a').onerror=function(){{$('w').style.width='40px';ev('new'+$('a').offsetWidth);}};$('a').src='{A_DATA}';</script>"
+    );
+    let heard = |mode| {
+        set_retained_styles_for_test(Some(mode));
+        let log = load(&body, vec![], Mode::App, 5_000).log();
+        set_retained_styles_for_test(None);
+        log
+    };
+    let whole = heard(RetainedStyles::Off);
+    assert!(whole.contains("old40") && whole.contains("a.error"), "both settle: {whole}");
+    assert_eq!(heard(RetainedStyles::Boxes), whole);
+}
+
 /// R1 nit 2: an image outside the document is dropped from the engine's
 /// list once its load has ended without it, or once the node is gone.
 #[test]

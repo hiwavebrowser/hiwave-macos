@@ -4,6 +4,7 @@
 //! Only where the element's box holds nothing but block-level boxes of its children, before and after: no line, anonymous
 //! box, list number or table part can depend on the one that came or went. Anything else builds the element as before.
 
+use crate::container_query::BuildFacts;
 use crate::{box_paths, drawing_ancestor, flat_parent};
 use rustkit_css::{Display, DisplayModifier};
 use rustkit_dom::{Document, NodeId};
@@ -54,8 +55,14 @@ fn lays_out_alone(b: &LayoutBox) -> bool {
 
 impl Written {
     /// What to build for these writes in a document whose kept tree is `tree`, and the lists that stay open. `closed`:
-    /// parents found not to take their new children so.
-    pub(crate) fn open(&self, tree: &LayoutBox, document: &Document, closed: &HashSet<usize>) -> (Vec<usize>, OpenLists) {
+    /// parents found not to take their new children so. `facts`: of the last build.
+    pub(crate) fn open(
+        &self,
+        tree: &LayoutBox,
+        document: &Document,
+        closed: &HashSet<usize>,
+        facts: &BuildFacts,
+    ) -> (Vec<usize>, OpenLists) {
         let wanted: HashSet<usize> = self.lists.keys().copied().filter(|parent| !closed.contains(parent)).collect();
         if wanted.is_empty() || self.lists.values().map(Vec::len).sum::<usize>() > MAX_CHILDREN {
             return (self.nodes.clone(), OpenLists::default());
@@ -71,6 +78,8 @@ impl Written {
                 node.shadow_root().is_none() && !node.is_slot() && !builds_its_children_together(node.tag_name().unwrap_or(""))
             });
             if takes
+                // A float that leaves is seen where its parent is built.
+                && !changed.iter().any(|child| facts.a_float_leaves_with(*child))
                 && matches!(kept.style.display, Display::Block | Display::Flex | Display::Grid)
                 && plain_parent(kept)
                 && kept.children.iter().any(stays)

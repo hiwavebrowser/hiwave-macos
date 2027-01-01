@@ -125,10 +125,11 @@ impl LayoutCtx {
     }
 
     /// What an `<img>`'s natural size can come from has changed when this moves: a raster image entered or left
-    /// the view's store, or an SVG image arrived. The kept box tree records it at its build and is refused when
+    /// the view's store, an SVG image arrived, or a load failed. The kept box tree records it at its build and is refused when
     /// it differs (#1304; the SVG half after batch 108).
     pub(crate) fn image_generation(&self, lay: &ViewLayout) -> u64 {
-        self.images_for(lay).generation().wrapping_add(self.svg_images.get())
+        let failed = lay.failed_images.borrow().moves;
+        self.images_for(lay).generation().wrapping_add(self.svg_images.get()).wrapping_add(failed)
     }
 }
 

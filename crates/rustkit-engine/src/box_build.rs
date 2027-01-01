@@ -120,6 +120,7 @@ impl layout_ctx::LayoutCtx {
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
                     let may_animate = self.animate_style_layout(node, &mut style, stylesheets);
+                    let mut laid_over = if may_animate { self.laid_over(node.id.raw()) } else { 0 };
                     // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
@@ -142,9 +143,10 @@ impl layout_ctx::LayoutCtx {
                         }
                         fresh.custom_properties = style.custom_properties.clone();
                         style = fresh;
+                        laid_over = u64::MAX;
                     }
                     if may_animate {
-                        note_retained_animating(node.id);
+                        note_retained_animating(node.id, laid_over);
                     }
 
                     self.resolve_computed_values_layout(&mut style, parent_style);

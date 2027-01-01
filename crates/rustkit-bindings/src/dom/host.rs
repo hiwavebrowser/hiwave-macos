@@ -10,6 +10,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+/// What an iframe's attributes say of a navigation of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FrameAttributes {
+    pub(crate) sandbox: Option<String>,
+    pub(crate) referrer_policy: Option<String>,
+}
+
+impl FrameAttributes {
+    fn of(frame: &Node) -> Self {
+        let value = |name| frame.get_attribute(name).map(str::to_string);
+        FrameAttributes { sandbox: value("sandbox"), referrer_policy: value("referrerpolicy") }
+    }
+}
+
 /// The document the host functions read, and its generation.
 #[derive(Default)]
 pub(crate) struct DomHost {
@@ -503,21 +517,20 @@ impl DomHost {
         self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
     }
 
-    /// The `sandbox` attribute of the bound document's node `node`, as it
-    /// is now (`None`: no such attribute, or no such node).
-    pub(crate) fn frame_sandbox(&self, node: usize) -> Option<String> {
-        let node = self.document.as_ref()?.get_node(NodeId::new(node))?;
-        node.get_attribute("sandbox").map(str::to_string)
+    /// Those of the bound document's node `node`, as they are now (none: no such node).
+    pub(crate) fn frame_attributes(&self, node: usize) -> FrameAttributes {
+        let node = self.document.as_ref().and_then(|document| document.get_node(NodeId::new(node)));
+        node.map(|node| FrameAttributes::of(&node)).unwrap_or_default()
     }
 
-    /// The bound document's iframes that have a `sandbox` attribute, with
-    /// its value, by NodeId.
-    pub(crate) fn frames_with_sandbox(&self) -> HashMap<usize, String> {
+    /// Those of the bound document's iframes that have any, by NodeId.
+    pub(crate) fn frames_with_attributes(&self) -> HashMap<usize, FrameAttributes> {
         let mut found = HashMap::new();
         if let Some(document) = &self.document {
             for frame in document.get_elements_by_tag_name("iframe") {
-                if let Some(value) = frame.get_attribute("sandbox") {
-                    found.insert(frame.id.raw(), value.to_string());
+                let attributes = FrameAttributes::of(&frame);
+                if attributes != FrameAttributes::default() {
+                    found.insert(frame.id.raw(), attributes);
                 }
             }
         }

@@ -347,6 +347,12 @@ impl LayoutCtx {
         anims.captured.get(&node).map(|c| c.cascaded.clone())
     }
 
+    /// What the animations of `node` laid over its cascaded style in this build (`Captured::laid_over`).
+    pub(crate) fn laid_over(&self, node: usize) -> u64 {
+        let lay = self.building.borrow().as_ref().and_then(|view| view.lay.clone());
+        lay.and_then(|lay| lay.animations.borrow().captured.get(&node).map(|c| c.laid_over())).unwrap_or(0)
+    }
+
     /// Script's animated-style entries for one element (Web Animations),
     /// composed on `style` in order.
     fn apply_script_layer(&self, style: &mut crate::ComputedStyle, entries: Option<&[(String, String, String)]>) {
@@ -792,8 +798,8 @@ pub(crate) struct ViewLayout {
     pub(crate) script_unlaid: RefCell<Option<rustkit_layout::LayoutBox>>,
     pub(crate) want_script_unlaid: Cell<bool>,
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
-    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
-    /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
+    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it,
+    /// unless `RUSTKIT_RETAINED_STYLES` turns kept boxes off; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<crate::splice_lists::Written>>,
     /// RETAINED-STYLES-SPLICE cluster B: the writes for which this build's splice sets kept
     /// boxes' identity selectors again (set beside `splice_roots`).
@@ -808,8 +814,10 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
-    /// Set while a forced layout saves a pre-layout tree for later edits. In
-    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
+    /// What else the build of the kept tree read that no write is on record for.
+    pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
+    /// Set while a forced layout saves a pre-layout tree for later edits. Unless
+    /// `RUSTKIT_RETAINED_STYLES` turns kept boxes off, that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.
@@ -924,6 +932,7 @@ impl ViewLayout {
     pub(crate) fn forget_script_restyle(&self) {
         self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
+        self.script_unlaid_around.borrow_mut().take();
         self.spare_paint.borrow_mut().take();
         self.background_patches.set(0);
         self.block_resizes.set(0);
@@ -1012,6 +1021,8 @@ impl LoadedImages {
 pub(crate) struct FailedImages {
     /// Absolute URLs.
     pub(crate) urls: std::collections::HashSet<String>,
+    /// How often `urls` changed: an `<img>` shows no older picture once its own failed (`LayoutCtx::image_generation`).
+    pub(crate) moves: u64,
     /// A failure arrived, or the document's images were looked over again,
     /// since `error` was last sent: the next live turn has events to send.
     pub(crate) due: bool,

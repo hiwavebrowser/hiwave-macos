@@ -138,5 +138,5 @@ pub(crate) fn connect_src(headers: &[String], document: Option<&rustkit_dom::Doc
         .filter(|meta| meta.get_attribute("http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("content-security-policy")))
         .filter_map(|meta| meta.get_attribute("content").map(|v| v.to_string()))
         .collect();
-    rustkit_net::web_socket::ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str))
+    rustkit_net::web_socket::ConnectSrc::new(headers.iter().chain(&metas).map(String::as_str)).of_response(headers)
 }

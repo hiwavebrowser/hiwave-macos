@@ -1,0 +1,25 @@
+==== sg-case 17ad2f9e502c6180
+bc 0 ["abcab","b","","abca","","b","",""]
+b 2 ["abcab","b","","abca","","b","",""]
+abcbcabb 2 ["abcab","b","","abca","","b","",""]
+b 2 ["abcab","b","b","a","cab","b","",""]
+axcab 4
+# ok
+==== sg-case 4552495ad3d1d355
+a1c2c 2 /c/undefined
+# ok
+==== sg-case e83452389b2954f0
+a1:xy1yy3["xy","y","y","x","","y","",""]c3:xy1yy3["xy","y","y","x","","y","",""] ["xy","y","y","x","","y","",""]
+# ok
+==== sg-case 63221a3141f6bfc2
+TypeError: second 2 0 ["abcbb","b","b","abcb","","b","",""]
+RangeError: text 0
+# ok
+==== sg-case 383f99045c359b07
+false object 3
+arrow
+BBB b1,1,0,b1b2b2,2,2,b1b2 NaNNaN axb1abcc
+# ok
+==== sg-case 64935f1fc7371f79
+ab1cb1 abbcbb 5 2
+# ok

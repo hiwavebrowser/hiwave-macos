@@ -1175,6 +1175,8 @@ fn layout_flex_container_at_run(
                     let pending = item_margin_context.resolve();
                     if pending > 0.0 {
                         item.layout_box.dimensions.content.height += pending;
+                        let content = item.layout_box.content_height + pending;
+                        item.layout_box.note_content_height(content);
                     }
                     // A definite cross size wins over both the flow and the
                     // pending margin (§9.4), so the restore goes last.
