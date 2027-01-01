@@ -256,6 +256,34 @@ fn a_frame_without_a_picture_is_not_waited_for_for_ever() {
     assert_eq!(pictures.show(0.1).map(|p| p.0), Some(0.1));
 }
 
+/// The decoder gives nothing for frame 5. Asked again, nothing is decoded; a frame in its place is shown.
+#[test]
+fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
+    let times: Vec<u32> = (0..30).collect();
+    let mut all = frames(0, &times, &[0]);
+    let mut pictures: Pictures<Sample> = Pictures::default();
+    let ask = |pictures: &mut Pictures<Sample>| {
+        let mut decoded = 0;
+        loop {
+            match pictures.next(0.5, NONE_AHEAD) {
+                Next::Decode { frames, .. } => {
+                    decoded += frames.len();
+                    pictures.decoded(frames.iter().filter(|f| f.nr != 5).map(|f| (f.pts, Sample(HD))));
+                }
+                Next::Finish => pictures.finished(),
+                Next::Wait => return (decoded, pictures.show(0.5).map(|p| p.0)),
+            }
+        }
+    };
+    pictures.hand_over(all.clone(), 0.5);
+    assert_eq!(ask(&mut pictures).1, None);
+    pictures.hand_over(all.clone(), 0.5);
+    assert_eq!(ask(&mut pictures), (0, None));
+    all[5].nr = 99;
+    pictures.hand_over(all, 0.5);
+    assert_eq!(ask(&mut pictures).1, Some(0.5));
+}
+
 /// An append brings a frame that is shown before one already shown: it is counted, not waited for.
 #[test]
 fn a_frame_appended_too_late_is_counted() {

@@ -97,6 +97,29 @@ fn held(media: &MediaElements) -> usize {
     media.elements.values().map(one).sum()
 }
 
+/// A paused video's frame gave no picture (here: no decoder has its codec). What takes its place at the
+/// same time is shown, although the video did not move.
+#[test]
+fn what_takes_the_place_of_a_frame_without_a_picture_is_shown() {
+    let video = Video::reversed("b1080", 10);
+    let gop: Vec<&CodedFrame> = video.frames.iter().collect();
+    let mut media = page(std::slice::from_ref(&video));
+    // Not the element of the other test: the pictures are kept by its number.
+    let mut e = media.elements.remove(&0).expect("one video");
+    let Stage::Mse { key, .. } = &mut e.stage else { unreachable!() };
+    *key = mse_video_key(7);
+    let key = key.as_str().to_string();
+    media.elements.insert(7, e);
+    for (codec, shows) in [(Codec::Other(*b"none"), false), (video.codec.clone(), true)] {
+        media.show_mse_frames(|_, _, skip, f| {
+            if skip != Some(0.0) {
+                f(&codec, &gop, 0, 0.0);
+            }
+        });
+        assert_eq!(frame_to_upload(&key, true).is_some(), shows);
+    }
+}
+
 #[test]
 fn two_videos_share_the_memory_for_pictures_and_neither_starves() {
     let videos = [Video::reversed("b2160", 10), Video::reversed("b1080", 20)];
