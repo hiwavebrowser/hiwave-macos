@@ -1,7 +1,8 @@
 //! An HTTP/2 connection in the pool: whether it still lives, and which requests may be sent again
 //! (docs/NETWORK_RUNTIME.md, "Dead connections").
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -16,7 +17,8 @@ use crate::pool::{ConnectionPool, PoolKey};
 use crate::{HttpError, H2_INITIAL_CONNECTION_WINDOW, H2_INITIAL_STREAM_WINDOW};
 
 /// A moment in the past. The clock for time limits stands still while the computer sleeps, and a
-/// connection does not outlast a long sleep, so the time of day is asked too.
+/// connection does not outlast a long sleep, so the time of day is asked too. The larger answer counts:
+/// set back, the time of day makes nothing look fresh; set ahead, it makes a connection look old once.
 #[derive(Clone, Copy)]
 pub(crate) struct Moment {
     awake: Instant,
@@ -28,7 +30,7 @@ impl Moment {
         Self { awake: Instant::now(), of_day: SystemTime::now() }
     }
 
-    /// How long ago, with any sleep. Too much if the time of day was set forward: that costs a connection.
+    /// How long ago, with any sleep.
     pub(crate) fn ago(&self) -> Duration {
         self.awake.elapsed().max(self.of_day.elapsed().unwrap_or_default())
     }
@@ -65,10 +67,11 @@ impl Pulse {
         self.last().ago()
     }
 
-    /// As if the computer had slept since.
+    /// As if the time of day had been set ahead since, or back.
     #[cfg(test)]
-    pub(crate) fn sleep(&self, time: Duration) {
-        self.last().of_day -= time;
+    pub(crate) fn time_of_day(&self, ahead: bool, by: Duration) {
+        let mut last = self.last();
+        last.of_day = if ahead { last.of_day - by } else { last.of_day + by };
     }
 }
 
@@ -98,9 +101,40 @@ pub(crate) struct Line {
     check: Check,
     /// Answers whose sink waits before it takes them ([`Line::waiting`]).
     waiting: AtomicU32,
+    ended: AtomicBool,
+    /// Wakes those who wait in [`Line::about_to_send`]: the connection lives, or has ended.
+    settled: Notify,
 }
 
 impl Line {
+    /// Before a request: after a long silence the connection is asked whether it lives. A request that
+    /// changes something waits for that, so that it is not written to a dead connection.
+    pub(crate) async fn about_to_send(&self, method: &Method) -> Result<(), Failed> {
+        if self.pulse.age() < self.check.after {
+            return Ok(());
+        }
+        let mut settled = pin!(self.settled.notified());
+        settled.as_mut().enable();
+        self.asked.notify_one();
+        if changes_nothing(method) {
+            return Ok(());
+        }
+        if !self.ended.load(Ordering::SeqCst) {
+            settled.await;
+        }
+        if self.ended.load(Ordering::SeqCst) {
+            let error = HttpError::ConnectionFailed("the connection had ended".into());
+            return Err(Failed { error, how: How::NotSent });
+        }
+        Ok(())
+    }
+
+    /// The connection is gone, and out of the pool.
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        self.settled.notify_waiters();
+    }
+
     /// While this is held, one stream may be full and not count: the connection's window is larger by a
     /// stream's, so the others go on.
     pub(crate) fn waiting(&self) -> Waiting<'_> {
@@ -131,20 +165,21 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new(sender: SendRequest<Bytes>, pulse: Arc<Pulse>, check: Check) -> Self {
-        Self { sender, line: Arc::new(Line { pulse, asked: Notify::new(), check, waiting: AtomicU32::new(0) }) }
-    }
-
-    /// Before a request: after a long silence the connection is asked whether it lives.
-    pub(crate) fn about_to_send(&self) {
-        if self.line.pulse.age() >= self.line.check.after {
-            self.line.asked.notify_one();
-        }
+        let line = Line {
+            pulse,
+            asked: Notify::new(),
+            check,
+            waiting: AtomicU32::new(0),
+            ended: AtomicBool::new(false),
+            settled: Notify::new(),
+        };
+        Self { sender, line: Arc::new(line) }
     }
 }
 
 /// Runs a connection until it ends, or until it does not answer a PING. Ending it here ends every request
 /// still on it.
-pub(crate) async fn drive<S>(mut connection: Connection<S, Bytes>, line: Arc<Line>)
+pub(crate) async fn drive<S>(mut connection: Connection<S, Bytes>, line: &Line)
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -156,6 +191,7 @@ where
         }
         connection.set_target_window_size(line.window());
         let Some(pings) = pings.as_mut().filter(|_| line.pulse.age() >= line.check.after) else {
+            line.settled.notify_waiters();
             continue;
         };
         tokio::select! {
@@ -168,6 +204,7 @@ where
                 }
             }
         }
+        line.settled.notify_waiters();
     }
 }
 

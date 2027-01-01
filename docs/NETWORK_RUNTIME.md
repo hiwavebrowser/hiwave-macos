@@ -47,11 +47,13 @@ whole. A new thread-local that this code reads has to be added in `network::run`
 `crates/rustkit-http/src/session.rs`. Tests: `session_tests`.
 
 - A request on an HTTP/2 connection on which nothing came in for 10 s goes out with a PING, as in Chrome.
-  Nothing at all within 5 s, and the connection is closed.
+  Nothing at all within 5 s, and the connection is closed. A GET, HEAD or OPTIONS goes out with the
+  PING; any other method waits for a sign of life first, so it is never written to a dead connection.
 - A connection takes no new requests once a request on it waited for its whole limit and nothing came in
   for about as long, on any stream.
 - A connection on which nothing came in for two minutes gets no new requests. A request on it does not
-  count, and time the computer slept does, here and for the PING.
+  count, and time the computer slept does, here and for the PING: of the clock for limits and the time
+  of day the larger answer counts.
 - An idle HTTP/1.1 connection that the server closed is seen before a request is written to it.
 - A connection is taken out of the pool by identity: another for the same origin stays.
 

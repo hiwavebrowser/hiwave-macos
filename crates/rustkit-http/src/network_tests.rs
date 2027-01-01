@@ -4,7 +4,7 @@
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
 use tokio::runtime::{Builder, Runtime};
@@ -101,24 +101,50 @@ impl Seen {
 pub(crate) struct Server {
     pub(crate) base: String,
     pub(crate) seen: Seen,
-    /// The connections so far: true, and the server neither reads nor writes on it any more.
-    dead: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+    /// One for each connection so far.
+    dead: Arc<Mutex<Vec<Arc<Dead>>>>,
     _threads: Runtime,
 }
 
 impl Server {
     /// The other side is gone, and nothing says so.
     pub(crate) fn die(&self) {
-        self.dead.lock().unwrap().iter().for_each(|dead| dead.store(true, Ordering::SeqCst));
+        self.dead.lock().unwrap().iter().for_each(|dead| dead.is.store(true, Ordering::SeqCst));
+    }
+
+    /// The server reads again what came meanwhile.
+    pub(crate) fn revive(&self) {
+        self.dead.lock().unwrap().iter().for_each(|dead| {
+            dead.is.store(false, Ordering::SeqCst);
+            dead.parked.lock().unwrap().drain(..).for_each(Waker::wake);
+        });
+    }
+}
+
+/// While it is set, the server neither reads nor writes on the connection.
+#[derive(Default)]
+struct Dead {
+    is: AtomicBool,
+    parked: Mutex<Vec<Waker>>,
+}
+
+impl Dead {
+    fn parks(&self, cx: &Context<'_>) -> bool {
+        let mut parked = self.parked.lock().unwrap();
+        let is = self.is.load(Ordering::SeqCst);
+        if is {
+            parked.push(cx.waker().clone());
+        }
+        is
     }
 }
 
 /// A socket that can go dead.
-struct Socket(tokio::net::TcpStream, Arc<AtomicBool>);
+struct Socket(tokio::net::TcpStream, Arc<Dead>);
 
 impl tokio::io::AsyncRead for Socket {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<io::Result<()>> {
-        if self.1.load(Ordering::SeqCst) {
+        if self.1.parks(cx) {
             return Poll::Pending;
         }
         Pin::new(&mut self.0).poll_read(cx, buf)
@@ -127,7 +153,7 @@ impl tokio::io::AsyncRead for Socket {
 
 impl tokio::io::AsyncWrite for Socket {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        if self.1.load(Ordering::SeqCst) {
+        if self.1.parks(cx) {
             return Poll::Pending;
         }
         Pin::new(&mut self.0).poll_write(cx, buf)
@@ -160,7 +186,7 @@ pub(crate) fn server() -> Server {
         let connections = AtomicUsize::new(0);
         loop {
             let (socket, _) = listener.accept().await.unwrap();
-            let dead = Arc::new(AtomicBool::new(false));
+            let dead = Arc::new(Dead::default());
             sockets.lock().unwrap().push(dead.clone());
             let (tls, seen, id) = (tls.clone(), noted.clone(), connections.fetch_add(1, Ordering::SeqCst) + 1);
             tokio::spawn(async move {

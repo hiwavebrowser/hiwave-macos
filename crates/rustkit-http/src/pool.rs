@@ -274,7 +274,7 @@ struct H2PoolState {
 /// profile while tests default to an isolated pool per client.
 #[derive(Default)]
 pub struct ConnectionPool {
-    pub(crate) check: Check,
+    check: Check,
     dns: DnsCache,
     h1: Mutex<H1PoolState>,
     h2: Mutex<H2PoolState>,
@@ -336,6 +336,11 @@ impl ConnectionPool {
     /// Create a new empty connection pool and DNS cache.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_check(check: Check) -> Self {
+        Self { check, ..Self::default() }
     }
 
     pub(crate) fn dns(&self) -> &DnsCache {
@@ -531,11 +536,14 @@ impl Client {
                     Dialed::Http1(reader) => return self.over_new_http1(key, reader, host, method, url, headers, body).await,
                 },
             };
-            session.about_to_send();
             let line = Arc::clone(&session.line);
-            let watch = Watch::new(&self.pool, &key, Arc::clone(&line), self.config.timeout);
-            let answer = self.send_request_h2_on(session.sender, Some(&line), method, url, headers, body).await;
-            drop(watch);
+            let answer = match line.about_to_send(method).await {
+                Ok(()) => {
+                    let _watch = Watch::new(&self.pool, &key, Arc::clone(&line), self.config.timeout);
+                    self.send_request_h2_on(session.sender, Some(&line), method, url, headers, body).await
+                }
+                Err(ended) => Err(ended),
+            };
             match answer {
                 Ok(raw) => return Ok(raw),
                 Err(failed) => {
@@ -617,8 +625,9 @@ impl Client {
                     let session = Session::new(sender, pulse, client.pool.check);
                     let (pool, ended, line) = (Arc::clone(&client.pool), key.clone(), Arc::clone(&session.line));
                     tokio::spawn(async move {
-                        session::drive(connection, Arc::clone(&line)).await;
+                        session::drive(connection, &line).await;
                         pool.remove_h2(&ended, &line);
+                        line.end();
                     });
                     client.pool.put_h2(key, session.clone());
                     Dialed::H2(session)

@@ -9,8 +9,8 @@ use crate::session::Check;
 
 /// A client that asks a connection whether it lives after 300 ms of silence, and gives it 700 ms.
 fn asking() -> Client {
-    let pool = ConnectionPool { check: Check { after: Duration::from_millis(300), within: Duration::from_millis(700) }, ..Default::default() };
-    client().with_connection_pool(Arc::new(pool)).with_timeout(Duration::from_secs(20))
+    let check = Check { after: Duration::from_millis(300), within: Duration::from_millis(700) };
+    client().with_connection_pool(Arc::new(ConnectionPool::with_check(check))).with_timeout(Duration::from_secs(20))
 }
 
 async fn send(client: &Client, method: Method, url: &str) -> Result<Response, HttpError> {
@@ -34,16 +34,30 @@ fn a_request_the_server_refused_is_sent_once_more() {
 #[test]
 fn a_dead_connection_is_found_out_and_replaced() {
     let (server, client) = (server(), asking());
-    let (now, page) = (format!("{}/now", server.base), page());
-    page.block_on(async {
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
         assert_eq!(text(client.get(&now).await), "c1");
         server.die();
         rest(500).await;
-        // What may have arrived is not repeated, a GET is.
-        let (post, get) = tokio::join!(send(&client, Method::POST, &now), client.get(&now));
-        assert!(matches!(post, Err(ref e) if !matches!(e, HttpError::Timeout)), "{:?}", post.map(|r| r.status));
-        assert_eq!(text(get), "c2");
-        assert_eq!(text(send(&client, Method::POST, &now).await), "c2");
+        // A GET goes out with the PING and once more after it. A POST waits for the answer, and goes out once.
+        let (post, other, get) = tokio::join!(send(&client, Method::POST, &now), send(&client, Method::POST, &now), client.get(&now));
+        assert_eq!([text(post), text(other), text(get)], ["c2", "c2", "c2"]);
+        // What was written to the dead connection is read now.
+        server.revive();
+        rest(500).await;
+        assert_eq!((server.seen.times("GET /now"), server.seen.times("POST /now")), (3, 2));
+    });
+}
+
+#[test]
+fn a_post_after_a_silence_goes_out_on_a_connection_that_lives() {
+    let (server, client) = (server(), asking());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        rest(500).await;
+        assert_eq!(text(send(&client, Method::POST, &now).await), "c1");
+        assert_eq!(server.seen.times("POST /now"), 1);
     });
 }
 
@@ -252,11 +266,44 @@ async fn one_that_waits_for_a_handshake_makes_its_own_when_the_first_gives_up() 
     assert_eq!(seen.times("request on 1"), 1);
 }
 
-/// Wakes from a sleep as long as this, on every connection of `client`.
-fn sleep(client: &Client, time: Duration) {
+/// The time of day goes ahead by this on every connection of `client`, as after a sleep, or back.
+fn time_of_day(client: &Client, ahead: bool, by: Duration) {
     let h2 = client.pool.h2_sessions();
     assert!(!h2.is_empty());
-    h2.iter().for_each(|session| session.line.pulse.sleep(time));
+    h2.iter().for_each(|session| session.line.pulse.time_of_day(ahead, by));
+}
+
+fn sleep(client: &Client, time: Duration) {
+    time_of_day(client, true, time);
+}
+
+#[test]
+fn a_clock_that_was_set_back_makes_no_connection_look_fresh() {
+    let (server, client) = (server(), asking());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        server.die();
+        rest(100).await;
+        time_of_day(&client, false, Duration::from_secs(3600));
+        rest(500).await;
+        let answer = tokio::time::timeout(Duration::from_secs(5), client.get(&now));
+        assert_eq!(text(answer.await.expect("it is asked whether it lives")), "c2");
+    });
+}
+
+#[test]
+fn a_clock_that_was_set_ahead_costs_one_connection() {
+    let (server, client) = (server(), client());
+    let now = format!("{}/now", server.base);
+    page().block_on(async {
+        assert_eq!(text(client.get(&now).await), "c1");
+        rest(100).await;
+        time_of_day(&client, true, Duration::from_secs(3600));
+        for answer in futures::future::join_all((0..12).map(|_| client.get(&now))).await {
+            assert_eq!(text(answer), "c2");
+        }
+    });
 }
 
 #[test]
