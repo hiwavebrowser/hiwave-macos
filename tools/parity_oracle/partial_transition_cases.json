@@ -873,6 +873,110 @@
     "events ",
     "0,0,800,50"
    ]
+  },
+  {
+   "name": "an animation with fill none that finish() ended",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s none}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')+' '+list('a')",
+    "frame",
+    "window.k=$('a').getAnimations()[0];k.finish();list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7 [g running]",
+    "events animationstart:a:g",
+    "[] 0 finished 100px",
+    "events animationend:a:g",
+    "[] 0 finished 100px"
+   ]
+  },
+  {
+   "name": "an animation with fill backwards that finish() ended",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s backwards}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')+' '+list('a')",
+    "frame",
+    "window.k=$('a').getAnimations()[0];k.finish();list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7 [g running]",
+    "events animationstart:a:g",
+    "[] 0 finished 100px",
+    "events animationend:a:g",
+    "[] 0 finished 100px"
+   ]
+  },
+  {
+   "name": "an animation with fill forwards that finish() ended",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s forwards}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')+' '+list('a')",
+    "frame",
+    "window.k=$('a').getAnimations()[0];k.finish();list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7 [g running]",
+    "events animationstart:a:g",
+    "[g finished] 1 finished 300px",
+    "events animationend:a:g",
+    "[g finished] 1 finished 300px"
+   ]
+  },
+  {
+   "name": "an animation with fill both that finish() ended",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -500s both}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')+' '+list('a')",
+    "frame",
+    "window.k=$('a').getAnimations()[0];k.finish();list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+k.playState+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7 [g running]",
+    "events animationstart:a:g",
+    "[g finished] 1 finished 300px",
+    "events animationend:a:g",
+    "[g finished] 1 finished 300px"
+   ]
+  },
+  {
+   "name": "an animation with fill none that ended by itself",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -999.98s none}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')",
+    "frame",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7",
+    "events animationstart:a:g animationend:a:g",
+    "events ",
+    "[] 0 100px"
+   ]
+  },
+  {
+   "name": "an animation with fill forwards that ended by itself",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#a{width:100px;height:10px;transition:width 1000s linear -500s}#a.on{width:200px}#a.up{width:300px}.gone{display:none}#o{height:7px}#o.big{height:20px}#c{display:block;width:13px;height:13px;margin:0}#l{display:block;width:5px;height:5px}</style><style>@keyframes g{from{width:100px}to{width:300px}}#a.go{animation:g 1000s linear -999.98s forwards}</style><div id=p><div id=a><i id=i>x</i></div></div><div id=o></div><input type=checkbox id=c><b id=l>l</b>",
+   "steps": [
+    "cls('a','go');rect('o')",
+    "frame",
+    "frame",
+    "list('a')+' '+document.getAnimations().length+' '+width('a')"
+   ],
+   "chrome": [
+    "0,10,800,7",
+    "events animationstart:a:g animationend:a:g",
+    "events ",
+    "[g finished] 1 300px"
+   ]
   }
  ]
 }

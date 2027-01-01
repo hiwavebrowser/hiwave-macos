@@ -8771,7 +8771,8 @@ fn rounded_rect_coverage(rect: Rect, radius: rustkit_layout::BorderRadius, px: f
 /// every corner box is wholly painted or wholly not, and a cell in one is
 /// painted a pixel at a time, runs of fully covered pixels joined.
 ///
-/// Pure for the same reason as `clip_quad_to_rounded`.
+/// Pure for the same reason as `clip_quad_to_rounded`. Run for each mesh cell of a blurred shadow that meets
+/// the box, each frame: nothing here allocates but the pieces.
 fn rounded_difference_pieces(
     shape: Rect,
     shape_radius: rustkit_layout::BorderRadius,
@@ -8789,46 +8790,53 @@ fn rounded_difference_pieces(
     }
     let shape_radius = shape_radius.fitted(shape.width, shape.height);
     let hole_radius = hole_radius.fitted(hole.width, hole.height);
+    let corner_boxes_of = |rect: Rect, radius: rustkit_layout::BorderRadius| {
+        let corners = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left];
+        (0..4).filter(move |q| !corners[*q].is_zero()).map(move |q| {
+            let (x, y) = corner_box_origin(rect, corners[q], q as u8);
+            Rect::new(x, y, corners[q].h, corners[q].v)
+        })
+    };
+    // Most of them lie in the box, clear of its corners: nothing is left.
+    let within = shape.x >= hole.x && shape.right() <= hole.right() && shape.y >= hole.y && shape.bottom() <= hole.bottom();
+    if within && corner_boxes_of(hole, hole_radius).all(|b| b.intersect(&shape).is_none()) {
+        return Vec::new();
+    }
     let coverage = |x: f32, y: f32| {
         rounded_rect_coverage(shape, shape_radius, x, y)
             * (1.0 - rounded_rect_coverage(hole, hole_radius, x, y))
     };
 
     // The corner boxes of both shapes, and the cuts along both axes.
-    let mut corner_boxes = Vec::new();
-    let mut xs = vec![shape.x, shape.right()];
-    let mut ys = vec![shape.y, shape.bottom()];
-    for (rect, radius) in [(shape, shape_radius), (hole, hole_radius)] {
-        xs.extend([rect.x, rect.right()]);
-        ys.extend([rect.y, rect.bottom()]);
-        for (quadrant, corner) in [
-            radius.top_left,
-            radius.top_right,
-            radius.bottom_right,
-            radius.bottom_left,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if corner.is_zero() {
-                continue;
-            }
-            let (x, y) = corner_box_origin(rect, corner, quadrant as u8);
-            corner_boxes.push(Rect::new(x, y, corner.h, corner.v));
-            xs.extend([x, x + corner.h]);
-            ys.extend([y, y + corner.v]);
-        }
+    let mut boxes = [Rect::new(0.0, 0.0, 0.0, 0.0); 8];
+    let mut count = 0;
+    let mut xs = [0.0; 20];
+    let mut ys = [0.0; 20];
+    xs[..4].copy_from_slice(&[shape.x, shape.right(), hole.x, hole.right()]);
+    ys[..4].copy_from_slice(&[shape.y, shape.bottom(), hole.y, hole.bottom()]);
+    for b in corner_boxes_of(shape, shape_radius).chain(corner_boxes_of(hole, hole_radius)) {
+        (xs[4 + 2 * count], xs[5 + 2 * count]) = (b.x, b.x + b.width);
+        (ys[4 + 2 * count], ys[5 + 2 * count]) = (b.y, b.y + b.height);
+        boxes[count] = b;
+        count += 1;
     }
-    let cuts = |mut values: Vec<f32>, from: f32, to: f32| {
-        for v in values.iter_mut() {
-            *v = v.clamp(from, to);
+    let corner_boxes = &boxes[..count];
+    // Sorted, each once, in `from..=to`: how many there are.
+    let cut = |values: &mut [f32], from: f32, to: f32| {
+        values.iter_mut().for_each(|v| *v = v.clamp(from, to));
+        values.sort_unstable_by(f32::total_cmp);
+        let mut kept = 1;
+        for n in 1..values.len() {
+            if values[n] != values[kept - 1] {
+                values[kept] = values[n];
+                kept += 1;
+            }
         }
-        values.sort_by(|a, b| a.total_cmp(b));
-        values.dedup();
-        values
+        kept
     };
-    let xs = cuts(xs, shape.x, shape.right());
-    let ys = cuts(ys, shape.y, shape.bottom());
+    let columns = cut(&mut xs[..4 + 2 * count], shape.x, shape.right());
+    let rows = cut(&mut ys[..4 + 2 * count], shape.y, shape.bottom());
+    let (xs, ys) = (&xs[..columns], &ys[..rows]);
 
     let mut out: Vec<(Rect, f32)> = Vec::new();
     for band in ys.windows(2) {
@@ -10676,6 +10684,46 @@ mod outer_shadow_tests {
         for ((a, ca), (b, cb)) in rects.iter().zip(&old) {
             assert_eq!((a.x, a.y, a.width, a.height, *ca), (b.x, b.y, b.width, b.height, *cb));
         }
+    }
+
+    /// Small pieces of a plane with a rounded box in it, as a blurred shadow's mesh cuts it: at each pixel
+    /// what is painted is what the box leaves, and a cell in the box clear of its corners leaves nothing.
+    #[test]
+    fn each_cell_paints_what_the_box_leaves_of_it() {
+        let corner = |h: f32, v: f32| rustkit_layout::CornerRadius { h, v };
+        let uneven = rustkit_layout::BorderRadius {
+            top_left: corner(14.0, 9.0),
+            top_right: corner(0.0, 0.0),
+            bottom_right: corner(30.0, 22.0),
+            bottom_left: corner(3.0, 17.0),
+        };
+        let (mut inside, mut partial) = (0, 0);
+        for radius in [rustkit_layout::BorderRadius::uniform(8.0), rustkit_layout::BorderRadius::uniform(40.0), uneven] {
+            for (x, y) in [(0.0, 0.0), (0.3, 0.75)] {
+                let rect = Rect::new(x, y, 90.0, 60.0);
+                let fitted = radius.fitted(rect.width, rect.height);
+                for step in [1.0f32, 2.5, 7.0] {
+                    for n in 0..(100.0 / step) as i32 * (70.0 / step) as i32 {
+                        let across = (100.0 / step) as i32;
+                        let cell = Rect::new((n % across) as f32 * step - 5.0, (n / across) as f32 * step - 5.0, step, step);
+                        let pieces = rounded_difference_pieces(cell, SQUARE, rect, radius);
+                        inside += usize::from(pieces.is_empty());
+                        for py in cell.y.floor() as i32..cell.bottom().ceil() as i32 {
+                            for px in cell.x.floor() as i32..cell.right().ceil() as i32 {
+                                let (px, py) = (px as f32 + 0.5, py as f32 + 0.5);
+                                if px < cell.x || px >= cell.right() || py < cell.y || py >= cell.bottom() {
+                                    continue;
+                                }
+                                let (got, want) = (alpha_at(&pieces, px, py), 1.0 - rounded_rect_coverage(rect, fitted, px, py));
+                                assert!((got - want).abs() <= 0.011, "{cell:?} at ({px}, {py}): {got}, not {want}");
+                                partial += usize::from(want > 0.0 && want < 1.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(inside > 10_000 && partial > 1_000, "{inside} empty, {partial} on a curve");
     }
 
     /// The hole's edge takes the fill's coverage ramp, so the two sum to one
