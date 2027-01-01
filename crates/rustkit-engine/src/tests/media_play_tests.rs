@@ -684,6 +684,40 @@ fn current_time_moves_between_events() {
     );
 }
 
+/// An element that plays on tells its position and no state. Where an event of the turn carries an older one,
+/// or the page has none to put it in, it tells the whole state.
+#[test]
+fn a_position_that_moved_is_told_without_the_state() {
+    use crate::media::Quiet;
+    let mut page = playing();
+    page.at(0.32);
+    let host = page.host.clone().unwrap();
+    let media = &mut page.engine.views.get_mut(&page.view).unwrap().media;
+    let told = |media: &mut crate::media::MediaElements, times: &[f64]| {
+        for t in times {
+            host.at(*t);
+            media.tick_host();
+        }
+        let mut quiet = media.take_quiet_updates();
+        let events = media.take_events();
+        assert_eq!(quiet.len(), 1, "one element plays");
+        (quiet.remove(0), events.last().map(|e| e.state.clone()))
+    };
+    let position = |state: &str| serde_json::from_str::<serde_json::Value>(state).unwrap()["t"].as_f64().unwrap();
+    for t in [0.34, 0.36] {
+        let ((node, change), _) = told(media, &[t]);
+        assert!(matches!(change, Quiet::Position(at) if at == t), "{t}");
+        media.untold(node);
+        let (_, change) = media.take_quiet_updates().remove(0);
+        assert!(matches!(change, Quiet::State(state) if position(&state) == t), "untold at {t}");
+    }
+    let ((_, change), event) = told(media, &[0.7, 0.72]);
+    assert_eq!(event.as_deref().map(position), Some(0.7), "a timeupdate");
+    assert!(matches!(change, Quiet::State(state) if position(&state) == 0.72), "after the event");
+    let ((_, change), _) = told(media, &[0.74]);
+    assert!(matches!(change, Quiet::Position(at) if at == 0.74), "after the state");
+}
+
 /// With no player host (the headless `EngineBuilder` default), play() rejects as before
 /// step 4 and nothing fires.
 #[test]

@@ -641,6 +641,8 @@ struct Playback {
     looping: bool,
     /// The state changed with no event: pushed at the end of the turn.
     dirty: bool,
+    /// The state the page has, where that is known ([`MediaElements::take_quiet_updates`]).
+    told: Option<MediaState>,
 }
 
 impl MediaElement {
@@ -2614,18 +2616,50 @@ impl MediaElements {
             .any(|e| e.video && !e.state.paused && e.state.ready_state >= 2 && e.state.error.is_none())
     }
 
-    /// The elements whose state changed with no event this turn, or after the last one: their state, to
-    /// push with no event (a playing element's `currentTime`).
-    pub(crate) fn take_quiet_states(&mut self) -> Vec<(usize, String)> {
+    /// What the page's getters have still to be told: the elements whose state changed with no event this
+    /// turn, or after the last one.
+    pub(crate) fn take_quiet_updates(&mut self) -> Vec<(usize, Quiet)> {
         let said: HashMap<usize, &str> = self.events.iter().map(|e| (e.node, e.state.as_str())).collect();
-        self.elements
-            .iter_mut()
-            .filter_map(|(node, e)| {
-                let dirty = std::mem::take(&mut e.play.dirty);
-                dirty.then(|| (*node, e.state.json())).filter(|(node, state)| said.get(node) != Some(&state.as_str()))
-            })
-            .collect()
+        let mut out = Vec::new();
+        for (node, e) in &mut self.elements {
+            let said = said.get(node);
+            if said.is_some() {
+                e.play.told = None;
+            }
+            if !std::mem::take(&mut e.play.dirty) {
+                continue;
+            }
+            let at = e.state.current_time;
+            if e.play.told.as_mut().is_some_and(|told| {
+                told.current_time = at;
+                *told == e.state
+            }) {
+                out.push((*node, Quiet::Position(at)));
+                continue;
+            }
+            let state = e.state.json();
+            if said != Some(&state.as_str()) {
+                out.push((*node, Quiet::State(state)));
+            }
+            e.play.told = Some(e.state.clone());
+        }
+        out
     }
+
+    /// The page has no state of `node` to put a position in: it gets all of it next.
+    pub(crate) fn untold(&mut self, node: usize) {
+        if let Some(e) = self.elements.get_mut(&node) {
+            e.play.told = None;
+            e.play.dirty = true;
+        }
+    }
+}
+
+/// A change that no event tells ([`MediaElements::take_quiet_updates`]).
+pub(crate) enum Quiet {
+    State(String),
+    /// Nothing but `currentTime` changed, as at every step of an element that plays.
+    Position(f64),
 }
 
 /// `script_net::settle_live` over fetches kept with their element and run: the ones

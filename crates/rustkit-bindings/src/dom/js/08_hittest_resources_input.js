@@ -188,6 +188,13 @@
     }
     // The media element `id` (web_mse.js ties an attached MediaSource to it).
     __rk.mediaElement = function (id) { return wrap(id); };
+    // Only the position of media element `id` changed. False: there is no state to put it in.
+    __rk.mediaTime = function (id, t) {
+        var target = wrap(id), st = target && mediaStates.get(target);
+        if (!st) return false;
+        st.t = t;
+        return true;
+    };
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
