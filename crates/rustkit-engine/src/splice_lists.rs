@@ -47,7 +47,7 @@ pub(crate) fn plain_parent(b: &LayoutBox) -> bool {
         && b.children.iter().all(|c| c.node_id.is_some() && block_level(c) && !list_item(c))
 }
 
-/// A box that is a table part, which its neighbours or its parent may wrap.
+/// Whether neither its neighbours nor its parent put a box around this one, as they may around a part of a table.
 fn lays_out_alone(b: &LayoutBox) -> bool {
     matches!(b.style.display, Display::Block | Display::Flex | Display::Grid | Display::Table)
 }
