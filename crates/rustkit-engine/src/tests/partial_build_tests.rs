@@ -441,7 +441,7 @@ fn check(nth: usize, seeds: u64) {
 
 #[test]
 fn partial_builds_answer_as_builds_of_the_whole_page() {
-    check(7, 1);
+    check(1, 2);
 }
 
 /// Random turns on one of [`WITH_PARTS`]: nothing that a build of a part leaves out keeps what the writes changed of it.
