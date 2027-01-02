@@ -1,0 +1,64 @@
+{
+ "chrome": "148.0.7778.216",
+ "pairs": [
+  {
+   "pages": [
+    "/one.html",
+    "/two.html"
+   ],
+   "asked": [
+    "/a.bin /a.woff2",
+    "/a.bin /b.woff"
+   ],
+   "status": [
+    "loaded",
+    "loaded"
+   ],
+   "check": [
+    true,
+    true
+   ]
+  },
+  {
+   "pages": [
+    "/x/p.html",
+    "/y/p.html"
+   ],
+   "asked": [
+    "/x/f.ttf",
+    "/y/f.ttf"
+   ],
+   "status": [
+    "loaded",
+    "loaded"
+   ],
+   "check": [
+    true,
+    true
+   ]
+  },
+  {
+   "pages": [
+    "/one.html",
+    "/one.html"
+   ],
+   "asked": [
+    "/a.bin /a.woff2",
+    "/a.bin /a.woff2"
+   ],
+   "status": [
+    "loaded",
+    "loaded"
+   ],
+   "check": [
+    true,
+    true
+   ]
+  }
+ ],
+ "both": {
+  "page": "/both.html",
+  "asked": "/a.bin /a.woff2 /b.woff",
+  "status": "400 loaded,700 loaded"
+ }
+}

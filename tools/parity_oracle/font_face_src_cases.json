@@ -253,9 +253,7 @@
   {
    "name": "a source that is no font, then a font: the second is asked for after the first fails",
    "src": "url(/a.bin), url(/b.woff2) format(\"woff2\")",
-   "chrome": "/a.bin /b.woff2",
-   "gap": "no fall-through to the next source when a fetched font fails to decode: a follow-up row",
-   "engine": "/a.bin"
+   "chrome": "/a.bin /b.woff2"
   }
  ],
  "chrome_version": "148.0.7778.216"
