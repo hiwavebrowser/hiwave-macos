@@ -301,7 +301,7 @@ pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_site_data;
 mod frame_stages;
 pub use frame_stages::{
-    frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
+    frame_stage_line, frame_stage_totals, host_bridge_line, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
     FRAME_STAGE_FIELDS,
 };
 mod work_counters;
@@ -1537,7 +1537,7 @@ mod ancestor_attribute_tests;
 #[cfg(test)]
 #[path = "tests/attribute_flag_tests.rs"]
 mod attribute_flag_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/query_escape_tests.rs"]
 mod query_escape_tests;
 #[cfg(test)]
@@ -1564,7 +1564,7 @@ mod cq_units_tests;
 #[cfg(test)]
 #[path = "tests/is_complex_selector_tests.rs"]
 mod is_complex_selector_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/defined_empty_tests.rs"]
 mod defined_empty_tests;
 #[cfg(all(test, feature = "headless"))]

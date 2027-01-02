@@ -64,6 +64,7 @@ fn page(videos: &[Video]) -> MediaElements {
             source_ended: false,
             clock: None,
             near: 0.0,
+            told: None,
         };
         media.elements.insert(node, e);
     }

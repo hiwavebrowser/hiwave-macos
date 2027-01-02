@@ -40,8 +40,8 @@ pub use types::{
 pub use sg_backend::PixelSlot;
 mod host_calls;
 pub use host_calls::{
-    host_call_exclude, host_call_rows, host_call_rows_since, host_call_totals, set_host_call_timing, HostCallRow,
-    HostCallTotals,
+    host_bridge_totals, host_call_exclude, host_call_rows, host_call_rows_since, host_call_totals,
+    set_host_call_timing, HostBridgeTotals, HostCallRow, HostCallTotals,
 };
 mod source_context;
 #[cfg(test)]

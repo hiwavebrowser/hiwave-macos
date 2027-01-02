@@ -45,6 +45,8 @@ mod kind {
     pub type K = u16;
     /// An index in the constant pool that holds a string.
     pub type Name = u16;
+    /// An index in the constant pool past the 65,536 a [`K`] reaches.
+    pub type FarK = u32;
     /// An index in the function's nested functions.
     pub type Fun = u16;
     /// An index in the function's tagged templates.
@@ -74,6 +76,7 @@ pub enum Operand {
     Imm(Imm),
     K(u16),
     Name(u16),
+    FarK(u32),
     Fun(u16),
     Tpl(u16),
     Slot(u16),
@@ -442,6 +445,9 @@ ops! {
     /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
     /// whose body has something the compiler does not have yet.
     NotBuilt { }
+    /// As `LoadConst`, for a constant past the 65,536 a short index reaches: a function that carries its data as
+    /// one literal has more. Only a load has this form; a name past the short index is loaded and used as a key.
+    LoadConstFar { d: W, k: FarK }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);

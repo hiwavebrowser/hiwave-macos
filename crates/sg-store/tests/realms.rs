@@ -201,3 +201,38 @@ fn a_regexp_of_another_realm_answers_to_its_own_prototype() {
         assert_eq!(vm.output().join("\n"), want, "stress {stress}");
     }
 }
+
+/// Native code runs in the realm of its function, however it is called, and the caller's realm is back after it,
+/// also when it throws. Run by `cargo test -p sg-store --test realms`.
+#[test]
+fn native_code_of_another_realm_runs_in_its_own_realm() {
+    let vm = Vm::new(HeapStore::new(8192, 1)).unwrap();
+    sg_builtins::install(&vm).unwrap();
+    let iframe = vm.new_realm().unwrap();
+    vm.with_realm(iframe, || sg_builtins::install(&vm)).unwrap();
+    {
+        let cx = vm.scope();
+        let global = cx.at(intrinsic::GLOBAL);
+        let other = cx.realm_global(iframe).unwrap();
+        cx.define(global, cx.key("frame").unwrap(), other, Attrs::DATA).unwrap();
+    }
+    let source = "var out = [];\
+        function theirs(a) { return Object.getPrototypeOf(a) === frame.Array.prototype && Object.getPrototypeOf(a) !== Array.prototype; }\
+        function ours(a) { return Object.getPrototypeOf(a) === Array.prototype; }\
+        var F = frame.Array, call = Function.prototype.call, bound = F.bind(null, 2);\
+        for (var i = 0; i < 3; i++) {\
+            out.push(theirs(F(2)), theirs(new F(2)), theirs(F.call(null, 2)), theirs(F.apply(null, [2])), theirs(bound()),\
+                theirs(new bound()), theirs(Reflect.apply(F, null, [2])), theirs(Reflect.construct(F, [2])), theirs(call.call(F, null, 2)),\
+                theirs(frame.Array.of(1)), theirs(frame.Object.keys({a: 1})), theirs([3].map.call([1], F)[0]), ours(Array(2)), ours([1].concat(F(1))));\
+            try { F(-1); out.push('no throw'); } catch (e) { out.push(e instanceof frame.RangeError, e instanceof RangeError, ours(Array(1))); }\
+            try { frame.Object.defineProperty(1, 'x', {}); } catch (e) { out.push(e instanceof frame.TypeError, e instanceof TypeError, ours([])); }\
+        }\
+        globalThis.__res = out.join();";
+    let script = vm.load(&compile_ok(source)).unwrap();
+    vm.run(script).unwrap();
+    assert_eq!(vm.active_realm(), RealmId::MAIN);
+    let cx = vm.scope();
+    let res = cx.get_named(cx.at(intrinsic::GLOBAL), "__res").unwrap();
+    let round = "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true,true,false,true";
+    assert_eq!(String::from_utf16_lossy(&cx.units(res)), [round; 3].join(","));
+}

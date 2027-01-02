@@ -79,6 +79,117 @@ pub fn set_host_call_timing(on: bool) {
     TIMING.with(|t| t.set(on));
 }
 
+/// What the bridge into host functions cost this thread so far, apart from the functions themselves: the time
+/// between the engine's call of a registered host function and the function's entry, and from its return to the
+/// engine having the result. A row's [`HostCallRow::ms`] begins at the function's entry and so has none of this;
+/// without these figures it is counted as script time. Kept while [`set_host_call_timing`] is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HostBridgeTotals {
+    /// Host function calls that went through the bridge while timing was on.
+    pub calls: u64,
+    /// Finding the function a call is for.
+    pub lookup_ms: f64,
+    /// Making the function's arguments from the engine's values.
+    pub args_ms: f64,
+    /// Making the engine's value from what the function returned.
+    pub result_ms: f64,
+    /// A call whose stages were not marked (a kind of host function the bridge does not split): all of its
+    /// time outside the look-up, the function's own included.
+    pub unsplit_ms: f64,
+}
+
+impl HostBridgeTotals {
+    /// What was added since `before`, an earlier reading on the same thread.
+    pub fn since(&self, before: &Self) -> Self {
+        Self {
+            calls: self.calls - before.calls,
+            lookup_ms: self.lookup_ms - before.lookup_ms,
+            args_ms: self.args_ms - before.args_ms,
+            result_ms: self.result_ms - before.result_ms,
+            unsplit_ms: self.unsplit_ms - before.unsplit_ms,
+        }
+    }
+
+    /// The bridge's own time: everything but the unsplit calls.
+    pub fn ms(&self) -> f64 {
+        self.lookup_ms + self.args_ms + self.result_ms
+    }
+}
+
+thread_local! {
+    static BRIDGE: Cell<HostBridgeTotals> = const { Cell::new(HostBridgeTotals { calls: 0, lookup_ms: 0.0, args_ms: 0.0, result_ms: 0.0, unsplit_ms: 0.0 }) };
+}
+
+/// This thread's [`HostBridgeTotals`].
+pub fn host_bridge_totals() -> HostBridgeTotals {
+    BRIDGE.with(|b| b.get())
+}
+
+/// One passage through the bridge, timed by stage when timing is on: made at the bridge's entry, told when the
+/// function is found, when its arguments are made and when it has returned, and added to the thread's totals
+/// when dropped. With timing off it reads one flag and no clock.
+pub(crate) struct BridgeCall {
+    /// The bridge's entry, and the last stage's end.
+    open: Option<(Instant, Instant)>,
+    stages: [f64; 3],
+    marked: u8,
+}
+
+/// Opens a passage through the bridge; its clock starts now.
+pub(crate) fn bridge_enter() -> BridgeCall {
+    let open = TIMING.with(|t| t.get()).then(|| {
+        let now = Instant::now();
+        (now, now)
+    });
+    BridgeCall { open, stages: [0.0; 3], marked: 0 }
+}
+
+impl BridgeCall {
+    fn mark(&mut self, stage: usize) {
+        if let Some((_, last)) = &mut self.open {
+            let now = Instant::now();
+            self.stages[stage] = (now - *last).as_secs_f64() * 1000.0;
+            *last = now;
+            self.marked |= 1 << stage;
+        }
+    }
+
+    /// The function this call is for is found.
+    pub(crate) fn found(&mut self) {
+        self.mark(0);
+    }
+
+    /// The function's arguments are made; it runs next.
+    pub(crate) fn converted(&mut self) {
+        self.mark(1);
+    }
+
+    /// The function has returned; its result is made next. The time since [`BridgeCall::converted`] is the
+    /// function's own and is in its row, not here.
+    pub(crate) fn returned(&mut self) {
+        self.mark(2);
+    }
+}
+
+impl Drop for BridgeCall {
+    fn drop(&mut self) {
+        let Some((_, last)) = self.open else { return };
+        let rest = last.elapsed().as_secs_f64() * 1000.0;
+        BRIDGE.with(|b| {
+            let mut v = b.get();
+            v.calls += 1;
+            v.lookup_ms += self.stages[0];
+            if self.marked & 0b110 == 0b110 {
+                v.args_ms += self.stages[1];
+                v.result_ms += rest;
+            } else {
+                v.unsplit_ms += self.stages[1] + self.stages[2] + rest;
+            }
+            b.set(v);
+        });
+    }
+}
+
 /// This thread's [`HostCallTotals`].
 pub fn host_call_totals() -> HostCallTotals {
     TOTALS.with(|t| t.get())

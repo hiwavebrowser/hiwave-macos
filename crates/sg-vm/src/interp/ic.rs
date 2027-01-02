@@ -70,7 +70,9 @@ impl<S: Store> Vm<S> {
     /// Lazily compiles `at` into the VM's W^X `JitArena`, returning its compiled code if eligible. The answer is final:
     /// a function for which there was no memory stays in the interpreter, also when another VM gives memory back.
     pub(super) fn ensure_compiled<'a>(&self, at: &'a Loaded) -> Option<&'a sg_jit::CompiledFn> {
-        if !self.jit_enabled.get() {
+        // Machine code reads its caches by slot number without a bound: a function with places past its last
+        // slot ([`sg_bytecode::SHARED_FEEDBACK`], which no table of caches has an entry for) stays in the interpreter.
+        if !self.jit_enabled.get() || at.f.feedback == sg_bytecode::SHARED_FEEDBACK {
             return None;
         }
         at.compiled
@@ -127,7 +129,7 @@ impl<S: Store> Vm<S> {
     ) -> Result<S::V, Halt> {
         self.sync_all_ics();
         if let Some(slots) = at.ic.get() {
-            let bucket = slots[usize::from(fb)].get();
+            let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
             let obj = r[usize::from(o)].get();
             for entry in bucket.entries {
                 if entry.kind == 0 {
@@ -165,7 +167,7 @@ impl<S: Store> Vm<S> {
     ) -> Result<(), Halt> {
         self.sync_all_ics();
         if let Some(slots) = at.ic.get() {
-            let bucket = slots[usize::from(fb)].get();
+            let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
             let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
             for entry in bucket.entries {
                 if entry.kind == 0 {
@@ -206,7 +208,7 @@ impl<S: Store> Vm<S> {
     ) -> Result<(), Halt> {
         self.sync_all_ics();
         if let Some(slots) = at.ic.get() {
-            let bucket = slots[usize::from(fb)].get();
+            let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
             let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
             for entry in bucket.entries {
                 if entry.kind == 0 {
@@ -255,7 +257,7 @@ impl<S: Store> Vm<S> {
         }
         if key_val.kind() == crate::store::Kind::String {
             if let Some(slots) = at.ic.get() {
-                let bucket = slots[usize::from(fb)].get();
+                let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
                 let obj = r[usize::from(o)].get();
                 for entry in bucket.entries {
                     if entry.kind == 0 {
@@ -316,7 +318,7 @@ impl<S: Store> Vm<S> {
         }
         if key_val.kind() == crate::store::Kind::String {
             if let Some(slots) = at.ic.get() {
-                let bucket = slots[usize::from(fb)].get();
+                let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
                 let (obj, val) = (r[usize::from(o)].get(), r[usize::from(a)].get());
                 for entry in bucket.entries {
                     if entry.kind == 0 {
