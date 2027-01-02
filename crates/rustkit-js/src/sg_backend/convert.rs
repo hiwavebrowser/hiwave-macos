@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Canvas pixels on their way between the embedder and script (`__rk.pixelsOut`, `__rk.pixelsIn`).
@@ -43,8 +43,9 @@ pub(crate) const MAX_BLOB_STORE_BYTES: usize = 256 * 1024 * 1024;
 pub(crate) struct BlobRecord {
     pub(crate) realm: usize,
     pub(crate) origin: String,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) mime: String,
+    /// Shared with whoever reads the URL while it may be revoked.
+    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) mime: Arc<str>,
 }
 
 pub(crate) struct BlobStore {
@@ -107,7 +108,7 @@ impl BlobStore {
             return (url, false);
         }
         self.total_bytes += bytes.len();
-        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
+        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes: bytes.into(), mime: mime.into() });
         (url, true)
     }
 

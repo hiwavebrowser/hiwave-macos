@@ -1,0 +1,230 @@
+{
+ "viewport": [
+  1280,
+  800
+ ],
+ "boxes": "xywh",
+ "cases": [
+  {
+   "name": "break",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p style=\"white-space:nowrap;\">hello there<br>hello you two</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:93:40 p:0:0:93:40 after:93:0:307:40"
+  },
+  {
+   "name": "break-small",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p style=\"white-space:nowrap;\">hello there<br><small>hello you</small></p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:41 s:0:0:75:41 p:0:0:75:41 after:75:0:325:41"
+  },
+  {
+   "name": "two-breaks",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p style=\"white-space:nowrap;\">a<br>hello there<br>b</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:60 s:0:0:75:60 p:0:0:75:60 after:75:0:325:60"
+  },
+  {
+   "name": "break-last",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p style=\"white-space:nowrap;\">hello there<br></p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:75:20 p:0:0:75:20 after:75:0:325:20"
+  },
+  {
+   "name": "break-wrapping",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p>hello there<br>hello you two</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:100 s:0:0:36:100 p:0:0:36:100 after:36:0:364:100"
+  },
+  {
+   "name": "break-in-nowrap-span",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p><span style=\"white-space:nowrap;\">hello there<br>hello you</span></p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:75:40 p:0:0:75:40 after:75:0:325:40"
+  },
+  {
+   "name": "break-between-atomics",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><p id=p style=\"white-space:nowrap;\"><i style=\"display:inline-block;width:60px\">a</i><br><i style=\"display:inline-block;width:70px\">b</i></p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:70:40 p:0:0:70:40 after:70:0:330:40"
+  },
+  {
+   "name": "flex-break",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;\">hello there<br><small>hello you</small></p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:41 s:0:0:75:41 f:0:0:75:41 p:0:0:75:41 after:75:0:325:41"
+  },
+  {
+   "name": "flex-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "flex-max-hidden",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50px;overflow:hidden\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "flex-logo-and-text",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><i id=i style=\"width:32px\">a</i><p id=p style=\"white-space:nowrap;margin-left:16px;max-width:60px;overflow:hidden\">hello there<br><small>hello</small></p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:41 s:0:0:108:41 f:0:0:108:41 i:0:0:32:41 p:48:0:60:41 after:108:0:292:41"
+  },
+  {
+   "name": "flex-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"min-width:90px\">a</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:90:20 f:0:0:90:20 p:0:0:90:20 after:90:0:310:20"
+  },
+  {
+   "name": "flex-min-over-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;min-width:80px;max-width:50px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:80:20 f:0:0:80:20 p:0:0:80:20 after:80:0:320:20"
+  },
+  {
+   "name": "flex-max-content-box",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50px;padding:0 5px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:60:20 f:0:0:60:20 p:0:0:60:20 after:60:0:340:20"
+  },
+  {
+   "name": "flex-max-border-box",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50px;padding:0 5px;box-sizing:border-box\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "flex-max-percent",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50%\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:105:20 f:0:0:105:20 p:0:0:52:20 after:105:0:295:20"
+  },
+  {
+   "name": "flex-max-wider",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:500px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:105:20 f:0:0:105:20 p:0:0:105:20 after:105:0:295:20"
+  },
+  {
+   "name": "flex-width-and-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><p id=p style=\"width:120px;max-width:50px\">a</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "flex-nested",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><div id=g style=\"display:flex\"><p id=p style=\"white-space:nowrap;max-width:50px\">hello there</p></div></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 g:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "flex-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex;flex-direction:column\"><p id=p style=\"white-space:nowrap;max-width:50px\">hello there you</p><p>a</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:50:40 f:0:0:50:40 p:0:0:50:20 after:50:0:350:40"
+  },
+  {
+   "name": "block-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f><p id=p style=\"white-space:nowrap;max-width:50px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "block-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f><p id=p style=\"min-width:90px\">a</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:90:20 f:0:0:90:20 p:0:0:90:20 after:90:0:310:20"
+  },
+  {
+   "name": "inline-block-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f><p id=p style=\"display:inline-block;white-space:nowrap;max-width:50px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "grid-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:grid\"><p id=p style=\"white-space:nowrap;max-width:50px\">hello there you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:0:50:20 after:50:0:350:20"
+  },
+  {
+   "name": "grid-break",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:grid\"><p id=p style=\"white-space:nowrap;\">hello there<br>hello you</p></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:75:40 f:0:0:75:40 p:0:0:75:40 after:75:0:325:40"
+  },
+  {
+   "name": "pseudo-inline-block-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";display:inline-block;min-width:24px;padding:0 8px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:40:40 p:0:0:40:40 after:40:0:360:40"
+  },
+  {
+   "name": "pseudo-inline-block-min-nowrap",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";display:inline-block;min-width:24px;padding:0 8px}</style></head><body><div id=r><div id=s><p id=p class=q style=\"white-space:nowrap\">ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:58:20 p:0:0:58:20 after:58:0:342:20"
+  },
+  {
+   "name": "pseudo-inline-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";min-width:90px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:26:20 p:0:0:26:20 after:26:0:374:20"
+  },
+  {
+   "name": "pseudo-inline-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"xxxxxxxx\";max-width:10px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:82:20 p:0:0:82:20 after:82:0:318:20"
+  },
+  {
+   "name": "pseudo-inline-block-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"xxxxxxxx\";display:inline-block;max-width:10px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:18:40 p:0:0:18:40 after:18:0:382:40"
+  },
+  {
+   "name": "pseudo-block-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";display:block;min-width:90px;padding:0 5px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:100:40 p:0:0:100:40 after:100:0:300:40"
+  },
+  {
+   "name": "pseudo-flex-item-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";min-width:24px;padding:0 8px}</style></head><body><div id=r><div id=s><div id=p class=q style=\"display:flex\"><i id=i>ab</i></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:58:20 p:0:0:58:20 i:40:0:18:20 after:58:0:342:20"
+  },
+  {
+   "name": "pseudo-only",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x\";display:inline-block;min-width:24px;padding:0 8px}</style></head><body><div id=r><div id=s><p id=p class=q></p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:40:20 p:0:0:40:20 after:40:0:360:20"
+  },
+  {
+   "name": "table-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><table id=p style=\"border-spacing:0;max-width:50px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:100:20 p:0:0:100:20 c:0:0:100:20 after:100:0:300:20"
+  },
+  {
+   "name": "table-max-in-inline-block",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:inline-block\"><table id=p style=\"border-spacing:0;max-width:50px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:25 s:0:0:100:25 f:0:0:100:20 p:0:0:100:20 c:0:0:100:20 after:100:0:300:25"
+  },
+  {
+   "name": "table-max-in-flex",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f style=\"display:flex\"><table id=p style=\"border-spacing:0;max-width:50px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:100:20 f:0:0:100:20 p:0:0:100:20 c:0:0:100:20 after:100:0:300:20"
+  },
+  {
+   "name": "table-min",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><table id=p style=\"border-spacing:0;min-width:150px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:150:20 p:0:0:150:20 c:0:0:150:20 after:150:0:250:20"
+  },
+  {
+   "name": "table-max-wider",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><table id=p style=\"border-spacing:0;max-width:300px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:100:20 p:0:0:100:20 c:0:0:100:20 after:100:0:300:20"
+  },
+  {
+   "name": "table-width-and-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><table id=p style=\"border-spacing:0;width:200px;max-width:150px\"><tr><td id=c style=\"padding:0\"><div style=\"width:100px\">a</div></td></tr></table></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:150:20 p:0:0:150:20 c:0:0:150:20 after:150:0:250:20"
+  },
+  {
+   "name": "css-table-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=p style=\"display:table;max-width:50px\"><div style=\"width:100px\">a</div></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:100:20 p:0:0:100:20 after:100:0:300:20"
+  },
+  {
+   "name": "table-of-a-word",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><table id=p style=\"border-spacing:0;max-width:30px\"><tr><td style=\"padding:0\">hellothere</td></tr></table></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:70:20 p:0:0:70:20 after:70:0:330:20"
+  },
+  {
+   "name": "image-max",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f><img id=p width=200 height=10 style=\"max-width:50px\"></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:5:50:10 after:50:0:350:20"
+  },
+  {
+   "name": "pseudo-inline-min-of-a-word",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x \";min-width:90px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:18:40 p:0:0:18:40 after:18:0:382:40"
+  },
+  {
+   "name": "pseudo-inline-max-of-a-word",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"xxxxxxxx \";max-width:10px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:64:40 p:0:0:64:40 after:64:0:336:40"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}
