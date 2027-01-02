@@ -81,6 +81,8 @@ struct Host {
     catalog: Option<Connection>,
     /// Why saved databases may exist that cannot be reached: a clear cannot remove them.
     unreachable: Option<String>,
+    /// A clear of everything could not reach the saved databases: it is done before they are used.
+    clear_first: bool,
     dbs: HashMap<DbKey, Db>,
     conns: HashMap<u64, Conn>,
     txns: HashMap<u64, Txn>,
@@ -209,7 +211,20 @@ pub fn set_dir(dir: Option<&Path>) -> Result<(), String> {
     let catalog = catalog?;
     h.dir = Some(dir.to_path_buf());
     h.catalog = Some(catalog);
+    if h.clear_first {
+        if let Err(why) = h.clear_files() {
+            (h.dir, h.catalog, h.unreachable) = (None, None, Some(why.clone()));
+            return Err(why);
+        }
+        h.clear_first = false;
+    }
     Ok(())
+}
+
+/// The saved databases are not to be opened now, because of `why`: a clear of everything answers that, and is done when
+/// [`set_dir`] gets them.
+pub fn out_of_reach(why: &str) {
+    host().unreachable = Some(why.to_string());
 }
 
 /// Where databases are kept now; `None` while they live in memory.
@@ -222,23 +237,31 @@ pub fn disk_dir() -> Option<PathBuf> {
 pub fn clear_all() -> Result<(), String> {
     let mut h = host();
     h.close_all();
-    let Some(dir) = h.dir.clone() else { return h.unreachable.clone().map_or(Ok(()), Err) };
-    let files = h.catalog_files()?;
-    let mut failed = None;
-    for (_, path) in &files {
-        if let Err(e) = backend::delete_database(path) {
-            failed = Some(e.to_string());
+    if h.dir.is_some() {
+        return h.clear_files();
+    }
+    h.clear_first |= h.unreachable.is_some();
+    h.unreachable.clone().map_or(Ok(()), Err)
+}
+
+impl Host {
+    /// Delete every saved database, all of them closed.
+    fn clear_files(&mut self) -> Result<(), String> {
+        let mut failed = None;
+        for (_, path) in &self.catalog_files()? {
+            if let Err(e) = backend::delete_database(path) {
+                failed = Some(e.to_string());
+            }
         }
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        if let Some(catalog) = &self.catalog {
+            catalog.execute("DELETE FROM dbs", []).map_err(|e| e.to_string())?;
+            let _ = catalog.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
+        }
+        Ok(())
     }
-    if let Some(why) = failed {
-        return Err(why);
-    }
-    if let Some(catalog) = &h.catalog {
-        catalog.execute("DELETE FROM dbs", []).map_err(|e| e.to_string())?;
-        let _ = catalog.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0));
-    }
-    let _ = dir;
-    Ok(())
 }
 
 /// Delete the files in `dir` (keeping site data was turned off; call after `set_dir(None)`).
@@ -247,7 +270,9 @@ pub fn delete_files(dir: &Path) -> Result<(), String> {
         return Err("the IndexedDB files are open".into());
     }
     let deleted = delete_closed(dir);
-    host().unreachable = deleted.as_ref().err().cloned();
+    let mut h = host();
+    h.unreachable = deleted.as_ref().err().cloned();
+    h.clear_first &= deleted.is_err();
     deleted
 }
 
@@ -1361,25 +1386,6 @@ mod tests {
 
     /// One test drives the shared host (it is process-wide): memory mode, then disk with the cap.
     #[test]
-    fn a_clear_says_when_the_saved_files_are_out_of_reach() {
-        let _serial = serial();
-        set_dir(None).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let catalog = dir.path().join(CATALOG);
-        std::fs::write(&catalog, b"this is not a database".repeat(200)).unwrap();
-        assert!(set_dir(Some(dir.path())).is_err());
-        set_dir(None).unwrap();
-        assert!(clear_all().is_err(), "the files are still there");
-        assert!(delete_files(dir.path()).is_err() && clear_all().is_err());
-        std::fs::remove_file(&catalog).unwrap();
-        set_dir(Some(dir.path())).unwrap();
-        clear_all().unwrap();
-        set_dir(None).unwrap();
-        delete_files(dir.path()).unwrap();
-        clear_all().unwrap();
-    }
-
-    #[test]
     fn open_upgrade_put_get_and_the_file_cap() {
         let _serial = serial();
         set_dir(None).unwrap();
@@ -1560,6 +1566,51 @@ mod tests {
         }
         assert_eq!(call_in(realm, partition, "commit", json!({ "txn": t })), json!({}));
         n
+    }
+
+    #[test]
+    fn a_clear_says_when_the_saved_files_are_out_of_reach() {
+        let _serial = serial();
+        set_dir(None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = dir.path().join(CATALOG);
+        std::fs::write(&catalog, b"this is not a database".repeat(200)).unwrap();
+        assert!(set_dir(Some(dir.path())).is_err());
+        set_dir(None).unwrap();
+        assert!(clear_all().is_err(), "the files are still there");
+        assert!(delete_files(dir.path()).is_err() && clear_all().is_err());
+        std::fs::remove_file(&catalog).unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        clear_all().unwrap();
+        set_dir(None).unwrap();
+        delete_files(dir.path()).unwrap();
+        clear_all().unwrap();
+    }
+
+    /// A clear that could not reach the saved databases is done before they are used again.
+    #[test]
+    fn a_clear_out_of_reach_is_done_when_the_files_are_opened() {
+        let _serial = serial();
+        let dir = tempfile::tempdir().unwrap();
+        let p = "https://qf.test https://qf.test";
+        let saved = || {
+            let realm = Realm::new();
+            call_in(&realm, p, "databases", json!({}))["list"].as_array().map(Vec::len)
+        };
+        set_dir(Some(dir.path())).unwrap();
+        let realm = Realm::new();
+        new_db(&realm, p, "a");
+        assert_eq!(saved(), Some(1));
+        set_dir(None).unwrap();
+        out_of_reach("another window has them");
+        assert_eq!(clear_all(), Err("another window has them".to_string()));
+        set_dir(Some(dir.path())).unwrap();
+        assert_eq!(saved(), Some(0));
+        new_db(&realm, p, "b");
+        set_dir(None).unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        assert_eq!(saved(), Some(1), "it is done once");
+        set_dir(None).unwrap();
     }
 
     #[test]

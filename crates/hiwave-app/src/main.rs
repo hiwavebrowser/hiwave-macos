@@ -961,6 +961,14 @@ fn rustkit_chrome_html() -> String {
     }
 }
 
+/// What Settings says of site data that could not be cleared. `waits`: this run takes the saved files over when another
+/// window lets go of them, and clears them first then.
+fn site_data_not_cleared(error: &str, waits: bool) -> String {
+    let later = waits && error.contains("another HiWave window");
+    let when = if later { "; it will be cleared when that window closes, if this one is still open then" } else { "" };
+    format!("site data ({error}{when})")
+}
+
 /// A document for a RustKit view: `JS_BRIDGE` (the WebKit views run it as
 /// an initialization script) as the head's first script, and `tail`, when
 /// there is one, as the body's last (CH3.A4: the panels' documents).
@@ -2967,6 +2975,20 @@ mod accessibility_journey_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod inspector_page_tests;
+
+#[cfg(test)]
+mod site_data_not_cleared_tests {
+    use super::site_data_not_cleared;
+
+    #[test]
+    fn a_clear_that_will_be_done_later_says_when() {
+        let taken = "another HiWave window is using the saved site data";
+        assert_eq!(site_data_not_cleared(taken, false), format!("site data ({taken})"));
+        let later = "it will be cleared when that window closes, if this one is still open then";
+        assert_eq!(site_data_not_cleared(taken, true), format!("site data ({taken}; {later})"));
+        assert_eq!(site_data_not_cleared("disk full", true), "site data (disk full)");
+    }
+}
 
 #[cfg(test)]
 mod page_visibility_tests {
@@ -6138,7 +6160,11 @@ fn main() {
                                 Ok(()) => cleared.push("site data".into()),
                                 Err(error) => {
                                     warn!(%error, "site storage: clearing site data failed");
-                                    failed.push(format!("site data ({error})"));
+                                    #[cfg(all(target_os = "macos", not(test)))]
+                                    let waits = webview_rustkit::waits_for_profile();
+                                    #[cfg(any(not(target_os = "macos"), test))]
+                                    let waits = false;
+                                    failed.push(site_data_not_cleared(&error, waits));
                                 }
                             }
                         }

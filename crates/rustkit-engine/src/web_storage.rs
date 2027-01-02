@@ -719,6 +719,10 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
             Err(error) => {
                 tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
                 area.whole = false;
+                // What was taken out and then set again is the page's own: the file gets the new value.
+                for key in area.order.iter().filter(|key| gone.keys.contains(*key)) {
+                    file.set(&partition, key, &area.values[key], false);
+                }
                 s.memory_only.insert(partition);
                 continue;
             }
@@ -1296,9 +1300,10 @@ mod tests {
         let shared = Mutex::new(Store { replacing: true, ..Default::default() });
         set_in(&shared, &sites[0], "l", "1");
         op(&shared, Area::Local, &sites[0], "remove", Some("k"), None);
+        set_in(&shared, &sites[0], "k", "new");
         let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
         take_over(&shared, file.clone(), None).unwrap();
-        assert_eq!(*file.changes.lock().unwrap(), ["remove k"]);
+        assert_eq!(*file.changes.lock().unwrap(), ["remove k", "set k=new"], "and not `l`, which the file may have too");
 
         let shared = Mutex::new(Store { replacing: true, ..Default::default() });
         op(&shared, Area::Local, &sites[1], "clear", None, None);

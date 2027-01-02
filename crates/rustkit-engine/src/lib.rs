@@ -264,6 +264,9 @@ pub fn set_site_storage_dir(dir: Option<&std::path::Path>) -> Result<(), String>
         tracing::warn!(error = %e, "IndexedDB files could not be opened; using memory");
         let _ = rustkit_idb::service::set_dir(None);
     }
+    if let (Err(why), Some(_)) = (&local, dir) {
+        rustkit_idb::service::out_of_reach(why);
+    }
     local
 }
 /// SITE-STORAGE: "clear browsing data" for site data: every `localStorage` area, in memory and
