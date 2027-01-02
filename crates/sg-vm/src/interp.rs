@@ -1288,6 +1288,13 @@ impl<S: Store> Vm<S> {
                             Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[usize::from(k)].atom),
                         }
                     ),
+                    Op::LoadConstFar { d, k } => set!(
+                        d,
+                        match at.f.consts[k as usize] {
+                            Const::Double(n) => S::V::from_f64(n),
+                            Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[k as usize].atom),
+                        }
+                    ),
                     Op::LoadImm { d, v } => set!(
                         d,
                         match v {

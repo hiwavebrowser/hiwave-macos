@@ -108,6 +108,8 @@ fn the_verifier_names_the_fault_and_where_it_is() {
     assert_eq!(fault(6, "5: JumpTrue r3, @1"), Some((5, Fault::Jump)), "a conditional jump back is not charged");
     assert_eq!(fault(11, "10: Move r3, r3"), Some((10, Fault::FallsOff)));
     assert_eq!(fault(7, "6: LoadConst r5, k5"), Some((6, Fault::Constant)));
+    assert_eq!(fault(7, "6: LoadConstFar r5, k5"), Some((6, Fault::Constant)), "the long index has the same bound");
+    assert_eq!(fault(7, "6: LoadConstFar r5, k1"), None);
     assert_eq!(fault(10, "9: CheckHole r5, k1"), Some((9, Fault::Name)));
     assert_eq!(fault(10, "9: CheckHole r5, k3"), Some((9, Fault::Name)));
     let mut longer = assemble(SUM).expect("parses");

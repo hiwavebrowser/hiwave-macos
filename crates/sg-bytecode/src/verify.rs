@@ -142,6 +142,7 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
         Operand::W(r) | Operand::R(r) | Operand::Window(r) => need(u16::from(r) < f.near, Fault::Register),
         Operand::Far(r) => need(r < f.far, Fault::Register),
         Operand::K(k) => need(usize::from(k) < f.consts.len(), Fault::Constant),
+        Operand::FarK(k) => need((k as usize) < f.consts.len(), Fault::Constant),
         Operand::Name(k) => need(matches!(f.consts.get(usize::from(k)), Some(Const::Str(_))), Fault::Name),
         Operand::Fun(k) => need(usize::from(k) < f.functions.len(), Fault::Function),
         Operand::Tpl(t) => need(usize::from(t) < f.templates.len(), Fault::Template),
