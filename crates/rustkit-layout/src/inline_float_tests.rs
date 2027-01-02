@@ -993,15 +993,11 @@ fn test_text_align_center_shifts_inline_box() {
         .children
         .push(LayoutBox::new(BoxType::Inline, span_style));
     block2b.layout(&cb);
-    // It is zero-width, as in Chrome. LIMIT, pinned so it is seen: RustKit
-    // leaves an EMPTY inline at the line's start (x=0) in a centred line,
-    // where Chrome puts it at the centre (100). That is the same box as an
-    // empty span with no width, on develop too: row EMPTY-INLINE-ALIGN,
-    // not this one's.
+    // It is zero-width and at the centre of the line (100), as in Chrome.
     assert_eq!(
         (block2b.children[0].dimensions.content.x, block2b.children[0].dimensions.content.width),
-        (0.0, 0.0),
-        "a plain inline ignores width (zero-width); its x is the EMPTY-INLINE-ALIGN limit"
+        (100.0, 0.0),
+        "a plain inline ignores width, and an empty one is where the line's content would be"
     );
 
     // Realistic <div center><span>Hi</span></div>: the span box and its
