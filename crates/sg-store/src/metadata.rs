@@ -116,6 +116,12 @@ pub(crate) struct MetadataState {
     /// 30-bit epoch bumped whenever `sweep_metadata_pass` frees any dead atoms, invalidating
     /// cached atom IDs stamped into `STRING_KIND` shape words.
     pub(crate) atom_epoch: Cell<u64>,
+    /// Cached `shape_epoch + 1` for which `clean_array_proto_ident` has a verified element-free prototype chain.
+    pub(crate) clean_array_proto_epoch: Cell<u64>,
+    /// 24-bit prototype identity (`shape_word >> 40`) of the verified clean `Array.prototype`.
+    pub(crate) clean_array_proto_ident: Cell<u32>,
+    /// Cached extensible non-dictionary `Class::Array` `ShapeId` bits for `clean_array_proto_epoch`.
+    pub(crate) clean_array_shape: Cell<u32>,
 }
 
 impl HeapStore {

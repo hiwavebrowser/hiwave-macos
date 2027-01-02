@@ -502,6 +502,23 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
     }
 
+    /// Fast single-element `Array.prototype.push` on a clean dense `Class::Array`; returns `Some(new_len)`.
+    #[inline]
+    pub fn push_element(&self, object: Local, value: Local) -> R<Option<u32>> {
+        self.store()
+            .push_element(self.cell(object)?, self.cell(value)?)
+            .map_err(OutOfMemory::halt)
+    }
+
+    /// Fast `Array.prototype.pop` on a dense non-dictionary `Class::Array` with writable `length`.
+    #[inline]
+    pub fn pop_element(&self, object: Local) -> R<Option<Local<'_>>> {
+        match self.store().pop_element(self.cell(object)?) {
+            Some(v) => Ok(Some(self.root(v)?)),
+            None => Ok(None),
+        }
+    }
+
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
     /// builds: nothing is checked.
     pub fn define(&self, object: Local, key: Key, value: Local, attrs: Attrs) -> R<()> {

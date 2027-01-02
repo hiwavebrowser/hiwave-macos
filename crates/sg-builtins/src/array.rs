@@ -764,6 +764,11 @@ fn join_all<'s, S: Store>(
 }
 
 fn pop<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if cx.is_object(args.this()) {
+        if let Some(last) = cx.pop_element(args.this())? {
+            return Ok(last);
+        }
+    }
     let o = cx.to_object(args.this())?;
     let length = length_of(cx, o)?;
     if length == 0 {
@@ -777,6 +782,11 @@ fn pop<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn push<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if args.len() == 1 && cx.is_object(args.this()) {
+        if let Some(new_len) = cx.push_element(args.this(), args.get(0))? {
+            return Ok(cx.number(f64::from(new_len)));
+        }
+    }
     let o = cx.to_object(args.this())?;
     let mut length = length_of(cx, o)?;
     if length + args.len() as u64 > MAX_LENGTH {

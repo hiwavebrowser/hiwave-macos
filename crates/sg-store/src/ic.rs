@@ -927,6 +927,200 @@ impl HeapStore {
         true
     }
 
+    /// Whether `object` has no dense element, not even a hole. Anything unreadable counts as having one.
+    fn has_no_dense_elements(&self, object: Value) -> bool {
+        match self.heap.read_slot(object, ELEMENTS_SLOT) {
+            None => true,
+            Some(elems) if elems.kind() != sg_value::Kind::Object => true,
+            Some(elems) => self.heap.read_slot(elems, 0).and_then(elem_len_of).unwrap_or(1) == 0,
+        }
+    }
+
+    /// Verifies that `obj` is an extensible non-dictionary `Class::Array` whose prototype chain
+    /// has no index properties or dictionaries, caching the verified prototype identity per `shape_epoch`.
+    #[inline]
+    fn ensure_clean_array_fast(&self, obj: Value, shape_word: u64) -> bool {
+        let Some(proto) = self.heap.read_slot(obj, PROTO_SLOT) else { return false };
+        let epoch_key = self.meta.shape_epoch.get().wrapping_add(1);
+        if epoch_key != 0 && !self.identity_wrapped.get() && self.meta.clean_array_proto_epoch.get() == epoch_key && proto.kind() == sg_value::Kind::Object {
+            if let Some(pw) = self.heap.shape_of(proto) {
+                let ident = (pw >> 40) as u32;
+                if ident != 0 && ident == self.meta.clean_array_proto_ident.get() {
+                    if (shape_word as u32) == self.meta.clean_array_shape.get() {
+                        return true;
+                    }
+                    let shapes = self.shapes.borrow();
+                    let Some(id) = sg_object::ShapeId::from_bits(shape_word as u32) else { return false };
+                    return !shapes.is_dictionary(id) && shapes.is_extensible(id);
+                }
+            }
+        }
+        self.verify_and_cache_clean_array(shape_word, proto, epoch_key)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn verify_and_cache_clean_array(&self, shape_word: u64, proto: Value, epoch_key: u64) -> bool {
+        {
+            let shapes = self.shapes.borrow();
+            let Some(id) = sg_object::ShapeId::from_bits(shape_word as u32) else { return false };
+            if shapes.is_dictionary(id) || !shapes.is_extensible(id) {
+                return false;
+            }
+            let mut cur = proto;
+            while cur.kind() == sg_value::Kind::Object {
+                let Some(cw) = self.heap.shape_of(cur) else { return false };
+                if !class_of_word(cw).is_some_and(Class::stores_its_indices) {
+                    return false;
+                }
+                let Some(cid) = sg_object::ShapeId::from_bits(cw as u32) else { return false };
+                if shapes.is_dictionary(cid) || !self.has_no_dense_elements(cur) {
+                    return false;
+                }
+                self.heap.mark_proto_holder(cur);
+                cur = self.heap.read_slot(cur, PROTO_SLOT).unwrap_or(Value::null());
+            }
+        }
+        if epoch_key != 0 && proto.kind() == sg_value::Kind::Object {
+            if let Some(pw) = self.heap.shape_of(proto) {
+                let mut ident = (pw >> 40) as u32;
+                if ident == 0 && !self.identity_wrapped.get() {
+                    if self.identity.get() < 0xFF_FFF0 {
+                        let next_ident = self.identity.get() + 1;
+                        self.identity.set(next_ident);
+                        self.heap.set_shape_of(proto, pw | (u64::from(next_ident) << 40));
+                        ident = next_ident;
+                    } else {
+                        self.identity_wrapped.set(true);
+                    }
+                }
+                if ident != 0 && !self.identity_wrapped.get() {
+                    self.meta.clean_array_proto_epoch.set(epoch_key);
+                    self.meta.clean_array_proto_ident.set(ident);
+                    self.meta.clean_array_shape.set(shape_word as u32);
+                }
+            }
+        }
+        true
+    }
+
+    /// Fast in-capacity append for `arr[arr.length] = val` on a clean dense `Class::Array`.
+    #[inline]
+    pub(crate) fn ic_append_elem_impl(&self, obj: Value, index: u32, val: Value) -> bool {
+        if index >= (i32::MAX as u32) - 1 || obj.kind() != sg_value::Kind::Object {
+            return false;
+        }
+        // A primitive's header word is no shape and may read as any class, so the kind is asked first.
+        let Some(shape_word) = self.heap.shape_of(obj) else { return false };
+        if class_of_word(shape_word) != Some(Class::Array) {
+            return false;
+        }
+        if index != self.length(obj) || !self.length_writable(obj) {
+            return false;
+        }
+        if !self.ensure_clean_array_fast(obj, shape_word) {
+            return false;
+        }
+        if !self
+            .heap
+            .append_dense_element(obj, ELEMENTS_SLOT, index, val, elem_len_of, elem_len_of, Value::int32)
+        {
+            return false;
+        }
+        self.set_fixed(obj, A, Value::int32((index + 1) as i32));
+        self.bump_shape_epoch_if_proto(obj);
+        true
+    }
+
+    /// Fast single-element `Array.prototype.push` on a clean dense `Class::Array`; returns `Some(new_len)`.
+    #[inline]
+    pub(crate) fn push_element_impl(
+        &self,
+        object: &Cell<Value>,
+        value: &Cell<Value>,
+    ) -> Result<Option<u32>, OutOfMemory> {
+        let obj = object.get();
+        let val = value.get();
+        if obj.kind() != sg_value::Kind::Object {
+            return Ok(None);
+        }
+        let Some(shape_word) = self.heap.shape_of(obj) else { return Ok(None) };
+        if class_of_word(shape_word) != Some(Class::Array) {
+            return Ok(None);
+        }
+        let arr_len = self.length(obj);
+        if arr_len >= (i32::MAX as u32) - 1 || !self.length_writable(obj) {
+            return Ok(None);
+        }
+        if !self.ensure_clean_array_fast(obj, shape_word) {
+            return Ok(None);
+        }
+        if self
+            .heap
+            .append_dense_element(obj, ELEMENTS_SLOT, arr_len, val, elem_len_of, elem_len_of, Value::int32)
+        {
+            let new_len = arr_len + 1;
+            self.set_fixed(obj, A, Value::int32(new_len as i32));
+            self.bump_shape_epoch_if_proto(obj);
+            return Ok(Some(new_len));
+        }
+        let added = {
+            let scope = self.heap.scope();
+            let target = handle(&scope, object.get());
+            let v = handle(&scope, value.get());
+            let shapes = self.shapes.borrow();
+            object::add_element(&scope, &shapes, target, arr_len, v).map_err(oom)?
+        };
+        if added {
+            let new_len = arr_len + 1;
+            let live = object.get();
+            self.set_fixed(live, A, Value::int32(new_len as i32));
+            self.bump_shape_epoch_if_proto(live);
+            return Ok(Some(new_len));
+        }
+        Ok(None)
+    }
+
+    /// Fast `Array.prototype.pop` on a dense non-dictionary `Class::Array` with writable `length`.
+    #[inline]
+    pub(crate) fn pop_element_impl(&self, object: &Cell<Value>) -> Option<Value> {
+        let obj = object.get();
+        if obj.kind() != sg_value::Kind::Object {
+            return None;
+        }
+        let shape_word = self.heap.shape_of(obj)?;
+        if class_of_word(shape_word) != Some(Class::Array) || !self.length_writable(obj) {
+            return None;
+        }
+        let epoch_key = self.meta.shape_epoch.get().wrapping_add(1);
+        if !(epoch_key != 0
+            && self.meta.clean_array_proto_epoch.get() == epoch_key
+            && (shape_word as u32) == self.meta.clean_array_shape.get())
+        {
+            let id = sg_object::ShapeId::from_bits(shape_word as u32)?;
+            if self.shapes.borrow().is_dictionary(id) {
+                return None;
+            }
+        }
+        let arr_len = self.length(obj);
+        if arr_len == 0 {
+            return Some(Value::undefined());
+        }
+        let new_len = arr_len - 1;
+        let val = self.heap.pop_dense_element(
+            obj,
+            ELEMENTS_SLOT,
+            new_len,
+            Value::hole(),
+            elem_len_of,
+            elem_len_of,
+            Value::int32,
+        )?;
+        self.set_fixed(obj, A, Value::number(f64::from(new_len)));
+        self.bump_shape_epoch_if_proto(obj);
+        Some(val)
+    }
+
     /// Fast-path `Store::put_element`: overwrites an existing dense element or appends/fills a dense element on an
     /// extensible `Class::Array` whose prototype chain has no index properties, updating `length` without a full
     /// property lookup or prototype-chain walk.
@@ -942,7 +1136,7 @@ impl HeapStore {
         if self.ic_set_elem_impl(obj, index, val) {
             return Ok(true);
         }
-        if index >= (i32::MAX as u32) - 1 {
+        if index >= (i32::MAX as u32) - 1 || obj.kind() != sg_value::Kind::Object {
             return Ok(false);
         }
         let Some(shape_word) = self.heap.shape_of(obj) else { return Ok(false) };
@@ -953,36 +1147,14 @@ impl HeapStore {
         if index > arr_len || (index == arr_len && !self.length_writable(obj)) {
             return Ok(false);
         }
-        {
-            let shapes = self.shapes.borrow();
-            let Some(id) = sg_object::ShapeId::from_bits(shape_word as u32) else { return Ok(false) };
-            if shapes.is_dictionary(id) || !shapes.is_extensible(id) {
-                return Ok(false);
-            }
-            let mut proto = self.heap.read_slot(obj, PROTO_SLOT).unwrap_or(Value::null());
-            while proto.kind() == sg_value::Kind::Object {
-                let Some(pw) = self.heap.shape_of(proto) else { return Ok(false) };
-                if !class_of_word(pw).is_some_and(Class::stores_its_indices) {
-                    return Ok(false);
-                }
-                let Some(pid) = sg_object::ShapeId::from_bits(pw as u32) else { return Ok(false) };
-                if shapes.is_dictionary(pid) {
-                    return Ok(false);
-                }
-                if let Some(elems) = self.heap.read_slot(proto, ELEMENTS_SLOT) {
-                    if elems.kind() == sg_value::Kind::Object
-                        && self.heap.read_slot(elems, 0).and_then(elem_len_of).unwrap_or(0) > 0
-                    {
-                        return Ok(false);
-                    }
-                }
-                proto = self.heap.read_slot(proto, PROTO_SLOT).unwrap_or(Value::null());
-            }
+        if !self.ensure_clean_array_fast(obj, shape_word) {
+            return Ok(false);
         }
         if self.heap.append_dense_element(obj, ELEMENTS_SLOT, index, val, elem_len_of, elem_len_of, Value::int32) {
             if index == arr_len {
-                self.set_fixed(obj, A, Value::number(f64::from(index + 1)));
+                self.set_fixed(obj, A, Value::int32((index + 1) as i32));
             }
+            self.bump_shape_epoch_if_proto(obj);
             return Ok(true);
         }
         let added = {
@@ -992,9 +1164,40 @@ impl HeapStore {
             let shapes = self.shapes.borrow();
             object::add_element(&scope, &shapes, target, index, v).map_err(oom)?
         };
-        if added && index == arr_len {
-            self.set_fixed(object.get(), A, Value::number(f64::from(index + 1)));
+        if added {
+            let live = object.get();
+            if index == arr_len {
+                self.set_fixed(live, A, Value::int32((index + 1) as i32));
+            }
+            self.bump_shape_epoch_if_proto(live);
         }
         Ok(added)
+    }
+}
+
+#[cfg(test)]
+mod clean_prototype_tests {
+    use crate::HeapStore;
+    use sg_vm::Vm;
+
+    /// The epoch remembered after a second run of appends: `Array.prototype` has an identity from the first run.
+    fn remembered_again(wrapped: bool) -> u64 {
+        let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+        sg_builtins::install(&vm).expect("builtins");
+        let source = "var a = []; for (var i = 0; i < 8; i++) a[i] = i;";
+        let script = vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compile")).expect("load");
+        vm.run(script).expect("run");
+        assert_ne!(vm.scope().store().meta.clean_array_proto_epoch.get(), 0);
+        vm.scope().store().meta.clean_array_proto_epoch.set(0);
+        vm.scope().store().identity_wrapped.set(wrapped);
+        vm.run(script).expect("run");
+        let epoch = vm.scope().store().meta.clean_array_proto_epoch.get();
+        epoch
+    }
+
+    #[test]
+    fn no_prototype_is_remembered_once_identities_have_wrapped() {
+        assert_ne!(remembered_again(false), 0);
+        assert_eq!(remembered_again(true), 0);
     }
 }

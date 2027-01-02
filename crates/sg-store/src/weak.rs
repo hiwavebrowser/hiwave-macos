@@ -82,7 +82,12 @@ impl HeapStore {
 
     fn weak_key_hash(&self, scope: &Scope<Value>, key: Local) -> u32 {
         match scope.get(key).kind() {
-            sg_value::Kind::Object => mix_u32(object::identity(scope, key, &self.identity)),
+            sg_value::Kind::Object => {
+                if self.identity.get() >= 0xFF_FFF0 {
+                    self.identity_wrapped.set(true);
+                }
+                mix_u32(object::identity(scope, key, &self.identity))
+            }
             sg_value::Kind::Symbol => {
                 let num = scope.peek(key, NUMBER).as_int32().expect("a symbol's number") as u32;
                 mix_u32(num ^ 0x5a5a_a5a5)
