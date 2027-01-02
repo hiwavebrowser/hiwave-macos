@@ -1565,7 +1565,10 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("font-family", serialize_font_family_list(s.font_families())),
         ("line-height", line_height),
         ("letter-spacing", letter_spacing),
-        ("text-align", css_keyword(&format!("{:?}", s.text_align))),
+        ("text-align", match s.text_align_blocks {
+            true => format!("-webkit-{}", css_keyword(&format!("{:?}", s.text_align))),
+            false => css_keyword(&format!("{:?}", s.text_align)),
+        }),
         ("direction", css_keyword(&format!("{:?}", s.logical_flow.direction))),
         ("text-transform", css_keyword(&format!("{:?}", s.text_transform))),
         ("white-space", s.white_space.css_text().to_string()),

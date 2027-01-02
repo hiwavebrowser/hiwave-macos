@@ -163,7 +163,7 @@ pub(crate) fn frame_presentational_hints(tag: &str, attributes: &rustkit_dom::At
 /// The presentational hints (HTML §15.3.8, "Tables") of a table element, as
 /// CSS declarations. Only the attributes real tables use are mapped:
 /// `width`, `height`, `border`, `cellpadding`, `cellspacing`, `align` on
-/// `<table>`; `width`, `height`, `align`, `valign`, `bgcolor` on cells (and
+/// `<table>`; `width`, `height`, `valign`, `bgcolor` on cells (and
 /// the enclosing table's `cellpadding` and `border`); `width` on `<col>` and
 /// `<colgroup>`. `colspan`, `rowspan` and `span` are not style: the box
 /// builder copies them to `LayoutBox::table_span`.
@@ -214,16 +214,6 @@ pub(crate) fn table_presentational_hints(
             }
             if let Some(h) = attr("height").and_then(|v| html_dimension(v, false)) {
                 out.push(("height", h));
-            }
-            let align = match attr("align").map(|v| v.to_ascii_lowercase()).as_deref() {
-                Some("left") => Some("left"),
-                Some("right") => Some("right"),
-                Some("center") | Some("middle") => Some("center"),
-                Some("justify") => Some("justify"),
-                _ => None,
-            };
-            if let Some(a) = align {
-                out.push(("text-align", a.to_string()));
             }
             let valign = match attr("valign").map(|v| v.to_ascii_lowercase()).as_deref() {
                 Some(v @ ("top" | "middle" | "bottom" | "baseline")) => Some(v.to_string()),

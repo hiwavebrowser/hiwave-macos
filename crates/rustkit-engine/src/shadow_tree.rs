@@ -279,18 +279,23 @@ pub(crate) fn tag_is_defined(tag: &str) -> bool {
 /// element names, which stay for script, and its settled names, which do not.
 pub(crate) struct NameScope {
     settled_before: HashSet<String>,
+    quirks_before: bool,
 }
 
 impl NameScope {
     pub(crate) fn install(document: &Document) -> Self {
         DEFINED.with(|d| *d.borrow_mut() = document.defined_custom_elements());
-        NameScope { settled_before: SETTLED.with(|s| s.replace(document.settled_custom_elements())) }
+        NameScope {
+            settled_before: SETTLED.with(|s| s.replace(document.settled_custom_elements())),
+            quirks_before: crate::attribute_hints::set_quirks(document.quirks_mode() == rustkit_dom::QuirksMode::Quirks),
+        }
     }
 }
 
 impl Drop for NameScope {
     fn drop(&mut self) {
         SETTLED.with(|s| *s.borrow_mut() = std::mem::take(&mut self.settled_before));
+        crate::attribute_hints::set_quirks(self.quirks_before);
     }
 }
 
