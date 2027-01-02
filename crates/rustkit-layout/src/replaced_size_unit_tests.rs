@@ -151,10 +151,15 @@ fn a_maximum_in_a_font_unit_bounds_the_box() {
     assert_size(
         "svg { max-height: 2rem } with a viewBox and no size",
         || {
-            replaced(24.0, |s| {
+            // The key says that `width: 100%` stands for `auto`.
+            let mut svg = replaced(24.0, |s| {
                 fill(s);
                 s.max_height = Length::Rem(2.0);
-            })
+            });
+            if let BoxType::Image { url, .. } = &mut svg.box_type {
+                *url = "inline-svg:0".to_string();
+            }
+            svg
         },
         (32.0, 32.0),
     );
