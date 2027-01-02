@@ -1,19 +1,30 @@
-//! Whether a script's selector is one at all: the grammar of Selectors 4 §17, as Chrome 148 takes it
-//! (docs/diagnostics/2026-12-31/invalid_selectors). `SelectorMatcher::selector_list_is_valid` knows which pseudo-classes the
-//! engine can decide; what is wrong otherwise (`[`, `a >`, `.1a`, `[a!=b]`) is found here, and a query throws for both.
+//! Whether a text is a selector list at all: the grammar of Selectors 4 §17, as Chrome 148 takes it
+//! (docs/diagnostics/2026-12-31/invalid_selectors). The engine knows which pseudo-classes it can decide; what is wrong
+//! otherwise (`[`, `a >`, `.1a`, `[a!=b]`, `:not(.a)b`) is found here. A script's query throws for both, and a style rule
+//! has no effect.
 use std::borrow::Cow;
 
 /// How deep brackets may nest: a level is a call of the parser's.
-const NESTING_CAP: usize = crate::SelectorMatcher::SELECTOR_NESTING_CAP;
+pub const NESTING_CAP: usize = 32;
 
-pub(crate) fn is_selector_list(text: &str) -> bool {
+/// The rules of a sheet, in their places. One whose selector is none (Selectors 4 §3.9) declares nothing.
+pub(crate) fn without_invalid(rules: Vec<rustkit_cssparser::RuleAst>) -> impl Iterator<Item = rustkit_cssparser::RuleAst> {
+    rules.into_iter().map(|mut rule| {
+        if !rule.selector.trim_start().starts_with('@') && !is_selector_list(&rule.selector) {
+            rule.declarations.clear();
+        }
+        rule
+    })
+}
+
+pub fn is_selector_list(text: &str) -> bool {
     let mut parser = Parser { rest: text, next: Token::End, depth: 0 };
     parser.advance();
     parser.list(Within::default()) && parser.next == Token::End
 }
 
 /// `text` without the white space around it. One that a backslash at the end escapes stays.
-pub(crate) fn trim(text: &str) -> &str {
+pub fn trim(text: &str) -> &str {
     let text = text.trim_start_matches(is_space);
     let end = text.trim_end_matches(is_space).len();
     let backslashes = text[..end].bytes().rev().take_while(|b| *b == b'\\').count();
@@ -647,7 +658,7 @@ impl<'a> Parser<'a> {
 }
 
 /// The white space of CSS: not a vertical tab or a no-break space, which are no space there.
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}')
 }
 
@@ -682,9 +693,9 @@ fn is_integer(number: &str) -> bool {
     is_digits(number.strip_prefix(['+', '-']).unwrap_or(number))
 }
 
-/// How many tokens `text` has.
-#[cfg(test)]
-pub(crate) fn tokens(text: &str) -> usize {
+/// How many tokens `text` has, for a test.
+#[doc(hidden)]
+pub fn tokens(text: &str) -> usize {
     let mut parser = Parser { rest: text, next: Token::End, depth: 0 };
     // One more than there can be is enough to see that they do not end.
     (0..=text.chars().count()).take_while(|_| parser.token() != Token::End).count()
