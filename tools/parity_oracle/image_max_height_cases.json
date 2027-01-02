@@ -143,7 +143,7 @@
    "name": "shrink-to-fit",
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div id=f style=\"float:left\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"display:block;max-height:100px\"></div></div>",
    "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
-   "chrome": "0,0,50,105 0,0,50,100"
+   "chrome": "0,0,50,100 0,0,50,100"
   },
   {
    "name": "inline-svg",

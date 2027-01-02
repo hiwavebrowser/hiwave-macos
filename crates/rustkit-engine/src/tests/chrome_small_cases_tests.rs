@@ -1,6 +1,7 @@
 //! `overflow: clip` in block layout, `aspect-ratio` from the `width` and `height` attributes, and the
-//! attributes whose value a selector matches without regard to case, the width of an image under a `max-height`, against Chrome 148's answers
-//! (tools/parity_oracle/*_cases.json, css_cases_log.mjs).
+//! attributes whose value a selector matches without regard to case, and the width of an image under a
+//! `max-height`, against Chrome 148's answers (tools/parity_oracle/*_cases.json,
+//! css_cases_log.mjs).
 
 use super::css_cases::check;
 
