@@ -46,6 +46,27 @@ struct Items {
     bytes: usize,
     /// `localStorage`: every key the file has for the area is here, so one that is not is new to the file.
     whole: bool,
+    /// `localStorage`: what was taken out while the file was out of reach.
+    gone: Gone,
+}
+
+/// What a page took out of an area while its file was out of reach: taken out of the file once that is there.
+#[derive(Default, Clone)]
+struct Gone {
+    /// The area was cleared: nothing the file has of it stays.
+    all: bool,
+    keys: HashSet<String>,
+    bytes: usize,
+}
+
+impl Gone {
+    /// Keys of up to one quota's size are kept.
+    fn add(&mut self, key: &str) {
+        let bytes = self.bytes + utf16_bytes(key);
+        if !self.all && bytes <= QUOTA_BYTES && self.keys.insert(key.to_string()) {
+            self.bytes = bytes;
+        }
+    }
 }
 
 fn utf16_bytes(s: &str) -> usize {
@@ -173,6 +194,10 @@ struct Store {
     /// Why saved site data exists that this process cannot reach (the file would not open, or
     /// did not close): a clear cannot remove it, so it must not report success.
     unreachable: Option<String>,
+    /// [`set_dir`] is at work on a file.
+    taking_over: bool,
+    /// Held by [`in_turn`].
+    turn: Arc<Mutex<()>>,
     /// Bumped by every clear of all areas: a disk read begun before it is stale.
     clear_generation: u64,
     /// The tests' [`MAX_WAITING_BYTES`].
@@ -187,6 +212,34 @@ impl Store {
             return limit;
         }
         MAX_WAITING_BYTES
+    }
+
+    /// `key` was taken out of `partition`'s `localStorage` area, which `had` it or not: take it out of the file too,
+    /// unless the file is known not to have it.
+    fn remove_saved(&mut self, partition: &Partition, key: &str, had: bool) {
+        let out_of_reach = self.taking_over || self.unreachable.is_some();
+        let disk = disk_for(self, Area::Local, partition);
+        let Some(area) = self.local.get_mut(partition) else { return };
+        match disk {
+            Some(disk) if had || !area.whole || !disk.healthy() => disk.remove(partition, key),
+            None if out_of_reach => area.gone.add(key),
+            _ => {}
+        }
+    }
+
+    /// [`Self::remove_saved`] for all of the area.
+    fn clear_saved(&mut self, partition: &Partition, had: bool) {
+        let out_of_reach = self.taking_over || self.unreachable.is_some();
+        let disk = disk_for(self, Area::Local, partition);
+        let Some(area) = self.local.get_mut(partition) else { return };
+        match disk {
+            Some(disk) if had || !area.whole || !disk.healthy() => {
+                disk.clear(partition);
+                area.whole = true;
+            }
+            None if out_of_reach => area.gone = Gone { all: true, ..Gone::default() },
+            _ => {}
+        }
     }
 }
 
@@ -312,6 +365,8 @@ pub(crate) trait Disk: Send + Sync {
     /// Queues the clear now; the answer waits for the file to confirm it.
     fn begin_clear_all(&self) -> Box<dyn FnOnce() -> Result<(), String> + Send>;
     fn flush(&self, timeout: std::time::Duration) -> bool;
+    /// Every write so far went well: the file has nothing that was taken out of an area.
+    fn healthy(&self) -> bool;
 }
 
 impl Disk for LocalStore {
@@ -338,58 +393,71 @@ impl Disk for LocalStore {
     fn flush(&self, timeout: std::time::Duration) -> bool {
         LocalStore::flush(self, timeout)
     }
+    fn healthy(&self) -> bool {
+        LocalStore::healthy(self)
+    }
 }
 
 /// Have `partition`'s `localStorage` area in memory, reading it from disk the first time. The
 /// read runs with the store unlocked, so a slow disk holds up only the document that asked. A
 /// read that fails or times out turns disk reads off for the run, and that partition (and any
 /// read after) stays memory-only: nothing it does may overwrite or clear data it never saw.
+/// What a file answers counts only while it is the one in use.
 fn ensure_loaded(shared: &Mutex<Store>, area: Area, partition: &Partition) {
     if area != Area::Local {
         return;
     }
-    let (disk, generation) = {
+    loop {
+        let (disk, generation) = {
+            let mut s = lock(shared);
+            if s.local.contains_key(partition) {
+                return;
+            }
+            match s.disk.clone() {
+                Some(disk) if !s.reads_off => (disk, s.clear_generation),
+                disk => {
+                    if disk.is_some() {
+                        s.memory_only.insert(partition.clone());
+                    }
+                    s.local.insert(partition.clone(), Items::default());
+                    return;
+                }
+            }
+        };
+        let read = disk.load(partition);
         let mut s = lock(shared);
         if s.local.contains_key(partition) {
             return;
         }
-        match s.disk.clone() {
-            Some(disk) if !s.reads_off => (disk, s.clear_generation),
-            disk => {
-                if disk.is_some() {
-                    s.memory_only.insert(partition.clone());
-                }
-                s.local.insert(partition.clone(), Items::default());
-                return;
-            }
+        let same_file = s.disk.as_ref().is_some_and(|now| Arc::ptr_eq(now, &disk));
+        if !same_file && s.disk.is_some() {
+            // Another file is in use by now: that one says what is saved.
+            continue;
         }
-    };
-    let read = disk.load(partition);
-    let mut s = lock(shared);
-    if s.local.contains_key(partition) {
+        let mut loaded = Items::default();
+        match read {
+            // Site data was cleared while this read ran: what it found is gone from the file too.
+            Ok(_) if s.clear_generation != generation => loaded.whole = same_file,
+            Ok(rows) => {
+                loaded.whole = same_file;
+                for (key, value) in rows {
+                    // Past one quota's worth (a hand-edited file, a late takeover) a row stays in the file only.
+                    loaded.whole &= loaded.set(&key, &value).is_ok();
+                }
+            }
+            Err(error) if same_file => {
+                if !s.reads_off {
+                    tracing::error!(%error, "site storage: a localStorage read failed; storage not yet read stays in memory this run");
+                }
+                s.reads_off = true;
+                s.memory_only.insert(partition.clone());
+            }
+            // The file was closed under the read, and no other is in use yet.
+            Err(_) => {}
+        }
+        s.local.insert(partition.clone(), loaded);
         return;
     }
-    let mut loaded = Items::default();
-    let same_file = s.disk.as_ref().is_some_and(|now| Arc::ptr_eq(now, &disk));
-    match read {
-        // Site data was cleared while this read ran: what it found is gone from the file too.
-        Ok(_) if s.clear_generation != generation => loaded.whole = same_file,
-        Ok(rows) => {
-            loaded.whole = same_file;
-            for (key, value) in rows {
-                // Past one quota's worth (a hand-edited file, a late takeover) a row stays in the file only.
-                loaded.whole &= loaded.set(&key, &value).is_ok();
-            }
-        }
-        Err(error) => {
-            if !s.reads_off {
-                tracing::error!(%error, "site storage: a localStorage read failed; storage not yet read stays in memory this run");
-            }
-            s.reads_off = true;
-            s.memory_only.insert(partition.clone());
-        }
-    }
-    s.local.insert(partition.clone(), loaded);
 }
 
 /// Where a change to `partition`'s area goes on disk: nowhere for `sessionStorage` or a memory-only one.
@@ -485,10 +553,10 @@ fn call_in(
         }
         "remove" => {
             let old = items(s, area, tab, origin).remove(key);
+            if area == Area::Local {
+                s.remove_saved(origin, key, old.is_some());
+            }
             if old.is_some() {
-                if let Some(disk) = disk_for(s, area, origin) {
-                    disk.remove(origin, key);
-                }
                 notify(s, area, caller, origin, || StorageEvent {
                     area,
                     key: Some(key.to_string()),
@@ -503,10 +571,10 @@ fn call_in(
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
             *area_items = Items { whole: area_items.whole, ..Items::default() };
+            if area == Area::Local {
+                s.clear_saved(origin, had);
+            }
             if had {
-                if let Some(disk) = disk_for(s, area, origin) {
-                    disk.clear(origin);
-                }
                 notify(s, area, caller, origin, || StorageEvent {
                     area,
                     key: None,
@@ -544,13 +612,30 @@ fn open_waiting(dir: &std::path::Path) -> Result<LocalStore, rustkit_storage::St
 /// file's items they lack are merged in, so a late takeover (another run held the file at
 /// start) loses neither. Waits up to [`LOCK_WAIT`] for a run that is quitting. An error
 /// (a damaged or unwritable file, or another instance holding it) leaves storage in memory for
-/// this run and the file untouched. The file in use is closed first: `Err` when its writer did
-/// not stop in time, and then its files must not be deleted.
+/// this run and the file untouched; what pages take out meanwhile is taken out of the file when a
+/// later call gets it. The file in use is closed first: `Err` when its writer did not stop in
+/// time, and then its files must not be deleted.
 pub(crate) fn set_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
     set_dir_in(store(), dir)
 }
 
 fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<(), String> {
+    in_turn(shared, || {
+        let result = replace_file(shared, dir);
+        lock(shared).taking_over = false;
+        result
+    })
+}
+
+/// Do `f`, which replaces or deletes the file or clears all of it, when no other such thing is at work.
+fn in_turn<R>(shared: &Mutex<Store>, f: impl FnOnce() -> R) -> R {
+    let turn = lock(shared).turn.clone();
+    let _turn = turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f()
+}
+
+/// [`set_dir_in`], in its turn.
+fn replace_file(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<(), String> {
     if let Some(dir) = dir {
         let file = dir.join(rustkit_storage::local::FILE);
         if lock(shared).open.as_ref().is_some_and(|open| open.path() == file) {
@@ -561,6 +646,7 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
     let old = {
         let mut s = lock(shared);
         s.disk = None;
+        s.taking_over = dir.is_some();
         s.memory_only.clear();
         s.reads_off = false;
         s.open.take()
@@ -582,54 +668,70 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
             return Err(error.to_string());
         }
     };
-    // A late takeover: areas pages already use get the file's items they do not have (what a page
-    // wrote meanwhile wins). Read outside the lock, as `ensure_loaded` does.
-    let in_use: Vec<Partition> = lock(shared).local.keys().cloned().collect();
-    let saved: Vec<_> = in_use.into_iter().map(|partition| {
-        let rows = opened.load(&partition);
-        (partition, rows)
-    }).collect();
-    let mut s = lock(shared);
-    // Those not read here are not known to have all of this file.
-    s.local.values_mut().for_each(|area| area.whole = false);
+    take_over(shared, opened.clone(), Some(opened));
+    Ok(())
+}
+
+/// Use `file` from now on. A late takeover: areas pages already use get the file's items they do
+/// not have (what a page wrote or took out meanwhile wins), and the file gets theirs.
+fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalStore>>) {
+    // Read outside the lock, as `ensure_loaded` does, until no area came into use meanwhile.
+    let mut saved = HashMap::new();
+    let mut guard = loop {
+        let s = lock(shared);
+        let unread: Vec<Partition> = s.local.keys().filter(|partition| !saved.contains_key(*partition)).cloned().collect();
+        if unread.is_empty() {
+            break s;
+        }
+        drop(s);
+        for partition in unread {
+            let rows = file.load(&partition);
+            saved.insert(partition, rows);
+        }
+    };
+    let s = &mut *guard;
     for (partition, rows) in saved {
-        match rows {
-            Ok(rows) => {
-                let Some(area) = s.local.get_mut(&partition) else { continue };
-                area.whole = true;
-                for (key, value) in rows {
-                    // Past one quota's worth memory wins, and the row stays in the file only.
-                    area.whole &= area.values.contains_key(&key) || area.set(&key, &value).is_ok();
-                }
-            }
+        let Some(area) = s.local.get_mut(&partition) else { continue };
+        let gone = std::mem::take(&mut area.gone);
+        let rows = match rows {
+            Ok(rows) => rows,
             Err(error) => {
                 tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
+                area.whole = false;
                 s.memory_only.insert(partition);
+                continue;
             }
+        };
+        if gone.all {
+            file.clear(&partition);
         }
-    }
-    let memory_only = s.memory_only.clone();
-    for (partition, area) in &s.local {
-        if memory_only.contains(partition) {
-            continue;
+        area.whole = true;
+        for (key, value) in rows {
+            if gone.all {
+                break;
+            } else if gone.keys.contains(&key) {
+                file.remove(&partition, &key);
+            } else {
+                // Past one quota's worth memory wins, and the row stays in the file only.
+                area.whole &= area.values.contains_key(&key) || area.set(&key, &value).is_ok();
+            }
         }
         for key in &area.order {
             if let Some(value) = area.values.get(key) {
-                opened.set(partition, key, value.clone());
+                file.set(&partition, key, value, false);
             }
         }
     }
     s.unreachable = None;
-    s.disk = Some(opened.clone() as Arc<dyn Disk>);
-    s.open = Some(opened);
-    Ok(())
+    s.disk = Some(file);
+    s.open = open;
 }
 
 /// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
 /// off; call after `set_dir(None)`). `Err` when they are still in use, by this process or another
 /// instance: they stay, and the next start that can open them deletes them.
 pub(crate) fn delete_dir_files(dir: &std::path::Path) -> Result<(), String> {
-    delete_dir_files_in(store(), dir)
+    in_turn(store(), || delete_dir_files_in(store(), dir))
 }
 
 fn delete_dir_files_in(shared: &Mutex<Store>, dir: &std::path::Path) -> Result<(), String> {
@@ -658,28 +760,31 @@ const FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// "Clear browsing data": every `localStorage` area, in memory and on disk. Session areas are
 /// the open tabs' own and stay. No `storage` event fires, as in Chrome. `Err` when the file
-/// could not be cleared: the caller must not report it cleared.
+/// could not be cleared: the caller must not report it cleared. While [`set_dir`] is at work it
+/// waits for that, and clears the file that is in use then.
 pub(crate) fn clear_all_local() -> Result<(), String> {
     clear_all_in(store())
 }
 
 fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
-    // Queued under the lock, so every read that starts after this queues behind the clear.
-    let (pending, unreachable) = {
-        let mut s = lock(shared);
-        s.local.clear();
-        s.clear_generation += 1;
-        (s.disk.as_ref().map(|disk| disk.begin_clear_all()), s.unreachable.clone())
-    };
-    match (pending, unreachable) {
-        (Some(wait), _) => wait(),
-        (None, Some(why)) => Err(why),
-        (None, None) => Ok(()),
-    }
+    in_turn(shared, || {
+        // Queued under the lock, so every read that starts after this queues behind the clear.
+        let (pending, unreachable) = {
+            let mut s = lock(shared);
+            s.local.clear();
+            s.clear_generation += 1;
+            (s.disk.as_ref().map(|disk| disk.begin_clear_all()), s.unreachable.clone())
+        };
+        match (pending, unreachable) {
+            (Some(wait), _) => wait(),
+            (None, Some(why)) => Err(why),
+            (None, None) => Ok(()),
+        }
+    })
 }
 
-/// Wait for queued `localStorage` writes to reach the file (app exit). True when they did, or
-/// when nothing is kept on disk.
+/// Wait for queued `localStorage` writes to reach the file (app exit). True when every one since
+/// the file was opened did, or when nothing is kept on disk.
 pub(crate) fn flush() -> bool {
     let disk = with(|s| s.disk.clone());
     disk.map_or(true, |disk| disk.flush(FLUSH_TIMEOUT))
@@ -688,6 +793,7 @@ pub(crate) fn flush() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
     fn what_waits_for_a_document_is_bounded_and_ends_at_the_bound() {
@@ -756,9 +862,11 @@ mod tests {
         saved: Vec<(String, String)>,
         fail_reads: bool,
         fail_clears: bool,
+        /// A write has failed.
+        unhealthy: AtomicBool,
         /// Held by the test while a read should block.
         gate: Mutex<()>,
-        reading: std::sync::atomic::AtomicBool,
+        reading: AtomicBool,
         changes: Mutex<Vec<String>>,
         /// The store this disk backs, to check a clear is queued while it is locked.
         store: Mutex<std::sync::Weak<Mutex<Store>>>,
@@ -794,6 +902,15 @@ mod tests {
         }
         fn flush(&self, _: std::time::Duration) -> bool {
             true
+        }
+        fn healthy(&self) -> bool {
+            !self.unhealthy.load(Ordering::SeqCst)
+        }
+    }
+
+    fn until(ready: impl Fn() -> bool) {
+        while !ready() {
+            std::thread::yield_now();
         }
     }
 
@@ -894,6 +1011,74 @@ mod tests {
         assert_eq!(heard(&disk, &shared, &page, &["k"]), ["set k=1", "remove k"]);
     }
 
+    /// What an area does not know of its file is taken out of it too.
+    #[test]
+    fn a_key_that_only_the_file_has_goes_when_it_is_removed_or_all_is_cleared() {
+        let page = p("https://a.test", "https://a.test");
+        let disk = Arc::new(FakeDisk { saved: vec![("k".into(), "1".into()), ("big".into(), "x".repeat(QUOTA_BYTES / 2))], ..Default::default() });
+        let shared = store_on(disk.clone());
+        let told = |does: &str, key: Option<&str>| {
+            op(&shared, Area::Local, &page, does, key, None);
+            std::mem::take(&mut *disk.changes.lock().unwrap())
+        };
+        assert_eq!(get_in(&shared, &page, "big"), None, "no room");
+        assert_eq!(told("remove", Some("big")), ["remove big"]);
+        assert_eq!(told("remove", Some("k")), ["remove k"]);
+        assert_eq!(told("clear", None), ["clear"], "the area is empty, the file may not be");
+        // From here on all that the file has is known, until a write fails.
+        assert!(told("clear", None).is_empty() && told("remove", Some("big")).is_empty());
+        disk.unhealthy.store(true, Ordering::SeqCst);
+        assert_eq!(told("remove", Some("big")), ["remove big"]);
+        assert_eq!(told("clear", None), ["clear"]);
+        op(&shared, Area::Session, &page, "remove", Some("big"), None);
+        assert!(told("length", None).is_empty());
+    }
+
+    /// A read that fails because its file was replaced says nothing about the new one.
+    #[test]
+    fn a_read_of_a_file_that_was_replaced_is_made_again_from_the_new_one() {
+        let page = p("https://a.test", "https://a.test");
+        let old = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
+        let shared = store_on(old.clone());
+        let held = old.gate.lock().unwrap();
+        let reader = {
+            let (shared, page) = (shared.clone(), page.clone());
+            std::thread::spawn(move || get_in(&shared, &page, "k"))
+        };
+        until(|| old.reading.load(Ordering::SeqCst));
+        let new = Arc::new(FakeDisk { saved: vec![("k".into(), "saved".into())], ..Default::default() });
+        lock(&shared).disk = Some(new.clone());
+        drop(held);
+        assert_eq!(reader.join().unwrap().as_deref(), Some("saved"));
+        let other = p("https://b.test", "https://b.test");
+        assert_eq!(get_in(&shared, &other, "k").as_deref(), Some("saved"), "reads go on");
+        set_in(&shared, &page, "k", "new");
+        assert_eq!(*new.changes.lock().unwrap(), ["set k=new"]);
+    }
+
+    /// An area that comes into use while a file is taken over gets the file's items as well.
+    #[test]
+    fn a_takeover_merges_the_areas_that_come_into_use_meanwhile() {
+        let file = Arc::new(FakeDisk { saved: vec![("k".into(), "saved".into()), ("l".into(), "saved".into())], ..Default::default() });
+        let shared = Arc::new(Mutex::new(Store { taking_over: true, ..Default::default() }));
+        let (first, late) = (p("https://a.test", "https://a.test"), p("https://b.test", "https://b.test"));
+        set_in(&shared, &first, "m", "1");
+        let held = file.gate.lock().unwrap();
+        let taker = {
+            let (shared, file) = (shared.clone(), file.clone());
+            std::thread::spawn(move || take_over(&shared, file, None))
+        };
+        until(|| file.reading.load(Ordering::SeqCst));
+        set_in(&shared, &late, "m", "1");
+        op(&shared, Area::Local, &late, "remove", Some("l"), None);
+        op(&shared, Area::Local, &first, "remove", Some("l"), None);
+        drop(held);
+        taker.join().unwrap();
+        for site in [&first, &late] {
+            assert_eq!(["k", "l", "m"].map(|key| get_in(&shared, site, key)), [Some("saved".into()), None, Some("1".into())]);
+        }
+    }
+
     #[test]
     fn a_failed_clear_of_all_site_data_is_reported() {
         let disk = Arc::new(FakeDisk { fail_clears: true, ..Default::default() });
@@ -983,6 +1168,7 @@ mod tests {
         let second = Mutex::new(Store::default());
         assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
         set_in(&second, &site, "large", &large);
+        written(&first);
         set_dir_in(&first, None).unwrap();
         set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
         for n in 0..50 {
@@ -991,10 +1177,98 @@ mod tests {
             op(&second, Area::Local, &site, "set", Some(&key), Some(""));
             op(&second, Area::Local, &site, "remove", Some(&key), None);
         }
+        written(&second);
         set_dir_in(&second, None).unwrap();
-        let file = LocalStore::open(&dir.0).unwrap();
-        let keys: Vec<String> = file.load(&site).unwrap().into_iter().map(|(key, _)| key).collect();
-        assert_eq!(keys, ["large"]);
+        assert_eq!(keys_in(&dir, &site), ["large"]);
+    }
+
+    /// Wait for the file without the short limit of a close: these tests write megabytes.
+    fn written(shared: &Mutex<Store>) {
+        let disk = lock(shared).disk.clone().unwrap();
+        assert!(disk.flush(std::time::Duration::from_secs(120)));
+    }
+
+    /// The keys the closed file has.
+    fn keys_in(dir: &TempProfile, site: &Partition) -> Vec<String> {
+        LocalStore::open(&dir.0).unwrap().load(site).unwrap().into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// The same for a key that was never in memory, and for all of them.
+    #[test]
+    fn what_a_full_area_has_no_room_for_goes_from_the_file_too() {
+        let dir = TempProfile::new("unfit");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let half = "x".repeat(QUOTA_BYTES / 4);
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        ["a", "b", "c"].iter().for_each(|key| set_in(&first, &site, key, if *key == "a" { &half } else { "1" }));
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        set_in(&second, &site, "large", &half[..half.len() - 20]);
+        set_in(&second, &site, "more", &half[..half.len() - 20]);
+        written(&first);
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        assert_eq!(get_in(&second, &site, "a"), None, "no room");
+        op(&second, Area::Local, &site, "remove", Some("a"), None);
+        written(&second);
+        set_dir_in(&second, None).unwrap();
+        assert_eq!(keys_in(&dir, &site), ["b", "c", "large", "more"]);
+    }
+
+    /// What pages take out while another run has the file is taken out of it at the takeover.
+    #[test]
+    fn what_was_removed_while_the_file_was_out_of_reach_stays_removed() {
+        let dir = TempProfile::new("gone");
+        let sites = ["a", "b", "c"].map(|name| p(&format!("https://{name}.test"), &format!("https://{name}.test")));
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        for site in &sites {
+            ["k", "l", "m"].iter().for_each(|key| set_in(&first, site, key, "saved"));
+        }
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        op(&second, Area::Local, &sites[0], "remove", Some("k"), None);
+        op(&second, Area::Local, &sites[0], "remove", Some("l"), None);
+        set_in(&second, &sites[0], "l", "new");
+        op(&second, Area::Local, &sites[1], "clear", None, None);
+        op(&second, Area::Local, &sites[2], "length", None, None);
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        assert_eq!(get_in(&second, &sites[0], "k"), None);
+        assert_eq!(get_in(&second, &sites[0], "l").as_deref(), Some("new"));
+        assert_eq!(get_in(&second, &sites[1], "k"), None);
+        set_dir_in(&second, None).unwrap();
+        assert_eq!(sites.each_ref().map(|site| keys_in(&dir, site).join(" ")), ["m l", "", "k l m"]);
+    }
+
+    /// "Clear browsing data" while the file is being taken over clears that file, and its answer waits for it.
+    #[test]
+    fn a_clear_of_all_site_data_during_a_takeover_clears_the_file() {
+        let dir = TempProfile::new("clear-takeover");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        set_in(&first, &site, "k", "saved");
+        // A takeover begins with reads allowed again: that shows that it has begun.
+        let second = Arc::new(Mutex::new(Store { reads_off: true, ..Default::default() }));
+        op(&second, Area::Local, &site, "length", None, None);
+        let taker = {
+            let (second, dir) = (second.clone(), dir.0.clone());
+            std::thread::spawn(move || set_dir_in(&second, Some(&dir)))
+        };
+        until(|| !lock(&second).reads_off);
+        let clearer = {
+            let second = second.clone();
+            std::thread::spawn(move || clear_all_in(&second))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        set_dir_in(&first, None).unwrap();
+        taker.join().unwrap().expect("taken over within the wait");
+        clearer.join().unwrap().expect("cleared");
+        assert_eq!(get_in(&second, &site, "k"), None);
+        set_dir_in(&second, None).unwrap();
+        assert!(keys_in(&dir, &site).is_empty());
     }
 
     #[test]
