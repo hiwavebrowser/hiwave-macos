@@ -18,7 +18,13 @@ const GAPS: &[&str] = &[
     // A space at the end of a line that wraps still has its width here: 4.5 px further right.
     "wraps",
     // The empty inline stands before the run that holds the parted word (`keep_words_whole`).
-    "wrapword", "nowrap",
+    "wrapword", "nowrap", "nbsp",
+    // It stands after the line break that the text before it ends in, and after the kerning of the letters beside it.
+    "nlinside", "seam",
+    // No empty inlines: one that is not positioned, around an absolute box, is as it was.
+    "withabs", "absaftertext", "abscenter", "abscentertext",
+    // Nor are these: boxes of a size that do not stand on the baseline yet, and elements that have no box here.
+    "object", "embed", "iframe", "wbr", "area",
 ];
 
 /// On macOS, where the recorded font is: the page has the places of texts.

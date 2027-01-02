@@ -21,8 +21,9 @@ impl LayoutBox {
     }
 
     /// What this inline holds, in one walk. One nested deeper than `DEEPEST` counts as content: this is asked at every
-    /// level of a nest, in every pass. A `<wbr>` is no box at all (Chrome: no client rect). With `edges`, one that has an edge of its own, which makes a line, counts as
-    /// content (CSS 2.1 §9.4.2).
+    /// level of a nest, in every pass. So do a `<wbr>`, which has no box in Chrome either, and an `<area>`, whose place
+    /// is its image's. With `edges`, one that has an edge of its own, which makes a line, counts as content (CSS 2.1
+    /// §9.4.2).
     fn inline_holds(&self, edges: bool, levels: usize) -> InlineHolds {
         let none = |l: &Length| matches!(l, Length::Auto | Length::Zero | Length::Px(0.0));
         let s = &self.style;
@@ -31,7 +32,7 @@ impl LayoutBox {
             || levels == 0
             || !self.is_in_flow_position()
             || self.is_replaced_inline()
-            || self.identity.as_ref().is_some_and(|i| i.tag == "wbr")
+            || self.identity.as_ref().is_some_and(|i| matches!(i.tag.as_str(), "wbr" | "area"))
             || (edges
                 && ![&s.margin_left, &s.margin_right, &s.padding_left, &s.padding_right, &s.border_left_width, &s.border_right_width]
                     .into_iter()

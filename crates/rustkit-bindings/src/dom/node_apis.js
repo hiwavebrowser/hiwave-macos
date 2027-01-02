@@ -346,8 +346,7 @@
             }
             return isShown(canvas);
         }
-        // An area has a box of its own where it is written, and is shown where its image is.
-        if ((el.localName === 'area' || !rectsOf.call(el).length) && !isRendered(el)) return false;
+        if (!rectsOf.call(el).length && !isRendered(el)) return false;
         var visibility = styleOf.call(g, el).visibility;
         return visibility !== 'hidden' && visibility !== 'collapse';
     }
