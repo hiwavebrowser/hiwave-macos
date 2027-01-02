@@ -2994,6 +2994,9 @@ mod clear_cookies_tests;
 mod close_tab_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod context_menu_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod startup_restore_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod tab_views_tests;
