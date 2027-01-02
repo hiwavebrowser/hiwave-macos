@@ -223,11 +223,14 @@ impl<'de> Deserialize<'de> for PortablePath {
     }
 }
 
-/// User-defined blocklist for popup domains
+/// The sites the user blocked. Each is a registrable domain and stands for all of its subdomains.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserBlocklist {
     /// Set of blocked domains
     pub domains: HashSet<String>,
+    /// The same sites, as the content views' interceptors read them.
+    #[serde(skip)]
+    sites: hiwave_shield::BlockedSites,
 }
 
 impl UserBlocklist {
@@ -239,7 +242,11 @@ impl UserBlocklist {
     /// Like `load`, and whether saving over the file must be refused (see `load_json_keep_aside`).
     pub(crate) fn load_checked(path: &PathBuf) -> (Self, bool) {
         let (value, blocked) = load_json_keep_aside(path, "The blocklist");
-        (value.unwrap_or_default(), blocked)
+        let mut list: Self = value.unwrap_or_default();
+        // A list saved with host names: each becomes its site. What names no site stays in the file.
+        list.domains = list.domains.into_iter().map(|d| hiwave_shield::site_of_input(&d).unwrap_or(d)).collect();
+        list.sites.replace(&list.domains);
+        (list, blocked)
     }
 
     /// Save blocklist to file
@@ -251,43 +258,25 @@ impl UserBlocklist {
         Ok(())
     }
 
-    /// Add a domain to the blocklist
+    /// Add a domain's site to the blocklist. False when it was there, or `domain` names no site.
     pub fn add_domain(&mut self, domain: String) -> bool {
-        self.domains.insert(domain)
+        self.sites.add(&domain).is_some_and(|(site, _)| self.domains.insert(site))
     }
 
-    /// Remove a domain from the blocklist
+    /// Remove a domain's site from the blocklist
     pub fn remove_domain(&mut self, domain: &str) -> bool {
-        self.domains.remove(domain)
+        let site = self.sites.remove(domain).map(|(site, _)| site);
+        self.domains.remove(site.as_deref().unwrap_or(domain))
     }
 
-    /// Check if a URL should be blocked based on its domain
-    #[allow(dead_code)]
-    pub fn should_block(&self, url: &str) -> bool {
-        if let Ok(parsed) = Url::parse(url) {
-            if let Some(host) = parsed.host_str() {
-                // Check exact domain match
-                if self.domains.contains(host) {
-                    return true;
-                }
-                // Check if any blocked domain is a suffix (e.g., block example.com also blocks sub.example.com)
-                for blocked in &self.domains {
-                    if host.ends_with(blocked)
-                        && (host == blocked.as_str() || host.ends_with(&format!(".{}", blocked)))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+    /// The list the content views' interceptors read. Clones share it.
+    pub fn sites(&self) -> hiwave_shield::BlockedSites {
+        self.sites.clone()
     }
 
-    /// Extract domain from a URL
+    /// The site of a web page's URL.
     pub fn extract_domain(url: &str) -> Option<String> {
-        Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_string()))
+        Url::parse(url).ok().and_then(|url| hiwave_shield::site_of_url(&url))
     }
 }
 
@@ -915,23 +904,23 @@ impl AppState {
         Ok(())
     }
 
-    /// Add a domain to the user blocklist and save
+    /// Add a domain to the user blocklist and save. It is blocked for this run also when it cannot be saved.
     pub fn block_domain(&mut self, domain: String) -> HiWaveResult<bool> {
-        self.refuse_if_blocked("user-blocklist.json")?;
-        let added = self.user_blocklist.add_domain(domain.clone());
+        let added = self.user_blocklist.add_domain(domain);
         if added {
             tracing::info!("Added a domain to the user blocklist");
+            self.refuse_if_blocked("user-blocklist.json")?;
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(added)
     }
 
-    /// Remove a domain from the user blocklist and save
+    /// Remove a domain from the user blocklist and save. It is unblocked for this run also when that cannot be saved.
     pub fn unblock_domain(&mut self, domain: &str) -> HiWaveResult<bool> {
-        self.refuse_if_blocked("user-blocklist.json")?;
         let removed = self.user_blocklist.remove_domain(domain);
         if removed {
             tracing::info!("Removed a domain from the user blocklist");
+            self.refuse_if_blocked("user-blocklist.json")?;
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(removed)
@@ -2737,6 +2726,26 @@ mod other_state_files_tests {
         std::fs::write(config.data_dir.join("focus_mode.json"), "{ not json").unwrap();
         let _ = AppState::new(config.clone()).unwrap();
         assert_kept_aside(&config, "focus_mode.json");
+    }
+
+    /// The list names sites, whatever page or host they were blocked from, and a view reads it live.
+    #[test]
+    fn blocking_and_unblocking_a_domain_reaches_the_views_and_the_file() {
+        let config = config("blocklist-sites");
+        std::fs::write(config.data_dir.join("user-blocklist.json"), r#"{"domains":["www.old.co.uk","not a host"]}"#).unwrap();
+        let mut s = AppState::new(config.clone()).unwrap();
+        let view = s.user_blocklist.sites();
+        assert_eq!(view.list(), ["old.co.uk"]);
+        assert_eq!(UserBlocklist::extract_domain("https://www.news.test/a").as_deref(), Some("news.test"));
+        assert_eq!(UserBlocklist::extract_domain("hiwave://newtab"), None);
+        assert!(s.block_domain("news.test".into()).unwrap());
+        assert!(!s.block_domain("www.news.test".into()).unwrap(), "the same site");
+        assert_eq!(view.list(), ["news.test", "old.co.uk"]);
+        assert!(s.unblock_domain("old.co.uk").unwrap());
+        assert_eq!(view.list(), ["news.test"]);
+        let again = AppState::new(config).unwrap();
+        assert_eq!(again.user_blocklist.sites().list(), ["news.test"]);
+        assert!(again.user_blocklist.domains.contains("not a host"), "what the user's file had is kept");
     }
 
     #[test]

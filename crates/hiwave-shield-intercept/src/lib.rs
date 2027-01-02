@@ -14,7 +14,7 @@
 
 
 use hiwave_shield::ResourceType as ShieldResourceType;
-use hiwave_shield::SiteExceptions;
+use hiwave_shield::{BlockedSites, SiteExceptions};
 use url::Url;
 use rustkit_net::{BlockReason, InterceptAction, InterceptHandler, Request, RequestDestination};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,6 +33,8 @@ pub struct ShieldInterceptHandler {
     on_blocked: Option<Box<dyn Fn(&str) + Send + Sync>>,
     /// Sites the user allowed (the app's list, shared by every view).
     exceptions: Option<SiteExceptions>,
+    /// Sites the user blocked (the app's list, shared by every view).
+    blocked_sites: BlockedSites,
     /// The site of this view's committed top-level page (`top_level_committed`).
     top_site: RwLock<Option<String>>,
 }
@@ -50,6 +52,7 @@ impl ShieldInterceptHandler {
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
             exceptions: None,
+            blocked_sites: BlockedSites::new(),
             top_site: RwLock::new(None),
         }
     }
@@ -65,6 +68,7 @@ impl ShieldInterceptHandler {
             census: Arc::new(ShieldCensus::default()),
             on_blocked: None,
             exceptions: None,
+            blocked_sites: BlockedSites::new(),
             top_site: RwLock::new(None),
         }
     }
@@ -83,6 +87,18 @@ impl ShieldInterceptHandler {
     pub fn with_site_exceptions(mut self, exceptions: SiteExceptions) -> Self {
         self.exceptions = Some(exceptions);
         self
+    }
+
+    /// Block every request to a site in `sites`, a page's own navigation aside. The list is shared: the
+    /// app's edits reach a live view.
+    pub fn with_blocked_sites(mut self, sites: BlockedSites) -> Self {
+        self.blocked_sites = sites;
+        self
+    }
+
+    /// The site the user blocked that `url` is on.
+    fn blocked_by_the_user(&self, url: &Url) -> Option<String> {
+        hiwave_shield::site_of_url(url).filter(|site| self.blocked_sites.contains_site(site))
     }
 
     /// The site of this view's committed top-level page, if it is a web page.
@@ -266,7 +282,13 @@ impl InterceptHandler for ShieldInterceptHandler {
             return InterceptAction::Allow;
         }
 
-        // The user allowed this page's site: everything it loads goes through, iframes included.
+        // The user blocked the site it goes to: that comes before every list and its exceptions, and
+        // before what the user allowed for the page's site.
+        if let Some(site) = self.blocked_by_the_user(&request.url) {
+            return InterceptAction::BlockedBy(BlockReason { list: USER_LIST.into(), rule: Some(site) });
+        }
+
+        // The user allowed this page's site: everything else it loads goes through, iframes included.
         if self.page_is_excepted() {
             return InterceptAction::Allow;
         }
@@ -295,6 +317,9 @@ impl InterceptHandler for ShieldInterceptHandler {
     }
 }
 
+
+/// The list a block by the user's own list of sites is named for.
+pub const USER_LIST: &str = "user-blocklist";
 
 /// The ONE filter engine per process, built asynchronously on a one-shot init thread and then
 /// published into a lock-free [`std::sync::OnceLock`] for direct parallel matching on every
@@ -495,14 +520,17 @@ pub fn create_shield_interceptor_with_switch(
     interceptor
 }
 
-/// The content view's interceptor: a shared counter, the Settings on/off switch and the per-site
-/// exception list.
+/// The content view's interceptor: a shared counter, the Settings on/off switch, the per-site
+/// exception list and the sites the user blocked.
 pub fn create_shield_interceptor_for_view(
     counter: Arc<AtomicU64>,
     enabled: Arc<AtomicBool>,
     exceptions: SiteExceptions,
+    blocked_sites: BlockedSites,
 ) -> rustkit_net::RequestInterceptor {
-    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled).with_site_exceptions(exceptions);
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled)
+        .with_site_exceptions(exceptions)
+        .with_blocked_sites(blocked_sites);
     let mut interceptor = rustkit_net::RequestInterceptor::new();
     interceptor.add_handler(Arc::new(handler));
     interceptor
@@ -977,6 +1005,51 @@ mod tests {
         assert!(filtered(page), "no longer excepted");
         switch.store(false, Ordering::Relaxed);
         assert!(!filtered(page), "the shield is off");
+    }
+
+    /// A site the user blocked: nothing of it is loaded into any page, whatever a list or the user allows
+    /// there. Its subdomains are the same site; a name that only ends alike is not.
+    #[test]
+    fn a_site_the_user_blocked_is_loaded_into_no_page() {
+        let (switch, sites) = (Arc::new(AtomicBool::new(true)), BlockedSites::new());
+        let exceptions = SiteExceptions::from_sites(["allowed.example"]);
+        let handler = ShieldInterceptHandler::with_counter_and_switch(Arc::new(AtomicU64::new(0)), switch.clone())
+            .with_site_exceptions(exceptions)
+            .with_blocked_sites(sites.clone());
+        use RequestDestination::*;
+        let page = "https://news.example/";
+        handler.top_level_committed(&Url::parse(page).unwrap());
+        let of_the_site = ["https://blocked.test/a", "https://cdn.a.blocked.test/a", "http://BLOCKED.test:8080/a", "wss://live.blocked.test/a"];
+        for url in of_the_site {
+            assert!(!blocked(&handler, url, Script, page), "{url}: not blocked yet");
+        }
+        // What the app stores is what the user's tab showed.
+        assert_eq!(sites.add("https://www.blocked.test/some/page"), Some(("blocked.test".into(), true)));
+        for url in of_the_site {
+            for dest in [Iframe, Style, Script, Image, Font, Other, Video, Audio, Fetch, Xhr, WebSocket] {
+                assert!(blocked(&handler, url, dest, page), "{url} as {dest:?}");
+                assert!(matches!(handler.intercept_hop(&test_request_with(url, dest, Some(page))), InterceptAction::BlockedBy(_)), "a redirect to {url}");
+            }
+            assert!(!blocked(&handler, url, Document, page), "{url}: a page the user goes to is shown");
+        }
+        for url in ["https://notblocked.test/a", "https://blocked.test.example/a", "https://blocked.example/a", "data:text/plain,blocked.test"] {
+            assert!(!blocked(&handler, url, Script, page), "{url}");
+        }
+        let InterceptAction::BlockedBy(reason) = handler.intercept(&test_request_with(of_the_site[1], Script, Some(page))) else { panic!() };
+        assert_eq!((reason.list.as_str(), reason.rule.as_deref()), (USER_LIST, Some("blocked.test")));
+
+        // Before the filter lists' exceptions, and on a page whose site the user allowed.
+        sites.add("segment.com");
+        assert!(blocked(&handler, "https://cdn.segment.com/analytics-next/bundles/x.js", Script, page));
+        handler.top_level_committed(&Url::parse("https://allowed.example/").unwrap());
+        assert!(blocked(&handler, of_the_site[0], Script, "https://allowed.example/"));
+        assert!(!blocked(&handler, "https://doubleclick.net/a.js", Script, "https://allowed.example/"), "the rest is allowed there");
+
+        sites.remove("blocked.test");
+        assert!(!blocked(&handler, of_the_site[0], Script, page), "unblocked, in a view that is open");
+        sites.add("blocked.test");
+        switch.store(false, Ordering::Relaxed);
+        assert!(!blocked(&handler, of_the_site[0], Script, page), "the shield is off");
     }
 
     /// The hook travels through rustkit-net's interceptor to the shield handler.

@@ -2484,7 +2484,7 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 /// [`show_selected_tab`], where `live(url)` shows the tab's own live view as
 /// it was and says so (MULTI-VIEW-TABS); otherwise the tab's URL is loaded.
 /// The shield every content view shares: the blocked-request counter, the Settings switch and the
-/// user's per-site exceptions, read from `state` at startup.
+/// user's per-site exceptions and blocked sites, read from `state` at startup.
 #[cfg(target_os = "macos")]
 pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::ContentShield {
     // One guard: two `state.lock()` in one expression deadlock (the first guard lives to the end
@@ -2493,6 +2493,7 @@ pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::Con
     webview_rustkit::ContentShield {
         switch: s.shield_switch(),
         exceptions: s.shield_exceptions(),
+        blocked_sites: s.user_blocklist.sites(),
     }
 }
 

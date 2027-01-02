@@ -49,6 +49,9 @@ pub struct SiteExceptions {
     sites: Arc<RwLock<BTreeSet<String>>>,
 }
 
+/// The sites the user blocked, shared in the same way: nothing of them is loaded into any page.
+pub type BlockedSites = SiteExceptions;
+
 impl SiteExceptions {
     pub fn new() -> Self {
         Self::default()
