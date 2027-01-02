@@ -455,88 +455,60 @@ fn set_cookies_unreachable(why: Option<String>) {
     *COOKIES_UNREACHABLE.lock().unwrap_or_else(|e| e.into_inner()) = why;
 }
 
-/// COOKIE-LOCK: another HiWave has the saved cookies, most often one that is still closing. This is
-/// the wait for it to let go.
+/// COOKIE-LOCK: the wait for another HiWave, most often one that is still closing, to let go of the saved files.
 #[cfg(not(test))]
-#[derive(Default)]
-struct CookieWait {
-    /// Stops the wait under way, when there is one.
-    stop: Option<Arc<AtomicBool>>,
-    /// Told when a wait that had been shown to the user ended with the cookies taken over.
-    shown: Option<Box<dyn FnOnce() + Send>>,
-}
+static PROFILE_WAIT: crate::profile_wait::ProfileWait = crate::profile_wait::ProfileWait::new();
 
-#[cfg(not(test))]
-static COOKIE_WAIT: std::sync::Mutex<CookieWait> = std::sync::Mutex::new(CookieWait { stop: None, shown: None });
-#[cfg(not(test))]
-static COOKIE_WAIT_OVER: std::sync::Condvar = std::sync::Condvar::new();
-
-#[cfg(not(test))]
-fn cookie_wait() -> std::sync::MutexGuard<'static, CookieWait> {
-    COOKIE_WAIT.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// How often the file is tried while another HiWave has it.
+/// How often the files are tried while another HiWave has them.
 #[cfg(not(test))]
 const COOKIE_WAIT_PAUSE: Duration = Duration::from_millis(100);
-
-/// Take the saved cookies over once the other HiWave lets go. Lock order: the slot, then the wait.
 #[cfg(not(test))]
-fn wait_for_cookie_profile(waiting: hiwave_profile::Waiting) {
-    let stop = Arc::new(AtomicBool::new(false));
-    cookie_wait().stop = Some(stop.clone());
-    let stopped = stop.clone();
+const SITE_DATA_PAUSE: Duration = Duration::from_secs(1);
+
+/// Take the saved cookies and the site data over once the other HiWave lets go.
+#[cfg(not(test))]
+fn wait_for_cookie_profile(waiting: hiwave_profile::Waiting, data_dir: std::path::PathBuf) {
+    let stop = PROFILE_WAIT.begin();
+    let ends = stop.clone();
     waiting.take_over_when_free(content_cookie_jar(), COOKIE_WAIT_PAUSE, stop, move |taken| {
-        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-        if stopped.load(Ordering::Acquire) {
-            // Keeping cookies was turned off at this moment: its delete was put off to the next start.
-            return;
-        }
-        let shown = {
-            let mut wait = cookie_wait();
-            wait.stop = None;
-            wait.shown.take()
-        };
-        match taken {
+        let take = move || match taken {
             Ok(profile) => {
-                *slot = Some(profile);
+                *cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(profile);
                 set_cookies_unreachable(None);
-                if let Some(tell) = shown {
-                    tell();
-                }
+                true
             }
             Err(why) => {
                 warn!(error = %why, "profile: saved cookies cannot be used this run");
                 set_cookies_unreachable(Some(why));
+                false
             }
-        }
-        COOKIE_WAIT_OVER.notify_all();
+        };
+        let mut first = true;
+        let open = || {
+            // Only the first try is logged.
+            let failed = match std::mem::take(&mut first) {
+                true => apply_site_storage(&data_dir, true),
+                false => rustkit_engine::set_site_storage_dir(Some(&data_dir.join(PROFILE_SUBDIR).join(SITE_STORAGE_SUBDIR))).err(),
+            };
+            !failed.is_some_and(|why| why.contains("another HiWave window"))
+        };
+        PROFILE_WAIT.freed(&ends, take, open, SITE_DATA_PAUSE);
     });
 }
 
 /// Run `then(true)` at once when no other HiWave has the saved cookies. Otherwise run it when they
-/// are taken over, or `then(false)` after `limit`, on another thread; `freed` is then called if
-/// they are taken over later. The first page waits for this, so that it is not shown signed out.
+/// are taken over, or `then(false)` after `limit`, on another thread; `freed` is then called when
+/// the other one lets go of them, with whether they can be used. The first page waits for this, so that it is not shown signed out.
 #[cfg(not(test))]
 pub(crate) fn when_cookies_are_ready(
     limit: Duration,
     then: impl FnOnce(bool) + Send + 'static,
-    freed: impl FnOnce() + Send + 'static,
+    freed: impl FnOnce(bool) + Send + 'static,
 ) {
-    if cookie_wait().stop.is_none() {
+    if !PROFILE_WAIT.for_cookies() {
         return then(true);
     }
-    std::thread::spawn(move || {
-        let (mut wait, _) = COOKIE_WAIT_OVER
-            .wait_timeout_while(cookie_wait(), limit, |wait| wait.stop.is_some())
-            .unwrap_or_else(|e| e.into_inner());
-        let ready = wait.stop.is_none();
-        if !ready {
-            wait.shown = Some(Box::new(freed));
-        }
-        drop(wait);
-        then(ready);
-    });
+    std::thread::spawn(move || then(PROFILE_WAIT.ready(limit, freed)));
 }
 
 /// The real-window checks' own cookie key (`HIWAVE_TEST_COOKIE_KEY=1`), so that a check on a
@@ -555,7 +527,7 @@ fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_
     if slot.is_some() {
         return None;
     }
-    if cookie_wait().stop.is_some() {
+    if PROFILE_WAIT.for_cookies() {
         return Some(IN_USE.into());
     }
     let jar = content_cookie_jar();
@@ -575,7 +547,7 @@ fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_
             set_cookies_unreachable(Some(why.clone()));
             match failure {
                 hiwave_profile::OpenFailure::InUse(waiting) => {
-                    wait_for_cookie_profile(waiting);
+                    wait_for_cookie_profile(waiting, data_dir.to_path_buf());
                     Some(IN_USE.into())
                 }
                 hiwave_profile::OpenFailure::Other(_) => {
@@ -586,15 +558,10 @@ fn attach_cookie_profile(slot: &mut Option<hiwave_profile::CookieProfile>, data_
     }
 }
 
-/// Give up the wait for another HiWave's cookie file, if one is under way. Call with the slot held.
+/// Whether the site data is opened as soon as another HiWave lets go of it.
 #[cfg(not(test))]
-fn stop_cookie_wait() {
-    let mut wait = cookie_wait();
-    wait.shown = None;
-    if let Some(stop) = wait.stop.take() {
-        stop.store(true, Ordering::Release);
-    }
-    COOKIE_WAIT_OVER.notify_all();
+pub(crate) fn waits_for_site_data() -> bool {
+    PROFILE_WAIT.for_site_data()
 }
 
 /// Keeping cookies is off: stop the writer and delete the files once it has finished. Answers
@@ -602,8 +569,8 @@ fn stop_cookie_wait() {
 #[cfg(not(test))]
 fn turn_off_cookie_profile(data_dir: &std::path::Path) -> Option<String> {
     let profile = {
-        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-        stop_cookie_wait();
+        PROFILE_WAIT.end();
+        let mut slot = PROFILE_WAIT.in_order(|| cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner()));
         content_cookie_jar().set_observer(Box::new(|_| {}));
         slot.take()
     };
@@ -652,7 +619,10 @@ pub(crate) fn init_cookie_profile(data_dir: &std::path::Path, persist_cookies: b
 pub(crate) fn set_cookie_persistence_enabled(data_dir: &std::path::Path, persist_cookies: bool) -> Option<String> {
     let test_hooks = std::env::var("HIWAVE_TEST_HOOKS").ok();
     let test_sidebar = std::env::var("HIWAVE_TEST_SIDEBAR").ok();
-    let notice = apply_site_storage(data_dir, persist_cookies);
+    if !persist_cookies {
+        PROFILE_WAIT.end();
+    }
+    let notice = PROFILE_WAIT.in_order(|| apply_site_storage(data_dir, persist_cookies));
     if persist_cookies {
         if attaches_cookie_profile(true) {
             let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
@@ -731,20 +701,24 @@ pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), Stri
     result
 }
 
-/// Before the process exits: write what is pending and close the cookie file, so that a HiWave
-/// started right away finds it free. Bounded to [`COOKIE_FLUSH_TIMEOUT`]. The second call, on
-/// `Event::LoopDestroyed` after the main window's `CloseRequested`, finds nothing left to do.
+/// How long exit waits for the site data: its writer may take 2 s, and a wait may just be opening it.
+#[cfg(not(test))]
+const SITE_DATA_CLOSE: Duration = Duration::from_secs(3);
+
+/// Before the process exits: write what is pending and close the files, so that a HiWave
+/// started right away finds them free. Bounded to [`SITE_DATA_CLOSE`] and [`COOKIE_FLUSH_TIMEOUT`].
+/// The second call, on `Event::LoopDestroyed` after the main window's `CloseRequested`, finds
+/// nothing left to do, unless the first ran out of time: then it waits once more.
 #[cfg(not(test))]
 pub(crate) fn close_profile_on_exit() {
-    // Closed, not only flushed: a quick restart then gets the file at once.
-    if !rustkit_engine::close_site_storage() {
+    PROFILE_WAIT.end();
+    // Closed, not only flushed: a quick restart then gets the file at once. Before the cookies' file: who waits for
+    // that one takes both.
+    let closed = crate::profile_wait::within(SITE_DATA_CLOSE, || PROFILE_WAIT.in_order(rustkit_engine::close_site_storage));
+    if closed != Some(true) {
         warn!("site storage: localStorage writes did not finish before exit");
     }
-    let profile = {
-        let mut slot = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner());
-        stop_cookie_wait();
-        slot.take()
-    };
+    let profile = cookie_profile_slot().lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(profile) = profile {
         if !profile.close(COOKIE_FLUSH_TIMEOUT) {
             warn!("profile: the cookie file did not close cleanly before exit");
@@ -777,7 +751,7 @@ pub(crate) fn clear_saved_cookies(_data_dir: &std::path::Path) -> Result<(), Str
 pub(crate) fn close_profile_on_exit() {}
 
 #[cfg(test)]
-pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) + Send + 'static, _freed: impl FnOnce() + Send + 'static) {
+pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) + Send + 'static, _freed: impl FnOnce(bool) + Send + 'static) {
     then(true);
 }
 

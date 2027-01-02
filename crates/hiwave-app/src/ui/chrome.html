@@ -6499,13 +6499,15 @@
             },
 
             // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
-            // ('free').
+            // ('free', or 'lost' when they cannot be used).
             showCookieNotice: function(what) {
                 const bar = document.getElementById('cookieNotice');
-                if (!bar || (what !== 'held' && what !== 'free')) return;
-                document.getElementById('cookieNoticeText').textContent = what === 'held'
-                    ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
-                    : 'Your saved cookies are back. Reload a page to be signed in there.';
+                if (!bar || !['held', 'free', 'lost'].includes(what)) return;
+                document.getElementById('cookieNoticeText').textContent = {
+                    held: 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.',
+                    free: 'Your saved cookies are back. Reload a page to be signed in there; restart HiWave to have all saved site data again.',
+                    lost: 'Your saved cookies could not be opened. You may look signed out here, and new sign-ins are not saved until HiWave restarts.'
+                }[what];
                 if (bar.classList.contains('hidden')) {
                     bar.classList.remove('hidden');
                     expandChromePanel();

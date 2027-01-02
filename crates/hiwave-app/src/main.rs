@@ -49,6 +49,8 @@ const LOAD_WAKE: std::time::Duration = std::time::Duration::from_millis(1);
 static LIVE_WAKE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 mod ipc;
+#[cfg(target_os = "macos")]
+mod profile_wait;
 mod state;
 mod webview;
 mod window_stall;
@@ -244,7 +246,8 @@ enum UserEvent {
     Navigate(String, NavInitiator),
     /// COOKIE-LOCK: the restored tab's page, once the saved cookies are ready or the wait is over.
     RestoreFirstPage(String),
-    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
+    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over, "lost" when
+    /// it is free and cannot be used.
     SavedCookies(&'static str),
     /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
     /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
@@ -959,6 +962,18 @@ fn rustkit_chrome_html() -> String {
         }
         None => html,
     }
+}
+
+/// What Settings says of site data that could not be cleared. `waits`: this run takes the saved files over when another
+/// window lets go of them, and clears them first then.
+fn site_data_not_cleared(error: &str, waits: bool) -> String {
+    let later = waits && error.contains("another HiWave window");
+    let when = if later {
+        "; it will be cleared, with everything saved there until then, when that window closes, if this one is still open"
+    } else {
+        ""
+    };
+    format!("site data ({error}{when})")
 }
 
 /// A document for a RustKit view: `JS_BRIDGE` (the WebKit views run it as
@@ -2969,6 +2984,20 @@ mod accessibility_journey_tests;
 mod inspector_page_tests;
 
 #[cfg(test)]
+mod site_data_not_cleared_tests {
+    use super::site_data_not_cleared;
+
+    #[test]
+    fn a_clear_that_will_be_done_later_says_when() {
+        let taken = "another HiWave window is using the saved site data";
+        assert_eq!(site_data_not_cleared(taken, false), format!("site data ({taken})"));
+        let later = "it will be cleared, with everything saved there until then, when that window closes, if this one is still open";
+        assert_eq!(site_data_not_cleared(taken, true), format!("site data ({taken}; {later})"));
+        assert_eq!(site_data_not_cleared("disk full", true), "site data (disk full)");
+    }
+}
+
+#[cfg(test)]
 mod page_visibility_tests {
     use super::window_shows_pages;
 
@@ -4144,8 +4173,8 @@ fn main() {
                     let _ = first.send_event(UserEvent::RestoreFirstPage(url));
                 }
             },
-            move || {
-                let _ = later.send_event(UserEvent::SavedCookies("free"));
+            move |usable| {
+                let _ = later.send_event(UserEvent::SavedCookies(if usable { "free" } else { "lost" }));
             },
         );
         info!("Content WebView created (RustKit)");
@@ -6141,7 +6170,11 @@ fn main() {
                                 Ok(()) => cleared.push("site data".into()),
                                 Err(error) => {
                                     warn!(%error, "site storage: clearing site data failed");
-                                    failed.push(format!("site data ({error})"));
+                                    #[cfg(all(target_os = "macos", not(test)))]
+                                    let waits = webview_rustkit::waits_for_site_data();
+                                    #[cfg(any(not(target_os = "macos"), test))]
+                                    let waits = false;
+                                    failed.push(site_data_not_cleared(&error, waits));
                                 }
                             }
                         }

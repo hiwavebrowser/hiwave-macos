@@ -48,6 +48,9 @@ struct Items {
     whole: bool,
     /// `localStorage`: what was taken out while the file was out of reach.
     gone: Gone,
+    /// `localStorage` that is in memory only, as the file could not be read: the keys whose values the file has from
+    /// this run all the same. They follow the area.
+    written: HashSet<String>,
 }
 
 /// What a page took out of an area while its file was out of reach: taken out of the file once that is there.
@@ -223,6 +226,11 @@ impl Store {
     /// unless the file is known not to have it.
     fn remove_saved(&mut self, partition: &Partition, key: &str, had: bool) {
         let out_of_reach = self.replacing || self.unreachable.is_some();
+        if let (Some(disk), Some(area)) = (&self.disk, self.local.get_mut(partition)) {
+            if area.written.contains(key) {
+                return disk.remove(partition, key);
+            }
+        }
         let disk = disk_for(self, Area::Local, partition);
         let Some(area) = self.local.get_mut(partition) else { return };
         match disk {
@@ -235,6 +243,9 @@ impl Store {
     /// [`Self::remove_saved`] for all of the area.
     fn clear_saved(&mut self, partition: &Partition, had: bool) {
         let out_of_reach = self.replacing || self.unreachable.is_some();
+        if let (Some(disk), Some(area)) = (&self.disk, self.local.get_mut(partition)) {
+            area.written.iter().for_each(|key| disk.remove(partition, key));
+        }
         let disk = disk_for(self, Area::Local, partition);
         let Some(area) = self.local.get_mut(partition) else { return };
         match disk {
@@ -543,7 +554,9 @@ fn call_in(
             let added = old.is_none() && area_items.whole;
             let new = area_items.values.get(key).cloned();
             let changed = old.as_deref() != Some(value);
-            if let (Some(disk), Some(new)) = (disk_for(s, area, origin), &new) {
+            let written = area_items.written.contains(key);
+            let disk = disk_for(s, area, origin).or_else(|| s.disk.clone().filter(|_| written));
+            if let (Some(disk), Some(new)) = (disk, &new) {
                 // After a write that failed the file may lack what the area has.
                 if changed || !disk.healthy() {
                     disk.set(origin, key, new, added);
@@ -579,7 +592,7 @@ fn call_in(
         "clear" => {
             let area_items = items(s, area, tab, origin);
             let had = !area_items.order.is_empty();
-            *area_items = Items { whole: area_items.whole, ..Items::default() };
+            *area_items = Items { whole: area_items.whole, written: std::mem::take(&mut area_items.written), ..Items::default() };
             if area == Area::Local {
                 s.clear_saved(origin, had);
             }
@@ -692,7 +705,7 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
         lock(shared).clear_first = false;
     }
     // Read outside the lock, as `ensure_loaded` does, until no area came into use meanwhile.
-    let mut saved = HashMap::new();
+    let (mut saved, mut failed) = (HashMap::new(), false);
     let mut guard = loop {
         let s = lock(shared);
         let unread: Vec<Partition> = s.local.keys().filter(|partition| !saved.contains_key(*partition)).cloned().collect();
@@ -701,13 +714,16 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
         }
         drop(s);
         for partition in unread {
-            let rows = file.load(&partition);
+            // After one that failed no more are tried, as in `ensure_loaded`: each can take as long as a read may.
+            let rows = if failed { Err("an earlier read failed".to_string()) } else { file.load(&partition) };
+            failed |= rows.is_err();
             saved.insert(partition, rows);
         }
     };
     let s = &mut *guard;
     for (partition, rows) in saved {
         let Some(area) = s.local.get_mut(&partition) else { continue };
+        area.written.clear();
         let gone = std::mem::take(&mut area.gone);
         if gone.all {
             file.clear(&partition);
@@ -719,6 +735,11 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
             Err(error) => {
                 tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
                 area.whole = false;
+                // What was taken out and then set again is the page's own: the file gets the new value.
+                for key in area.order.iter().filter(|key| gone.keys.contains(*key)) {
+                    file.set(&partition, key, &area.values[key], false);
+                    area.written.insert(key.clone());
+                }
                 s.memory_only.insert(partition);
                 continue;
             }
@@ -885,6 +906,7 @@ mod tests {
         /// Held by the test while a read should block.
         gate: Mutex<()>,
         reading: AtomicBool,
+        reads: AtomicU64,
         changes: Mutex<Vec<String>>,
         /// The store this disk backs, to check a clear is queued while it is locked.
         store: Mutex<std::sync::Weak<Mutex<Store>>>,
@@ -894,6 +916,7 @@ mod tests {
     impl Disk for FakeDisk {
         fn load(&self, _: &Partition) -> Result<Vec<(String, String)>, String> {
             self.reading.store(true, Ordering::SeqCst);
+            self.reads.fetch_add(1, Ordering::SeqCst);
             drop(self.gate.lock().unwrap());
             if self.fail_reads {
                 return Err("read timed out".into());
@@ -1296,9 +1319,23 @@ mod tests {
         let shared = Mutex::new(Store { replacing: true, ..Default::default() });
         set_in(&shared, &sites[0], "l", "1");
         op(&shared, Area::Local, &sites[0], "remove", Some("k"), None);
+        set_in(&shared, &sites[0], "k", "new");
         let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
         take_over(&shared, file.clone(), None).unwrap();
-        assert_eq!(*file.changes.lock().unwrap(), ["remove k"]);
+        assert_eq!(*file.changes.lock().unwrap(), ["remove k", "set k=new"], "and not `l`, which the file may have too");
+        // That key goes on following the area, and only that one.
+        let told = |does: &str, key: Option<&str>, value: Option<&str>| {
+            file.changes.lock().unwrap().clear();
+            op(&shared, Area::Local, &sites[0], does, key, value);
+            file.changes.lock().unwrap().clone()
+        };
+        assert_eq!(told("set", Some("k"), Some("newer")), ["set k=newer"]);
+        assert_eq!(told("set", Some("l"), Some("2")), [""; 0]);
+        assert_eq!(told("remove", Some("l"), None), [""; 0]);
+        assert_eq!(told("remove", Some("k"), None), ["remove k"]);
+        assert_eq!(told("set", Some("k"), Some("3")), ["set k=3"]);
+        assert_eq!(told("clear", None, None), ["remove k"]);
+        assert_eq!(told("set", Some("k"), Some("4")), ["set k=4"]);
 
         let shared = Mutex::new(Store { replacing: true, ..Default::default() });
         op(&shared, Area::Local, &sites[1], "clear", None, None);
@@ -1306,6 +1343,18 @@ mod tests {
         let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
         take_over(&shared, file.clone(), None).unwrap();
         assert_eq!(*file.changes.lock().unwrap(), ["clear", "set l=1"], "a cleared area needs no reading");
+    }
+
+    /// A disk that does not answer costs a takeover one read, not one for each area.
+    #[test]
+    fn a_takeover_gives_up_reading_after_one_failure() {
+        let shared = Mutex::new(Store { replacing: true, ..Default::default() });
+        for n in 0..5 {
+            op(&shared, Area::Local, &p(&format!("https://{n}.test"), "https://x.test"), "length", None, None);
+        }
+        let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
+        take_over(&shared, file.clone(), None).unwrap();
+        assert_eq!((file.reads.load(Ordering::SeqCst), lock(&shared).memory_only.len()), (1, 5));
     }
 
     /// A key taken out while the file is being closed is taken out of it when it is opened again.
