@@ -17,7 +17,8 @@
 
 use super::SelectorMatcher;
 use crate::has_reach::{PlainArgument, Reached, Turn};
-use rustkit_bindings::{MutationKind, MutationLog, MutationRecord};
+use crate::kept_records::is_connected;
+use rustkit_bindings::{Gap, MutationKind, MutationLog, MutationRecord};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,8 @@ pub(crate) struct InvalidationIndex {
     pub(crate) var_uses: std::rc::Rc<crate::style_paint_check::VarUses>,
     /// IDLE-RELAYOUT F3: some rule names `:defined` (a text test: any mention counts).
     pub(crate) defined: bool,
+    /// Some rule reads `:default` or `:indeterminate` where a control's answer depends on the others of its form.
+    pub(crate) form_groups: bool,
     /// Lowercased pseudo-class names, without the colon.
     pub(crate) pseudos: HashMap<String, u8>,
     /// Some rule reads position among siblings: a structural pseudo-class
@@ -330,6 +333,7 @@ impl InvalidationIndex {
         self.empty_any |= part.empty_any;
         self.layout_classes.extend(part.layout_classes.iter().cloned());
         self.defined |= part.defined;
+        self.form_groups |= part.form_groups;
         self.style_tests_unsure |= part.style_tests_unsure;
         self.style_tests.extend(part.style_tests.iter().cloned());
         // `var_uses` is not merged: it follows declarations, which a part (keyed on selectors)
@@ -581,6 +585,8 @@ impl InvalidationIndex {
                         // `:lang(en)`, `:dir(rtl)`, `:nth-of-type(2n)`: the
                         // argument is no selector.
                         _ => {
+                            self.form_groups |= matches!(name.as_str(), "default" | "indeterminate")
+                                && !crate::form_groups::answers_for_itself(compound);
                             self.in_has_argument(at, ':', &name);
                             *self.pseudos.entry(name).or_default() |= flags;
                         }
@@ -792,10 +798,26 @@ pub(crate) struct DirtySet {
     root_at: Option<(usize, &'static str, Option<&'static str>)>,
     /// The child-list path `child_list` is placing marks for.
     path: Option<&'static str>,
+    /// The nodes marked for nothing but children that came or went, and which (`Written::lists`).
+    lists: HashMap<usize, Vec<usize>>,
+    named_forms: crate::form_groups::NamedForms,
 }
 
 /// Past this many dirty nodes the set stops growing and is full.
 const MAX_DIRTY_NODES: usize = 1 << 16;
+
+/// A write for the log: its kind, and the attribute or which way a child list changed. Never a value.
+pub(crate) fn write_name(record: &MutationRecord) -> String {
+    let what = record.attr.as_deref().map(crate::forced_read_log::known_attribute).unwrap_or(match record.kind {
+        MutationKind::Style => "style",
+        // All children replaced (`textContent`, `innerHTML`), one that left, or one that came.
+        MutationKind::ChildList if record.child.is_none() => "all",
+        MutationKind::ChildList if record.gap.is_some() => "left",
+        MutationKind::ChildList => "came",
+        _ => "-",
+    });
+    format!("{}:{what}", format!("{:?}", record.kind).to_ascii_lowercase())
+}
 
 impl DirtySet {
     /// A set that covers everything, for `reason`.
@@ -809,6 +831,27 @@ impl DirtySet {
             at: 0,
             root_at: None,
             path: None,
+            lists: HashMap::new(),
+            named_forms: Default::default(),
+        }
+    }
+
+    /// What a build over the kept box tree builds again for this set. `lists`: children may come into their parents' boxes
+    /// one by one and leave them so (not where a tree keeps the numbers of a full build).
+    pub(crate) fn written(&self, lists: bool) -> crate::splice_lists::Written {
+        let mut nodes: Vec<usize> = self.nodes.keys().copied().collect();
+        nodes.sort_unstable();
+        crate::splice_lists::Written { nodes, lists: if lists { self.lists.clone() } else { HashMap::new() } }
+    }
+
+    /// Marks `parent` for the element `child` that came or went (`None`: anything else under it).
+    fn mark_list(&mut self, parent: &Rc<Node>, child: Option<&Rc<Node>>) {
+        let raw = parent.id.raw();
+        let list = self.lists.remove(&raw).or_else(|| (!self.nodes.contains_key(&raw)).then(Vec::new));
+        self.mark(parent, BOX | LAYOUT);
+        if let (Some(mut list), Some(child)) = (list, child.filter(|c| c.is_element())) {
+            list.push(child.id.raw());
+            self.lists.insert(raw, list);
         }
     }
 
@@ -868,6 +911,7 @@ impl DirtySet {
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits;
         self.undeclared.insert(node.id.raw());
+        self.lists.remove(&node.id.raw());
     }
 
     /// C2X-ROOT-CLASS-PAINT: [`DirtySet::mark`] for a change the sheets say is paint only, the
@@ -881,6 +925,7 @@ impl DirtySet {
             return;
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits | STYLE | PAINT | PAINT_DECLARED;
+        self.lists.remove(&node.id.raw());
     }
 
     /// [`DirtySet::apply`] for a paint-only class (`flags` without `ANYWHERE` or `IN_HAS`).
@@ -1127,6 +1172,10 @@ impl DirtySet {
                     };
                     set.mark(&node, bits);
                     set.apply(index, &node, index.attribute_state_flags(None));
+                    let radio = || node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio"));
+                    if index.form_groups && radio() {
+                        set.set_full("form_group");
+                    }
                     // An option's selectedness is drawn by its select (the
                     // label a drop-down shows, the rows a list box marks):
                     // the select's box is built again.
@@ -1155,9 +1204,7 @@ impl DirtySet {
         if let (Some("root_or_body"), Some((at, tag, path))) = (set.full, set.root_at) {
             set.full_path = path;
             let record = &log.records[at];
-            let kind = format!("{:?}", record.kind).to_ascii_lowercase();
-            let attr = record.attr.as_deref().unwrap_or(if record.kind == MutationKind::Style { "style" } else { "-" });
-            set.root_write = Some(format!("{tag}:{kind}:{}", crate::forced_read_log::known_attribute(attr)));
+            set.root_write = Some(format!("{tag}:{}", write_name(record)));
         }
         set
     }
@@ -1207,6 +1254,9 @@ impl DirtySet {
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
                     self.apply_token(index, node, read(&index.ids, id), Some(('#', id)), Some(turn));
+                    if index.form_groups && self.named_forms.names(document, id) {
+                        self.set_full("form_group");
+                    }
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
@@ -1216,11 +1266,28 @@ impl DirtySet {
                 // A presentational hint, a UA rule (`[hidden]`, `<details
                 // open>`) or a state pseudo-class that reads this name (`state_reads`).
                 self.mark(node, STYLE | BOX);
+                self.beside_attribute(index, node, &name);
                 self.apply(index, node, index.attribute_state_flags(Some(name.as_str())));
                 if matches!(name.as_str(), "lang" | "dir") {
                     self.mark(node, SUBTREE_STYLE);
                 }
             }
+        }
+    }
+
+    /// What a write of attribute `name` on `node` changes of other elements with no selector between them: a
+    /// `<source>` gives its `<picture>`'s image its size, and a control can be its form's default button or in
+    /// a group of radio buttons.
+    fn beside_attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str) {
+        if is_tag(node, "source") {
+            for image in node.parent().iter().flat_map(|p| p.children()).filter(|c| is_tag(c, "img")) {
+                self.mark(&image, STYLE | BOX);
+            }
+        } else if index.form_groups
+            && matches!(name, "type" | "name" | "form" | "checked")
+            && crate::form_groups::is_grouped(node)
+        {
+            self.set_full("form_group");
         }
     }
 
@@ -1265,7 +1332,11 @@ impl DirtySet {
             self.set_full("sheet");
             return;
         }
-        self.mark(parent, BOX | LAYOUT);
+        if index.form_groups && (replaced || subtree.iter().any(|n| self.named_forms.change_with(document, n))) {
+            self.set_full("form_group");
+            return;
+        }
+        self.mark_list(parent, child.as_ref());
         self.path = replaced.then_some("c");
         if replaced && matches!(parent.tag_name(), Some("body")) {
             // Every child is new, so each is restyled on its own: a SUBTREE_STYLE mark on body is
@@ -1417,18 +1488,8 @@ fn contains_sheet_owner(node: &Rc<Node>) -> bool {
     is_sheet_owner(node) || node.children().iter().any(contains_sheet_owner)
 }
 
-fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
-    let mut at = node.clone();
-    loop {
-        if Rc::ptr_eq(&at, document.root()) {
-            return true;
-        }
-        // A shadow tree is in the document through its host.
-        match at.parent().or_else(|| at.shadow_host()) {
-            Some(parent) => at = parent,
-            None => return false,
-        }
-    }
+fn is_tag(node: &Rc<Node>, tag: &str) -> bool {
+    node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(tag))
 }
 
 /// Whether the attribute selector `test` (the text inside `[...]`) passes on a `style` attribute

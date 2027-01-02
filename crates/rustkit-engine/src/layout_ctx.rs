@@ -347,6 +347,12 @@ impl LayoutCtx {
         anims.captured.get(&node).map(|c| c.cascaded.clone())
     }
 
+    /// What the animations of `node` laid over its cascaded style in this build (`Captured::laid_over`).
+    pub(crate) fn laid_over(&self, node: usize) -> u64 {
+        let lay = self.building.borrow().as_ref().and_then(|view| view.lay.clone());
+        lay.and_then(|lay| lay.animations.borrow().captured.get(&node).map(|c| c.laid_over())).unwrap_or(0)
+    }
+
     /// Script's animated-style entries for one element (Web Animations),
     /// composed on `style` in order.
     fn apply_script_layer(&self, style: &mut crate::ComputedStyle, entries: Option<&[(String, String, String)]>) {
@@ -789,31 +795,70 @@ pub(crate) struct ViewLayout {
     /// change only paint (`want_script_unlaid`), so a relayout for such writes builds only the
     /// written elements and compares them with their boxes here; patched along with the laid-out
     /// tree. `None` after any full build that was not asked to keep it.
+    ///
+    /// A build of a part takes every other box from here, so each thing a box's style depends on beside the writes to
+    /// its element needs a check that finds what is out of date. Two paths put boxes here and lay nothing out: (1)
+    /// `repaint_script_restyled` puts in the written elements' boxes, (2) `repaint_declared_paint` a whole new tree, with
+    /// new notes of all that is listed. After any other relayout the tree is a new one or none, but for the pointer's
+    /// restyle and an animation's frame, which leave it as it is.
+    ///
+    /// The test behind each is the one that goes red without the check. SWITCHED is
+    /// `kept_pointer_tests::without_any_one_check_a_page_comes_out_wrong`, which turns off one check at a time.
+    ///
+    /// - Animations and transitions: `script_unlaid_animated`, which (1) adds to (`note_kept_moving`). SWITCHED, and
+    ///   `kept_animation_tests::an_ended_animation_does_not_come_back_with_the_next_write` for (1).
+    /// - Hover, active and focus chains, what controls hold, the viewport: `script_unlaid_around`, compared by each build
+    ///   of a part. SWITCHED. What (1) puts in while they differ is built again (`kept_records::note_patched`): SWITCHED
+    ///   and `kept_pointer_tests::a_state_that_came_and_went_leaves_nothing_in_the_kept_tree`.
+    /// - The sheets, web fonts, the page's url, a video's size: `script_unlaid_around` too. No test shows a page that needs
+    ///   these.
+    /// - The zoom: the page is built whole at once, which `kept_records::outdated` asserts.
+    /// - Images: `script_unlaid_images`, a count that only grows, so a tree from before an image never passes for a
+    ///   present one, with boxes of (1) in it or not.
+    ///   `retained_style_tests::an_image_that_arrived_since_the_kept_build_is_not_spliced_stale`.
+    /// - An svg's moving paint: `script_unlaid_svg_moved`. No test shows a page that needs it: each build of a part also
+    ///   compares the markup that was drawn. That is for `use`, `url(#…)` and inherited paint: `kept_elsewhere_tests`, the
+    ///   pages with svgs.
+    /// - Form groups (`:default`, `:indeterminate`): the write makes the set of writes `full`, and the page is built whole.
+    ///   `kept_elsewhere_tests`, the pages with forms and radio buttons. Sheets in the page and `define()` under a `:defined`
+    ///   rule do the same: the pages "a rule in a sheet" and "an adopted sheet", and
+    ///   `script_restyle_tests::a_definition_a_defined_rule_reads_paints_as_the_full_rebuild`.
+    /// - Container sizes: they change in a layout only, and another pass follows where that changes an answer. Where the
+    ///   cap stops it, `script_unlaid_unsettled`, and the page is built whole:
+    ///   `kept_floats_tests::a_tree_whose_containers_had_not_settled_is_not_kept`. A float beside a container:
+    ///   `container_facts`, asked before each build of a part and after it. SWITCHED.
+    /// - The root's font size and properties: a write to the root is built whole or by (2). `root_class_paint_tests` for (2).
+    /// - Counters are numbered again over the whole tree: `kept_elsewhere_tests`, the pages with counters. Scrollbar marks go
+    ///   on the copy that is laid out.
+    /// - `:target`, `:visited`, `:fullscreen`, `:modal`, `:popover-open`, `:autofill`, `:user-valid`, `:playing` match
+    ///   nothing, `:paused` every media element. One that gets a state belongs into `Surroundings`.
     pub(crate) script_unlaid: RefCell<Option<rustkit_layout::LayoutBox>>,
     pub(crate) want_script_unlaid: Cell<bool>,
     /// TREE-REUSE (PR 3): the elements this relayout's script writes reached, when its build may
-    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
-    /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
-    pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
-    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
-    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
-    pub(crate) splice_identity: RefCell<Vec<usize>>,
-    /// A transition or animation was moving when the kept tree (`script_unlaid`) was built, so
-    /// boxes no later write reaches may hold a value it has moved on from, or that went when it
-    /// ended: the kept tree is not spliced into (#1247 R1 item 2).
-    pub(crate) script_unlaid_animated: Cell<bool>,
-    /// The script animation layer's generation (`animated.generation`) when the kept tree was
-    /// built. Script animations (`element.animate`) are applied in the build from that layer and
-    /// can start, move or fill in paint-only frames no build sees; when the layer has been written
-    /// since, the kept tree is not spliced into (#1247 delta R1).
-    pub(crate) script_unlaid_generation: Cell<u64>,
+    /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it,
+    /// unless `RUSTKIT_RETAINED_STYLES` turns kept boxes off; the relayout's own build takes it).
+    pub(crate) splice_roots: RefCell<Option<crate::splice_lists::Written>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the writes for which this build's splice sets kept
+    /// boxes' identity selectors again (added to beside `splice_roots`, until a build keeps a tree).
+    pub(crate) splice_identity: RefCell<crate::splice_lists::IdentityWrites>,
+    /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
+    /// a value of that time. A splice builds them again, and those that animate at its own time. Also those whose boxes
+    /// a restyle without a layout put there in other surroundings than the tree's (`kept_records::note_patched`).
+    pub(crate) script_unlaid_animated: RefCell<Vec<usize>>,
+    /// An svg paint transition ran then. A splice cannot build that again.
+    pub(crate) script_unlaid_svg_moved: Cell<bool>,
     /// The image cache's generation (`ImageManager::cache_generation`) when the kept tree was built.
     /// An image that arrives later is laid out by its own relayout (`ImageLoaded`, a full build), but
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
-    /// Set while a forced layout saves a pre-layout tree for later edits. In
-    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
+    /// The layout of the kept tree stopped at the cap of container passes: the sizes it stored are not those the tree's
+    /// `@container` rules were answered with.
+    pub(crate) script_unlaid_unsettled: Cell<bool>,
+    /// What else the build of the kept tree read that no write is on record for.
+    pub(crate) script_unlaid_around: RefCell<Option<crate::forced_reuse::Surroundings>>,
+    /// Set while a forced layout saves a pre-layout tree for later edits. Unless
+    /// `RUSTKIT_RETAINED_STYLES` turns kept boxes off, that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.
@@ -828,6 +873,14 @@ pub(crate) struct ViewLayout {
     pub(crate) spare_paint: RefCell<Option<crate::background_patch::Spare>>,
     /// Element counts for a forced build, including boxes the parent drops.
     pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
+    /// What the kept tree (`script_unlaid`) became when it was laid out, while box trees are kept. The
+    /// next forced read takes it.
+    pub(crate) laid: RefCell<Option<crate::forced_reuse::Laid>>,
+    /// The forced build to come is for the size of one box, and then what it did.
+    pub(crate) resize: RefCell<Option<crate::forced_reuse::Resize>>,
+    pub(crate) resized: Cell<Option<crate::forced_reuse::Resized>>,
+    /// How much was on record of elements when what had left the document was last dropped (`kept_records`).
+    pub(crate) records_kept: Cell<usize>,
     /// A lone inline style measurement does not justify keeping a second tree.
     pub(crate) last_measured_style: Cell<Option<usize>>,
     /// Styles of ordinary elements from a published build, before layout edits them.
@@ -907,16 +960,47 @@ pub(crate) struct ViewLayout {
 }
 
 impl ViewLayout {
+    /// The elements that animate now: those with a transition or a CSS animation, and those script animates.
+    pub(crate) fn animated_now(&self) -> Vec<usize> {
+        let mut nodes: Vec<usize> =
+            self.animations.borrow().record_nodes().into_iter().map(|key| crate::animations::split_key(key).0).collect();
+        nodes.extend(self.animated.borrow().script.keys());
+        nodes
+    }
+
+    /// Adds elements whose boxes in the kept tree the next build of a part builds again.
+    pub(crate) fn build_again(&self, nodes: impl IntoIterator<Item = usize>) {
+        let mut again = self.script_unlaid_animated.borrow_mut();
+        again.extend(nodes);
+        again.sort_unstable();
+        again.dedup();
+    }
+
+    /// What animates now has a box in the kept tree with a value of its way: added to what a build of a part builds
+    /// again. For a path that puts boxes into the kept tree and is not `LayoutCtx::lay_out_document`.
+    pub(crate) fn note_kept_moving(&self) {
+        self.build_again(self.animated_now());
+        if self.animations.borrow().svg_moving() {
+            self.script_unlaid_svg_moved.set(true);
+        }
+    }
+
     /// A navigation committed: the script restyle path starts the new document afresh. No kept
     /// tree (its node ids were the old document's), no cooldown, and no run of misses (LPF3 R1).
     pub(crate) fn forget_script_restyle(&self) {
         self.root_styles.borrow_mut().take();
         self.script_unlaid.borrow_mut().take();
+        self.script_unlaid_around.borrow_mut().take();
         self.spare_paint.borrow_mut().take();
         self.background_patches.set(0);
         self.block_resizes.set(0);
         self.last_measured_style.set(None);
-        self.script_unlaid_animated.set(false);
+        self.laid.borrow_mut().take();
+        self.resize.borrow_mut().take();
+        self.resized.set(None);
+        self.records_kept.set(0);
+        self.script_unlaid_animated.borrow_mut().clear();
+        self.script_unlaid_svg_moved.set(false);
         self.forced_tree.borrow_mut().take();
         self.forced_laid.borrow_mut().take();
         self.answered_unverified.borrow_mut().take();
@@ -995,6 +1079,8 @@ impl LoadedImages {
 pub(crate) struct FailedImages {
     /// Absolute URLs.
     pub(crate) urls: std::collections::HashSet<String>,
+    /// How often `urls` changed: an `<img>` shows no older picture once its own failed (`LayoutCtx::image_generation`).
+    pub(crate) moves: u64,
     /// A failure arrived, or the document's images were looked over again,
     /// since `error` was last sent: the next live turn has events to send.
     pub(crate) due: bool,

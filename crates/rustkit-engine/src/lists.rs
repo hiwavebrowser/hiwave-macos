@@ -476,6 +476,13 @@ impl Numbering {
 /// is a layout.
 pub(crate) fn adopt_number(fresh: &mut LayoutBox, kept: &LayoutBox) {
     if let (Some(f), Some(k)) = (fresh.list_marker.as_deref_mut(), kept.list_marker.as_deref()) {
+        // Text of its own has no number, but for the counters it may print.
+        let own = |marker: &ListMarker| {
+            marker.style.as_ref().is_some_and(|s| s.content.is_some() && s.content_counters.is_none())
+        };
+        if own(f) || own(k) {
+            return;
+        }
         if let (MarkerKind::Text(shown), MarkerKind::Text(numbered)) = (&mut f.kind, &k.kind) {
             shown.clone_from(numbered);
         }
@@ -483,7 +490,10 @@ pub(crate) fn adopt_number(fresh: &mut LayoutBox, kept: &LayoutBox) {
     if fresh.style.content_counters.is_some() || fresh.inside_marker {
         for (f, k) in fresh.children.iter_mut().zip(&kept.children) {
             if let (BoxType::Text(shown), BoxType::Text(numbered)) = (&mut f.box_type, &k.box_type) {
-                shown.clone_from(numbered);
+                // Other edge spaces are of other neighbours: `number_tree` goes by those of `fresh` (`edged_as`).
+                if (shown.starts_with(' '), shown.ends_with(' ')) == (numbered.starts_with(' '), numbered.ends_with(' ')) {
+                    shown.clone_from(numbered);
+                }
             }
         }
     }

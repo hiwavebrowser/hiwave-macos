@@ -466,3 +466,30 @@ fn every_untracked_or_computed_style_gets_an_id_of_its_own() {
     assert_eq!(p_again, p, "a shared style keeps the id it was stored under");
     assert_eq!(style_share_tracked(|| ()).1, None, "no cascade, no id");
 }
+
+/// Two parents that the cascade gives one style are not alike while an animation or a transition moves one of them: a
+/// child takes what its own parent shows.
+#[test]
+fn the_child_of_an_animated_parent_lends_its_style_to_no_look_alike() {
+    let html = "<!doctype html><style>div{color:rgb(0,0,0)}.r{color:rgb(200,0,0)}.t{transition:color 100000s linear}</style>\
+        <section><div id=a><p>x <i>y</i></p></div><div id=b><p>x <i>y</i></p></div></section>\
+        <section><div id=c class=t><p>x <i>y</i></p></div><div id=d class='t r'><p>x <i>y</i></p></div></section>";
+    let ask = "['a', 'b', 'c', 'd'].map(function (id) { return [].map.call(document.getElementById(id).querySelectorAll('*'), \
+        function (e) { return getComputedStyle(e).color; }).join(); }).join(' ')";
+    for moved in ["a", "b"] {
+        let (mut engine, view) = engine_with_page(html);
+        let script = format!("{moved}.animate([{{color:'rgb(0,0,255)'}},{{color:'rgb(0,0,255)'}}], {{duration:1e8}}); c.className = 't r'; {ask}");
+        let found = engine.execute_script(view, &script).expect("script");
+        let still = |id: &str| if id == moved { "rgb(0, 0, 255)" } else { "rgb(0, 0, 0)" };
+        let pair = |colour: &str| format!("{colour},{colour}");
+        let want = [pair(still("a")), pair(still("b")), pair("rgb(0, 0, 0)"), pair("rgb(200, 0, 0)")].join(" ");
+        assert!(found.contains(&want), "{moved} moves: {found}, not {want}");
+    }
+}
+
+fn engine_with_page(html: &str) -> (Engine, EngineViewId) {
+    let mut engine = engine();
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    engine.load_html(view, html).expect("load");
+    (engine, view)
+}

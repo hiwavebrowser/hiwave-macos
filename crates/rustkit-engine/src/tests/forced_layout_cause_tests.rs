@@ -425,6 +425,8 @@ fn number(line: &str, key: &str) -> Option<f64> {
 /// against a time.
 #[test]
 fn a_forced_reads_line_carries_the_builds_cost_and_its_element_count() {
+    // Whole builds: with kept boxes the count is of the written elements alone.
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
     let more: String = (0..10).map(|i| format!("<div class=x>{i}</div>")).collect();
     let bigger = PAGE.replace("</body>", &format!("{more}</body>"));
     let mut elements = Vec::new();
@@ -463,6 +465,7 @@ fn a_forced_reads_line_carries_the_builds_cost_and_its_element_count() {
         let layout = number(&summary[0], "forced_layout_ms").unwrap_or_else(|| panic!("no forced_layout_ms: {}", summary[0]));
         assert!(build > 0.0 && forced + 0.1 >= build + layout, "{}", summary[0]);
     }
+    set_retained_styles_for_test(None);
     // Ten more elements in the page are ten more in the count.
     assert!(elements[0] >= 2.0, "{elements:?}");
     assert_eq!(elements[1] - elements[0], 10.0, "{elements:?}");

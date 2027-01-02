@@ -45,7 +45,7 @@ impl Engine {
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;
         let mut dirty = None;
-        let mut identity = Vec::new();
+        let mut identity = Default::default();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
                 view.restyle_only = view.pointer_restyle && view.relayout_pending.is_empty();
@@ -178,7 +178,8 @@ impl Engine {
                             && view.lay.forced_splice_stamp.borrow().is_some();
                         let idle = if measured { 0 } else { view.lay.script_idle.get().saturating_add(1) };
                         view.lay.script_idle.set(idle);
-                        if idle >= SCRIPT_RESTYLE_IDLE {
+                        // With kept box trees every relayout may build from it.
+                        if idle >= SCRIPT_RESTYLE_IDLE && !retained_styles_mode().keeps_boxes() {
                             view.lay.want_script_unlaid.set(false);
                             view.lay.script_unlaid.borrow_mut().take();
                             view.lay.forced_splice_stamp.borrow_mut().take();
@@ -204,37 +205,14 @@ impl Engine {
             }
             let trusted = retained && STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.key.is_some()));
             *view.lay.splice_roots.borrow_mut() = match (boxes && trusted, dirty.as_ref()) {
-                (true, Some(dirty)) if !dirty.nodes.is_empty() => {
-                    let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
-                }
+                (true, Some(dirty)) if !dirty.nodes.is_empty() => Some(dirty.written(true)),
                 _ => None,
             };
-            // MM-COUNT-CHANGE-FRAMES: with the retained styles off, writes that change style and
-            // paint only (the ones the short path takes) may still build just the written elements
-            // and splice them into the kept box tree, so a box that comes or goes (a tile shown
-            // with `display`) does not restyle every element of the page.
-            // A sheet that names `:indeterminate` or `:default` makes one control's write restyle
-            // its radio group and form, which the written elements alone do not say.
-            let form_state = view.lay.rule_reads.borrow().as_ref().is_some_and(|index| {
-                let pseudos = &index.reads.invalidation.pseudos;
-                pseudos.contains_key("indeterminate") || pseudos.contains_key("default")
-            });
-            if !boxes && !form_state && script_restyle_enabled() && script_splice_mode() != ScriptSplice::Off {
-                if let Ok((roots, false)) = script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
-                    *view.lay.splice_roots.borrow_mut() = Some(roots);
-                    view.lay.want_script_unlaid.set(true);
-                    SCRIPT_SPLICE_ACTIVE.with(|a| a.set(true));
-                }
-            }
-            *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
+            view.lay.splice_identity.borrow_mut().add(std::mem::take(&mut identity));
         }
         let layout_skipped = self.relayout_uncounted(id);
-        SCRIPT_SPLICE_ACTIVE.with(|a| a.set(false));
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
-            view.lay.splice_identity.borrow_mut().clear();
         }
         self.leave_retained_styles(id, retained);
         let mut script_walked = None;
@@ -472,6 +450,9 @@ impl Engine {
         };
         memo.in_build = None;
         if let Some(view) = self.views.get_mut(&id) {
+            if let Some(document) = view.document.as_deref() {
+                kept_records::drop_if_doubled(&view.lay, Some(&mut memo), document);
+            }
             view.retained_styles = Some(memo);
         }
     }
@@ -599,6 +580,8 @@ impl Engine {
                         retained_list = view.display_list.as_ref().filter(|list| list.patchable_paint()).cloned();
                     }
                     view.lay.forced_reuses.set(view.lay.forced_reuses.get() + 1);
+                    // The tree kept beside this one was named after the same writes.
+                    view.lay.splice_identity.borrow_mut().clear();
                     // As the build this stands for would have (`LayoutCtx::with_building`): the
                     // clock it was built at. Nothing animates, so nothing was captured.
                     let mut anims = view.lay.animations.borrow_mut();
@@ -625,6 +608,8 @@ impl Engine {
                         && forced_reuse::keeps_trees() && !document.has_shadow_roots()
                         && forced_reuse::animations_refuse(lay).is_none()
                 });
+                // The same for a tree kept with its boxes: what it was built from, and what it became.
+                let unsettled = retaining.as_deref().map(forced_reuse::unsettled);
                 let before = tracking.map(|lay| {
                     *lay.forced_numbering.borrow_mut() = Some(Default::default());
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
@@ -657,6 +642,10 @@ impl Engine {
                             stamp, spans: n.current, layout: Rc::downgrade(&built),
                         });
                     }
+                }
+                if let Some(lay) = retaining.as_deref().filter(|lay| unsettled == Some(forced_reuse::unsettled(lay))) {
+                    let stamp = || forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds);
+                    *lay.laid.borrow_mut() = forced_reuse::Laid::of(lay, &built, stamp);
                 }
                 drop(retain);
                 // Verify: the tree that would have been painted, against the full build.
@@ -1094,14 +1083,15 @@ impl Engine {
         // The topmost written elements, and the elements above them: the build walks down those
         // and builds only what is under a root.
         // A miss before the patch below leaves the kept tree as it was: put it back, for a build
-        // that splices into it (PR 3, `RUSTKIT_RETAINED_STYLES=boxes`). A full build replaces it.
-        let RestylePlan { roots, path, pending } = match restyle_plan(document, &written) {
+        // that splices into it (PR 3). A full build replaces it.
+        let RestylePlan { roots, path } = match restyle_plan(document, &written) {
             Ok(plan) => plan,
             Err(why) => {
                 *view.lay.script_unlaid.borrow_mut() = unlaid;
                 return miss(why);
             }
         };
+        let around = forced_reuse::Surroundings::take(&view.lay, &self.build_view(id));
         let started = std::time::Instant::now();
         let (found, walked) = {
             let _build_time = time_stage(Stage::Build);
@@ -1109,7 +1099,6 @@ impl Engine {
                 *build.borrow_mut() = Some(RestyleBuild {
                     path,
                     roots: roots.iter().copied().collect(),
-                    pending,
                     found: HashMap::new(),
                     dropped: Default::default(),
                     refused: None,
@@ -1237,6 +1226,11 @@ impl Engine {
                 }
             }
         }
+        // This build may have started a transition, and what it built of a moving element holds the value of now.
+        view.lay.note_kept_moving();
+        if unlaid.is_some() {
+            kept_records::note_patched(&view.lay, &boxed, &around);
+        }
         *view.lay.script_unlaid.borrow_mut() = unlaid;
         view.lay.script_last_cooldown.set(None);
         let patched = if colors.len() == boxed.len() {
@@ -1296,6 +1290,7 @@ impl Engine {
             }
         }
         let started = std::time::Instant::now();
+        let around = forced_reuse::Surroundings::take(&view.lay, &self.build_view(id));
         let fresh = {
             let _build_time = time_stage(Stage::Build);
             self.build_layout_for_view(id, document, external_stylesheets)
@@ -1339,12 +1334,16 @@ impl Engine {
             return miss("layout moved boxes");
         }
         copy_all_paint(Rc::make_mut(&mut laid), &fresh);
-        // Kept as `lay_out_document` keeps a build's tree: nothing animates (checked above).
+        // Kept as `lay_out_document` keeps a build's tree. Nothing animated before this build (checked above), which may
+        // have started transitions.
         if view.lay.want_script_unlaid.get() {
-            view.lay.script_unlaid_animated.set(false);
-            view.lay.script_unlaid_generation.set(view.lay.animated.borrow().generation);
+            view.lay.script_unlaid_animated.borrow_mut().clear();
+            view.lay.script_unlaid_svg_moved.set(false);
+            view.lay.note_kept_moving();
             view.lay.script_unlaid_images.set(images);
+            *view.lay.script_unlaid_around.borrow_mut() = Some(around);
             view.lay.script_unlaid_serial.set(view.lay.script_unlaid_serial.get() + 1);
+            view.lay.script_unlaid_unsettled.set(false);
             *view.lay.script_unlaid.borrow_mut() = Some(fresh);
         }
         laid.forget_hit_overflow();
@@ -1530,19 +1529,6 @@ impl Engine {
             }
             path.extend(above[root].iter().copied());
         }
-        // Each element on the path, with how many of its children lead to a
-        // root (or are one); `above[root]` runs from the root's parent up.
-        let mut pending: HashMap<usize, usize> = HashMap::new();
-        let mut steps = std::collections::HashSet::new();
-        for root in &roots {
-            let mut child = *root;
-            for parent in &above[root] {
-                if steps.insert((*parent, child)) {
-                    *pending.entry(*parent).or_insert(0) += 1;
-                }
-                child = *parent;
-            }
-        }
         let started = std::time::Instant::now();
         let mut built = Vec::with_capacity(2);
         let mut walked = 0;
@@ -1563,7 +1549,6 @@ impl Engine {
                 *build.borrow_mut() = Some(RestyleBuild {
                     path: path.clone(),
                     roots: roots.iter().copied().collect(),
-                    pending: pending.clone(),
                     found: HashMap::new(),
                     dropped: Default::default(),
                     refused: None,
@@ -1882,17 +1867,9 @@ impl Engine {
         Ok(true)
     }
 
-    /// Whether the node of raw id `raw` is in `document`'s tree.
+    /// Whether the node of raw id `raw` is in `document`'s tree, or in a shadow tree in it.
     pub(crate) fn node_connected(document: &Document, raw: usize) -> bool {
-        let Some(mut node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
-            return false;
-        };
-        loop {
-            match node.parent() {
-                Some(parent) => node = parent,
-                None => return matches!(node.node_type, NodeType::Document),
-            }
-        }
+        document.get_node(rustkit_dom::NodeId::new(raw)).is_some_and(|node| kept_records::is_connected(document, &node))
     }
 
     pub(crate) fn build_view(&self, id: EngineViewId) -> layout_ctx::BuildView {

@@ -394,11 +394,7 @@ impl Engine {
         // submitted: the writes reach the control states only at the turn's flush,
         // and the submission is built before it (NAV-FORMS).
         if let Some(bindings) = view.live_bindings() {
-            Self::apply_script_control_writes(
-                &mut view.lay.edit_states.borrow_mut(),
-                &mut view.lay.checked_states.borrow_mut(),
-                bindings,
-            );
+            Self::apply_script_control_writes(&view.lay, bindings, None);
         }
         let doc_url = view.url.clone()?;
         let base = view.base_url().unwrap_or_else(|| doc_url.clone());

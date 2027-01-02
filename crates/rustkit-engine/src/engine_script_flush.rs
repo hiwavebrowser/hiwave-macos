@@ -349,7 +349,7 @@ impl Engine {
             view.doc.title_stale = true;
         }
         Self::note_forced_layouts(id, &mut view.doc.relayout_stats, bindings);
-        Self::apply_script_control_writes(&mut view.doc.lay.edit_states.borrow_mut(), &mut view.doc.lay.checked_states.borrow_mut(), bindings);
+        Self::apply_script_control_writes(&view.doc.lay, bindings, Some(&log));
         let max = Self::script_scroll_clamp(view.doc.max_scroll_offset, dirty);
         let scrolled = Self::apply_script_scroll(&mut view.doc.scroll_offset, max, bindings);
         let element_scrolled = std::mem::take(&mut view.doc.lay.element_scrolls.borrow_mut().unpainted);
@@ -404,7 +404,7 @@ impl Engine {
             } else {
                 view.doc.pending_dirty = Some(set);
                 // Both sets describe this flush's log and must travel together.
-                view.doc.pending_identity = identity_roots(&log);
+                view.doc.pending_identity = splice_lists::IdentityWrites::of(&log);
                 // Only the relayout consuming these writes needs this flag.
                 view.doc.lay.scrolled_in_task.set(scrolled || element_scrolled);
             }
@@ -508,9 +508,9 @@ impl Engine {
     /// Script-set control values and checkedness, copied into the view's
     /// edit and checked state, which is what layout paints from.
     pub(crate) fn apply_script_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         bindings: &DomBindings,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
         let mut writes = rustkit_bindings::ControlWrites {
             values: bindings.take_value_writes(),
@@ -521,16 +521,21 @@ impl Engine {
             log_since: None,
             probe: Default::default(),
         };
-        Self::apply_control_writes(edit_states, checked_states, &mut writes);
+        Self::apply_control_writes(lay, &mut writes, log);
     }
 
     /// [`Engine::apply_script_control_writes`] of writes already taken,
-    /// which are drained.
+    /// which are drained. `log`: the writes the next build places.
     pub(crate) fn apply_control_writes(
-        edit_states: &mut std::collections::HashMap<usize, rustkit_dom::forms::TextEditState>,
-        checked_states: &mut std::collections::HashMap<usize, bool>,
+        lay: &layout_ctx::ViewLayout,
         writes: &mut rustkit_bindings::ControlWrites,
+        log: Option<&rustkit_bindings::MutationLog>,
     ) {
+        if writes.values.is_empty() && writes.checked.is_empty() {
+            return;
+        }
+        let recorded = forced_reuse::RecordedControls::of(lay, writes, log);
+        let (mut edit_states, mut checked_states) = (lay.edit_states.borrow_mut(), lay.checked_states.borrow_mut());
         // Script-set control values reach layout through edit state, the
         // same path typed text takes.
         for (raw, value) in writes.values.drain(..) {
@@ -553,6 +558,8 @@ impl Engine {
                 None => checked_states.remove(&raw),
             };
         }
+        drop((edit_states, checked_states));
+        recorded.written(lay);
     }
 
     /// The forced layouts of the script task that just settled: one log
@@ -685,11 +692,9 @@ impl Engine {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
                 built_since_publish.set(true);
-                Engine::apply_control_writes(
-                    &mut lay.edit_states.borrow_mut(),
-                    &mut lay.checked_states.borrow_mut(),
-                    writes,
-                );
+                let log = writes.log_since.take();
+                Engine::apply_control_writes(&lay, writes, log.as_ref());
+                writes.log_since = log;
                 lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
@@ -743,11 +748,9 @@ impl Engine {
             let baseline = AnimationBaseline::save(&lay);
             built_since_publish.set(true);
             let prepare = wgate::bucket(wgate::HoldBucket::Prepare);
-            Engine::apply_control_writes(
-                &mut lay.edit_states.borrow_mut(),
-                &mut lay.checked_states.borrow_mut(),
-                writes,
-            );
+            let log = writes.log_since.take();
+            Engine::apply_control_writes(&lay, writes, log.as_ref());
+            writes.log_since = log;
             lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
@@ -866,6 +869,7 @@ impl Engine {
                 false => String::new(),
             };
             if boxes || splice {
+                let laid = lay.laid.borrow_mut().take().filter(|laid| laid.serial == lay.script_unlaid_serial.get());
                 // FORCED-EMPTY-SET (#2968): writes the set places nowhere (a class no rule reads, a
                 // write inside a tree no build met) change nothing laid out. With no roots the
                 // splice's path was empty and its walk built every child of body: a full build
@@ -881,7 +885,8 @@ impl Engine {
                     let laid = lay.forced_laid.borrow().as_ref().and_then(|(forced, serial)| {
                         let kept = lay.script_unlaid.borrow().is_some()
                             && *serial == lay.script_unlaid_serial.get()
-                            && !lay.script_unlaid_animated.get()
+                            && lay.script_unlaid_animated.borrow().is_empty()
+                            && !lay.script_unlaid_svg_moved.get()
                             // The splice's own guards (`spliced_build`): what moves boxes no write
                             // reached. Script animations are in the stamp (`animated`).
                             && !lay.animations.borrow().running()
@@ -942,21 +947,24 @@ impl Engine {
                     }
                     if set.nodes.is_empty() {
                         // An empty set splices no root: the kept tree as it is, laid out again.
-                        return empty.then(Vec::new);
+                        return empty.then(splice_lists::Written::default);
                     }
                     if let Some(child) = append {
-                        return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
+                        return forced_reuse::append_is_local(&document, child, &set).then(|| splice_lists::Written { nodes: vec![child], ..Default::default() });
                     }
                     if let Some(node) = resize {
                         if set.nodes.len() != 1 || !set.nodes.contains_key(&node) {
                             return None;
                         }
                     }
-                    let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
-                    roots.sort_unstable();
-                    Some(roots)
+                    Some(set.written(boxes))
                 });
+                // Writes of one box's size alone: only that box may have to be laid out again.
+                if let (Some(&[node]), Some(log), Some(laid)) = (roots.as_ref().map(|w| w.nodes.as_slice()), &log, laid) {
+                    *lay.resize.borrow_mut() = forced_reuse::Resize::of(node, log, laid, &lctx, &lay, &document, &building, bounds);
+                }
                 *lay.splice_roots.borrow_mut() = roots;
+                lay.splice_identity.borrow_mut().add(log.as_ref().map(splice_lists::IdentityWrites::of).unwrap_or_default());
             }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
@@ -970,9 +978,11 @@ impl Engine {
             );
             drop(keep_tree);
             let numbering = lay.forced_numbering.borrow_mut().take();
-            let measured = numbering.as_ref().and_then(|n| n.measured);
+            lay.resize.borrow_mut().take();
+            let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
+            kept_records::drop_if_doubled(&lay, None, &document);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
             built.stamp_sticky((bounds.0 as f32, bounds.1 as f32));
@@ -1035,12 +1045,13 @@ impl Engine {
                         None
                     },
                 );
-                let unchanged_paint = numbering.as_ref().is_some_and(|n| n.unchanged_paint);
+                let unchanged_paint = resized.is_some_and(|r| r.unchanged_paint);
                 if let Some(numbers) = numbering.filter(|_| seed) {
                     *lay.forced_splice_stamp.borrow_mut() = Some(forced_reuse::SpliceBase {
                         stamp: stamp.clone(), spans: numbers.current, layout: Rc::downgrade(&built),
                     });
                 }
+                *lay.laid.borrow_mut() = forced_reuse::Laid::of(&lay, &built, || stamp.clone());
                 forced_reuse::ForcedTree { tree: built.clone(), stamp, max_scroll_y: max_scroll.1, unchanged_paint }
             });
             let stages = relayout_cause::stage_ms_so_far();
@@ -1058,7 +1069,7 @@ impl Engine {
             // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
             // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
             // of a full forced build: #2925); a full build's charge is its elements, as before.
-            let charged = if measured.is_some() {
+            let charged = if resized.is_some() {
                 u64::from(cost.elements)
             } else {
                 fn element_boxes(b: &LayoutBox) -> u64 {
@@ -1069,7 +1080,7 @@ impl Engine {
             };
             FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &after, &cost);
-            debug!(?id, ms = cost.took_ms, local_resize = measured.is_some(), "Forced layout");
+            debug!(?id, ms = cost.took_ms, local_resize = resized.is_some(), "Forced layout");
             // The geometry is built on the first read that needs it, as
             // `publish_geometry` does: a scrollTo after the write needs only
             // `max_scroll`. Each element's computed style is formatted on
@@ -1078,7 +1089,7 @@ impl Engine {
             let styled = lay.clone();
             let styles_of = built.clone();
             Some(rustkit_bindings::ForcedGeometry {
-                offset_size: measured.filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
+                offset_size: resized.map(|r| r.size).filter(|(node, _, _)| Some(*node) == writes.probe.read_node)
                     .or_else(|| body_offset_size(&built)),
                 source: Box::new(move || {
                     let _snapshot_time = time_stage(Stage::Snapshot);
@@ -1116,7 +1127,7 @@ impl Engine {
         let mut element_scrolled = false;
         if let Some(view) = self.views.get_mut(&id) {
             Self::note_forced_layouts(id, &mut view.relayout_stats, bindings);
-            Self::apply_script_control_writes(&mut view.lay.edit_states.borrow_mut(), &mut view.lay.checked_states.borrow_mut(), bindings);
+            Self::apply_script_control_writes(&view.lay, bindings, Some(&log));
             let max = Self::script_scroll_clamp(view.max_scroll_offset, dirty);
             let scrolled = Self::apply_script_scroll(&mut view.scroll_offset, max, bindings);
             element_scrolled = std::mem::take(&mut view.lay.element_scrolls.borrow_mut().unpainted);
@@ -1131,7 +1142,7 @@ impl Engine {
                     None => view.dirty_set(&log),
                 });
                 // With `pending_dirty`: merge both or neither (see the flush above).
-                view.pending_identity = identity_roots(&log);
+                view.pending_identity = splice_lists::IdentityWrites::of(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();

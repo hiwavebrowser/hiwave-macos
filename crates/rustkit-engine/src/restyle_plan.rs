@@ -230,17 +230,61 @@ pub(crate) fn check_frame_over(
     if changes.iter().any(|c| Some(c.node) == root || Some(c.node) == body) {
         return Err("the root element or body animates".into());
     }
-    let mut found = std::collections::HashSet::new();
+    let mut found = FrameBoxes::default();
     check_animation_frame(layout, by_node, &mut found)?;
     // An element without a box (`display: contents`) passes its colour to
-    // boxes this frame does not know.
+    // boxes this frame does not know. So does an inline that is split around
+    // a block: that one's box stands beside the inline's.
+    if a_split_inline_is_among(layout, document, &found.coloured_inlines) {
+        return Err("an inline split around a block changes colour".into());
+    }
     for change in changes {
         let colour = change.props.iter().any(|(i, _, _)| animations::prop_name(*i) == "color");
-        if colour && !found.contains(&change.node) {
+        if colour && !found.nodes.contains(&change.node) {
             return Err("an element without a box changes colour".into());
         }
     }
     Ok(())
+}
+
+/// What [`check_animation_frame`] met of the elements that change.
+#[derive(Default)]
+pub(crate) struct FrameBoxes {
+    nodes: HashSet<usize>,
+    /// The inlines among them whose colour changes, a split one once for each of its pieces.
+    coloured_inlines: Vec<usize>,
+}
+
+/// Whether a box of an element in one of `inlines` stands outside that inline's box. One walk over the tree for all of
+/// them, and none where they hold no elements, as most links do.
+fn a_split_inline_is_among(layout: &LayoutBox, document: &Document, inlines: &[usize]) -> bool {
+    type Holders = rustkit_layout::hashers::FxHashMap<usize, usize>;
+    fn strays(b: &LayoutBox, holders: &Holders, inlines: &HashSet<usize>, open: &mut Vec<usize>) -> bool {
+        #[cfg(test)]
+        BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
+        if b.node_id.and_then(|raw| holders.get(&raw)).is_some_and(|inline| !open.contains(inline)) {
+            return true;
+        }
+        let opens = b.node_id.filter(|raw| inlines.contains(raw));
+        open.extend(opens);
+        let found = b.children.iter().any(|child| strays(child, holders, inlines, open));
+        if opens.is_some() {
+            open.pop();
+        }
+        found
+    }
+    let inlines: HashSet<usize> = inlines.iter().copied().collect();
+    let mut holders = Holders::default();
+    for inline in &inlines {
+        let mut under: Vec<Rc<Node>> = document.get_node(rustkit_dom::NodeId::new(*inline)).into_iter().collect();
+        while let Some(node) = under.pop() {
+            for child in node.flat_children().into_iter().filter(|child| child.is_element()) {
+                holders.insert(child.id.raw(), *inline);
+                under.push(child);
+            }
+        }
+    }
+    !holders.is_empty() && strays(layout, &holders, &inlines, &mut Vec::new())
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
@@ -464,10 +508,10 @@ pub(crate) fn forced_read_probe(
 pub(crate) fn check_animation_frame(
     b: &LayoutBox,
     changes: &HashMap<usize, &layout_ctx::FrameChange>,
-    found: &mut std::collections::HashSet<usize>,
+    found: &mut FrameBoxes,
 ) -> Result<(), String> {
     if let Some(change) = animation_key_of(b).and_then(|key| changes.get(&key)) {
-        found.insert(change.node);
+        found.nodes.insert(change.node);
         // `color` has its own check below: it inherits by itself.
         let mut moved = change.settled.map_or(0, |_| animations::prop_mask("opacity"));
         for (index, _, _) in &change.props {
@@ -497,6 +541,9 @@ pub(crate) fn check_animation_frame(
                 }
                 "color" => {
                     let animations::AnimValue::Color(old) = was else { continue };
+                    if matches!(b.box_type, BoxType::Inline) {
+                        found.coloured_inlines.push(change.node);
+                    }
                     if let Some(why) = inherits_colour_elsewhere(b, change.node, old) {
                         return Err(why);
                     }
@@ -729,41 +776,37 @@ pub(crate) fn cascades_for_test() -> usize {
     CASCADES.with(std::cell::Cell::get)
 }
 
-/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES` keeps each view's per-element styles from one build to
-/// the next across script writes, and replays an element's style when nothing it depends on was
-/// written: `on`, `verify` (cascade anyway and count the replays that would differ), or `off`
-/// (default) (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1).
+/// TREE-REUSE: `RUSTKIT_RETAINED_STYLES`. Each view keeps its elements' styles and the box tree of its last
+/// build. A build after script's writes makes only the elements the writes reached and puts them into that
+/// tree, and replays the style of every element nothing was written for
+/// (`docs/design/INCREMENTAL_RESTYLE.md` §3.3 item 1, PR 3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RetainedStyles {
+    /// `off`: every build makes the whole page. What the other two are compared with.
     Off,
-    On,
-    Verify,
-    /// `On`, and the view keeps its last build's box tree too: a relayout builds the elements the
-    /// writes reached and splices them into it (TREE-REUSE, `INCREMENTAL_RESTYLE.md` PR 3).
+    /// The default.
     Boxes,
-    /// `Boxes`, checked: every element cascades (as `Verify`), and after each splice a full build
-    /// runs beside it; the two box trees are compared and the first difference is logged and
-    /// counted, and the full build's tree is the one laid out. The gate for turning `Boxes` on.
+    /// `boxes-verify`: `Boxes`, checked. Every element cascades, and replays that would differ are
+    /// counted; after each splice a full build runs beside it, the two box trees are compared, the
+    /// first difference is logged and counted, and the full build's tree is the one laid out.
     BoxesVerify,
 }
 
 impl RetainedStyles {
     pub(crate) fn keeps_boxes(self) -> bool {
-        matches!(self, RetainedStyles::Boxes | RetainedStyles::BoxesVerify)
+        self != RetainedStyles::Off
     }
 
     pub(crate) fn verifies(self) -> bool {
-        matches!(self, RetainedStyles::Verify | RetainedStyles::BoxesVerify)
+        self == RetainedStyles::BoxesVerify
     }
 }
 
 pub(crate) fn retained_styles_from(value: Option<&str>) -> RetainedStyles {
     match value {
-        Some("on") | Some("1") => RetainedStyles::On,
-        Some("verify") => RetainedStyles::Verify,
-        Some("boxes") => RetainedStyles::Boxes,
+        Some("off") | Some("0") => RetainedStyles::Off,
         Some("boxes-verify") => RetainedStyles::BoxesVerify,
-        _ => RetainedStyles::Off,
+        _ => RetainedStyles::Boxes,
     }
 }
 
@@ -773,46 +816,6 @@ thread_local! {
     /// (`Engine::flush_script_dom_writes`), so something can happen between a
     /// task's forced layout and its relayout (FORCED-LAYOUT-REUSE).
     pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// MM-COUNT-CHANGE-FRAMES: `RUSTKIT_SCRIPT_SPLICE`: `on` (default), `verify` (a full build beside
-/// every splice, the two compared, the full build's tree laid out) or `0`/`off`. Reaches only the
-/// writes the script short path takes (`script_restyle_roots`) while `RUSTKIT_RETAINED_STYLES` is off.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ScriptSplice {
-    Off,
-    On,
-    Verify,
-}
-
-pub(crate) fn script_splice_mode() -> ScriptSplice {
-    #[cfg(test)]
-    if let Some(mode) = SCRIPT_SPLICE_TEST.with(std::cell::Cell::get) {
-        return mode;
-    }
-    env_once!(ScriptSplice, match std::env::var("RUSTKIT_SCRIPT_SPLICE").ok().as_deref() {
-        Some("0") | Some("off") => ScriptSplice::Off,
-        Some("verify") => ScriptSplice::Verify,
-        _ => ScriptSplice::On,
-    })
-}
-
-thread_local! {
-    /// This relayout's splice roots are the script splice's (`script_splice_mode`), not a forced
-    /// read's or a retained-styles mode's: its builds number elements in document order and
-    /// `verify` checks them.
-    pub(crate) static SCRIPT_SPLICE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static SCRIPT_SPLICE_TEST: std::cell::Cell<Option<ScriptSplice>> = const { std::cell::Cell::new(None) };
-}
-
-/// Run this thread's relayouts with the script splice `mode`; `None` goes back to the environment's.
-#[cfg(test)]
-pub(crate) fn set_script_splice_for_test(mode: Option<ScriptSplice>) {
-    SCRIPT_SPLICE_TEST.with(|m| m.set(mode));
 }
 
 /// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
@@ -913,10 +916,6 @@ impl Focused {
 pub(crate) struct RestyleBuild {
     pub(crate) path: std::collections::HashSet<usize>,
     pub(crate) roots: std::collections::HashSet<usize>,
-    /// For each element on `path`, how many of its children on `path` or in
-    /// `roots` the build has still to reach: after the last one its other
-    /// children are skipped, as nothing they hold is read under a root.
-    pub(crate) pending: HashMap<usize, usize>,
     pub(crate) found: HashMap<usize, LayoutBox>,
     /// BOXES-DIFF: the roots in `found` whose box their parent's build drops (a full build has no
     /// box for them), and why a splice of this build must not be made, if it must not.
@@ -993,8 +992,7 @@ pub(crate) enum RestyleChild {
 
 /// BOX-REBUILD-ON-STYLE: the index of the last of `children` (of `parent`) a build must reach. In a
 /// restyle build under a parent on its path, the last child that is on the path or a root (after
-/// it every child is skipped); otherwise the last child. Read only: `restyle_child` counts the
-/// children it reaches down in `pending`, so this must not call it.
+/// it every child is skipped); otherwise the last child.
 pub(crate) fn restyle_last_needed(parent: usize, children: &[Rc<rustkit_dom::Node>]) -> Option<usize> {
     RESTYLE_BUILD.with(|build| {
         let build = build.borrow();
@@ -1016,9 +1014,6 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
         let what = if !build.path.contains(&parent) {
             RestyleChild::Build
         } else if build.roots.contains(&child) || build.path.contains(&child) {
-            if let Some(left) = build.pending.get_mut(&parent) {
-                *left = left.saturating_sub(1);
-            }
             match build.roots.contains(&child) {
                 #[cfg(test)]
                 true if RESTYLE_SKIP_ROOTS.with(std::cell::Cell::get) => RestyleChild::Skip,
@@ -1028,23 +1023,16 @@ pub(crate) fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 }
                 false => RestyleChild::Walk,
             }
-        } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
-            && container_query::earlier_siblings_matter()
-        {
-            // The `@container` walk reads earlier siblings (a float in one
-            // makes later containers unknown): a placeholder would hide it
-            // and the root's queries would answer otherwise than in the
-            // full build (#782 R2). Build the sibling; its box is dropped
-            // with its parent's. Not one after the last child that leads to
-            // a root, which the walk reads only after the roots, nor one
-            // once a float is on record, which another cannot change
-            // (#782 follow-up: each hover built the whole page twice).
-            RestyleChild::Build
         } else {
             RestyleChild::Skip
         };
-        if what != RestyleChild::Skip {
+        // The `@container` walk reads earlier siblings (a float in one makes the sizes of later
+        // containers unknown, #782): one left out counts as it did when it was built.
+        if what == RestyleChild::Skip {
+            container_query::left_out(std::iter::once(child));
+        } else {
             build.walked += 1;
+            container_query::built_again(child);
         }
         what
     })
@@ -1148,33 +1136,11 @@ pub(crate) fn root_scrollbar_overlay(
 }
 
 /// The build a set of written elements needs: the topmost of them (`roots`), the elements above
-/// them (`path`), and for each of those how many of its children on the way down the build has to
-/// reach (`pending`). Refused when a written element left the document or the root element or
+/// them (`path`). Refused when a written element left the document or the root element or
 /// body was written (they have no box of their own to put back).
 pub(crate) struct RestylePlan {
     pub(crate) roots: Vec<usize>,
     pub(crate) path: std::collections::HashSet<usize>,
-    pub(crate) pending: HashMap<usize, usize>,
-}
-
-/// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
-/// changed with no restyle: those whose class or id was written (their own segment, or `#id`), and
-/// parents whose children changed (their children's `:nth-of-type` segments).
-pub(crate) fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
-    let mut roots = Vec::new();
-    for record in &log.records {
-        let root = match (record.kind, record.attr.as_deref()) {
-            (rustkit_bindings::MutationKind::Attribute, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {
-                record.node
-            }
-            (rustkit_bindings::MutationKind::ChildList, _) => record.node,
-            _ => continue,
-        };
-        if !roots.contains(&root) {
-            roots.push(root);
-        }
-    }
-    roots
 }
 
 /// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
@@ -1205,6 +1171,8 @@ pub(crate) fn refresh_identities(tree: &mut LayoutBox, document: &Document, root
             }
         }
     }
+    // The children of each parent passed, and their segments: many roots are one list's.
+    let mut passed: HashMap<usize, (Vec<Rc<Node>>, Vec<Option<String>>)> = HashMap::new();
     for root in roots {
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
             continue;
@@ -1232,8 +1200,11 @@ pub(crate) fn refresh_identities(tree: &mut LayoutBox, document: &Document, root
         let mut node_foreign = false;
         if node.id != body.id {
             for step in chain.iter().rev() {
-                let children = parent.flat_children();
-                let segments = Engine::child_selector_segments(&children, foreign);
+                let (children, segments) = passed.entry(parent.id.raw()).or_insert_with(|| {
+                    let children = parent.flat_children();
+                    let segments = Engine::child_selector_segments(&children, foreign);
+                    (children, segments)
+                });
                 let Some(i) = children.iter().position(|c| c.id == step.id) else {
                     path.clear();
                     break;
@@ -1334,18 +1305,7 @@ pub(crate) fn restyle_plan(document: &Document, written: &[usize]) -> Result<Res
         }
         path.extend(above[root].iter().copied());
     }
-    let mut pending: HashMap<usize, usize> = HashMap::new();
-    let mut steps = std::collections::HashSet::new();
-    for root in &roots {
-        let mut child = *root;
-        for parent in &above[root] {
-            if steps.insert((*parent, child)) {
-                *pending.entry(*parent).or_insert(0) += 1;
-            }
-            child = *parent;
-        }
-    }
-    Ok(RestylePlan { roots, path, pending })
+    Ok(RestylePlan { roots, path })
 }
 
 /// Where two box trees as built (before layout) first differ, as the path of child indices to it
@@ -1464,18 +1424,24 @@ pub(crate) fn differing_fields(a: &str, b: &str) -> String {
 /// numbers on entry must tell elements apart (`number_spliced_boxes`). The layout memo, the
 /// intrinsic-size cache, the incremental layout's comparison and the grid read these numbers:
 /// renumbered, they read what a full build would give them. boxes-verify compares them.
-pub(crate) fn number_in_document_order(tree: &mut LayoutBox) {
-    fn walk(b: &mut LayoutBox, seen: &mut HashMap<usize, usize>) {
+/// `below`: a number that no element in the tree has, and above all of theirs.
+pub(crate) fn number_in_document_order(tree: &mut LayoutBox, below: usize) {
+    fn walk(b: &mut LayoutBox, numbers: &mut [usize], last: &mut usize) {
         if let Some(identity) = b.identity() {
-            let next = seen.len() + 1;
-            let number = *seen.entry(identity.element_id).or_insert(next);
-            b.renumber(number);
+            let number = &mut numbers[identity.element_id];
+            if *number == 0 {
+                *last += 1;
+                *number = *last;
+            }
+            b.renumber(*number);
         }
         for c in b.children.iter_mut() {
-            walk(c, seen);
+            walk(c, numbers, last);
         }
     }
-    walk(tree, &mut HashMap::new());
+    // By old number. Every read after a write numbers the page again: a hash map here is what a short read costs.
+    let mut numbers = vec![0; below];
+    walk(tree, &mut numbers, &mut 0);
 }
 
 /// The largest element number in `tree`.

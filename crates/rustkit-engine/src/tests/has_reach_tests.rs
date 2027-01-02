@@ -205,9 +205,13 @@ fn random_writes_leave_no_has_subject_behind() {
              function off() {{ return '<' + [].filter.call(document.querySelectorAll('*'), function (e) {{\
                return (getComputedStyle(e).zIndex === '7') !== e.matches({selector:?}); }}).length + '>'; }}</script>"
         );
-        for seed in [0x9e37_79b9_7f4a_7c15_u64, 0x2545_f491_4f6c_dd1d] {
-            let _kept = Kept::new(RetainedStyles::Boxes);
-            let before = splices_for_test().0;
+        for (seed, mode) in [
+            (0x9e37_79b9_7f4a_7c15_u64, RetainedStyles::Boxes),
+            (0x2545_f491_4f6c_dd1d, RetainedStyles::Boxes),
+            (0x9e37_79b9_7f4a_7c15, RetainedStyles::BoxesVerify),
+        ] {
+            let _kept = Kept::new(mode);
+            let (before, mismatches) = (splices_for_test().0, splice_mismatches_for_test());
             let mut random = Random(seed ^ (at as u64 + 1));
             let mut page = Page::new(&html);
             let mut done = Vec::new();
@@ -223,6 +227,11 @@ fn random_writes_leave_no_has_subject_behind() {
                     }
                 };
                 done.push(writes);
+                if splice_mismatches_for_test() != mismatches {
+                    let last = done[done.len().saturating_sub(3)..].join(" || ");
+                    wrong.push(format!("{selector}, turn {turn}: a splice is not what the whole page builds: {last}"));
+                    break;
+                }
                 if !off.contains("<0>") {
                     let last = done[done.len().saturating_sub(3)..].join(" || ");
                     wrong.push(format!("{selector}, turn {turn}, in the task: {in_task}, off {off}: {last}"));

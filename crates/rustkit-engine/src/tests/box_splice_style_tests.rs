@@ -68,12 +68,10 @@ fn sibling_selectors_on_a_tile_after_an_earlier_cut_match_a_full_build() {
     assert!(row(&full, "t2999").contains(",dashed,"), "{full}");
 }
 
-/// The same with a `:has` rule reading the next sibling: the paint-only restyle declines writes on
-/// a page with one (no sibling skipped: every write builds in full), and the styles still match the
-/// full build.
+/// The same with a `:has` rule reading the next sibling: the styles still match the full build.
 #[test]
-fn a_has_rule_reading_a_sibling_keeps_the_full_build() {
-    let full = sibling_selectors_after_the_cut("#stage div:has(+ #t2999){letter-spacing:5px}", 0);
+fn a_has_rule_reading_a_sibling_styles_as_a_full_build_does() {
+    let full = sibling_selectors_after_the_cut("#stage div:has(+ #t2999){letter-spacing:5px}", 1500 + 2999);
     assert!(row(&full, "t2998").ends_with(",5px"), "{full}");
     assert!(row(&full, "t2999").ends_with(",normal"), "{full}");
 }
@@ -82,8 +80,8 @@ fn row<'a>(rows: &'a str, id: &str) -> &'a str {
     rows.split('|').find(|r| r.starts_with(&format!("{id},"))).unwrap_or_default()
 }
 
-/// Writes tile 0 twice (the cut lands after it), then tiles 1500 and 2999, with the restyle on and
-/// off; asserts both arms read the same styles and the restyle arm skipped `want_skipped` siblings.
+/// Writes tile 0 twice (the cut lands after it), then tiles 1500 and 2999, with the restyle and
+/// kept boxes on and off; asserts both arms read the same styles and the restyle arm skipped `want_skipped` siblings.
 /// Returns the full build's styles.
 fn sibling_selectors_after_the_cut(extra: &str, want_skipped: usize) -> String {
     let rules = format!(
@@ -95,6 +93,7 @@ fn sibling_selectors_after_the_cut(extra: &str, want_skipped: usize) -> String {
                 return [id, s.backgroundColor, s.outlineColor, s.outlineWidth, s.borderLeftColor, s.textIndent, s.outlineStyle, s.letterSpacing].join(','); }).join('|')";
     let run = |restyle: bool| {
         set_script_restyle_for_test(restyle);
+        set_retained_styles_for_test(Some(if restyle { RetainedStyles::Boxes } else { RetainedStyles::Off }));
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
         let page = multiply_page(3000).replace("</style>", &format!("{rules}</style>"));
@@ -112,6 +111,7 @@ fn sibling_selectors_after_the_cut(extra: &str, want_skipped: usize) -> String {
         // `execute_script` answers `String("...")`.
         let out = out.trim_start_matches("String(\"").trim_end_matches("\")").to_string();
         set_script_restyle_for_test(true);
+        set_retained_styles_for_test(None);
         (out, skipped_siblings_for_test() - skipped_before)
     };
     let ((restyled, skipped), (full, full_skipped)) = (run(true), run(false));

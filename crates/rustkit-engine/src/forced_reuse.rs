@@ -173,6 +173,89 @@ pub(crate) fn differences() -> u32 {
     DIFFERENCES.with(Cell::get)
 }
 
+/// What a build of a view reads that no write of script's is on record for: the sheets, what has the focus and is
+/// under the pointer, what the controls hold. A box tree kept from a build can take in a build of some elements only
+/// while these are as they were.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Surroundings {
+    url: Option<url::Url>,
+    viewport: Option<(u32, u32)>,
+    dpr: u32,
+    focus: Option<usize>,
+    sheets: SameList<rustkit_css::Stylesheet>,
+    sheet_owners: SameList<rustkit_dom::NodeId>,
+    fonts: u64,
+    hover: Vec<usize>,
+    active: Vec<usize>,
+    focused: Option<usize>,
+    focus_chain: Vec<usize>,
+    focus_visible: bool,
+    controls: u64,
+    media_sizes: Vec<(usize, u32, u32, String)>,
+    animations_disabled: bool,
+}
+
+/// Returns the name given to the first field in which two values differ.
+macro_rules! first_different {
+    ($one:ident, $other:ident, $($field:ident => $name:literal),* $(,)?) => {
+        $(if $one.$field != $other.$field { return $name; })*
+    };
+}
+
+impl Surroundings {
+    pub(crate) fn take(lay: &ViewLayout, building: &BuildView) -> Surroundings {
+        Surroundings {
+            url: building.url.clone(),
+            viewport: building.viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
+            dpr: building.dpr.to_bits(),
+            focus: building.focus.map(|n| n.raw()),
+            sheets: SameList(building.external_sheets.clone()),
+            sheet_owners: SameList(building.external_sheet_owners.clone()),
+            fonts: rustkit_layout::webfonts::generation(),
+            hover: lay.hover_chain.borrow().clone(),
+            active: lay.active_chain.borrow().clone(),
+            focused: lay.focused_node.get().map(|n| n.raw()),
+            focus_chain: lay.focus_chain.borrow().clone(),
+            focus_visible: lay.focus_visible.get(),
+            controls: controls_fingerprint(lay),
+            media_sizes: {
+                let mut sizes: Vec<(usize, u32, u32, String)> =
+                    lay.media_sizes.borrow().iter().map(|(n, (w, h, s))| (*n, *w, *h, s.clone())).collect();
+                sizes.sort_unstable();
+                sizes
+            },
+            animations_disabled: lay.animations.borrow().disabled,
+        }
+    }
+
+    pub(crate) fn same_scale(&self, other: &Surroundings) -> bool {
+        self.dpr == other.dpr
+    }
+
+    /// The first field that differs from `other`, or `hit`.
+    pub(crate) fn first_difference(&self, other: &Surroundings) -> &'static str {
+        first_different!(
+            self, other,
+            url => "miss:url",
+            viewport => "miss:viewport",
+            dpr => "miss:dpr",
+            focus => "miss:focus",
+            sheets => "miss:sheets",
+            sheet_owners => "miss:sheets",
+            fonts => "miss:fonts",
+            hover => "miss:hover",
+            active => "miss:active",
+            focused => "miss:focus",
+            focus_chain => "miss:focus",
+            focus_visible => "miss:focus",
+            controls => "miss:controls",
+            media_sizes => "miss:media_sizes",
+            animations_disabled => "miss:animations_disabled",
+        );
+        "hit"
+    }
+}
+
 /// What a build of a view reads besides the DOM's own contents, and the
 /// DOM's write count. Two equal stamps: a build at the second builds what a
 /// build at the first built.
@@ -181,20 +264,8 @@ pub(crate) struct Stamp {
     document: Same<Document>,
     dom: u64,
     bounds: (f32, f32),
-    url: Option<url::Url>,
-    viewport: Option<(u32, u32)>,
-    dpr: u32,
-    focus: Option<usize>,
-    sheets: SameList<rustkit_css::Stylesheet>,
-    sheet_owners: SameList<rustkit_dom::NodeId>,
-    fonts: u64,
+    around: Surroundings,
     images: u64,
-    hover: Vec<usize>,
-    active: Vec<usize>,
-    focused: Option<usize>,
-    focus_chain: Vec<usize>,
-    focus_visible: bool,
-    controls: u64,
     element_scrolls: u64,
     animated: u64,
     containers: u64,
@@ -203,8 +274,6 @@ pub(crate) struct Stamp {
     /// laid out with, so a build now would not build this tree (`LayoutCtx::lay_out_document`,
     /// `ViewLayout::container_unsettled`, `ViewLayout::scrollbars_unsettled`).
     unsettled: Option<&'static str>,
-    media_sizes: Vec<(usize, u32, u32, String)>,
-    animations_disabled: bool,
 }
 
 impl Stamp {
@@ -215,36 +284,16 @@ impl Stamp {
         building: &BuildView,
         bounds: (f32, f32),
     ) -> Stamp {
-        let anims = lay.animations.borrow();
         Stamp {
             document: Same(document.clone()),
             dom: rustkit_dom::mutation_generation(),
             bounds,
-            url: building.url.clone(),
-            viewport: building.viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
-            dpr: building.dpr.to_bits(),
-            focus: building.focus.map(|n| n.raw()),
-            sheets: SameList(building.external_sheets.clone()),
-            sheet_owners: SameList(building.external_sheet_owners.clone()),
-            fonts: rustkit_layout::webfonts::generation(),
+            around: Surroundings::take(lay, building),
             images: lctx.image_generation(lay),
-            hover: lay.hover_chain.borrow().clone(),
-            active: lay.active_chain.borrow().clone(),
-            focused: lay.focused_node.get().map(|n| n.raw()),
-            focus_chain: lay.focus_chain.borrow().clone(),
-            focus_visible: lay.focus_visible.get(),
-            controls: controls_fingerprint(lay),
             element_scrolls: lay.element_scrolls.borrow().generation,
             animated: lay.animated.borrow().generation,
-            containers: crate::containers_fingerprint(&lay.container_sizes.borrow()),
+            containers: crate::containers_fingerprint(&lay.container_sizes.borrow(), &lay.container_facts.borrow()),
             unsettled: None,
-            media_sizes: {
-                let mut sizes: Vec<(usize, u32, u32, String)> =
-                    lay.media_sizes.borrow().iter().map(|(n, (w, h, s))| (*n, *w, *h, s.clone())).collect();
-                sizes.sort_unstable();
-                sizes
-            },
-            animations_disabled: anims.disabled,
         }
     }
 
@@ -295,34 +344,21 @@ impl Stamp {
         if let Some(why) = self.unsettled {
             return why;
         }
-        macro_rules! first {
-            ($($field:ident => $name:literal),* $(,)?) => {
-                $(if self.$field != other.$field { return $name; })*
-            };
-        }
-        first!(
+        first_different!(
+            self, other,
             document => "miss:document",
             dom => "miss:dom_written",
             bounds => "miss:resized",
-            url => "miss:url",
-            viewport => "miss:viewport",
-            dpr => "miss:dpr",
-            focus => "miss:focus",
-            sheets => "miss:sheets",
-            sheet_owners => "miss:sheets",
-            fonts => "miss:fonts",
+        );
+        if self.around != other.around {
+            return self.around.first_difference(&other.around);
+        }
+        first_different!(
+            self, other,
             images => "miss:images",
-            hover => "miss:hover",
-            active => "miss:active",
-            focused => "miss:focus",
-            focus_chain => "miss:focus",
-            focus_visible => "miss:focus",
-            controls => "miss:controls",
             element_scrolls => "miss:element_scroll",
             animated => "miss:script_animation",
             containers => "miss:containers",
-            media_sizes => "miss:media_sizes",
-            animations_disabled => "miss:animations_disabled",
         );
         "hit"
     }
@@ -368,6 +404,36 @@ impl<T> PartialEq for SameList<T> {
 impl<T> std::fmt::Debug for SameList<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "SameList({} at {:p})", self.0.len(), Rc::as_ptr(&self.0))
+    }
+}
+
+/// What the controls held before script's writes to them, when every one of the writes is on record: the kept boxes then
+/// stand for what the controls hold now, but for what a build places.
+pub(crate) struct RecordedControls(Option<u64>);
+
+impl RecordedControls {
+    pub(crate) fn of(
+        lay: &ViewLayout,
+        writes: &rustkit_bindings::ControlWrites,
+        log: Option<&rustkit_bindings::MutationLog>,
+    ) -> RecordedControls {
+        let Some(log) = log.filter(|log| !log.full && lay.script_unlaid_around.borrow().is_some()) else {
+            return RecordedControls(None);
+        };
+        let kind = rustkit_bindings::MutationKind::FormValue;
+        let known: std::collections::HashSet<usize> = log.records.iter().filter(|r| r.kind == kind).map(|r| r.node).collect();
+        let checked = writes.checked.iter().map(|(raw, _)| raw & !rustkit_bindings::INDETERMINATE_KEY_BIT);
+        let all = writes.values.iter().map(|(raw, _)| *raw).chain(checked).all(|raw| known.contains(&raw));
+        RecordedControls(all.then(|| controls_fingerprint(lay)))
+    }
+
+    /// The writes are made.
+    pub(crate) fn written(self, lay: &ViewLayout) {
+        if let (Some(before), Some(around)) = (self.0, lay.script_unlaid_around.borrow_mut().as_mut()) {
+            if around.controls == before {
+                around.controls = controls_fingerprint(lay);
+            }
+        }
     }
 }
 
@@ -539,6 +605,81 @@ pub(crate) struct SpliceBase {
     pub(crate) layout: std::rc::Weak<LayoutBox>,
 }
 
+/// The laid-out tree that the kept tree with number `serial` (`ViewLayout::script_unlaid_serial`) became, and
+/// what its build read. Weak: the view and its readers own it.
+pub(crate) struct Laid {
+    pub(crate) stamp: Stamp,
+    pub(crate) layout: std::rc::Weak<LayoutBox>,
+    pub(crate) serial: u64,
+}
+
+impl Laid {
+    /// `built` was laid out from the tree `lay` keeps now. `None` when it keeps none with its boxes, or when something
+    /// animates: its boxes hold a value of this moment.
+    pub(crate) fn of(lay: &ViewLayout, built: &Rc<LayoutBox>, stamp: impl FnOnce() -> Stamp) -> Option<Self> {
+        let keeps = crate::retained_styles_mode().keeps_boxes() && lay.script_unlaid.borrow().is_some();
+        (keeps && animations_refuse(lay).is_none()).then(|| Laid { stamp: stamp(), layout: Rc::downgrade(built), serial: lay.script_unlaid_serial.get() })
+    }
+}
+
+/// How often a build of the view has stopped before it settled: the container queries, the scrollbars.
+pub(crate) fn unsettled(lay: &ViewLayout) -> (u32, u32) {
+    (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
+}
+
+/// A forced build for nothing but the size of one box: only that box may be laid out again.
+pub(crate) struct Resize {
+    node: usize,
+    previous: Rc<LayoutBox>,
+}
+
+/// What [`local_resize`] did: the element, and its new border box's width and height.
+#[derive(Clone, Copy)]
+pub(crate) struct Resized {
+    pub(crate) size: (usize, f32, f32),
+    /// The published tree's drawing commands stay as they are.
+    pub(crate) unchanged_paint: bool,
+}
+
+impl Resize {
+    /// `log` holds nothing but inline width and height writes of `node`.
+    fn only_sizes(log: &rustkit_bindings::MutationLog, document: &Document, node: usize) -> bool {
+        let style = |r: &rustkit_bindings::MutationRecord| {
+            r.node == node && r.kind == rustkit_bindings::MutationKind::Style && r.attr.as_deref() == Some("style")
+        };
+        let Some(element) = document.get_node(rustkit_dom::NodeId::new(node)) else {
+            return false;
+        };
+        let now = element.get_attribute("style");
+        log.records.iter().all(style)
+            && log.records.first().is_some_and(|r| rustkit_bindings::inline_size_change(r.old.as_deref(), now.as_deref()))
+    }
+
+    /// For a build of `node` after the writes of `log`. `None` when they are not that, the tree before this build is
+    /// gone, or the build reads something it did not.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of(
+        node: usize,
+        log: &rustkit_bindings::MutationLog,
+        laid: Laid,
+        lctx: &LayoutCtx,
+        lay: &ViewLayout,
+        document: &Rc<Document>,
+        building: &BuildView,
+        bounds: (f32, f32),
+    ) -> Option<Self> {
+        if !Self::only_sizes(log, document, node) || animations_refuse(lay).is_some() {
+            return None;
+        }
+        let now = Stamp::take(lctx, lay, document, building, bounds);
+        let previous = laid.layout.upgrade()?;
+        // The other holders of the tree a forced read laid out: both are replaced after this build.
+        lay.forced_laid.borrow_mut().take();
+        lay.forced_tree.borrow_mut().take();
+        laid.stamp.same_but_dom(&now).then_some(Self { node, previous })
+    }
+}
+
 /// Loan the published tree for the duration of a synchronous script call.
 /// Readers use weak references until a successful flush replaces all sources.
 /// Leave the old layout empty if it was consumed. The mandatory end-of-turn
@@ -562,19 +703,26 @@ impl Drop for LayoutLoan<'_> {
     }
 }
 
-/// Called only after the numbered subtree splice succeeded. Keep the newly
+/// Called only after the splice of the resized box succeeded. Keep the newly
 /// built tree unlaid for the next read and patch the previous layout instead.
 /// A shared layout (e.g. an earlier read in this turn) costs one clone, as
 /// keeping the unlaid tree for a normal layout would have done.
 pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<LayoutBox> {
-    let mut numbers = lay.forced_numbering.borrow_mut();
-    let numbers = numbers.as_mut()?;
-    let node = numbers.resize?;
-    let previous = numbers.base.upgrade()?;
+    let own = lay.resize.borrow_mut().take();
+    let Resize { node, previous } = match own {
+        Some(resize) => resize,
+        None => {
+            let numbers = lay.forced_numbering.borrow();
+            let numbers = numbers.as_ref()?;
+            Resize { node: numbers.resize?, previous: numbers.base.upgrade()? }
+        }
+    };
     let _time = crate::time_stage(crate::Stage::Layout);
     let change = rustkit_layout::incremental::prepare_resize(&previous, fresh, node)
         .map_err(|why| tracing::debug!(node, why, "Block resize needs full layout")).ok()?;
     let bb = change.replacement().dimensions.border_box();
+    let size = (node, crate::finite_f32(bb.width), crate::finite_f32(bb.height));
+    let mut unchanged_paint = false;
     let mut loan = lay.layout_loan.borrow_mut();
     if loan.as_ref().is_some_and(|root| Rc::ptr_eq(root, &previous)) && Rc::strong_count(&previous) == 2 {
         // Only the published tree qualifies. A second read within the
@@ -587,12 +735,12 @@ pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<Layout
                 && b.stacking_context.is_none()
                 && rustkit_layout::DisplayList::build(b).commands.is_empty()
         };
-        numbers.unchanged_paint = blank(old) && blank(change.replacement());
+        unchanged_paint = blank(old) && blank(change.replacement());
         loan.take();
     }
     let mut laid = Rc::unwrap_or_clone(previous);
     change.apply(&mut laid);
-    numbers.measured = Some((node, crate::finite_f32(bb.width), crate::finite_f32(bb.height)));
+    lay.resized.set(Some(Resized { size, unchanged_paint }));
     lay.block_resizes.set(lay.block_resizes.get() + 1);
     lay.layout_passes.set(lay.layout_passes.get() + 1);
     lay.layout_builds.set(lay.layout_builds.get() + 1);
@@ -603,8 +751,6 @@ pub(crate) fn local_resize(lay: &ViewLayout, fresh: &LayoutBox) -> Option<Layout
 #[derive(Default)]
 pub(crate) struct Numbering {
     pub(crate) base: std::rc::Weak<LayoutBox>,
-    pub(crate) measured: Option<(usize, f32, f32)>,
-    pub(crate) unchanged_paint: bool,
     pub(crate) previous: Spans,
     pub(crate) current: Spans,
     /// Only a terminal removal may shrink a numbered interval. A retained

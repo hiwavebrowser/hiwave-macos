@@ -119,6 +119,7 @@ impl layout_ctx::LayoutCtx {
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
                     let may_animate = self.animate_style_layout(node, &mut style, stylesheets);
+                    let mut laid_over = if may_animate { self.laid_over(node.id.raw()) } else { 0 };
                     // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
@@ -141,13 +142,15 @@ impl layout_ctx::LayoutCtx {
                         }
                         fresh.custom_properties = style.custom_properties.clone();
                         style = fresh;
+                        laid_over = u64::MAX;
                     }
                     if may_animate {
-                        note_retained_animating(node.id);
+                        note_retained_animating(node.id, laid_over);
                     }
 
                     self.resolve_computed_values_layout(&mut style, parent_style);
-                    (style, share_id, may_animate)
+                    // The id names the cascade's style. Under another one the children share with no look-alike's.
+                    (style, share_id.filter(|_| laid_over == 0), may_animate)
                 };
 
                 // Check for display: none. The element generates no box,
@@ -1116,6 +1119,7 @@ impl layout_ctx::LayoutCtx {
                 let last_needed = restyle_last_needed(node.id.raw(), &child_nodes);
                 for (child_index, child) in child_nodes.iter().enumerate() {
                     if last_needed.is_none_or(|last| child_index > last) {
+                        container_query::left_out(child_nodes[child_index..].iter().map(|c| c.id.raw()));
                         break;
                     }
                     let restyle = restyle_child(node.id.raw(), child.id.raw());

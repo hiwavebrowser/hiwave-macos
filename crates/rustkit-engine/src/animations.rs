@@ -1309,6 +1309,19 @@ pub(crate) struct Captured {
     pub(crate) script: Option<Vec<(String, String, String)>>,
 }
 
+impl Captured {
+    /// The animatable properties (a bit each) that transitions, animations and script's layer gave another value than
+    /// the cascade did. All of them when a child takes one by inheriting, or the engine cannot tell.
+    pub(crate) fn laid_over(&self) -> u64 {
+        let known = |(property, _, _): &(String, String, String)| !prop_indices(&property.to_ascii_lowercase()).is_empty();
+        if !self.script.iter().flatten().all(known) {
+            return u64::MAX;
+        }
+        let moved = PROPS.iter().zip(&self.values).enumerate().filter(|(_, (p, now))| (p.get)(&self.cascaded) != **now);
+        moved.fold(0, |laid, (index, (p, _))| laid | if crate::is_inherited_property(p.name) { u64::MAX } else { 1 << index })
+    }
+}
+
 impl Animations {
     /// A new document: nothing of the old one's transitions carries over.
     /// Ids keep counting: a wrapper of the old document never names a
@@ -1491,10 +1504,25 @@ impl Animations {
             return;
         }
         let serial = self.build_serial;
-        let seen = |node: usize, seen: &rustkit_layout::hashers::FxHashMap<usize, u64>| seen.get(&node) == Some(&serial);
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.retain(|_, s| *s == serial);
+        self.keep_only(|node| seen.contains_key(&node));
+        self.seen = seen;
+    }
+
+    /// `end_build` for the part of the page a splice built again: `lost` has no style there any more (a key of an
+    /// element or of a pseudo-element).
+    pub(crate) fn end_part(&mut self, lost: &std::collections::HashSet<usize>) {
+        if !lost.is_empty() {
+            self.seen.retain(|node, _| !lost.contains(node));
+            self.keep_only(|node| !lost.contains(&node));
+        }
+    }
+
+    fn keep_only(&mut self, keep: impl Fn(usize) -> bool) {
         let mut gone = Vec::new();
         self.transitions.retain(|t| {
-            if seen(t.node, &self.seen) {
+            if keep(t.node) {
                 true
             } else {
                 gone.push(t.clone());
@@ -1505,11 +1533,11 @@ impl Animations {
         for t in gone {
             self.push_event(&t, "transitioncancel", t.elapsed_at(now));
         }
-        self.base.retain(|node, _| seen(*node, &self.seen));
-        self.places.retain(|node, _| seen(*node, &self.seen));
+        self.base.retain(|node, _| keep(*node));
+        self.places.retain(|node, _| keep(*node));
         let mut gone = Vec::new();
         self.css.retain(|a| {
-            if seen(a.node, &self.seen) {
+            if keep(a.node) {
                 true
             } else {
                 gone.push(a.clone());
@@ -1519,8 +1547,7 @@ impl Animations {
         for a in gone {
             self.cancel_animation_event(&a);
         }
-        self.captured.retain(|node, _| seen(*node, &self.seen));
-        self.seen.retain(|_, s| *s == serial);
+        self.captured.retain(|node, _| keep(*node));
     }
 
     /// The elements whose before-change values `end_build` would drop if the build so far ended
