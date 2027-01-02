@@ -1393,17 +1393,22 @@ pub(crate) fn differing_fields(a: &str, b: &str) -> String {
 /// intrinsic-size cache, the incremental layout's comparison and the grid read these numbers:
 /// renumbered, they read what a full build would give them. boxes-verify compares them.
 pub(crate) fn number_in_document_order(tree: &mut LayoutBox) {
-    fn walk(b: &mut LayoutBox, seen: &mut HashMap<usize, usize>) {
+    fn walk(b: &mut LayoutBox, numbers: &mut [usize], last: &mut usize) {
         if let Some(identity) = b.identity() {
-            let next = seen.len() + 1;
-            let number = *seen.entry(identity.element_id).or_insert(next);
-            b.renumber(number);
+            let number = &mut numbers[identity.element_id];
+            if *number == 0 {
+                *last += 1;
+                *number = *last;
+            }
+            b.renumber(*number);
         }
         for c in b.children.iter_mut() {
-            walk(c, seen);
+            walk(c, numbers, last);
         }
     }
-    walk(tree, &mut HashMap::new());
+    // By old number. Every read after a write numbers the page again: a hash map here is what a short read costs.
+    let mut numbers = vec![0; max_element_id(tree) + 1];
+    walk(tree, &mut numbers, &mut 0);
 }
 
 /// The largest element number in `tree`.
