@@ -129,6 +129,9 @@ mod selection_tests;
 #[cfg(test)]
 #[path = "tests/avif_image_tests.rs"]
 mod avif_image_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_module_tests.rs"]
+mod blob_module_tests;
 #[cfg(test)]
 #[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
@@ -2030,9 +2033,6 @@ mod live_turn_panic_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/lend_safe_point_tests.rs"]
 mod lend_safe_point_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/blob_module_tests.rs"]
-mod blob_module_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/link_sheet_cssom_tests.rs"]
 mod link_sheet_cssom_tests;
