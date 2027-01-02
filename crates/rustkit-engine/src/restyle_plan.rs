@@ -1124,6 +1124,8 @@ pub(crate) fn refresh_identities(tree: &mut LayoutBox, document: &Document, root
             }
         }
     }
+    // The children of each parent passed, and their segments: many roots are one list's.
+    let mut passed: HashMap<usize, (Vec<Rc<Node>>, Vec<Option<String>>)> = HashMap::new();
     for root in roots {
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
             continue;
@@ -1151,8 +1153,11 @@ pub(crate) fn refresh_identities(tree: &mut LayoutBox, document: &Document, root
         let mut node_foreign = false;
         if node.id != body.id {
             for step in chain.iter().rev() {
-                let children = parent.flat_children();
-                let segments = Engine::child_selector_segments(&children, foreign);
+                let (children, segments) = passed.entry(parent.id.raw()).or_insert_with(|| {
+                    let children = parent.flat_children();
+                    let segments = Engine::child_selector_segments(&children, foreign);
+                    (children, segments)
+                });
                 let Some(i) = children.iter().position(|c| c.id == step.id) else {
                     path.clear();
                     break;

@@ -731,26 +731,30 @@ impl layout_ctx::LayoutCtx {
         }
         // A parent whose new child turns out not to fit among its kept boxes is built itself.
         let mut closed = std::collections::HashSet::new();
-        let (roots, mut found, lists) = loop {
+        let (mut roots, mut found, open) = loop {
             let (nodes, open) = written.open(&tree, document, &closed, &lay.container_facts.borrow());
-            written.take_out(&mut tree);
             let (roots, found) = match self.build_written(lay, document, external_stylesheets, javascript_enabled, &tree, &nodes, !open.is_empty()) {
                 Ok(built) => built,
                 Err(why) => return miss(why),
             };
             let refused = open.refused(&found);
             if refused.is_empty() {
-                break (roots, found, !open.is_empty());
+                break (roots, found, open);
             }
             closed.extend(refused);
         };
-        if roots.is_empty() && !lists {
+        if roots.is_empty() && open.is_empty() {
             SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit:empty".to_string());
             #[cfg(test)]
             SPLICES.with(|c| c.set(c.get() + 1));
             return Some(tree);
         }
         let mut next_id = max_element_id(&tree) + 1;
+        let built: HashSet<usize> = roots.iter().copied().collect();
+        if let Err(why) = open.place(&mut tree, document, &built, &mut found, &mut next_id) {
+            return miss(why);
+        }
+        roots.retain(|root| !open.places(*root));
         use splice_lists::{block_level, list_item, plain_parent};
         // Count the kept tree once for a batch of inline edits. Each root
         // used to scan the whole page looking for split inline fragments.
@@ -765,7 +769,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("an inline the kept tree split around a block or a line break");
             }
         }
-        let mut moved_lines = Vec::new();
+        let (mut moved_lines, mut inlines) = (Vec::new(), Vec::new());
         let mut numbering = lay.forced_numbering.borrow_mut();
         if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
             if roots.as_slice() != [target] {
@@ -789,6 +793,9 @@ impl layout_ctx::LayoutCtx {
                 return miss("display: contents");
             }
             let had = kept.is_some();
+            if kept.is_none_or(|k| matches!(k.box_type, BoxType::Inline)) {
+                inlines.push(*root);
+            }
             if let Some(numbers) = numbering.as_mut().filter(|n| n.append.is_some()) {
                 if had || numbers.append != Some(*root) || roots.len() != 1
                     || fresh.and_then(|b| numbers.append_child(document, &mut tree, *root, b, next_id - 1)).is_none()
@@ -884,8 +891,11 @@ impl layout_ctx::LayoutCtx {
         if moved_lines.iter().any(|root| edge_spaces::beside_a_line(&tree, document, *root)) {
             return miss("a box left or joined a line");
         }
+        if splice_lists::a_split_left_a_box(&tree, document, &inlines) {
+            return miss("a block left an inline that was split around it");
+        }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
-        refresh_identities(&mut tree, document, &lay.splice_identity.borrow().roots(document));
+        refresh_identities(&mut tree, document, &lay.splice_identity.borrow().roots(document, &built));
         if let Some(numbers) = numbering.as_mut() {
             numbers.finish(&mut tree);
         } else {

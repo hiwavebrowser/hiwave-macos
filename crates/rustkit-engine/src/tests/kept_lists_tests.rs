@@ -56,12 +56,10 @@ fn difference(ours: &str, theirs: &str) -> Option<String> {
     Some(format!("element {first}: {:?}, not {:?}", a.get(first), b.get(first)))
 }
 
-/// Chrome 148: the box of every element after each write, with the read in the write's task and in a later one. On a
+/// Chrome 148: the boxes of `recorded` after each write, with the read in the write's task and in a later one. On a
 /// system with other fonts than the recording's, only the kept boxes are compared, with whole builds.
-#[test]
-fn boxes_are_where_chrome_has_them_after_children_come_go_and_move() {
-    let recorded: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tools/parity_oracle/kept_list_cases.json")).expect("cases");
+fn boxes_are_where_chrome_has_them(recorded: &str) {
+    let recorded: serde_json::Value = serde_json::from_str(recorded).expect("cases");
     let text = |value: &serde_json::Value| value.as_str().expect("text").to_string();
     let html = format!("<!doctype html><style>{}</style><body>{}", text(&recorded["css"]), text(&recorded["body"]));
     let turns = recorded["turns"].as_array().expect("turns");
@@ -87,6 +85,18 @@ fn boxes_are_where_chrome_has_them_after_children_come_go_and_move() {
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+#[test]
+fn boxes_are_where_chrome_has_them_after_children_come_go_and_move() {
+    boxes_are_where_chrome_has_them(include_str!("../../../../tools/parity_oracle/kept_list_cases.json"));
+}
+
+/// A block or a line break in an inline splits it, and its box stands beside the inline's, in their container's. It goes
+/// when it leaves the inline, also where the document no longer says whose it was.
+#[test]
+fn boxes_are_where_chrome_has_them_after_blocks_enter_and_leave_inlines() {
+    boxes_are_where_chrome_has_them(include_str!("../../../../tools/parity_oracle/split_inline_cases.json"));
+}
+
 /// A child that comes into a list of blocks is built alone, one that goes builds nothing, in body as well.
 #[test]
 fn the_other_children_of_a_list_are_not_built_again() {
@@ -106,6 +116,10 @@ fn the_other_children_of_a_list_are_not_built_again() {
             ("L.children[20].remove()".to_string(), 0),
             ("L.append(L.children[30])".to_string(), 6),
             (format!("L.children[3].remove(); {new} L.children[9].before(n)"), 6),
+            // More than one in each place, and more than a few.
+            (format!("for (var i = 0; i < 100; i++) {{ {new} L.append(n) }}"), 210),
+            (format!("for (var i = 0; i < 90; i++) {{ {new} L.children[i * 3].before(n) }}"), 190),
+            ("for (var i = 0; i < 80; i++) L.children[i * 2].remove()".to_string(), 0),
         ] {
             let (built, spliced) = (built_elements_for_test(), splices_for_test().0);
             run(&mut engine, view, &format!("{write}; L.offsetHeight"));

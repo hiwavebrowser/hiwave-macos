@@ -57,8 +57,8 @@ impl Random {
 }
 
 /// The kinds of write there are, by name, for the failure's text.
-const KINDS: [&str; 12] =
-    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule", "motion"];
+const KINDS: [&str; 13] =
+    ["class", "id", "attribute", "style", "checked", "text", "insert", "remove", "move", "html", "rule", "motion", "split"];
 
 /// One write as script. `E` picks an element under body by number, `C` one of the class names the page uses.
 fn write(random: &mut Random, kind: &str) -> String {
@@ -138,6 +138,28 @@ fn write(random: &mut Random, kind: &str) -> String {
                 .expect("a target and a change");
             format!("var q = S('{target}', {n}), v = {m}; try {{ {change}; }} catch (x) {{}}")
         }
+        // Blocks and line breaks that enter inlines, which are split around them, and leave them; and children of blocks.
+        "split" => {
+            let (target, change) = random
+                .of(&[
+                    "I|q.append(B(v))", "I|q.prepend(B(v))", "I|q.append(B(v), T(v), B(v + 1))", "I|q.append(document.createElement('br'), T(v))",
+                    "I|q.after(B(v))", "I|if (q.nextElementSibling) q.append(q.nextElementSibling)",
+                    "I|if (q.previousElementSibling) q.prepend(q.previousElementSibling)", "I|q.textContent = ''", "I|q.className = C(v)",
+                    "I|q.style.display = ['', 'block', 'contents', 'inline-block'][v % 4]", "N|q.remove()", "N|q.remove()", "N|q.parentNode.after(q)",
+                    "N|q.parentNode.before(q)", "N|var i = q.parentNode; q.remove(); i.className = C(v)", "N|S(IN, v).append(q)",
+                    "N|q.style.display = ['', 'inline', 'none'][v % 3]", "N|q.style.position = ['', 'absolute'][v % 2]", "I|q.remove()",
+                    "div, section, p|q.append(B(v))", "div, section, p|q.prepend(B(v), B(v + 1))", "div > div, section > p, div > p|q.remove()",
+                    "div, section|if (q.firstElementChild) q.append(q.firstElementChild)", "div, section|q.append(Object.assign(document.createElement('i'), { textContent: T(v) }))",
+                ])
+                .split_once('|')
+                .expect("a target and a change");
+            let target = match target {
+                "I" => "IN".to_string(),
+                "N" => "IN.replace(/,|$/g, ' > :not(span):not(i):not(b)$&')".to_string(),
+                other => format!("'{other}'"),
+            };
+            format!("var IN = 'span, b, i, a, u, em', q = S({target}, {n}), v = {m}; try {{ {change}; }} catch (x) {{}}")
+        }
         "focus" => format!("var q = S('input, button, [tabindex], textarea, select', {n}); if ({m} % 3) q.focus(); else document.activeElement.blur();"),
         other => unreachable!("{other}"),
     };
@@ -154,6 +176,7 @@ const NAMES: &str = "window.S = function (s, n) { var all = document.body, a = [
       var classes = Object.keys(c).concat('none'), ids = Object.keys(i).concat('none');
       window.C = function (n) { return classes[n % classes.length]; }; window.I = function (n) { return ids[n % ids.length]; };
       window.T = function (n) { return 'some words to wrap in a line '.repeat(n % 7); };
+      window.B = function (n) { var b = document.createElement(['div', 'p'][n % 2]); b.className = C(n); b.textContent = ['', 'block'][n % 3 ? 1 : 0]; return b; };
       window.G = function (n) { return ['div', 'span', 'p', 'li', 'b', 'button', 'input'][n % 7]; }; })();";
 
 /// No motion: it is compared at its own times, not here.
@@ -324,8 +347,8 @@ const WITH_ICONS: [&str; 2] = [
 ];
 
 /// What one element gives to others that no box says: floats beside size containers, a picture's sources, the buttons and
-/// groups of a form, lists, a table and shadow trees. Each page's first part is its own, and all of them share the rest.
-const WITH_PARTS: [&str; 4] = [
+/// groups of a form, lists, a table, shadow trees, and blocks in inlines. Each page's first part is its own, and all of them share the rest.
+const WITH_PARTS: [&str; 5] = [
     "<div class=o><div><div id=x><b class=f>f</b></div></div><div class=c><p class=q>t</p></div><div><div class=s><p class=q>t</p><i class=w>w</i></div></div>\
      <b class=g>g</b><div class=c><div class=d><p class=q>t</p></div></div></div><div class=pf>u</div><div class=c><p class=q>t <i class=w>w</i></p></div>",
     "<form><fieldset><legend>l</legend><input type=radio name=n><input type=radio name=n checked><button>one</button><i class=q>t</i></fieldset>\
@@ -333,6 +356,8 @@ const WITH_PARTS: [&str; 4] = [
      <textarea>t</textarea></form><p class=q>t</p><input type=radio name=n form=x><details><summary>s</summary><p>d</p></details>",
     "<x-a><b>t</b><i slot=n class=q>n</i></x-a><p class=q>t</p><x-a class=k><div class=c><p class=q>t</p></div>text</x-a><div class=f>f</div><x-a></x-a>",
     "<ol><li>a<li class=q>b<li>c<ol><li>d</ol></ol><table><tr><td>a<td class=q>b<tr><td>c<td><b class=f>f</b></table><div class=c><ol start=3><li>e<li>f</ol></div>",
+    "<div>x <span>y<div>1</div></span></div><div><b></b><p>2</p></div><section><p>3</p><i><u>z<div>4</div></u></i><p>5</p></section><div><a><div>6</div></a><div>7</div></div>\
+     <div><em><em></em></em><div>8</div><div>9</div></div><span>w<br>v</span><p class=q>t</p>",
 ];
 
 /// The part the pages share.
@@ -422,7 +447,7 @@ fn partial_builds_answer_as_builds_of_the_whole_page() {
 /// Random turns on one of [`WITH_PARTS`]: nothing that a build of a part leaves out keeps what the writes changed of it.
 fn check_parts(page: usize, seeds: u64) {
     let (asked, mut kinds) = asked();
-    kinds.extend(["part".to_string(), "part".to_string()]);
+    kinds.extend(["part", "part", "split"].map(str::to_string));
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
     let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
     let found = |seed| {
@@ -431,8 +456,9 @@ fn check_parts(page: usize, seeds: u64) {
         let kinds = match seed % 3 {
             _ if pointed => &["paint", "paint", "part", "focus", "style", "class"][..],
             0 => kinds.as_slice(),
+            1 if seed % 2 == 0 || page == 4 => &["split"][..],
             1 => &["part"][..],
-            _ => &["part", "motion", "motion", "style", "text"][..],
+            _ => &["part", "motion", "motion", "style", "text", "split"][..],
         };
         // Every other seed with transitions.
         let mut html = if seed % 2 == 0 { format!("{html}{MOVING}") } else { html.clone() };
@@ -478,6 +504,11 @@ fn shadow_trees_answer_as_in_builds_of_the_whole_page() {
 #[test]
 fn lists_and_tables_answer_as_in_builds_of_the_whole_page() {
     check_parts(3, SEEDS);
+}
+
+#[test]
+fn blocks_in_inlines_answer_as_in_builds_of_the_whole_page() {
+    check_parts(4, SEEDS);
 }
 
 /// The long form, by hand.

@@ -11,9 +11,6 @@ use rustkit_css::{Display, DisplayModifier};
 use rustkit_dom::NodeId;
 use std::collections::HashSet;
 
-/// Each child is looked for in the whole kept tree: from some number on, building their parents costs less.
-const MAX_CHILDREN: usize = 64;
-
 /// The elements a dirty set reached (`DirtySet::written`), and for those reached only as the parent of children that
 /// came or went, which children.
 #[derive(Default, Debug)]
@@ -22,10 +19,12 @@ pub(crate) struct Written {
     pub(crate) lists: HashMap<usize, Vec<usize>>,
 }
 
-/// The parents whose boxes stay.
+/// The parents whose boxes stay, and which of their children came, went or moved.
 #[derive(Default)]
 pub(crate) struct OpenLists {
-    parents: HashMap<usize, Vec<usize>>,
+    parents: HashMap<usize, HashSet<usize>>,
+    /// Those of them that are such a parent's children now.
+    children: HashSet<usize>,
 }
 
 pub(crate) fn block_level(b: &LayoutBox) -> bool {
@@ -64,13 +63,13 @@ impl Written {
         facts: &BuildFacts,
     ) -> (Vec<usize>, OpenLists) {
         let wanted: HashSet<usize> = self.lists.keys().copied().filter(|parent| !closed.contains(parent)).collect();
-        if wanted.is_empty() || self.lists.values().map(Vec::len).sum::<usize>() > MAX_CHILDREN {
+        if wanted.is_empty() {
             return (self.nodes.clone(), OpenLists::default());
         }
         let paths = box_paths(tree, &wanted);
         let mut open = OpenLists::default();
         for (parent, path) in paths {
-            let changed = &self.lists[&parent];
+            let changed: HashSet<usize> = self.lists[&parent].iter().copied().collect();
             let kept = path.iter().fold(tree, |b, at| &b.children[*at]);
             // A box left without children may go itself.
             let stays = |b: &LayoutBox| b.node_id.is_some_and(|node| !changed.contains(&node));
@@ -85,32 +84,17 @@ impl Written {
                 && kept.children.iter().any(stays)
                 && drawing_ancestor(document, parent).is_none()
             {
-                open.parents.insert(parent, changed.clone());
+                open.parents.insert(parent, changed);
             }
         }
         let mut nodes: Vec<usize> = self.nodes.iter().copied().filter(|node| !open.parents.contains_key(node)).collect();
-        let known: HashSet<usize> = nodes.iter().copied().collect();
         for (parent, changed) in &open.parents {
-            nodes.extend(changed.iter().copied().filter(|child| !known.contains(child) && is_child(document, *child, *parent)));
+            open.children.extend(changed.iter().copied().filter(|child| is_child(document, *child, *parent)));
         }
+        nodes.extend(&open.children);
         nodes.sort_unstable();
         nodes.dedup();
         (nodes, open)
-    }
-
-    /// Takes the boxes of the children that came, went or moved out of the kept tree. Those that came or moved are put
-    /// where they are now as any box that came. The other parents are built again whole.
-    pub(crate) fn take_out(&self, tree: &mut LayoutBox) {
-        fn walk(b: &mut LayoutBox, changed: &HashSet<usize>) {
-            b.children.retain(|c| c.node_id.is_none_or(|node| !changed.contains(&node)));
-            for child in &mut b.children {
-                walk(child, changed);
-            }
-        }
-        let changed: HashSet<usize> = self.lists.values().flatten().copied().collect();
-        if !changed.is_empty() {
-            walk(tree, &changed);
-        }
     }
 }
 
@@ -133,6 +117,68 @@ impl OpenLists {
         self.parents.is_empty()
     }
 
+    /// Whether `node` is put in by [`OpenLists::place`].
+    pub(crate) fn places(&self, node: usize) -> bool {
+        self.children.contains(&node)
+    }
+
+    /// Takes the children that went or moved out of their parents' boxes, and puts those that are there now, as `found`
+    /// has them, where the document has them. Every other box must be a child's, in the document's order: a box that an
+    /// inline between it and the parent was split around is none, and that inline may be gone. `built`: what was built,
+    /// these children and others.
+    pub(crate) fn place(
+        &self,
+        tree: &mut LayoutBox,
+        document: &Document,
+        built: &HashSet<usize>,
+        found: &mut HashMap<usize, LayoutBox>,
+        next_id: &mut usize,
+    ) -> Result<(), &'static str> {
+        for (parent, changed) in &self.parents {
+            let Some(node) = document.get_node(NodeId::new(*parent)) else {
+                return Err("no node");
+            };
+            // Built with an element above it.
+            if at_or_under(&node, built) {
+                continue;
+            }
+            let Some(kept) = box_of_node_mut(tree, *parent) else {
+                return Err("no parent box");
+            };
+            kept.children.retain(|c| c.node_id.is_none_or(|child| !changed.contains(&child)));
+            let (mut passed, mut came) = (0, Vec::new());
+            for child in node.flat_children() {
+                let raw = child.id.raw();
+                if kept.children.get(passed).is_some_and(|c| c.node_id == Some(raw)) {
+                    passed += 1;
+                } else if let Some(mut fresh) = found.remove(&raw).filter(|f| changed.contains(&raw) && f.node_id.is_some()) {
+                    number_spliced_boxes(&mut fresh, None, next_id);
+                    came.push((passed, fresh));
+                }
+            }
+            if passed != kept.children.len() {
+                return Err("a box among a list's children that is none of theirs");
+            }
+            if came.first().is_none_or(|(at, _)| *at == passed) {
+                kept.children.extend(came.into_iter().map(|(_, fresh)| fresh));
+                continue;
+            }
+            // One goes in where it is; for more, each box is moved once.
+            if came.len() == 1 {
+                came.into_iter().for_each(|(at, fresh)| kept.children.insert(at, fresh));
+                continue;
+            }
+            let (mut old, mut taken) = (std::mem::take(&mut kept.children).into_iter(), 0);
+            for (at, fresh) in came {
+                kept.children.extend(old.by_ref().take(at - taken));
+                kept.children.push(fresh);
+                taken = at;
+            }
+            kept.children.extend(old);
+        }
+        Ok(())
+    }
+
     /// The parents that cannot take a child as it was built.
     pub(crate) fn refused(&self, found: &HashMap<usize, LayoutBox>) -> Vec<usize> {
         let fits = |child: &usize| {
@@ -140,6 +186,60 @@ impl OpenLists {
         };
         self.parents.iter().filter(|(_, changed)| !changed.iter().all(fits)).map(|(parent, _)| *parent).collect()
     }
+}
+
+/// Whether `node` is one of `built` or under one.
+fn at_or_under(node: &Rc<Node>, built: &HashSet<usize>) -> bool {
+    let mut at = Some(node.clone());
+    while let Some(node) = at {
+        if built.contains(&node.id.raw()) {
+            return true;
+        }
+        at = flat_parent(&node);
+    }
+    false
+}
+
+/// Whether a block box stands beside one of `inlines` that no longer belongs there. An inline that holds a block or a
+/// line break is split around it, and that box stands among its container's (CSS 2.1 §9.2.1.1). Once it has left the
+/// inline, a build of the inline says nothing of it, nor does the document say where it was. `inlines`: what was built
+/// and had an inline box, or none (a split leaves out an empty piece).
+pub(crate) fn a_split_left_a_box(tree: &LayoutBox, document: &Document, inlines: &[usize]) -> bool {
+    type Boxes<'a> = rustkit_layout::hashers::FxHashMap<usize, &'a LayoutBox>;
+    fn index<'a>(b: &'a LayoutBox, boxes: &mut Boxes<'a>) {
+        if let Some(raw) = b.node_id {
+            boxes.entry(raw).or_insert(b);
+        }
+        b.children.iter().for_each(|c| index(c, boxes));
+    }
+    /// The nearest element above `node` with a box that is no inline's.
+    fn container(node: &Rc<Node>, boxes: &Boxes) -> Option<usize> {
+        let mut at = flat_parent(node);
+        while let Some(node) = at {
+            let raw = node.id.raw();
+            if boxes.get(&raw).is_some_and(|b| !matches!(b.box_type, BoxType::Inline)) {
+                return Some(raw);
+            }
+            at = flat_parent(&node);
+        }
+        None
+    }
+    fn strays(b: &LayoutBox, of: usize, document: &Document, boxes: &Boxes) -> bool {
+        b.children.iter().any(|c| match c.node_id {
+            None => strays(c, of, document, boxes),
+            Some(raw) => raw != of && document.get_node(NodeId::new(raw)).and_then(|node| container(&node, boxes)) != Some(of),
+        })
+    }
+    if inlines.is_empty() {
+        return false;
+    }
+    let mut boxes = Boxes::default();
+    index(tree, &mut boxes);
+    let containers: HashSet<usize> = inlines
+        .iter()
+        .filter_map(|raw| container(&document.get_node(NodeId::new(*raw))?, &boxes))
+        .collect();
+    containers.iter().any(|of| strays(boxes[of], *of, document, &boxes))
 }
 
 /// The writes that can change identity selectors with no box built again (RETAINED-STYLES-SPLICE cluster B).
@@ -174,11 +274,13 @@ impl IdentityWrites {
         *self = Self::default();
     }
 
-    /// The elements to name again, with what is under them (`refresh_identities`).
-    pub(crate) fn roots(&self, document: &Document) -> Vec<usize> {
-        let mut roots: Vec<usize> = self.own.iter().copied().collect();
+    /// The elements to name again, with what is under them (`refresh_identities`). Not what stands in `built` or under
+    /// it: its boxes are new, with the names of now.
+    pub(crate) fn roots(&self, document: &Document, built: &HashSet<usize>) -> Vec<usize> {
+        let old = |raw: &usize| document.get_node(NodeId::new(*raw)).is_some_and(|node| !at_or_under(&node, built));
+        let mut roots: Vec<usize> = self.own.iter().copied().filter(old).collect();
         for (parent, changed) in &self.lists {
-            if !self.own.contains(parent) {
+            if !self.own.contains(parent) && old(parent) {
                 roots.extend(renamed_children(document, *parent, changed));
             }
         }

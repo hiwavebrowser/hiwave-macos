@@ -850,9 +850,7 @@ impl DirtySet {
         let list = self.lists.remove(&raw).or_else(|| (!self.nodes.contains_key(&raw)).then(Vec::new));
         self.mark(parent, BOX | LAYOUT);
         if let (Some(mut list), Some(child)) = (list, child.filter(|c| c.is_element())) {
-            if !list.contains(&child.id.raw()) {
-                list.push(child.id.raw());
-            }
+            list.push(child.id.raw());
             self.lists.insert(raw, list);
         }
     }
