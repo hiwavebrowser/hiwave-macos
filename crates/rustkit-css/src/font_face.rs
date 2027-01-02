@@ -274,6 +274,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
         let Some(value) = specified(decl) else {
             continue;
         };
+        let value = &*crate::spaced(value);
         match decl.property.trim().to_ascii_lowercase().as_str() {
             "font-family" => {
                 let name = value.trim_matches(|c| c == '"' || c == '\'').trim();
