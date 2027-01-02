@@ -130,6 +130,9 @@ mod selection_tests;
 #[path = "tests/avif_image_tests.rs"]
 mod avif_image_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/split_inline_frame_tests.rs"]
+mod split_inline_frame_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/blob_module_tests.rs"]
 mod blob_module_tests;
 #[cfg(test)]
