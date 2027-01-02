@@ -16,7 +16,7 @@ mod verify;
 
 pub use asm::{AsmError, Assembler, Label};
 pub use compile::{compile, compile_direct_eval, compile_dynamic_function, compile_module, compile_script, CompileError, DynamicFunctionKind};
-pub use func::{Const, EvalBinding, EvalBindingKind, EvalScope, EvalSite, Flags, Function, Handler, Part, Position, MAX_BIGINT_LIMBS};
+pub use func::{Const, EvalBinding, EvalBindingKind, EvalScope, EvalSite, Flags, Function, Handler, Part, Position, MAX_BIGINT_LIMBS, SHARED_FEEDBACK};
 pub use module::{Import, Indirect, Local, Module, Name, Wanted};
 pub use op::{Imm, Op, Operand};
 pub use text::{assemble, ParseError};

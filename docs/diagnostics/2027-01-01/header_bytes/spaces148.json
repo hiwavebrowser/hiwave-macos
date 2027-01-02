@@ -1,0 +1,3650 @@
+{
+ "browser": "Chrome for Testing 148.0.7778.216",
+ "spaces": {
+  "U+0085": "",
+  "U+00A0": " ",
+  "U+2000": " ",
+  "U+3000": "　",
+  "U+FEFF": "﻿",
+  "space": " ",
+  "tab": "\t",
+  "form feed": "\f",
+  "vertical tab": "\u000b"
+ },
+ "https": {
+  "script": {
+   "~__Host-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Host-a=1",
+     "script": "other=1; __Host-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Secure-a=1",
+     "script": "other=1; __Secure-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Secure-a=1",
+     "script": "other=1; __Secure-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __hOsT-a=1",
+     "script": "other=1; __hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __SECURE-a=1",
+     "script": "other=1; __SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __SECURE-a=1",
+     "script": "other=1; __SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host-~a=1",
+     "script": "other=1; __Host-~a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host- a=1",
+     "script": "other=1; __Host- a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ]
+  },
+  "server": {
+   "~__Host-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Host-a=1",
+     "script": "other=1; __Host-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a=1",
+     "script": "other=1; ~__Host-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Secure-a=1",
+     "script": "other=1; __Secure-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __Secure-a=1",
+     "script": "other=1; __Secure-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Secure-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Secure-a=1",
+     "script": "other=1; ~__Secure-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __hOsT-a=1",
+     "script": "other=1; __hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__hOsT-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__hOsT-a=1",
+     "script": "other=1; ~__hOsT-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __SECURE-a=1",
+     "script": "other=1; __SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; __SECURE-a=1",
+     "script": "other=1; __SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__SECURE-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__SECURE-a=1",
+     "script": "other=1; ~__SECURE-a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host~-a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host~-a=1",
+     "script": "other=1; __Host~-a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host -a=1",
+     "script": "other=1; __Host -a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; __Host-~a=1",
+     "script": "other=1; __Host-~a=1"
+    },
+    {
+     "spaces": [
+      "space"
+     ],
+     "sent": "other=1; __Host- a=1",
+     "script": "other=1; __Host- a=1"
+    },
+    {
+     "spaces": [
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "__Host-~a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "=~__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~__Host-a",
+     "script": "other=1; ~__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~=__Host-a; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~=__Host-a",
+     "script": "other=1; ~=__Host-a"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "~a=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; ~a=1",
+     "script": "other=1; ~a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a~=1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a~=1",
+     "script": "other=1; a~=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=~1; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=~1",
+     "script": "other=1; a=~1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Secure; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1~; Path=/; Domain=site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1~",
+     "script": "other=1; a=1~"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ]
+  },
+  "mixed": {
+   "a=é; Path=/": {
+    "sent": "other=1; a=é",
+    "script": ""
+   },
+   "é=1; Path=/": {
+    "sent": "other=1; é=1",
+    "script": ""
+   },
+   "a=é; Path=/; HttpOnly": {
+    "sent": "other=1; a=é",
+    "script": "other=1"
+   },
+   "a=Ã©; Path=/": {
+    "sent": "other=1; a=Ã©",
+    "script": "other=1; a=é"
+   }
+  }
+ },
+ "http": {
+  "script": {
+   "a=1; Path=/; SameSite=None~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; SameSite=~None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~SameSite=None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; SameSite~=None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Secure~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; HttpOnly~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~HttpOnly": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age=0~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age=~0": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age~=0": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Expires=~Thu, 01 Jan 1970 00:00:00 GMT": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Domain=site.test~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "U+FEFF",
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    }
+   ],
+   "a=1; Path=/; Domain=~site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "U+FEFF",
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    }
+   ],
+   "a=1; Path=/; Domain=other.test~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Domain~=other.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/x~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=~/x": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; ~Path=/x": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ]
+  },
+  "server": {
+   "a=1; Path=/; SameSite=None~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; SameSite=~None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~SameSite=None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; SameSite~=None": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Secure~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~Secure": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; HttpOnly~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; ~HttpOnly": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age=0~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age=~0": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Max-Age~=0": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Expires=~Thu, 01 Jan 1970 00:00:00 GMT": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Domain=site.test~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "U+FEFF",
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    }
+   ],
+   "a=1; Path=/; Domain=~site.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "U+FEFF",
+      "space",
+      "tab"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    }
+   ],
+   "a=1; Path=/; Domain=other.test~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/; Domain~=other.test": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF"
+     ],
+     "sent": "other=1; a=1",
+     "script": "other=1; a=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=/x~": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; Path=~/x": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    }
+   ],
+   "a=1; ~Path=/x": [
+    {
+     "spaces": [
+      "U+0085",
+      "U+00A0",
+      "U+2000",
+      "U+3000",
+      "U+FEFF",
+      "form feed",
+      "vertical tab"
+     ],
+     "sent": "other=1",
+     "script": "other=1"
+    },
+    {
+     "spaces": [
+      "space",
+      "tab"
+     ],
+     "sent": "a=1; other=1",
+     "script": "other=1"
+    }
+   ]
+  },
+  "mixed": {
+   "a=é; Path=/": {
+    "sent": "other=1; a=é",
+    "script": ""
+   },
+   "é=1; Path=/": {
+    "sent": "other=1; é=1",
+    "script": ""
+   },
+   "a=é; Path=/; HttpOnly": {
+    "sent": "other=1; a=é",
+    "script": "other=1"
+   },
+   "a=Ã©; Path=/": {
+    "sent": "other=1; a=Ã©",
+    "script": "other=1; a=é"
+   }
+  }
+ }
+}

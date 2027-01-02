@@ -112,14 +112,14 @@ impl Client {
 
         let key = base64::engine::general_purpose::STANDARD.encode(random::<16>()?);
         let access = ask.site.access(&target, &Method::GET);
-        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_for(&target, false, access));
-        let head = request_head(&self.config.user_agent, ask, &target, &key, cookie.as_deref());
+        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_value(&target, access));
+        let head = request_head(&self.config.user_agent, ask, &target, &key, cookie);
         io.write_all(&head).await?;
         io.flush().await?;
 
         let (status, headers, early) = read_head(&mut io).await?;
         if let Some(jar) = &self.cookies {
-            for value in headers.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
+            for value in headers.get_all(header::SET_COOKIE) {
                 jar.set(&target, value, CookieSource::Http, access);
             }
         }
@@ -129,13 +129,13 @@ impl Client {
 }
 
 /// Chrome 148's header order and case (no client hints and no Fetch Metadata go with a handshake).
-fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, cookie: Option<&str>) -> Vec<u8> {
+fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, cookie: Option<HeaderValue>) -> Vec<u8> {
     let host = match (target.host_str().unwrap_or_default(), target.port()) {
         (host, Some(port)) => format!("{host}:{port}"),
         (host, None) => host.to_string(),
     };
     let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
-    let mut lines = vec![
+    let mut lines = [
         format!("GET {path} HTTP/1.1"),
         format!("Host: {host}"),
         "Connection: Upgrade".to_string(),
@@ -147,18 +147,20 @@ fn request_head(user_agent: &str, ask: &Handshake<'_>, target: &Url, key: &str, 
         "Sec-WebSocket-Version: 13".to_string(),
         format!("Accept-Encoding: {}", crate::accept_encoding_for(target)),
         format!("Accept-Language: {}", ask.accept_language),
-    ];
+    ]
+    .map(String::into_bytes)
+    .to_vec();
     if let Some(cookie) = cookie {
-        lines.push(format!("Cookie: {cookie}"));
+        lines.push([&b"Cookie: "[..], cookie.as_bytes()].concat());
     }
-    lines.push(format!("Sec-WebSocket-Key: {key}"));
+    lines.push(format!("Sec-WebSocket-Key: {key}").into_bytes());
     if !ask.protocols.is_empty() {
-        lines.push(format!("Sec-WebSocket-Protocol: {}", ask.protocols.join(", ")));
+        lines.push(format!("Sec-WebSocket-Protocol: {}", ask.protocols.join(", ")).into_bytes());
     }
     let mut out = Vec::new();
     for line in lines {
         // No value may end its line early, wherever it came from.
-        out.extend(line.bytes().filter(|b| !matches!(b, b'\r' | b'\n' | 0)));
+        out.extend(line.into_iter().filter(|b| !matches!(b, b'\r' | b'\n' | 0)));
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
@@ -192,12 +194,11 @@ async fn read_head(io: &mut (impl AsyncRead + Unpin)) -> Result<(u16, HeaderMap,
         read.extend_from_slice(&chunk[..n]);
     };
     let early = read.split_off(end);
-    let text = String::from_utf8_lossy(&read);
-    let mut lines = text.lines();
-    let (_, status) = parse_status_line(lines.next().unwrap_or_default())?;
+    let mut lines = read.split(|b| *b == b'\n');
+    let (_, status) = parse_status_line(&String::from_utf8_lossy(lines.next().unwrap_or_default().trim_ascii()))?;
     let mut headers = HeaderMap::new();
-    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
-        if let (Ok(name), Ok(value)) = (header::HeaderName::try_from(name.trim()), HeaderValue::try_from(value.trim())) {
+    for line in lines {
+        if let Some((name, value)) = crate::header_of(line) {
             headers.append(name, value);
         }
     }

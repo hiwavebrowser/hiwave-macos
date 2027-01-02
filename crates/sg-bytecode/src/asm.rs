@@ -29,9 +29,21 @@ pub struct Assembler {
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
     bigints: HashMap<Rc<[u64]>, u16>,
+    /// The constants past the short index, in order: constant `FAR_FIRST + i` of the finished function. Only the
+    /// values of literals come here, once [`NEAR_VALUES`] constants have a short index.
+    far: Vec<Const>,
+    far_strings: HashMap<Rc<[u16]>, u32>,
+    far_doubles: HashMap<u64, u32>,
     /// True once an in-place call/construct has been emitted, which can dirty frame registers past `near`.
     has_inline_call: bool,
 }
+
+/// The first constant index a short operand does not hold.
+const FAR_FIRST: usize = 1 << 16;
+/// Constants with a short index before the value of a literal is put past it: the rest of the short indices are
+/// kept for names, which instructions hold in a short operand only. A function that carries its data as one
+/// literal still has the names that the code after it uses.
+const NEAR_VALUES: usize = 1 << 15;
 
 fn index(len: usize) -> Result<u16, AsmError> {
     u16::try_from(len).map_err(|_| AsmError::TooLarge)
@@ -85,7 +97,10 @@ impl Assembler {
 
     pub fn feedback(&mut self) -> Result<u16, AsmError> {
         let slot = self.function.feedback;
-        self.function.feedback = slot.checked_add(1).ok_or(AsmError::TooLarge)?;
+        if slot == crate::SHARED_FEEDBACK {
+            return Ok(slot);
+        }
+        self.function.feedback = slot + 1;
         Ok(slot)
     }
 
@@ -97,6 +112,41 @@ impl Assembler {
         let s: Rc<[u16]> = s.into();
         self.function.consts.push(Const::Str(s.clone()));
         self.strings.insert(s, k);
+        Ok(k)
+    }
+
+    /// The constant `s` as the value of a literal, for `LoadConst` or, past the short index, `LoadConstFar`.
+    pub fn string_value(&mut self, s: &[u16]) -> Result<u32, AsmError> {
+        if let Some(&k) = self.strings.get(s) {
+            return Ok(u32::from(k));
+        }
+        if self.function.consts.len() < NEAR_VALUES {
+            return self.string(s).map(u32::from);
+        }
+        if let Some(&k) = self.far_strings.get(s) {
+            return Ok(k);
+        }
+        let k = u32::try_from(FAR_FIRST + self.far.len()).map_err(|_| AsmError::TooLarge)?;
+        let s: Rc<[u16]> = s.into();
+        self.far.push(Const::Str(s.clone()));
+        self.far_strings.insert(s, k);
+        Ok(k)
+    }
+
+    /// As [`Assembler::string_value`], for a number.
+    pub fn double_value(&mut self, d: f64) -> Result<u32, AsmError> {
+        if let Some(&k) = self.doubles.get(&d.to_bits()) {
+            return Ok(u32::from(k));
+        }
+        if self.function.consts.len() < NEAR_VALUES {
+            return self.double(d).map(u32::from);
+        }
+        if let Some(&k) = self.far_doubles.get(&d.to_bits()) {
+            return Ok(k);
+        }
+        let k = u32::try_from(FAR_FIRST + self.far.len()).map_err(|_| AsmError::TooLarge)?;
+        self.far.push(Const::Double(d));
+        self.far_doubles.insert(d.to_bits(), k);
         Ok(k)
     }
 
@@ -162,6 +212,12 @@ impl Assembler {
     /// Patches every jump. The caller fills in the name, parameters, flags and register counts.
     pub fn finish(mut self) -> Result<Function, AsmError> {
         u32::try_from(self.function.code.len()).map_err(|_| AsmError::TooLarge)?;
+        if !self.far.is_empty() {
+            // The constants past the short index follow the others, which are filled up to it with a number
+            // that nothing names.
+            self.function.consts.resize(FAR_FIRST, Const::Double(0.0));
+            self.function.consts.append(&mut self.far);
+        }
         for (pc, label) in std::mem::take(&mut self.jumps) {
             let target = self.at(label)?;
             let rel = i16::try_from(i64::from(target) - pc as i64 - 1);

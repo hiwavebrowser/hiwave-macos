@@ -1,0 +1,12 @@
+==== sg-case f576af3e54b42527
+70000 0.5 65535.5 65536.5 69999.5 2450000000
+# ok
+==== sg-case 4f6654085f2aea53
+70000 s0 s65535 s65536 s69999 408890 0 true
+# ok
+==== sg-case 1e24406653f67876
+70000 3011 3,7,k0,k1 -0,1.5,4294967295,,f,g,c,two words,t1 againv2999sevenminushalfbigemptythree2.25made f|g|c
+# ok
+==== sg-case 4713e839b4ef221b
+3011 3,7,k0,k1 -0,1.5,4294967295,,f,g,c,two words,t1 againv2999sevenminushalfbigemptythree2.25made f|g|c -0.25 7.000150000000001e+304 xtail70002 v7 false
+# ok
