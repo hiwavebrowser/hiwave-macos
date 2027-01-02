@@ -339,6 +339,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().with_host_data(self.peek(object), f)
     }
 
+    /// As [`Scope::with_host_data`], for the host object in `object`'s internal `slot`.
+    pub fn with_slot_host_data<R>(&self, object: Local, slot: u8, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
+        let holder = self.store().slot(self.peek(object), slot);
+        self.store().with_host_data(holder, f)
+    }
+
     /// Detaches and returns the Rust payload owned by `object`.
     pub fn take_host_data(&self, object: Local) -> Option<Box<dyn Any>> {
         self.store().take_host_data(self.peek(object))

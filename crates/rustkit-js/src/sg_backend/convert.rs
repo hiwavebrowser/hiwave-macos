@@ -4,7 +4,7 @@ use crate::limits::{job_limit_text, page_text, stopped_text, ExecutionDeadline, 
 use crate::types::{JsError, JsValue};
 use sg_bytecode::CompileError;
 use sg_store::HeapStore;
-use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
+use sg_vm::{Class, Halt, Kind, Local, Scope, Side, TagForm, Vm, Zone};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -283,15 +283,20 @@ impl sg_vm::Host for SystemClock {
 }
 
 pub(crate) fn from_sg_value(cx: &Scope<'_, HeapStore>, value: Local) -> JsValue {
-    match cx.type_of(value) {
-        "undefined" => JsValue::Undefined,
-        "boolean" => JsValue::Boolean(cx.to_boolean(value)),
-        "number" => JsValue::Number(cx.to_number(value).unwrap_or(f64::NAN)),
-        "string" => JsValue::String(String::from_utf16_lossy(&cx.units(value))),
-        "function" => JsValue::Function,
-        _ if cx.is_object(value) && cx.class(value) == Class::Array => JsValue::Array,
-        "object" if !cx.is_object(value) => JsValue::Null,
-        _ => JsValue::Object,
+    match cx.kind(value) {
+        Kind::Undefined | Kind::Hole => JsValue::Undefined,
+        Kind::Null => JsValue::Null,
+        Kind::Bool => JsValue::Boolean(cx.to_boolean(value)),
+        Kind::Int32 | Kind::Double => JsValue::Number(cx.to_number(value).unwrap_or(f64::NAN)),
+        Kind::String => JsValue::String(cx.text(value)),
+        Kind::Symbol | Kind::BigInt => JsValue::Object,
+        Kind::Object => match cx.class(value) {
+            // As `typeof` says.
+            Class::HtmlDda => JsValue::Undefined,
+            _ if cx.is_callable(value) => JsValue::Function,
+            Class::Array => JsValue::Array,
+            _ => JsValue::Object,
+        },
     }
 }
 

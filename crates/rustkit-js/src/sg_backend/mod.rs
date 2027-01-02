@@ -14,7 +14,7 @@ pub(crate) use self::convert::JobBudget;
 use self::convert::{format_halt, from_sg_value, map_compile_err, to_sg_value, Blobs, Stash, SystemClock};
 use self::events::{describe_value, format_error_with_frames, notify_rejections, SgDiag, Uncaught};
 use self::host::{
-    attach_global_callback, create_host_object, html_dda_native, install_console, make_callback_sym,
+    attach_global_callback, create_host_object, html_dda_native, install_console,
     reentry_probe_native, script_runner_native, Callback, SgHostState,
 };
 use crate::limits::{page_text, stopped_text, ExecutionDeadline, STOPPED};
@@ -152,10 +152,7 @@ impl SgRuntime {
         let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
         vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_module_stop(module::stopped_by_embedder);
-        let callback_sym = make_callback_sym(&vm.scope())
-            .map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
         vm.set_host_state(SgHostState {
-            callback_sym,
             host_reentry_limit: Cell::new(1024),
             host_reentry_depth: Cell::new(0),
             console_state: console::SgConsoleState::default(),

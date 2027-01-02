@@ -257,7 +257,17 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     pub fn string(&self, s: &str) -> R<Local<'_>> {
-        self.string_units(&utf16(s))
+        // A text has no more units than bytes.
+        const SHORT: usize = 128;
+        if s.len() > SHORT {
+            return self.string_units(&utf16(s));
+        }
+        let (mut units, mut count) = ([0u16; SHORT], 0);
+        for (to, unit) in units.iter_mut().zip(s.encode_utf16()) {
+            *to = unit;
+            count += 1;
+        }
+        self.string_units(&units[..count])
     }
 
     pub fn string_units(&self, units: &[u16]) -> R<Local<'_>> {
@@ -297,6 +307,14 @@ impl<'v, S: Store> Scope<'v, S> {
     /// A string's code units. Panics if it is not a string.
     pub fn units(&self, string: Local) -> Vec<u16> {
         self.store().with_string(self.peek(string), <[u16]>::to_vec)
+    }
+
+    /// A string as Rust has it, with U+FFFD for each lone surrogate. Panics if it is not a string.
+    pub fn text(&self, string: Local) -> String {
+        self.store().with_string(self.peek(string), |units| match units.iter().all(|&unit| unit < 0x80) {
+            true => units.iter().map(|&unit| char::from(unit as u8)).collect(),
+            false => String::from_utf16_lossy(units),
+        })
     }
 
     /// The first `count` of them, or all. Panics if it is not a string.
