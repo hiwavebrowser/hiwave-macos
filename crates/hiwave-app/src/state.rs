@@ -223,14 +223,14 @@ impl<'de> Deserialize<'de> for PortablePath {
     }
 }
 
-/// The sites the user blocked. Each is a registrable domain and stands for all of its subdomains.
+/// The domains the user blocked from a tab. Each stands for itself and its subdomains.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserBlocklist {
     /// Set of blocked domains
     pub domains: HashSet<String>,
-    /// The same sites, as the content views' interceptors read them.
+    /// The same list, as the content views' interceptors ask it.
     #[serde(skip)]
-    sites: hiwave_shield::BlockedSites,
+    shared: hiwave_shield::BlockedDomains,
 }
 
 impl UserBlocklist {
@@ -242,10 +242,8 @@ impl UserBlocklist {
     /// Like `load`, and whether saving over the file must be refused (see `load_json_keep_aside`).
     pub(crate) fn load_checked(path: &PathBuf) -> (Self, bool) {
         let (value, blocked) = load_json_keep_aside(path, "The blocklist");
-        let mut list: Self = value.unwrap_or_default();
-        // A list saved with host names: each becomes its site. What names no site stays in the file.
-        list.domains = list.domains.into_iter().map(|d| hiwave_shield::site_of_input(&d).unwrap_or(d)).collect();
-        list.sites.replace(&list.domains);
+        let list: Self = value.unwrap_or_default();
+        list.shared.replace(&list.domains);
         (list, blocked)
     }
 
@@ -258,25 +256,28 @@ impl UserBlocklist {
         Ok(())
     }
 
-    /// Add a domain's site to the blocklist. False when it was there, or `domain` names no site.
+    /// Add a domain to the blocklist
     pub fn add_domain(&mut self, domain: String) -> bool {
-        self.sites.add(&domain).is_some_and(|(site, _)| self.domains.insert(site))
+        let added = self.domains.insert(domain);
+        self.shared.replace(&self.domains);
+        added
     }
 
-    /// Remove a domain's site from the blocklist
+    /// Remove a domain from the blocklist
     pub fn remove_domain(&mut self, domain: &str) -> bool {
-        let site = self.sites.remove(domain).map(|(site, _)| site);
-        self.domains.remove(site.as_deref().unwrap_or(domain))
+        let removed = self.domains.remove(domain);
+        self.shared.replace(&self.domains);
+        removed
     }
 
-    /// The list the content views' interceptors read. Clones share it.
-    pub fn sites(&self) -> hiwave_shield::BlockedSites {
-        self.sites.clone()
+    /// The list the content views' interceptors ask. Clones share it.
+    pub fn shared(&self) -> hiwave_shield::BlockedDomains {
+        self.shared.clone()
     }
 
-    /// The site of a web page's URL.
+    /// What blocking a tab at `url` adds to the list.
     pub fn extract_domain(url: &str) -> Option<String> {
-        Url::parse(url).ok().and_then(|url| hiwave_shield::site_of_url(&url))
+        Url::parse(url).ok().and_then(|url| hiwave_shield::domain_to_block(&url))
     }
 }
 
@@ -2728,24 +2729,24 @@ mod other_state_files_tests {
         assert_kept_aside(&config, "focus_mode.json");
     }
 
-    /// The list names sites, whatever page or host they were blocked from, and a view reads it live.
+    /// A view asks the list live, and entries of an earlier run count as they stand.
     #[test]
     fn blocking_and_unblocking_a_domain_reaches_the_views_and_the_file() {
-        let config = config("blocklist-sites");
-        std::fs::write(config.data_dir.join("user-blocklist.json"), r#"{"domains":["www.old.co.uk","not a host"]}"#).unwrap();
+        let config = config("blocklist-domains");
+        std::fs::write(config.data_dir.join("user-blocklist.json"), r#"{"domains":["www.old.co.uk"]}"#).unwrap();
         let mut s = AppState::new(config.clone()).unwrap();
-        let view = s.user_blocklist.sites();
-        assert_eq!(view.list(), ["old.co.uk"]);
-        assert_eq!(UserBlocklist::extract_domain("https://www.news.test/a").as_deref(), Some("news.test"));
-        assert_eq!(UserBlocklist::extract_domain("hiwave://newtab"), None);
-        assert!(s.block_domain("news.test".into()).unwrap());
-        assert!(!s.block_domain("www.news.test".into()).unwrap(), "the same site");
-        assert_eq!(view.list(), ["news.test", "old.co.uk"]);
-        assert!(s.unblock_domain("old.co.uk").unwrap());
-        assert_eq!(view.list(), ["news.test"]);
+        let view = s.user_blocklist.shared();
+        let blocks = |host: &str| view.entry_for(&Url::parse(&format!("https://{host}/a")).unwrap()).is_some();
+        assert!(blocks("www.old.co.uk") && !blocks("old.co.uk"), "as it stands");
+        let domain = UserBlocklist::extract_domain("https://www.news.test/a").unwrap();
+        assert!(s.block_domain(domain.clone()).unwrap());
+        assert!(!s.block_domain(domain).unwrap(), "there already");
+        assert!(blocks("news.test") && blocks("cdn.news.test"));
+        assert!(s.unblock_domain("www.old.co.uk").unwrap());
+        assert!(!blocks("www.old.co.uk") && blocks("news.test"));
         let again = AppState::new(config).unwrap();
-        assert_eq!(again.user_blocklist.sites().list(), ["news.test"]);
-        assert!(again.user_blocklist.domains.contains("not a host"), "what the user's file had is kept");
+        assert_eq!(again.user_blocklist.domains, HashSet::from(["news.test".to_string()]));
+        assert!(again.user_blocklist.shared().entry_for(&Url::parse("wss://news.test/").unwrap()).is_some());
     }
 
     #[test]

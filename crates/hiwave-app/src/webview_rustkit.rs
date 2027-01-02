@@ -865,12 +865,12 @@ fn render_every_wake() -> bool {
 }
 
 /// What a content view's shield shares with the app: the Settings "shield" switch, the per-site
-/// exception list and the sites the user blocked. The blocked-request counter is each view's own.
+/// exception list and the domains the user blocked. The blocked-request counter is each view's own.
 #[derive(Clone)]
 pub struct ContentShield {
     pub switch: Arc<AtomicBool>,
     pub exceptions: hiwave_shield::SiteExceptions,
-    pub blocked_sites: hiwave_shield::BlockedSites,
+    pub blocked_domains: hiwave_shield::BlockedDomains,
 }
 
 thread_local! {
@@ -920,7 +920,7 @@ impl RustKitView {
         if let Some((shield, counter)) = shield.zip(blocked_counter) {
             info!("RustKit engine with shield ad-blocking enabled");
             let filter = hiwave_shield_intercept::script_filter(Some(shield.switch.clone()), Some(shield.exceptions.clone()));
-            let interceptor = create_shield_interceptor_for_view(counter, shield.switch, shield.exceptions, shield.blocked_sites);
+            let interceptor = create_shield_interceptor_for_view(counter, shield.switch, shield.exceptions, shield.blocked_domains);
             builder = builder.request_interceptor(interceptor);
             builder = builder.script_filter(filter);
         }
@@ -1607,7 +1607,7 @@ impl RustKitView {
     #[cfg(test)]
     pub(crate) fn headless_shielded(bounds: Bounds, shield: ContentShield) -> Self {
         let counter = Arc::new(AtomicU64::new(0));
-        let interceptor = create_shield_interceptor_for_view(counter.clone(), shield.switch, shield.exceptions, shield.blocked_sites);
+        let interceptor = create_shield_interceptor_for_view(counter.clone(), shield.switch, shield.exceptions, shield.blocked_domains);
         let mut view = Self::headless_content_with(content_view_builder().request_interceptor(interceptor), bounds);
         view.blocked_counter = Some(counter);
         view
