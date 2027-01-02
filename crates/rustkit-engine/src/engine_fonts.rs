@@ -661,7 +661,8 @@ impl Engine {
 /// is decoded or read here.
 fn source_address(base: Option<&Url>, src: &str) -> String {
     let src = src.trim();
-    if src.len() >= 5 && src[..5].eq_ignore_ascii_case("data:") {
+    // `get`: the text need not be ASCII, and its fifth byte may be inside a letter.
+    if src.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
         return src.to_string();
     }
     if let Some(url) = Url::parse(src).ok().filter(|url| url.scheme().len() > 1) {
