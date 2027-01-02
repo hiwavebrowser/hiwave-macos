@@ -1247,7 +1247,7 @@ impl Engine {
         if !essence.eq_ignore_ascii_case("image/svg+xml") {
             return;
         }
-        match rustkit_svg::SvgDocument::parse(&String::from_utf8_lossy(&body)) {
+        match rustkit_svg::SvgDocument::parse_image(&String::from_utf8_lossy(&body)) {
             Ok(doc) => {
                 let doc = image_svg(doc);
                 if let Ok(mut svgs) = self.lctx.canvas_svgs.lock() {

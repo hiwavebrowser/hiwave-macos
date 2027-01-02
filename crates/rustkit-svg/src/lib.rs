@@ -30,6 +30,8 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 use thiserror::Error;
 
+mod own_styles;
+
 // ==================== Errors ====================
 
 /// Errors that can occur in SVG operations.
@@ -99,6 +101,11 @@ impl SvgDocument {
     /// Parse SVG from XML string.
     pub fn parse(xml: &str) -> Result<Self, SvgError> {
         Self::parse_in(xml, None)
+    }
+
+    /// `parse` for a document that is an image: its own `<style>` sheets apply.
+    pub fn parse_image(xml: &str) -> Result<Self, SvgError> {
+        Self::parse_in(&own_styles::with_own_styles(xml), None)
     }
 
     /// `parse`, with the root's viewport given by the caller where the root
