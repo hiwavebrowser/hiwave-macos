@@ -169,3 +169,55 @@ fn array_pop_and_push_respect_holes_nonwritable_length_seal_freeze_and_arraylike
         "#,
     );
 }
+
+/// An index write to a primitive, after arrays have taken the short way. A string that has named a property has a
+/// header word of its own, whatever that word looks like to a reader of classes.
+#[test]
+fn index_writes_to_primitives_stay_off_the_array_short_way() {
+    assert_same(
+        r#"
+        function write(o, i, v) { o[i] = v; return o[i]; }
+        for (var w = 0; w < 40; w++) write([], 0, w);
+        var keys = {}, out = [];
+        for (var n = 0; n < 40; n++) {
+            var s = "" + n + "";
+            keys[s] = n;
+            for (var i = 0; i < 4; i++) write(s, i, "x");
+            var name = "k" + n;
+            keys[name] = n;
+            write(name, name.length, "x");
+        }
+        out.push(write("abc", 3, 1), write("abc", 0, 1), write(5, 0, 1), write(true, 0, 1), write(1n, 0, 1),
+            write(Symbol("s"), 0, 1));
+        try { write(null, 0, 1); } catch (e) { out.push(e.name); }
+        try { write(undefined, 0, 1); } catch (e) { out.push(e.name); }
+        print(out.join("|"));
+        "#,
+    );
+}
+
+#[test]
+fn a_second_realm_keeps_its_own_clean_prototype() {
+    let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+    sg_builtins::install(&vm).expect("builtins");
+    let other = vm.new_realm().expect("realm");
+    vm.with_realm(other, || sg_builtins::install(&vm)).expect("builtins");
+    {
+        let cx = vm.scope();
+        let global = cx.at(sg_vm::intrinsic::GLOBAL);
+        let theirs = cx.realm_global(other).expect("global");
+        cx.define(global, cx.key("frame").expect("key"), theirs, sg_vm::Attrs::DATA).expect("define");
+    }
+    let source = "function app(a) { for (var i = 0; i < 3; i++) a[i] = i; return a.join(); }\
+        var F = frame.Array, out = [];\
+        for (var w = 0; w < 40; w++) { app([]); app(F()); }\
+        Object.defineProperty(F.prototype, 1, {set: function (v) { out.push('theirs ' + v); }, configurable: true});\
+        out.push(app([]), app(F()), app([]));\
+        Object.defineProperty(Array.prototype, 2, {set: function (v) { out.push('ours ' + v); }, configurable: true});\
+        delete F.prototype[1];\
+        out.push(app(F()), app([]));\
+        print(out.join('|'));";
+    let script = vm.load(&compile(source, 1 << 20).expect("compile")).expect("load");
+    vm.run(script).expect("run");
+    assert_eq!(vm.output(), ["theirs 1|0,1,2|0,,2|0,1,2|ours 2|0,1,2|0,1"]);
+}
