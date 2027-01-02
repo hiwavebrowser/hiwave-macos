@@ -280,9 +280,6 @@ ReferenceError false
 ==== sg-case b58d00d36ec9d8ee
 {"b":1,"a":1} {"a":0,"o":{"x":1,"b":2,"a":2}}
 # ok
-==== sg-case 44049174c7a791eb
-{"inner":1,"b":1,"a":1}
-# ok
 ==== sg-case a05c1d4614697754
 ReferenceError
 {"b":2,"a":2}

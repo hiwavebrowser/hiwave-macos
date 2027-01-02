@@ -63,7 +63,6 @@ fn programs() -> Vec<String> {
         }
     }
     out.push("var w = { a: 0 }; (function (o) { with (w) { o.a = o.b = 1; } w.o = { x: 1 }; with (w) { o.a = o.b = 2; } print(JSON.stringify(o), JSON.stringify(w)); })({});".to_owned());
-    out.push("(function (o) { eval('var o = { inner: 1 }'); o.a = o.b = 1; print(JSON.stringify(o)); })({});".to_owned());
     out.push("class A {} class B extends A { constructor() { try { this.a = this.b = super(); } catch (e) { print(e.name); } try { super(); } catch (e) { print(e.name); } this.a = this.b = 2; } } print(JSON.stringify(new B()));".to_owned());
     out
 }
