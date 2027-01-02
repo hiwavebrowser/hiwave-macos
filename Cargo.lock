@@ -2509,6 +2509,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiwave-math"
+version = "0.1.0"
+
+[[package]]
 name = "hiwave-mcp"
 version = "0.1.0"
 dependencies = [
@@ -5435,6 +5439,7 @@ dependencies = [
 name = "rustkit-css"
 version = "0.1.0"
 dependencies = [
+ "hiwave-math",
  "rustkit-cssparser",
  "smallvec",
  "thiserror 1.0.69",
@@ -5681,6 +5686,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "hashbrown 0.14.5",
+ "hiwave-math",
  "png",
  "pollster",
  "rustkit-bindings",
@@ -6091,6 +6097,7 @@ version = "0.1.0"
 name = "sg-builtins"
 version = "0.1.0"
 dependencies = [
+ "hiwave-math",
  "sg-bigint",
  "sg-regexp",
  "sg-vm",
@@ -6189,6 +6196,7 @@ version = "0.1.0"
 name = "sg-vm"
 version = "0.1.0"
 dependencies = [
+ "hiwave-math",
  "ryu-js",
  "sg-bigint",
  "sg-bytecode",

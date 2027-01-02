@@ -77,12 +77,52 @@ pub fn is_space(c: char) -> bool {
 
 /// `StringToNumber`.
 pub fn string_to_number(units: &[u16]) -> f64 {
-    let Ok(text) = String::from_utf16(units) else { return f64::NAN };
-    let s = text.trim_matches(is_space);
-    if s.is_empty() {
+    // Trim language whitespace without allocating a `String`.
+    let mut start = 0usize;
+    let mut end = units.len();
+    while start < end && units[start] <= 0x7F && is_space(char::from(units[start] as u8)) {
+        start += 1;
+    }
+    while start < end
+        && units[start] > 0x7F
+        && char::from_u32(u32::from(units[start])).is_some_and(is_space)
+    {
+        start += 1;
+    }
+    while end > start && units[end - 1] <= 0x7F && is_space(char::from(units[end - 1] as u8)) {
+        end -= 1;
+    }
+    while end > start
+        && units[end - 1] > 0x7F
+        && char::from_u32(u32::from(units[end - 1])).is_some_and(is_space)
+    {
+        end -= 1;
+    }
+    let units = &units[start..end];
+    if units.is_empty() {
         return 0.0;
     }
-    let bytes = s.as_bytes();
+    // A number is ASCII. Anything else is NaN, including an unpaired surrogate.
+    let mut buf = [0u8; 256];
+    let mut heap = Vec::new();
+    let bytes: &[u8] = if units.len() <= buf.len() {
+        for (i, &u) in units.iter().enumerate() {
+            if u > 0x7F {
+                return f64::NAN;
+            }
+            buf[i] = u as u8;
+        }
+        &buf[..units.len()]
+    } else {
+        heap.reserve(units.len());
+        for &u in units {
+            if u > 0x7F {
+                return f64::NAN;
+            }
+            heap.push(u as u8);
+        }
+        &heap
+    };
     if bytes.len() > 2 && bytes[0] == b'0' {
         let radix = match bytes[1] {
             b'x' | b'X' => 16,
@@ -94,12 +134,10 @@ pub fn string_to_number(units: &[u16]) -> f64 {
             return parse_radix(&bytes[2..], radix);
         }
     }
-    match s {
-        "Infinity" | "+Infinity" => f64::INFINITY,
-        "-Infinity" => f64::NEG_INFINITY,
-        // Rust also reads "inf" and "nan", which are not numbers here.
-        _ if bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')) => s.parse().unwrap_or(f64::NAN),
-        _ => f64::NAN,
+    match bytes {
+        b"Infinity" | b"+Infinity" => f64::INFINITY,
+        b"-Infinity" => f64::NEG_INFINITY,
+        _ => hiwave_math::parse_decimal(bytes).unwrap_or(f64::NAN),
     }
 }
 

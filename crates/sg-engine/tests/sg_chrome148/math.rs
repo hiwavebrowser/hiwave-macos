@@ -49,9 +49,9 @@ fn the_exact_functions_of_math_answer_as_chrome_does() {
     as_chrome("MATH_EXACT", MATH_EXACT.iter().map(|p| (*p).to_owned()).collect());
 }
 
-/// The functions of `Math` the language asks only an approximation of, over a table of numbers. `fdlibm` follows
-/// V8's steps and `sin`/`cos` use HiWave's own portable implementation, so every digit here matches Chrome on
-/// every platform.
+/// The functions of `Math` the language asks only an approximation of, over a table of numbers. HiWave uses its
+/// own portable kernels, within about one unit in the last place, so results agree with Chrome 148 to the last
+/// digits (`near`) on every platform.
 const MATH_DIGITS: &[&str] = &[
     "var fs = ['acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
     "var fs = ['log', 'log1p', 'log10', 'log2', 'sin', 'sinh', 'tan']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
@@ -60,13 +60,11 @@ const MATH_DIGITS: &[&str] = &[
 
 #[test]
 fn the_approximated_functions_of_math_have_chromes_digits() {
-    as_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect());
+    against_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect(), near);
 }
 
-/// `tanh` and `pow`, which V8 takes from the platform's library, as this engine does: Chrome's last digits are that
-/// platform's. Chrome's answers are recorded for each platform apart, in `MATH_PLATFORM.<platform>.txt`, and a
-/// platform compares exactly with its own. One that has no record yet compares with another's to within a few
-/// units in the last place, and says so.
+/// `tanh` and `pow`, now portable HiWave kernels rather than the platform library. Chrome's answers are recorded
+/// for each platform apart, in `MATH_PLATFORM.<platform>.txt`. Every platform compares to the last digits (`near`).
 const MATH_PLATFORM: &[&str] = &[
     "var fs = ['tanh']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
     "var fs = ['pow']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
@@ -88,7 +86,7 @@ fn tanh_and_pow_have_the_digits_chrome_has_on_this_platform() {
     let programs: Vec<String> = MATH_PLATFORM.iter().map(|p| (*p).to_owned()).collect();
     let own = format!("MATH_PLATFORM.{PLATFORM}");
     if std::env::var("SG_CORPUS_DIR").is_ok() || std::path::Path::new(&recorded_path(&own)).exists() {
-        against_recorded("MATH_PLATFORM", &own, programs, |want, got| want == got);
+        against_recorded("MATH_PLATFORM", &own, programs, near);
     } else {
         eprintln!("no record of Chrome's tanh and pow on {PLATFORM}: compared with Linux x86_64's, to the last digits");
         against_recorded("MATH_PLATFORM", "MATH_PLATFORM.linux-x86_64", programs, near);

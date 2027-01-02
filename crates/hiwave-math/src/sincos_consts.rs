@@ -7,7 +7,7 @@
 ///
 /// The largest finite `f64` has exponent `e = 1023` (`p = e - 52 = 971`), so a 4-limb sliding window starting at
 /// `limb_start = (p - 2) / 64 = 15` reads at most limbs `15..=18`.
-pub(super) const TWO_OVER_PI: [u64; 24] = [
+pub(crate) const TWO_OVER_PI: [u64; 24] = [
     0xA2F9_836E_4E44_1529,
     0xFC27_57D1_F534_DDC0,
     0xDB62_9599_3C43_9041,
@@ -35,28 +35,28 @@ pub(super) const TWO_OVER_PI: [u64; 24] = [
 ];
 
 /// `2 / π` rounded to `f64`.
-pub(super) const TWO_OVER_PI_F64: f64 = f64::from_bits(0x3FE4_5F30_6DC9_C883);
+pub(crate) const TWO_OVER_PI_F64: f64 = f64::from_bits(0x3FE4_5F30_6DC9_C883);
 
 /// `π / 2` split into three exact 32-bit-mantissa `f64` pieces (each having ≥ 21 trailing zero bits so
 /// `n * piece` is exact for every integer `|n| < 2^20`) plus a 53-bit tail (`~148` bits total).
-pub(super) const PIO2_0: f64 = f64::from_bits(0x3FF9_21FB_5440_0000);
-pub(super) const PIO2_1: f64 = f64::from_bits(0x3DD0_B461_1A60_0000);
-pub(super) const PIO2_2: f64 = f64::from_bits(0x3BA3_198A_2E00_0000);
-pub(super) const PIO2_3: f64 = f64::from_bits(0x397B_839A_2520_49C1);
+pub(crate) const PIO2_0: f64 = f64::from_bits(0x3FF9_21FB_5440_0000);
+pub(crate) const PIO2_1: f64 = f64::from_bits(0x3DD0_B461_1A60_0000);
+pub(crate) const PIO2_2: f64 = f64::from_bits(0x3BA3_198A_2E00_0000);
+pub(crate) const PIO2_3: f64 = f64::from_bits(0x397B_839A_2520_49C1);
 
 /// `π / 2` as a double-double (`PIO2_HI + PIO2_LO`, ~106 bits).
-pub(super) const PIO2_HI: f64 = f64::from_bits(0x3FF9_21FB_5444_2D18);
-pub(super) const PIO2_LO: f64 = f64::from_bits(0x3C91_A626_3314_5C07);
+pub(crate) const PIO2_HI: f64 = f64::from_bits(0x3FF9_21FB_5444_2D18);
+pub(crate) const PIO2_LO: f64 = f64::from_bits(0x3C91_A626_3314_5C07);
 
 /// `π / 4` rounded to `f64`.
-pub(super) const PIO4: f64 = f64::from_bits(0x3FE9_21FB_5444_2D18);
+pub(crate) const PIO4: f64 = f64::from_bits(0x3FE9_21FB_5444_2D18);
 
 /// `-1 / 3!` split into high + low `f64` (`-1/6`).
-pub(super) const S1_HI: f64 = f64::from_bits(0xBFC5_5555_5555_5555);
-pub(super) const S1_LO: f64 = f64::from_bits(0xBC65_5555_5555_5555);
+pub(crate) const S1_HI: f64 = f64::from_bits(0xBFC5_5555_5555_5555);
+pub(crate) const S1_LO: f64 = f64::from_bits(0xBC65_5555_5555_5555);
 
 /// Taylor coefficients of `sin(r)` from `r^5 / 5!` through `r^17 / 17!`.
-pub(super) const SIN_TAIL: [f64; 7] = [
+pub(crate) const SIN_TAIL: [f64; 7] = [
     f64::from_bits(0x3F81_1111_1111_1111), //  1 / 5!
     f64::from_bits(0xBF2A_01A0_1A01_A01A), // -1 / 7!
     f64::from_bits(0x3EC7_1DE3_A556_C734), //  1 / 9!
@@ -67,11 +67,11 @@ pub(super) const SIN_TAIL: [f64; 7] = [
 ];
 
 /// `1 / 4!` split into high + low `f64` (`1/24`).
-pub(super) const C2_HI: f64 = f64::from_bits(0x3FA5_5555_5555_5555);
-pub(super) const C2_LO: f64 = f64::from_bits(0x3C45_5555_5555_5555);
+pub(crate) const C2_HI: f64 = f64::from_bits(0x3FA5_5555_5555_5555);
+pub(crate) const C2_LO: f64 = f64::from_bits(0x3C45_5555_5555_5555);
 
 /// Taylor coefficients of `cos(r)` from `-r^6 / 6!` through `-r^18 / 18!`.
-pub(super) const COS_TAIL: [f64; 7] = [
+pub(crate) const COS_TAIL: [f64; 7] = [
     f64::from_bits(0xBF56_C16C_16C1_6C17), // -1 / 6!
     f64::from_bits(0x3EFA_01A0_1A01_A01A), //  1 / 8!
     f64::from_bits(0xBE92_7E4F_B778_9F5C), // -1 / 10!

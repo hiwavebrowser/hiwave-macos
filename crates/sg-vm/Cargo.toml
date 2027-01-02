@@ -10,6 +10,7 @@ license = "AGPL-3.0-or-later"
 hold-stress = []
 
 [dependencies]
+hiwave-math = { path = "../hiwave-math" }
 sg-bigint = { path = "../sg-bigint" }
 sg-bytecode = { path = "../sg-bytecode" }
 sg-jit = { path = "../sg-jit" }

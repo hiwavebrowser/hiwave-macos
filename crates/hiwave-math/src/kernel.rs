@@ -3,14 +3,14 @@
 //! Uses only plain IEEE 754 `f64` operations (no `f64::mul_add`) so results are bit-identical across aarch64 and
 //! x86_64 without software `fma()` calls.
 
-use super::consts::{C2_HI, C2_LO, COS_TAIL, S1_HI, S1_LO, SIN_TAIL};
+use super::sincos_consts::{C2_HI, C2_LO, COS_TAIL, S1_HI, S1_LO, SIN_TAIL};
 
 /// Veltkamp splitting factor `2^27 + 1` for exact `f64` product splitting without FMA.
 const SPLIT: f64 = 134_217_729.0;
 
 /// Knuth's error-free sum: `s + e == a + b` exactly.
 #[inline]
-pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bb = s - a;
     (s, (a - (s - bb)) + (b - bb))
@@ -18,7 +18,7 @@ pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
 
 /// Dekker–Veltkamp error-free product: `p + e == a * b` exactly for normal bounded inputs (`|a|, |b| < 2^500`).
 #[inline]
-pub(super) fn two_prod(a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn two_prod(a: f64, b: f64) -> (f64, f64) {
     let p = a * b;
     let ca = SPLIT * a;
     let a_hi = ca - (ca - a);
@@ -35,7 +35,7 @@ pub(super) fn two_prod(a: f64, b: f64) -> (f64, f64) {
 /// Splits the leading `-r^3 / 6` term and folds the `r^5 / 5! + ...` tail via `two_sum` so rounding stays within
 /// `~0.501 ULP` across the entire reduced interval.
 #[inline]
-pub(super) fn sin_kernel(r_hi: f64, r_lo: f64) -> f64 {
+pub(crate) fn sin_kernel(r_hi: f64, r_lo: f64) -> f64 {
     let (z, z_lo) = two_prod(r_hi, r_hi);
     let p = SIN_TAIL[0]
         + z * (SIN_TAIL[1]
@@ -45,7 +45,12 @@ pub(super) fn sin_kernel(r_hi: f64, r_lo: f64) -> f64 {
     let (t1_hi, t1_lo) = two_prod(rz_hi, S1_HI);
     let (s_hi, s_lo) = two_sum(r_hi, t1_hi);
     let (u_hi, u_lo) = two_sum(s_hi, (rz_hi * z) * p);
-    let rem = u_lo + s_lo + t1_lo + rz_hi * S1_LO + (rz_lo + r_hi * z_lo) * S1_HI + r_lo * (1.0 - 0.5 * z);
+    let rem = u_lo
+        + s_lo
+        + t1_lo
+        + rz_hi * S1_LO
+        + (rz_lo + r_hi * z_lo) * S1_HI
+        + r_lo * (1.0 - 0.5 * z);
     u_hi + rem
 }
 
@@ -54,7 +59,7 @@ pub(super) fn sin_kernel(r_hi: f64, r_lo: f64) -> f64 {
 /// Splits `1 - r^2 / 2` and `r^4 / 24` via `two_sum` / `two_prod` and applies the `-r_lo * r_hi` analytical tail
 /// correction, keeping rounding within `~0.501 ULP`.
 #[inline]
-pub(super) fn cos_kernel(r_hi: f64, r_lo: f64) -> f64 {
+pub(crate) fn cos_kernel(r_hi: f64, r_lo: f64) -> f64 {
     let (z, z_lo) = two_prod(r_hi, r_hi);
     let p = COS_TAIL[0]
         + z * (COS_TAIL[1]
@@ -64,7 +69,10 @@ pub(super) fn cos_kernel(r_hi: f64, r_lo: f64) -> f64 {
     let (zz_hi, zz_lo) = two_prod(z, z);
     let (t2_hi, t2_lo) = two_prod(zz_hi, C2_HI);
     let (u_hi, u_lo) = two_sum(w_hi, t2_hi);
-    let rem = u_lo + w_lo - 0.5 * z_lo + t2_lo + zz_hi * C2_LO + (zz_lo + 2.0 * z * z_lo) * C2_HI
+    let rem = u_lo + w_lo - 0.5 * z_lo
+        + t2_lo
+        + zz_hi * C2_LO
+        + (zz_lo + 2.0 * z * z_lo) * C2_HI
         + (zz_hi * z) * p
         - r_lo * r_hi;
     u_hi + rem

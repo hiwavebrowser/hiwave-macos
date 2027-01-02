@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "sg engine: the language's built-in objects (SG4)"
 authors = ["HiWave Team"]
-license = "AGPL-3.0-or-later AND BSD-3-Clause"
+license = "AGPL-3.0-or-later"
 
 [dependencies]
+hiwave-math = { path = "../hiwave-math" }
 sg-bigint = { path = "../sg-bigint" }
 sg-regexp = { path = "../sg-regexp" }
 sg-vm = { path = "../sg-vm" }
