@@ -365,16 +365,21 @@ fn max_inner_main_size(container: &LayoutBox) -> f32 {
     }
 }
 
+/// Whether an in-flow child of `b` has a percentage in one of the lengths that `of` names.
+fn has_percent_child(b: &LayoutBox, of: fn(&rustkit_css::ComputedStyle) -> [&Length; 3]) -> bool {
+    b.children.iter().any(|c| {
+        !matches!(c.position, crate::Position::Absolute | crate::Position::Fixed) && of(&c.style).into_iter().any(has_percentage)
+    })
+}
+
 /// Whether an in-flow child of `b` has a percentage `height`.
 fn has_percent_height_child(b: &LayoutBox) -> bool {
-    b.children.iter().any(|c| {
-        !matches!(c.position, crate::Position::Absolute | crate::Position::Fixed)
-            && match &c.style.height {
-                Length::Percent(_) => true,
-                Length::Calc(sum) => sum.percent != 0.0,
-                _ => false,
-            }
-    })
+    has_percent_child(b, |s| [&s.height; 3])
+}
+
+/// Whether the item's size on a vertical main axis is its own `height`, which the flex algorithm has resolved.
+fn has_own_height(item: &FlexItem) -> bool {
+    item.specified_main.is_some() && !item.main_size_from_content && item.layout_box.dimensions.content.height > 0.0
 }
 
 /// The block pre-pass marks the children of a content-sized box so their
@@ -975,10 +980,13 @@ fn layout_flex_container_at_run(
                     // the items into it (`min-height: 100dvh` columns, x's
                     // layout), and Chrome 148 lays their contents out at
                     // that grown size.
+                    // So does a `height` of the item's own, in a column of
+                    // any height: what its min-height and max-height leave.
                     let flexed = main_axis == Axis::Vertical
                         && !item.main_size_from_content
                         && (style_definite_inner_main.or(inset_inner_main).is_some()
-                            || style_min_inner_main > 0.0);
+                            || style_min_inner_main > 0.0
+                            || has_own_height(item));
                     // A percentage height this pass resolved (step 3, against
                     // the definite inner cross size) is a used height as well.
                     // The inner pass cannot resolve it again: it is handed the
@@ -1092,7 +1100,14 @@ fn layout_flex_container_at_run(
                     // vertically centred card's `height: 50%` child sees an
                     // indefinite height and the card stays as tall as its
                     // flow.
-                    let percent_child = has_percent_height_child(item.layout_box);
+                    // A percentage bound counts where the item ends at the
+                    // height it has here: an automatic minimum may still raise
+                    // it to content that such a bound would have cut (Chrome
+                    // 148: `max-height: 100%` around 600px in a `flex: 1` item
+                    // of a 500px column, all 600).
+                    let percent_child = has_percent_height_child(item.layout_box)
+                        || (has_own_height(item) || !item.auto_min_main)
+                            && has_percent_child(item.layout_box, |s| [&s.min_height, &s.max_height, &s.max_height]);
                     let stretched = cross_axis == Axis::Vertical
                         && wrap == FlexWrap::NoWrap
                         && !item.has_explicit_cross_size
@@ -1108,12 +1123,19 @@ fn layout_flex_container_at_run(
                                 .min(item.max_cross_size);
                             (outer - item.cross_pb()).max(0.0)
                         });
+                    // A column item with a `height` of its own has a definite
+                    // one in a column of any height (Chrome 148: the
+                    // `height: 100%` child of a `height: 300px` item is 300 in
+                    // an auto-height column, after the item's min-height and
+                    // max-height). Any other item there leaves its children's
+                    // percentages `auto`. LIMIT: one with a length as
+                    // `flex-basis` has that definite height in Chrome too.
                     let flexed = percent_child
                         && main_axis == Axis::Vertical
-                        && !item.main_size_from_content
-                        && style_definite_inner_main.or(inset_inner_main).is_some();
-                    let fixed_by_flex = stretch_target
-                        .or(flexed.then_some(item.layout_box.dimensions.content.height));
+                        && !item.main_size_from_content;
+                    let main_is_known = style_definite_inner_main.or(inset_inner_main).is_some() || has_own_height(item);
+                    let fixed_by_flex = stretch_target.or((flexed && main_is_known)
+                        .then_some(item.layout_box.dimensions.content.height));
                     // A percentage cross size that step 3 resolved is definite
                     // in the same way, and the pre-pass marked its children
                     // `auto` for the same reason.
@@ -1125,6 +1147,10 @@ fn layout_flex_container_at_run(
                         fixed_by_flex.is_some() || resolved_cross,
                         child_percent_base.is_some() || resolved_main_height.is_some(),
                     );
+                    if percent_child && main_axis == Axis::Vertical && fixed_by_flex.is_none() {
+                        let cb = item.layout_box.dimensions.clone();
+                        item.layout_box.mark_percent_height_bases(None, &cb);
+                    }
                     item.layout_box.layout_block_children_with_collapse(
                         &mut item_margin_context,
                         &mut item_float_context,

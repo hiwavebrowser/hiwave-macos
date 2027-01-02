@@ -194,6 +194,9 @@ mod painted_region;
 pub use painted_region::{painted_boxes, BACKDROP_COVER};
 /// The display list's rect, for `painted_boxes` (CH3.A3b).
 pub use rustkit_layout::Rect as PaintRect;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/percent_height_definite_tests.rs"]
+mod percent_height_definite_tests;
 #[cfg(test)]
 #[path = "tests/painted_region_tests.rs"]
 mod painted_region_tests;

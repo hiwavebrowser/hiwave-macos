@@ -834,7 +834,7 @@ impl LayoutBox {
         // Only the lengths that actually depend on the base are recomputed:
         // a `Px` height is already right, and an `auto` one is its content.
         if matches!(self.style.height, Length::Percent(_) | Length::Calc(_)) {
-            self.calculate_block_height(Some(containing_block.content.height));
+            self.calculate_block_height(Some(containing_block.content.height), Some(containing_block.content.height));
         }
         // A replaced box is sized by `layout_image_in`, not by
         // `calculate_block_height`, and on the flow path that ran with no
