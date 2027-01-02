@@ -546,6 +546,9 @@ mod script_stream_tests;
 #[path = "tests/document_write_tests.rs"]
 mod document_write_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/empty_inline_tests.rs"]
+mod empty_inline_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/error_page_script_tests.rs"]
 mod error_page_script_tests;
 #[cfg(all(test, feature = "headless"))]

@@ -1,0 +1,29 @@
+<!DOCTYPE html><!-- Inline elements with nothing in them: where they are, and that nothing else moves for them. One line of #o for each
+ shape: the element's rect from its block's corner, its number of client rects, its offsets, the height of the block, what
+ an IntersectionObserver says, and where the texts beside it are. empty_inline_log.mjs records Chrome's lines in
+ empty_inline_chrome.txt; crates/rustkit-engine/src/tests/empty_inline_tests.rs compares. -->
+<html><head><style>body{margin:0;font:16px/20px Arial}#h>div{margin:0 0 10px 30px;position:relative;width:200px}.n::before{content:""}</style></head><body><div id=h></div><pre id=o></pre><script>
+const S='<span class=s></span>';
+const T={alone:S,between:'<div>x</div>'+S+'<div>y</div>',aftertext:'hello '+S,beforetext:S+'hello',betweenwords:'hello '+S+'world',spaceafter:'hello'+S+' world',twospaces:'hello '+S+' world',
+nested:'<b>'+S+'</b>',nestedintext:'a <b>'+S+'</b> b',nestedaftertext:'a <b>bc'+S+'</b> d',fs0:'<span class=s style="font-size:0"></span>',flexitem:'<div style="display:flex">'+S+'</div>',flexrow:'<div style="display:flex"><i>a</i>'+S+'<i>b</i></div>',
+flexcol:'<div style="display:flex;flex-direction:column;height:50px">'+S+'<i>x</i></div>',griditem:'<div style="display:grid;grid-template-columns:50px 60px">'+S+'<i>x</i></div>',space:'<span class=s> </span>',spaceintext:'a<span class=s> </span>b',
+firstofblock:S+'<div>block</div>',last:'<div>block</div>'+S,anchor:'<p>text</p><a class=s name=q></a><p>more</p>',anchorinp:'<p><a class=s name=q></a>text</p>',comment:'<span class=s><!--x--></span>',two:S+'<span></span>',
+center:'<div style="text-align:center">'+S+'</div>',centertext:'<div style="text-align:center">'+S+'hello</div>',right:'<div style="text-align:right">hello'+S+'</div>',withabs:'<span class=s><i style="position:absolute">x</i></span>',
+afterbr:'one<br>'+S,beforebr:'one'+S+'<br>two',onlybr:S+'<br>',relative:'<span class=s style="position:relative;top:5px"></span>',relativeintext:'hello <span class=s style="position:relative;left:5px"></span>world',
+margin:'<span class=s style="margin-left:7px"></span>',ul:'<ul style="margin:0;padding:0">'+S+'<li>x</li></ul>',li:'<ul style="margin:0"><li>'+S+'x</li></ul>',contents:'<div style="display:contents">'+S+'</div>',contentsself:'<span class=s style="display:contents"></span>',
+pseudo:'<span class="s n"></span>',pseudotext:'hello <span class="s n"></span>world',whitespace:' \n '+S+' \n ',whitespacebetween:'<div>x</div> '+S+' <div>y</div>',
+margins:'<div style="margin:10px 0">x</div>'+S+'<div style="margin:15px 0">y</div>',firstmargin:S+'<div style="margin:12px 0">y</div>',emptyblock:'<div style="margin:12px 0">'+S+'</div>',padded:'<div style="padding:5px">'+S+'</div>',
+inlineblock:'a<span style="display:inline-block">'+S+'</span>b',iconbox:'a<span style="display:inline-block;width:10px;height:10px">'+S+'</span>b',flexblock:'<div style="display:flex"><div>'+S+'</div><i>x</i></div>',flexcolblock:'<div style="display:flex;flex-direction:column"><div>'+S+'</div><i>x</i></div>',gridblock:'<div style="display:grid"><div>'+S+'</div><i>x</i></div>',
+abs:'<div style="position:absolute">'+S+'</div>',float:'<i style="float:left;width:20px;height:20px"></i>'+S,floattext:'<i style="float:left;width:20px;height:20px"></i>'+S+'hello',cell:'<table style="border-spacing:0"><tr><td style="padding:0">'+S+'</td><td style="padding:0">x</td></tr></table>',
+wraps:'one two three four five six '+S+'seven eight nine ten',wrapnarrow:'<div style="width:60px">one two '+S+'three four</div>',wrapword:'<div style="width:60px">one abcd'+S+'efgh</div>',pre:'<div style="white-space:pre">a\n'+S+'\nb</div>',nowrap:'<div style="white-space:nowrap;width:20px">one '+S+'two</div>',
+image:S+'<img width=30 height=30 src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">',background:'<span class=s style="background:red"></span>',custom:'<my-el class=s></my-el>',link:'<a class=s href="#x"></a><div>x</div>'};
+const out=[],seen={},r=v=>Math.round(v*10)/10;
+for(const k in T){const d=document.createElement('div');d.id='t-'+k;d.innerHTML=T[k];h.append(d)}
+const io=new IntersectionObserver(es=>es.forEach(e=>seen[e.target.closest('#h>div').id]=e.isIntersecting),{rootMargin:'9999px'});
+document.querySelectorAll('.s').forEach(s=>io.observe(s));
+const texts=d=>{const a=[],w=document.createTreeWalker(d,4);for(let n;n=w.nextNode();){const g=document.createRange();g.selectNodeContents(n);const c=g.getClientRects(),b=d.getBoundingClientRect();if(c.length&&n.data.trim())a.push(n.data.trim().split(' ')[0]+'@'+[...c].filter(x=>x.width).map(x=>Math.round(x.x-b.x)+':'+Math.round(x.y-b.y)).join('/'))}return a.join(' ')};
+setTimeout(()=>{for(const k in T){const d=document.getElementById('t-'+k),s=d.querySelector('.s'),b=d.getBoundingClientRect(),c=s.getBoundingClientRect(),p=s.offsetParent;
+ out.push(k+': '+(c.x||c.y?[r(c.x-b.x),r(c.y-b.y),r(c.width),r(c.height)]:'nowhere')+' rects '+s.getClientRects().length+' offset '+[s.offsetLeft,s.offsetTop,s.offsetWidth,s.offsetHeight,p&&(p.id||p.tagName)]+' block '+r(b.height)+' seen '+seen['t-'+k]+' texts '+texts(d))}
+ const tall=document.createElement('div');tall.innerHTML='<div style="height:3000px"></div><p>x</p><a name=far></a><p>y</p><div style="height:3000px"></div>';document.body.append(tall);
+ const want=tall.querySelector('a').getBoundingClientRect().top+scrollY;location.hash='far';setTimeout(()=>{out.push('fragment: '+(Math.round(scrollY-want)));scrollTo(0,0);o.textContent=out.join('\n');window.done=1},100)},200);
+</script></body></html>
