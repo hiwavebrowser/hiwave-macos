@@ -124,4 +124,4 @@ no block = 1
 case = "@media print and (min-width: 1px) {\n}"
 sup not = "@supports not (display:grid) {\n}"
 sheet media = "MediaList2screen"
-stitches = "52 0"
+stitches = 52

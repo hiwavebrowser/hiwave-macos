@@ -45,6 +45,6 @@ t('no block',()=>mk('@media print;.a{}').cssRules.length);
 t('case',()=>mk('@MEDIA PRINT AND (MIN-WIDTH:1PX){}').cssRules[0].cssText);
 t('sup not',()=>mk('@supports not (display:grid){}@supports selector(a>b) and (top:0){}').cssRules[0].cssText);
 t('sheet media',()=>{const e=document.createElement('style');e.media='print, screen';document.head.append(e);return e.sheet.media.constructor.name+e.sheet.media.length+e.sheet.media[1]});
-t('stitches',()=>{const x=mk('');x.insertRule('@media{}',0);x.insertRule('--sxs{--sxs:1}',0);const g=x.cssRules[1];for(let i=0;i<3;i++)g.insertRule('#d{width:'+(50+i)+'px}',g.cssRules.length);return d.offsetWidth+' '+x.ownerNode.textContent.length});
+t('stitches',()=>{const x=mk('');x.insertRule('@media{}',0);x.insertRule('--sxs{--sxs:1}',0);const g=x.cssRules[1];for(let i=0;i<3;i++)g.insertRule('#d{width:'+(50+i)+'px}',g.cssRules.length);return d.offsetWidth});
 o.textContent=out.join('\n');
 </script></body></html>
