@@ -946,7 +946,8 @@
     }
     function supports(a, b) {
         if (arguments.length >= 2) return supportsDecl(a, b);
-        var s = String(a);
+        // `(a: b)and (c: d)` needs no space behind the bracket.
+        var s = String(a).replace(/\)(?=(and|or)\s)/gi, ') ');
         if (nestingDepth(s) > SUPPORTS_MAX_NESTING) return false;
         var v = condition(s);
         if (v === null) v = condition('(' + s + ')');
