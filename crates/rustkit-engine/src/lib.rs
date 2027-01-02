@@ -904,6 +904,9 @@ mod animated_splice_tests;
 #[path = "tests/kept_floats_tests.rs"]
 mod kept_floats_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/kept_lists_tests.rs"]
+mod kept_lists_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/kept_elsewhere_tests.rs"]
 mod kept_elsewhere_tests;
 #[cfg(all(test, feature = "headless"))]
