@@ -628,6 +628,7 @@ mod tests {
         FontFaceRule {
             family: family.to_string(),
             src: format!("https://cdn.test/{family}.woff2"),
+            more_src: Vec::new(),
             weight: rustkit_css::FontWeight::NORMAL,
             weights: None,
             stretches: None,

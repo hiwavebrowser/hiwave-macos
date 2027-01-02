@@ -1873,8 +1873,8 @@ pub fn parse_canvas_color(s: &str) -> Option<Color> {
     }
     let s = s.trim().to_lowercase();
 
-    // Hex colors
-    if let Some(hex) = s.strip_prefix('#') {
+    // Hex colors. The digits are taken by byte, so only ASCII text is one.
+    if let Some(hex) = s.strip_prefix('#').filter(|hex| hex.is_ascii()) {
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
@@ -2208,6 +2208,14 @@ fn arc_to_points(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), r: f32) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A colour's digits are ASCII, whatever number of bytes its text has.
+    #[test]
+    fn a_hex_colour_in_other_characters_is_no_colour() {
+        for text in ["#\u{e9}1", "#\u{5b57}\u{5b57}", "#1\u{e9}\u{e9}f", "#\u{1f600}\u{1f600}", "#"] {
+            assert!(parse_canvas_color(text).is_none(), "{text}");
+        }
+    }
 
     #[test]
     fn test_context_creation() {
