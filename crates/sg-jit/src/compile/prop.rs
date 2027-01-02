@@ -10,7 +10,7 @@ use crate::trampolines::ELEM_SLOW;
 use crate::{
     JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_ELEM_TYPED, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
     IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
-    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
+    IC_PROTO_MISSING, IC_PROTO_SETTER, IC_STRING_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
 use sg_bytecode::{Const, Function, Op};
 use std::mem::offset_of;
@@ -147,23 +147,8 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     a.ldr_x(X0, X19, u32::from(o) * 8);
     a.eor_x(X9, X0, X24);
     a.tst_x_hi16(X9);
-    if is_length {
-        let check_str = a.label();
-        let is_obj = a.label();
-        a.b_cond(Cond::Eq, is_obj);
-        a.bind(check_str);
-        a.movz_x(X10, T_STRING_HI16, 48);
-        a.eor_x(X9, X0, X10);
-        a.tst_x_hi16(X9);
-        a.b_cond(Cond::Ne, slow);
-        a.ldr_w(W0, X9, OFF_STRING_LEN);
-        a.orr_x(X0, X23, X0);
-        a.str_x(X0, X19, u32::from(d) * 8);
-        a.b(done);
-        a.bind(is_obj);
-    } else {
-        a.b_cond(Cond::Ne, slow);
-    }
+    let check_str = a.label();
+    a.b_cond(Cond::Ne, check_str);
 
     emit_probe_prop_ic(a, fb, matched, slow);
 
@@ -238,6 +223,35 @@ fn emit_get_prop(a: &mut Asm, pc: usize, d: u8, o: u8, name: u16, fb: u16, is_le
     a.mov_imm32(W3, u32::from(o));
     emit_sync_fuel_and_call(a, offset_of!(JitHelpers, call_getter), true, epilogue);
     a.b(done);
+
+    a.bind(check_str);
+    a.movz_x(X10, T_STRING_HI16, 48);
+    a.eor_x(X9, X0, X10);
+    a.tst_x_hi16(X9);
+    a.b_cond(Cond::Ne, slow);
+    if is_length {
+        a.ldr_w(W0, X9, OFF_STRING_LEN);
+        a.orr_x(X0, X23, X0);
+        a.str_x(X0, X19, u32::from(d) * 8);
+        a.b(done);
+    } else {
+        // The site's entries are probed on the shape of this realm's `String.prototype`. An entry for an object of
+        // that shape may come first in the bucket: then strings stay slow at this site, with the right answer.
+        a.ldr_x(X9, X20, offset_of!(crate::JitCtx, string_proto) as u32);
+        a.eor_x(X9, X9, X24);
+        a.tst_x_hi16(X9);
+        a.b_cond(Cond::Ne, slow);
+        let str_matched = a.label();
+        emit_probe_prop_ic(a, fb, str_matched, slow);
+        a.bind(str_matched);
+        a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
+        a.cmp_w_imm(W13, u16::from(IC_STRING_PROTO_DATA));
+        a.b_cond(Cond::Ne, slow);
+        a.ldr_w(W14, X10, offset_of!(PropIc, slot) as u32);
+        emit_proto_walk_and_load(a, slow);
+        a.str_x(X0, X19, u32::from(d) * 8);
+        a.b(done);
+    }
 
     a.bind(slow);
     a.mov_x(X0, X20);

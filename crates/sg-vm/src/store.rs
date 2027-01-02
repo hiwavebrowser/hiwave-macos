@@ -546,7 +546,7 @@ pub use sg_jit::{
     CallIc, CallIcSlot, PropIc, PropIcSlot, CALL_IC_LEXICAL, CALL_IC_NEEDS_THIS_OBJ, IC_ARRAY_LENGTH, IC_ELEM_DENSE,
     IC_ELEM_TYPED, IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE,
     IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE,
-    IC_TRANSITION_OVERFLOW,
+    IC_STRING_LENGTH, IC_STRING_PROTO_DATA, IC_TRANSITION_OVERFLOW,
 };
 
 /// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
@@ -901,6 +901,16 @@ pub trait Store {
 
     /// Computes a cacheable [`PropIc`] for reading `key` from `object`, if eligible.
     fn ic_plan_get(&self, _object: Self::V, _key: Key) -> Option<PropIc> {
+        None
+    }
+
+    /// A cached property read on a primitive string. The caller has checked that `string` is one.
+    fn ic_get_string(&self, _string: Self::V, _string_proto: Self::V, _ic: PropIc) -> Option<Self::V> {
+        None
+    }
+
+    /// Plans a cache entry for reading `key` on a primitive string whose realm has `string_proto`.
+    fn ic_plan_string_get(&self, _string_proto: Self::V, _key: Key) -> Option<PropIc> {
         None
     }
 

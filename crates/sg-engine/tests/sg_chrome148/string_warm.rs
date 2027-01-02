@@ -1,0 +1,16 @@
+//! Reads of a primitive string's properties on the store's short way, after it has been taken many times and something
+//! it leans on then changes.
+use super::*;
+
+const STRING_WARM: &[&str] = &[
+    "function read(s) { var n = 0; for (var i = 0; i < 40; i++) n = n + s.charCodeAt(0) + s.length; return n; } function has(s) { var r; for (var i = 0; i < 40; i++) r = s.hasOwnProperty(\"0\"); return r; } var out = [read(\"ab\"), has(\"ab\")]; var own = String.prototype.charCodeAt; String.prototype.charCodeAt = function () { return 1000; }; out.push(read(\"ab\")); var hits = 0; Object.defineProperty(String.prototype, \"charCodeAt\", { configurable: true, get: function () { hits++; return function () { return 7; }; } }); out.push(read(\"ab\"), hits); delete String.prototype.charCodeAt; Object.prototype.charCodeAt = function () { return 5; }; out.push(read(\"ab\")); String.prototype.charCodeAt = own; delete Object.prototype.charCodeAt; out.push(read(\"ab\")); String.prototype.hasOwnProperty = function (k) { return \"shadow \" + k; }; out.push(has(\"ab\")); delete String.prototype.hasOwnProperty; out.push(has(\"ab\")); Object.setPrototypeOf(String.prototype, { hasOwnProperty: function () { return \"other prototype\"; } }); out.push(has(\"ab\")); Object.setPrototypeOf(String.prototype, Object.prototype); for (var k = 0; k < 40; k++) String.prototype[\"extra\" + k] = k; var late; for (var i = 0; i < 40; i++) late = \"\".extra39; out.push(late); String.prototype.extra39 = \"changed\"; for (var j = 0; j < 40; j++) late = \"\".extra39; out.push(late); print(out.join(\"|\"));",
+    "function read(x) { return x.slice; } var receivers = [\"s\", { slice: \"plain\" }, String.prototype, new String(\"w\"), 5, true, [1]]; var out = []; for (var round = 0; round < 40; round++) { var seen = []; for (var i = 0; i < receivers.length; i++) seen.push(typeof read(receivers[i])); if (round === 0 || round === 39) out.push(seen.join()); } print(out.join(\"|\"));",
+    "var keys = [\"length\", \"charAt\", \"x\"], receivers = [\"abc\", { length: 9, charAt: \"own\", x: 1 }]; String.prototype.x = \"from the prototype\"; var out = []; for (var round = 0; round < 40; round++) { var seen = []; for (var i = 0; i < 6; i++) seen.push(String(receivers[i % 2][keys[i % 3]]).slice(0, 4)); if (round === 0 || round === 39) out.push(seen.join()); } print(out.join(\"|\"));",
+    "function read(s) { var r; for (var i = 0; i < 40; i++) r = [s.length, s.big === undefined, typeof s.charAt, typeof s.nothing].join(); return r; } print(read(''), read('abc'), read('a\\u{1F600}b'), read('x' + 'y'.repeat(100)));",
+    "function read(s) { return s.tag; } function sloppy() { var r; for (var i = 0; i < 40; i++) r = read('a'); return r; } print(sloppy()); Object.defineProperty(String.prototype, 'tag', {configurable: true, get: function () { 'use strict'; return typeof this; }}); print(sloppy()); delete String.prototype.tag; print(sloppy()); Object.prototype.tag = 'far'; print(sloppy()); String.prototype.tag = 'near'; print(sloppy()); delete String.prototype.tag; print(sloppy());",
+];
+
+#[test]
+fn a_warm_string_read_answers_as_chrome_does() {
+    against_recorded("STRING_WARM", "STRING_WARM", STRING_WARM.iter().map(|p| p.to_string()).collect(), |want, got| want == got);
+}

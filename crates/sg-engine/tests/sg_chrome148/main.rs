@@ -61,6 +61,7 @@ mod reviewed;
 mod second_pass;
 mod set;
 mod string;
+mod string_warm;
 mod symbols;
 mod tagged;
 mod typed;
@@ -203,7 +204,7 @@ fn about_a_short_way(list: &str) -> bool {
 
 /// How the lists start that are about a short way of the browser's store, or about what one of them has to know: those
 /// run there with a collection at every allocation too.
-const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "KEYED", "LISTED", "PROXIED", "REGEXP", "TYPED"];
+const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "KEYED", "LISTED", "PROXIED", "REGEXP", "STRING_WARM", "TYPED"];
 
 /// The other lists collect at each allocation of this number there: every one would take most of the suite's time.
 const NOW_AND_THEN: u32 = 17;

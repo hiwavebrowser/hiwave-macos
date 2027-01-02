@@ -1157,6 +1157,8 @@ impl Store for HeapStore {
     fn ic_set(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_set_impl(object, ic, value) }
     #[inline]
     fn ic_define(&self, object: Value, ic: PropIc, value: Value) -> bool { self.ic_define_impl(object, ic, value) }
+    fn ic_get_string(&self, string: Value, string_proto: Value, ic: PropIc) -> Option<Value> { self.ic_get_string_impl(string, string_proto, ic) }
+    fn ic_plan_string_get(&self, string_proto: Value, key: Key) -> Option<PropIc> { self.ic_plan_string_get_impl(string_proto, key) }
     fn ic_plan_get(&self, object: Value, key: Key) -> Option<PropIc> { self.ic_plan_get_impl(object, key) }
     fn ic_plan_set(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_set_impl(object, from_shape, key) }
     fn ic_plan_define(&self, object: Value, from_shape: u32, key: Key) -> Option<PropIc> { self.ic_plan_define_impl(object, from_shape, key) }

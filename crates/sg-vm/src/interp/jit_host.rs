@@ -561,4 +561,8 @@ impl<S: Store> JitHost for Host<'_, S> {
         self.sync_all_ics();
         self.store.nursery_range()
     }
+
+    fn jit_string_proto(&self) -> u64 {
+        self.store.registers()[intrinsic::STRING_PROTO].get().bits()
+    }
 }

@@ -41,6 +41,11 @@ pub const IC_KEYED_OWN_INLINE: u8 = 11;
 pub const IC_KEYED_OWN_OVERFLOW: u8 = 12;
 /// The elements of a typed array of numbers, whatever its buffer has become.
 pub const IC_ELEM_TYPED: u8 = 13;
+/// A data property read on a primitive string: `shape` is the shape of the realm's `String.prototype`. Planted at
+/// named sites only, because the entry does not say which name it is for.
+pub const IC_STRING_PROTO_DATA: u8 = 14;
+/// `length` of a primitive string. Planted at named sites only.
+pub const IC_STRING_LENGTH: u8 = 15;
 
 /// Inline-cache flag bits for [`PropIc::flags`].
 pub const IC_FLAG_OVERFLOW: u8 = 1;
@@ -324,6 +329,9 @@ pub struct JitCtx {
     pub calls: u64,
     pub nursery_start: u64,
     pub nursery_end: u64,
+    /// The active realm's `String.prototype`. Right for the whole of one `execute`: machine code calls directly only
+    /// functions of the active realm, and a collection that moves it is followed by `sync_after_gc`.
+    pub string_proto: u64,
     pub exit_kind: u32,
     pub exit_pc: u32,
     pub return_value: u64,
@@ -455,6 +463,10 @@ pub trait JitHost {
     /// Returns current active nursery `[start, end)` after any helper that may have triggered GC,
     /// and synchronizes any VM-wide inline-cache epochs if shapes were swept.
     fn jit_nursery_range(&self) -> (u64, u64);
+    /// The active realm's `String.prototype`, as value bits.
+    fn jit_string_proto(&self) -> u64 {
+        Value::undefined().bits()
+    }
 }
 
 /// Compiles `func` into ARM64 machine code inside `arena`, returning `None` if the function
@@ -537,6 +549,7 @@ pub fn execute<H: JitHost>(
         calls: 0,
         nursery_start: nursery_range.0,
         nursery_end: nursery_range.1,
+        string_proto: host.jit_string_proto(),
         exit_kind: EXIT_RETURN,
         exit_pc: 0,
         return_value: Value::undefined().bits(),
