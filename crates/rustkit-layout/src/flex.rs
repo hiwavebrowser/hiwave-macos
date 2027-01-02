@@ -1123,7 +1123,6 @@ fn layout_flex_container_at_run(
                                 .min(item.max_cross_size);
                             (outer - item.cross_pb()).max(0.0)
                         });
-                    //
                     // A column item with a `height` of its own has a definite
                     // one in a column of any height (Chrome 148: the
                     // `height: 100%` child of a `height: 300px` item is 300 in

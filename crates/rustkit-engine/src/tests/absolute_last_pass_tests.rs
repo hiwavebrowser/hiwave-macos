@@ -34,7 +34,6 @@ const GAPS: &[&str] = &[
     "static-in-a-static-grid-item",
     "static-in-a-centred-grid-item",
     "percent-in-a-stretched-grid-item",
-    "percent-of-a-min-height",
     "order-not-clipped-by-a-static-scroller",
     "order-in-a-fixed-box",
 ];
