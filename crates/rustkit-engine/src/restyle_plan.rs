@@ -233,11 +233,19 @@ pub(crate) fn check_frame_over(
     let mut found = std::collections::HashSet::new();
     check_animation_frame(layout, by_node, &mut found)?;
     // An element without a box (`display: contents`) passes its colour to
-    // boxes this frame does not know.
+    // boxes this frame does not know. So does an inline that is split around
+    // a block: that one's box stands beside the inline's.
+    let mut counts = None;
     for change in changes {
         let colour = change.props.iter().any(|(i, _, _)| animations::prop_name(*i) == "color");
         if colour && !found.contains(&change.node) {
             return Err("an element without a box changes colour".into());
+        }
+        if colour
+            && box_of_node(layout, change.node).is_some_and(|b| matches!(b.box_type, BoxType::Inline))
+            && kept_boxes_outside_the_root(layout, document, change.node, &mut counts)
+        {
+            return Err("an inline split around a block changes colour".into());
         }
     }
     Ok(())
