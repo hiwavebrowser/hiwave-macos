@@ -396,6 +396,46 @@
    "chrome_boxes": "w:0:0:100:400 i:0:0:100:180 c:0:0:100:180"
   },
   {
+   "name": "basis-0-in-auto-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column\"><div id=i style=\"flex:1 1 0\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:20 i:0:0:100:20 c:0:0:100:20"
+  },
+  {
+   "name": "basis-0-percent-in-auto-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column\"><div id=i style=\"flex:1\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:20 i:0:0:100:20 c:0:0:100:20"
+  },
+  {
+   "name": "basis-px-tall-child-in-auto-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column\"><div id=i style=\"flex:0 0 100px\"><div id=c style=\"height:100%\"><div id=e style=\"height:300px\"></div></div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:300 i:0:0:100:300 c:0:0:100:300 e:0:0:100:300"
+  },
+  {
+   "name": "basis-px-tall-calc-child-in-auto-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column\"><div id=i style=\"flex:0 0 100px\"><div id=c style=\"height:calc(100% - 10px)\"><div id=e style=\"height:300px\"></div></div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:300 i:0:0:100:300 c:0:0:100:290 e:0:0:100:300"
+  },
+  {
+   "name": "basis-0-in-min-height-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column;min-height:200px\"><div id=i style=\"flex:1 1 0\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:200 i:0:0:100:200 c:0:0:100:200"
+  },
+  {
+   "name": "basis-0-percent-in-min-height-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column;min-height:200px\"><div id=i style=\"flex:1\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:200 i:0:0:100:200 c:0:0:100:20"
+  },
+  {
+   "name": "basis-px-tall-child-in-min-height-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column;min-height:200px\"><div id=i style=\"flex:0 0 100px\"><div id=c style=\"height:100%\"><div id=e style=\"height:300px\"></div></div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:300 i:0:0:100:300 c:0:0:100:300 e:0:0:100:300"
+  },
+  {
+   "name": "basis-px-tall-calc-child-in-min-height-column",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"display:flex;flex-direction:column;min-height:200px\"><div id=i style=\"flex:0 0 100px\"><div id=c style=\"height:calc(100% - 10px)\"><div id=e style=\"height:300px\"></div></div></div></div></body></html>",
+   "chrome_boxes": "w:0:0:100:300 i:0:0:100:300 c:0:0:100:290 e:0:0:100:300"
+  },
+  {
    "name": "after-a-sibling-auto-max",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"\"><div id=t style=\"height:20px\"></div><div id=c style=\"max-height:100%\"><div id=e style=\"height:300px\"></div></div></div></body></html>",
    "chrome_boxes": "w:0:0:100:320 t:0:0:100:20 c:0:20:100:300 e:0:20:100:300"

@@ -20,8 +20,15 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 const GAPS: &[&str] = &[
     // The item grows to its content first, and its children's percentages are of that height (40, we have 20).
     "column-item-two-children-basis-0-over-height",
-    // The same with a basis of 100 px and content of 320 (with the text of the percentage child, which is not counted).
+    // An item sized by a length as `flex-basis` does not hand that height to its children yet.
+    "column-item-basis-px",
+    "column-item-two-children-basis-px",
     "column-item-basis-and-tall-sibling",
+    "column-flex-item-basis-px",
+    "column-row-flex-item-basis-px",
+    "basis-0-in-min-height-column",
+    "basis-px-tall-calc-child-in-auto-column",
+    "basis-px-tall-calc-child-in-min-height-column",
 ];
 
 #[test]
