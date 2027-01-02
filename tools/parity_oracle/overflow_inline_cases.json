@@ -1,0 +1,89 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "an inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden\"><i id=x style=\"display:inline-block;width:50px;height:50px\"></i></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "a link around an image",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><a id=s style=\"overflow:hidden\"><img id=x style=\"width:50px;height:50px\"></a></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "both axes set to auto",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:auto\"><i id=x style=\"display:inline-block;width:50px;height:50px\"></i></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:clip\"><i id=x style=\"display:inline-block;width:50px;height:50px\"></i></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "a relative inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden;position:relative\"><i id=x style=\"display:inline-block;width:50px;height:50px\"></i></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "an inline around a block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden\"><b id=x style=\"display:block;height:50px\">t</b></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "an inline around a block and an image",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden\"><b id=t style=\"display:block;height:10px;line-height:10px\">t</b><img id=x style=\"width:50px;height:38px\"></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "t,x,x"
+  },
+  {
+   "name": "an absolute box in a relative inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden;position:relative\">t<b id=x style=\"position:absolute;left:0;top:0;width:50px;height:50px\"></b></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,x,x"
+  },
+  {
+   "name": "an inline-block does clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden;display:inline-block;height:20px\"><b id=x style=\"display:block;width:50px;height:50px\"></b></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,p,p"
+  },
+  {
+   "name": "a block does clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><div id=s style=\"overflow:hidden;height:20px\"><b id=x style=\"display:block;width:50px;height:50px\"></b></div></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,p,p"
+  },
+  {
+   "name": "a floated span does clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden;float:left;height:20px\"><b id=x style=\"display:block;width:50px;height:50px\"></b></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,p,p"
+  },
+  {
+   "name": "an absolute span does clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden;position:absolute;height:20px\"><b id=x style=\"display:block;width:50px;height:50px\"></b></span></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,p,p"
+  },
+  {
+   "name": "a span as flex item does clip",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><div style=\"display:flex\"><span id=s style=\"overflow:hidden;height:20px\"><b id=x style=\"display:block;width:50px;height:50px\"></b></span></div></div>",
+   "js": "(function(){return [5,25,45].map(function(y){var e=document.elementFromPoint(25,y);return e.id||e.tagName}).join()})()",
+   "chrome": "x,p,p"
+  },
+  {
+   "name": "an inline does not scroll",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#p{height:60px;width:200px}</style><div id=p><span id=s style=\"overflow:hidden\"><i id=x style=\"display:inline-block;width:50px;height:50px\"></i></span></div>",
+   "js": "(function(){var s=document.getElementById('s');s.scrollTop=9;return s.scrollTop+' '+getComputedStyle(s).overflow})()",
+   "chrome": "0 hidden"
+  }
+ ]
+}

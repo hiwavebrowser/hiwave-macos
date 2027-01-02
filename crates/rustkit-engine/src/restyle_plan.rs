@@ -158,7 +158,7 @@ pub(crate) fn frame_out_of_view(
             }
         }
         let transformed = !b.style.effective_transform().is_identity();
-        let clips = b.style.overflow_x.clips_content() && b.style.overflow_y.clips_content();
+        let clips = b.style.overflow_x.clips_content() && b.style.overflow_y.clips_content() && b.overflow_applies();
         let (unknown, clip) = match clip {
             // Under a clip, only a box that may escape it (positioned) loses the bound.
             Some(_) => (unknown, clip),

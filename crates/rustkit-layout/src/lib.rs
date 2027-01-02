@@ -1131,7 +1131,7 @@ impl LayoutBox {
         use rustkit_css::Overflow;
         let scrolls = |o: Overflow| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
         (scrolls(self.style.overflow_x) || scrolls(self.style.overflow_y))
-            && self.node_id.is_some()
+            && self.node_id.is_some() && self.overflow_applies()
             && !matches!(self.box_type, BoxType::Text(_) | BoxType::LineBreak)
             && !self.identity.as_ref().is_some_and(|id| id.tag == "body" || id.tag == "html")
     }
@@ -1141,7 +1141,7 @@ impl LayoutBox {
     pub fn clips_its_content(&self) -> bool {
         use rustkit_css::Overflow;
         self.is_element_scroller()
-            || (self.style.overflow_x == Overflow::Clip && self.style.overflow_y == Overflow::Clip)
+            || (self.style.overflow_x == Overflow::Clip && self.style.overflow_y == Overflow::Clip && self.overflow_applies())
     }
 
     /// Grow (`right`, `bottom`) to what this box reaches, its descendants

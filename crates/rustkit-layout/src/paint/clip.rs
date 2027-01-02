@@ -963,7 +963,7 @@ impl DisplayList {
         let s = &layout_box.style;
         let clips = s.overflow_x != rustkit_css::Overflow::Visible
             || s.overflow_y != rustkit_css::Overflow::Visible;
-        if !clips {
+        if !clips || !layout_box.overflow_applies() {
             return None;
         }
 
