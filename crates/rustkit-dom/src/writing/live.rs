@@ -231,7 +231,7 @@ impl Live {
     pub fn take_over(&mut self, read: Read) {
         let Read { mut sink, made, .. } = read;
         sink.finish();
-        self.before = Some(Before::new(sink.doc, made.unwrap_or_default()));
+        self.before = Some(Before::new(*sink.doc, made.unwrap_or_default()));
     }
 
     /// Node `id` as the page's text has it: also when a script freed it. Only while the rest is read again.

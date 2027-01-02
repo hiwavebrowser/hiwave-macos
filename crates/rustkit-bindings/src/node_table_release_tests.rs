@@ -85,6 +85,30 @@ fn a_removed_node_survives_collections_before_the_sweep() {
     );
 }
 
+/// The same for a node from inside new markup, taken out in the turn that made it: the nursery holds the markup's
+/// outermost nodes, so this one is held by its removal.
+#[test]
+fn a_node_taken_out_of_new_markup_survives_its_turn() {
+    let (b, doc) = page();
+    let start = doc.live_node_count();
+    b.evaluate(
+        "var l = document.getElementById('l'); l.innerHTML = '<li id=a><p><b>kept</b> text</p></li>';\
+         window.held = l.firstChild.firstChild; held.mark = 'm'; held.remove(); l.innerHTML = ''; 1",
+    )
+    .unwrap();
+    for _ in 0..3 {
+        rustkit_js::collect();
+        b.evaluate("1").unwrap();
+    }
+    assert_eq!(text(&b, "held.textContent + '|' + held.firstChild.tagName + '|' + held.mark"), "kept text|B|m");
+    turn_end_and_collect(&b);
+    assert_eq!(text(&b, "held.textContent + '|' + held.mark"), "kept text|m");
+    b.evaluate("window.held = null; 1").unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(doc.live_node_count(), start);
+}
+
 /// A turn that only makes nodes (and removes none) still ends with the sweep letting go of the
 /// ones nothing took: the nursery holds a made node only until then.
 #[test]
