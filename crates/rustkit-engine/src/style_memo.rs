@@ -751,6 +751,9 @@ fn memoized_pseudo_style_kept(
     let retained = STYLE_MEMO.with(|m| {
         let slot = m.borrow();
         let memo = slot.as_ref()?;
+        if memo.in_build == Some(MemoUse::Record) {
+            return Some(true);
+        }
         if !memo.retained || !matches!(memo.in_build, Some(MemoUse::Replay | MemoUse::Verify)) {
             return None;
         }
@@ -788,15 +791,16 @@ fn cascade_pseudo_style(
     compute: impl FnOnce() -> Option<ComputedStyle>,
 ) -> Option<ComputedStyle> {
     let fresh = compute();
-    STYLE_MEMO.with(|m| {
+    let record = |fresh: Option<&ComputedStyle>| STYLE_MEMO.with(|m| {
         if let Some(memo) = m.borrow_mut().as_mut() {
-            let before = memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
+            let before = memo.pseudos.insert((node, pseudo), fresh.map(|s| Box::new(s.clone())));
             // As for the elements: what a replay would have served, and wrongly.
-            let differs = |before: Option<Box<ComputedStyle>>| match (&before, &fresh) {
+            let differs = |before: Option<Box<ComputedStyle>>| match (&before, fresh) {
                 (Some(before), Some(fresh)) => !same_computed_style(before, fresh),
                 (before, fresh) => before.is_some() != fresh.is_some(),
             };
-            if memo.verify && !memo.recomputed.contains(&node) && before.is_some_and(differs) {
+            let replayable = memo.in_build != Some(MemoUse::Record);
+            if memo.verify && replayable && !memo.recomputed.contains(&node) && before.is_some_and(differs) {
                 memo.mismatches += 1;
                 #[cfg(test)]
                 RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));
@@ -804,6 +808,9 @@ fn cascade_pseudo_style(
             }
         }
     });
+    record(fresh.as_ref());
+    // The place for a style is large, filled or not: to return `fresh` copies it.
+    fresh.as_ref()?;
     fresh
 }
 
