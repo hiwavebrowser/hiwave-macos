@@ -172,6 +172,25 @@ extern "C" fn h_store_env<H: JitHost>(ctx: *mut JitCtx, env: u32, depth: u32, sl
     })
 }
 
+/// What the two below answer when the slow path has to do it. 0 is done, and anything else a panic.
+pub(crate) const ELEM_SLOW: u32 = 1;
+
+extern "C" fn h_get_typed_elem<H: JitHost>(ctx: *mut JitCtx, d: u32, o: u32, k: u32) -> u32 {
+    enter::<H, _>(ctx, EXIT_PANIC, |ctx, host| match host.jit_get_typed_elem(ctx.frame_base, d as u8, o as u8, k as u8) {
+        true => 0,
+        false => ELEM_SLOW,
+    })
+}
+
+extern "C" fn h_set_typed_elem<H: JitHost>(ctx: *mut JitCtx, o: u32, k: u32, a: u32) -> u32 {
+    enter::<H, _>(ctx, EXIT_PANIC, |ctx, host| match host.jit_set_typed_elem(ctx.frame_base, o as u8, k as u8, a as u8) {
+        true => 0,
+        false => ELEM_SLOW,
+    })
+}
+
+const _: () = assert!(EXIT_PANIC != 0 && EXIT_PANIC != ELEM_SLOW);
+
 extern "C" fn h_call_op<H: JitHost>(ctx: *mut JitCtx, pc: u32, d_w: u32, argc_kind: u32, fb: u32, _unused: u32) -> u32 {
     let d = (d_w & 0xFF) as u8;
     let w = ((d_w >> 8) & 0xFF) as u8;
@@ -284,6 +303,8 @@ pub(crate) fn make_helpers<H: JitHost>() -> JitHelpers {
         set_prop_slow: h_set_prop_slow::<H>,
         get_elem_slow: h_get_elem_slow::<H>,
         set_elem_slow: h_set_elem_slow::<H>,
+        get_typed_elem: h_get_typed_elem::<H>,
+        set_typed_elem: h_set_typed_elem::<H>,
         load_global: h_load_global::<H>,
         store_global: h_store_global::<H>,
         load_env: h_load_env::<H>,

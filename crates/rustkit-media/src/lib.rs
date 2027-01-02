@@ -26,6 +26,8 @@
 //!            └── VideoDecoder (TODO)
 //! ```
 
+/// Packets by the buffer, and taking queued sound back.
+pub mod audio_queue;
 /// AAC output under the media clock for MediaSource (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod audio_sync;
@@ -42,6 +44,8 @@ pub mod host;
 pub mod mse;
 /// Silence from the window's thread while the page's is busy.
 pub mod page_sound;
+/// Which picture of a MediaSource video is shown when, and what to decode for it.
+pub mod pictures;
 /// VideoToolbox decode of MediaSource's coded video frames (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod vt;

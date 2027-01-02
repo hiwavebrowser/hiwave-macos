@@ -202,8 +202,8 @@ pub(super) fn try_simple_selector_collect(
     let simple = parse_simple_selector(selector)?;
     if first {
         if let SimpleSelector::Id(id) = simple {
-            if let Some(hit) = document.get_element_by_id(id) {
-                if hit.get_attribute("id") == Some(id) && super::serialize::is_descendant(&hit, scope) {
+            if let Some(hit) = document.first_element_with_id(id) {
+                if super::serialize::is_descendant(&hit, scope) {
                     return Some(vec![hit]);
                 }
             }

@@ -4,9 +4,8 @@
 //! follows. Start, pause, rate and seek are the synchronizer's; a seek flushes the
 //! renderer and enqueues again from the new time.
 
-use crate::mse::CodedFrame;
 use crate::page_sound::{Clock, PageSound};
-use crate::vt::{block_buffer, cm_time, VtError};
+use crate::vt::{cm_time, VtError};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_audio_toolbox::{
@@ -24,8 +23,7 @@ use objc2_core_audio_types::{
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    kCMTimeInvalid, CMAudioFormatDescriptionCreate,
-    CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMFormatDescription, CMSampleBuffer,
+    kCMTimeInvalid, CMAudioFormatDescriptionCreate, CMFormatDescription,
 };
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -226,6 +224,7 @@ pub fn decode_aac(asc: &[u8], packets: &[&[u8]]) -> Result<Vec<f32>, VtError> {
 /// One AAC stream's renderer and the synchronizer that clocks it.
 pub struct AacOutput {
     format: CFRetained<CMFormatDescription>,
+    packet_seconds: f64,
     renderer: Retained<AVSampleBufferAudioRenderer>,
     clock: Arc<SyncClock>,
     page: Arc<PageSound>,
@@ -264,6 +263,10 @@ impl crate::mse::Sound for AacOutput {
 
     fn mute_now(&self) {
         self.set_muted(true);
+    }
+
+    fn clock(&self) -> f64 {
+        self.time()
     }
 }
 
@@ -306,7 +309,8 @@ impl AacOutput {
         let clock = Arc::new(SyncClock { sync, stopped: AtomicBool::new(false) });
         let shared: Arc<dyn Clock> = clock.clone();
         page.add(&shared);
-        Ok(AacOutput { format, renderer, clock, page: page.clone() })
+        let packet_seconds = f64::from(asbd.mFramesPerPacket) / asbd.mSampleRate;
+        Ok(AacOutput { format, packet_seconds, renderer, clock, page: page.clone() })
     }
 
     /// Silences the output (the element's `muted`); the clock runs the same.
@@ -321,43 +325,17 @@ impl AacOutput {
         unsafe { self.renderer.setVolume(volume) };
     }
 
-    /// Queues one AAC frame (one packet of 1024 samples).
-    pub fn enqueue(&self, frame: &CodedFrame) -> Result<(), VtError> {
-        objc2::rc::autoreleasepool(|_| self.enqueue_inner(frame))
+    pub(crate) fn format(&self) -> &CMFormatDescription {
+        &self.format
     }
 
-    fn enqueue_inner(&self, frame: &CodedFrame) -> Result<(), VtError> {
-        let block = block_buffer(&frame.data)?;
-        let packet = AudioStreamPacketDescription {
-            mStartOffset: 0,
-            mVariableFramesInPacket: 0,
-            mDataByteSize: frame.data.len() as u32,
-        };
-        let mut sample: *mut CMSampleBuffer = ptr::null_mut();
-        // SAFETY: one packet, described by a local alive for the call.
-        let status = unsafe {
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                None,
-                &block,
-                &self.format,
-                1,
-                cm_time(frame.pts),
-                &packet,
-                NonNull::from(&mut sample),
-            )
-        };
-        let sample = NonNull::new(sample)
-            .filter(|_| status == 0)
-            .ok_or(VtError::Os(
-                "CMAudioSampleBufferCreateReadyWithPacketDescriptions",
-                status,
-            ))?;
-        // SAFETY: as above; the renderer retains what it queues.
-        unsafe {
-            let sample = CFRetained::from_raw(sample);
-            self.renderer.enqueueSampleBuffer(&sample);
-        }
-        Ok(())
+    pub(crate) fn renderer(&self) -> &AVSampleBufferAudioRenderer {
+        &self.renderer
+    }
+
+    /// How long one packet plays.
+    pub(crate) fn packet_seconds(&self) -> f64 {
+        self.packet_seconds
     }
 
     /// Plays from `time` at `rate` (0 pauses there). False while the window keeps the page
@@ -481,7 +459,7 @@ mod tests {
             .iter()
             .filter(|f| f.pts + f.duration > from)
         {
-            out.enqueue(f).unwrap();
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
         }
         out
     }
@@ -658,7 +636,7 @@ mod tests {
         out.seek(2.0);
         assert_eq!(out.time(), 2.0, "paused at the seek target");
         for f in sb.frames(false).iter().filter(|f| f.pts + f.duration > 2.0) {
-            out.enqueue(f).unwrap();
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
         }
         assert!(until(|| out.rendering()));
         out.set_rate_at(1.0, out.time());
@@ -685,7 +663,7 @@ mod tests {
         let out = AacOutput::of_page(asc, &page).unwrap();
         out.set_muted(true);
         for f in sb.frames(false) {
-            out.enqueue(f).unwrap();
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
         }
         assert!(until(|| out.rendering()));
         assert!(out.set_rate_at(1.0, 0.0));

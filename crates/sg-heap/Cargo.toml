@@ -6,6 +6,10 @@ description = "sg engine: the managed heap (SG1)"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
+[features]
+# Lets a test hold the forced collections back. No crate of the app asks for it.
+hold-stress = []
+
 [dependencies]
 sg-value = { path = "../sg-value" }
 

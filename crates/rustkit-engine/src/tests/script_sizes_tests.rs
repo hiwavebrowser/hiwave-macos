@@ -59,7 +59,7 @@ impl Page {
     }
 }
 
-fn console_errors(engine: &Engine, view: EngineViewId, port: u16) -> Vec<String> {
+pub(crate) fn console_errors(engine: &Engine, view: EngineViewId, port: u16) -> Vec<String> {
     let records = records(engine, view);
     let message = |record: &InspectorRecord| match &record.event {
         InspectorEvent::Console { level: inspector::ConsoleLevel::Error, message, .. } => {

@@ -83,6 +83,24 @@
     "/d.html": "<!doctype html><meta charset=utf-8><title>d</title><script>window.me='d'</script>"
    },
    "expect": "object c"
+  },
+  {
+   "name": "the svg shape under a point, page then frame",
+   "page": "<!doctype html><title>t</title><body style=margin:0><svg width=100 height=100 style=display:block><rect id=one x=0 width=50 height=100 /><rect id=two x=50 width=50 height=100 /></svg><iframe src=/c.html width=200 height=200></iframe>",
+   "read": "[document, frames[0].document, document].map(d => d.elementFromPoint(10, 10).id).join()",
+   "routes": {
+    "/c.html": "<!doctype html><title>t</title><body style=margin:0><svg width=100 height=100 style=display:block><rect id=one x=50 width=50 height=100 /><rect id=two x=0 width=50 height=100 /></svg>"
+   },
+   "expect": "one,two,one"
+  },
+  {
+   "name": "the svg shape under a point, frame then page",
+   "page": "<!doctype html><title>t</title><body style=margin:0><svg width=100 height=100 style=display:block><rect id=one x=0 width=50 height=100 /><rect id=two x=50 width=50 height=100 /></svg><iframe src=/c.html width=200 height=200></iframe>",
+   "read": "[frames[0].document, document, frames[0].document].map(d => d.elementFromPoint(10, 10).id).join()",
+   "routes": {
+    "/c.html": "<!doctype html><title>t</title><body style=margin:0><svg width=100 height=100 style=display:block><rect id=one x=50 width=50 height=100 /><rect id=two x=0 width=50 height=100 /></svg>"
+   },
+   "expect": "two,one,two"
   }
  ],
  "chrome": "148.0.7778.216"

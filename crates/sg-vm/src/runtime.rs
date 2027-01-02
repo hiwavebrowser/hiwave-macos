@@ -31,6 +31,14 @@ impl<V> Descriptor<'_, V> {
     }
 }
 
+/// What a chain of prototypes says of a key without a proxy being asked.
+pub(crate) enum Found<V> {
+    Yes,
+    No,
+    /// Nothing before this proxy has it.
+    Proxy(V),
+}
+
 impl<S: Store> Vm<S> {
     fn registers(&self) -> &[Cell<S::V>] {
         self.store.registers()
@@ -264,21 +272,31 @@ impl<S: Store> Vm<S> {
     /// `[[HasProperty]]`.
     #[inline(never)]
     pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
+        match self.has_before_proxy(object, key)? {
+            Found::Yes => Ok(true),
+            Found::No => Ok(false),
+            Found::Proxy(proxy) => self.proxy_has(proxy, key),
+        }
+    }
+
+    /// `[[HasProperty]]` as far as the first proxy of the chain.
+    #[inline]
+    pub(crate) fn has_before_proxy(&self, object: S::V, key: Key) -> R<Found<S::V>> {
         let mut o = object;
         loop {
             let class = self.store.class(o);
             match class {
-                Class::Proxy => return self.proxy_has(o, key),
-                c if self.is_element_key(c, key) => return Ok(self.has_element_at(o, key)),
-                Class::String if self.string_unit(o, key).is_some() => return Ok(true),
+                Class::Proxy => return Ok(Found::Proxy(o)),
+                c if self.is_element_key(c, key) => return Ok(if self.has_element_at(o, key) { Found::Yes } else { Found::No }),
+                Class::String if self.string_unit(o, key).is_some() => return Ok(Found::Yes),
                 _ => {}
             }
             if self.is_fixed(o, key) || self.own_stored_with_class(o, class, key)?.is_some() {
-                return Ok(true);
+                return Ok(Found::Yes);
             }
             o = self.store.proto(o);
             if !o.is_object() {
-                return Ok(false);
+                return Ok(Found::No);
             }
         }
     }

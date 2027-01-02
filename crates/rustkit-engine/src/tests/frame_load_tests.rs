@@ -128,3 +128,14 @@ fn a_frame_shows_what_its_response_and_its_page_allow() {
     assert!(ran >= 101, "the file has its cases ({ran})");
     assert!(wrong.is_empty(), "{} of {ran} differ:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+#[test]
+fn a_page_whose_bindings_are_gone_lets_no_frame_load() {
+    let mut engine = Engine::new(EngineConfig { nested_contexts: true, ..EngineConfig::default() }).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    engine.load_html(view, "<p>x").expect("load_html");
+    let target = Url::parse("http://a.test/").unwrap();
+    assert!(engine.frame_src(view).allows(&target, false));
+    engine.views.get_mut(&view).unwrap().doc.script_retired = true;
+    assert!(!engine.frame_src(view).allows(&target, false));
+}
