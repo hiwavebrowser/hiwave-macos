@@ -973,6 +973,47 @@ impl<W: Word> Heap<W> {
         true
     }
 
+    /// Pops the last own dense element at `index` (`elem_len == index + 1`) when it is not a hole,
+    /// clearing its slot to `hole` and decrementing both length and present counts.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn pop_dense_element(
+        &self,
+        object: W,
+        elements_slot: u32,
+        index: u32,
+        hole: W,
+        len_of: impl FnOnce(W) -> Option<u32>,
+        present_of: impl FnOnce(W) -> Option<u32>,
+        make_int32: impl Fn(i32) -> W,
+    ) -> Option<W> {
+        let (addr, header) = self.object_at(object)?;
+        if (elements_slot as usize) >= value_slots(header) {
+            return None;
+        }
+        let elems = self.load_raw(addr, elements_slot);
+        let (elems_addr, elems_header) = self.object_at(elems)?;
+        let slot = index.checked_add(2)?;
+        if (slot as usize) >= value_slots(elems_header) {
+            return None;
+        }
+        if len_of(self.load_raw(elems_addr, 0)) != Some(index + 1) {
+            return None;
+        }
+        let present = present_of(self.load_raw(elems_addr, 1))?;
+        if present == 0 {
+            return None;
+        }
+        let val = self.load_raw(elems_addr, slot);
+        if val.bits() == hole.bits() {
+            return None;
+        }
+        self.store_raw(elems_addr, slot, hole);
+        self.store_raw(elems_addr, 0, make_int32(index as i32));
+        self.store_raw(elems_addr, 1, make_int32((present - 1) as i32));
+        Some(val)
+    }
+
     /// Executes the generational write barrier for a slot write already performed by JIT code into `object`.
     #[inline]
     pub fn write_barrier_after_jit_store(&self, object: W, slot: u32, value: W) {

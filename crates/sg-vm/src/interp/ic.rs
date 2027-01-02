@@ -296,7 +296,9 @@ impl<S: Store> Vm<S> {
         self.sync_all_ics();
         let key_val = r[usize::from(k)].get();
         if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
-            if self.store.ic_set_elem(r[usize::from(o)].get(), i as u32, r[usize::from(a)].get()) {
+            let obj = r[usize::from(o)].get();
+            let val = r[usize::from(a)].get();
+            if self.store.ic_set_elem(obj, i as u32, val) || self.store.ic_append_elem(obj, i as u32, val) {
                 return Ok(());
             }
             self.set_elem_noted(op, r, at, o, k, a, strict)?;

@@ -335,6 +335,20 @@ impl<S: Store> JitHost for Host<'_, S> {
         self.at(frame, || {
             let at = self.loaded(frame.loaded_id);
             let r = window(self.store.registers(), frame.base as usize);
+            let (obj, key, val) = (r[usize::from(o)].get(), r[usize::from(k)].get(), r[usize::from(a)].get());
+            if let Some(i) = key.as_int32().filter(|&i| i >= 0) {
+                if self.store.ic_append_elem(obj, i as u32, val) {
+                    if let Some(plan) = self.store.ic_plan_elem(obj) {
+                        if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
+                            let mut bucket = cell.get();
+                            bucket.insert(plan);
+                            cell.set(bucket);
+                            self.note_ic_populated(at);
+                        }
+                    }
+                    return Ok(0);
+                }
+            }
             self.set_elem_slow(r, o, k, a, strict)?;
             self.sync_all_ics();
             let (obj, key) = (r[usize::from(o)].get(), r[usize::from(k)].get());

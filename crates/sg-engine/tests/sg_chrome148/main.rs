@@ -15,6 +15,7 @@ use sg_vm::{model::Model, Store};
 
 mod arguments;
 mod array;
+mod array_warm;
 mod async_fn;
 mod atomics;
 mod bigint;
