@@ -648,6 +648,33 @@ impl LayoutBox {
     /// the line position: google's logo (`max-height: 100%`, first in its
     /// block) came out 0x0. A percentage of an indefinite height is `auto`
     /// for `height` and `none` for `max-height` (CSS 2.1 §10.5, §10.7).
+    /// The free width of a block-level replaced box or form control in the flow goes to its `auto` margins, as a block's
+    /// does (CSS 2.1 §10.3.4): `img { display: block; margin: 0 auto }` is centred. Its layout took them as 0.
+    pub(crate) fn take_auto_margins_of_block_level_atomic(&mut self, containing_block: &Dimensions) {
+        let s = &self.style;
+        let (left, right) = (matches!(s.margin_left, Length::Auto), matches!(s.margin_right, Length::Auto));
+        if !(left || right)
+            || s.display.is_inline_level()
+            || self.float != rustkit_css::Float::None
+            || matches!(self.position, crate::Position::Absolute | crate::Position::Fixed)
+        {
+            return;
+        }
+        let free = (containing_block.content.width - self.dimensions.margin_box().width).max(0.0);
+        let before = match (left, right) {
+            (true, true) => free / 2.0,
+            (true, false) => free,
+            _ => 0.0,
+        };
+        self.dimensions.margin.left += before;
+        self.dimensions.margin.right += if right { free - before } else { 0.0 };
+        self.dimensions.content.x += before;
+        // A media element's controls move with its box.
+        for child in &mut self.children {
+            Self::shift_subtree(child, before, 0.0);
+        }
+    }
+
     pub(crate) fn layout_image_in(
         &mut self,
         natural_width: f32,
