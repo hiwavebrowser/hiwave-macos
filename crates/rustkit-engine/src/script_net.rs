@@ -1072,7 +1072,7 @@ pub(crate) async fn pump_modules(
                     return answer;
                 }
             }
-            fetch_module(policy, loader, &wanted.url, wanted.integrity.as_deref(), document, deadline, inspector).await
+            fetch_module(policy, loader, wanted, document, deadline, inspector).await
         }))
         .await;
 
@@ -1090,23 +1090,27 @@ pub(crate) async fn pump_modules(
 }
 
 /// One module through the policy's module entry point, as the page gets
-/// it: its source, or why there is none. `integrity` is what the body must match, if anything.
-#[allow(clippy::too_many_arguments)]
+/// it: its source, or why there is none. A `blob:` module is in `wanted` already.
 pub(crate) async fn fetch_module(
     policy: &FetchPolicy,
     loader: &ResourceLoader,
-    url: &str,
-    integrity: Option<&str>,
+    wanted: &rustkit_js::WantedModule,
     document: &Url,
     deadline: tokio::time::Instant,
     inspector: &Arc<Inspector>,
 ) -> Result<rustkit_bindings::FetchedModule, String> {
+    let (url, integrity) = (wanted.url.as_str(), wanted.integrity.as_deref());
     let parsed = Url::parse(url).map_err(|_| "unparseable module url".to_string())?;
     let guard = inspector
         .begin_request(&parsed, "GET", ResourceType::Module, Some("script"))
         .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()).deadline(deadline));
     let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-    let fetch = policy.fetch_module_waited(loader, &parsed, document, wait.as_ref(), integrity);
+    let fetch = async {
+        match &wanted.blob {
+            Some(blob) => policy.blob_module(&parsed, &blob.bytes, &blob.mime, integrity),
+            None => policy.fetch_module_waited(loader, &parsed, document, wait.as_ref(), integrity).await,
+        }
+    };
     let fetched = tokio::time::timeout_at(deadline, fetch).await;
     inspector::answer_module(guard, &fetched);
     match fetched {
@@ -1152,8 +1156,7 @@ pub(crate) fn start_live_modules(
             let (policy, loader, document, inspector) =
                 (policy.clone(), loader.clone(), document.clone(), inspector.clone());
             Box::pin(async move {
-                let integrity = wanted.integrity.as_deref();
-                let outcome = fetch_module(&policy, &loader, &wanted.url, integrity, &document, deadline, &inspector).await;
+                let outcome = fetch_module(&policy, &loader, &wanted, &document, deadline, &inspector).await;
                 (wanted, outcome)
             })
         })

@@ -926,3 +926,12 @@ fn a_variable_web_face_is_as_wide_as_the_weight_asked_for() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A file name need not be ASCII, and the fifth byte of an address may stand in the middle of a character.
+#[test]
+fn a_font_address_may_begin_with_any_characters() {
+    let base = Url::parse("https://example.com/css/a.css").unwrap();
+    for src in ["\u{5b57}\u{4f53}.woff2", "\u{e9}\u{e9}\u{e9}.woff", "\u{1f600}\u{1f600}", "data\u{e9}", "\u{e9}"] {
+        assert!(matches!(resolve_font_source(Some(&base), src), FontSource::Remote(_)), "{src}");
+    }
+}

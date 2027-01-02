@@ -1116,7 +1116,7 @@ fn panel_probe_log_line(body: &str, selectors: &[&str]) -> Option<String> {
 /// media type (the rest is the page).
 fn url_for_log(url: &str) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
-    if url.len() >= 5 && url[..5].eq_ignore_ascii_case("data:") {
+    if url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
         let end = url.find(',').unwrap_or(url.len());
         return Cow::Borrowed(&url[..end]);
     }
@@ -2994,9 +2994,15 @@ mod clear_cookies_tests;
 mod close_tab_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod context_menu_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod startup_restore_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod tab_views_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod page_ids_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod report_page_tests;
@@ -3140,6 +3146,7 @@ mod panel_log_tests {
     fn a_url_in_the_log_has_no_query_or_fragment() {
         assert_eq!(url_for_log(&format!("https://a.test/p/q?x={SECRET}#{SECRET}")), "https://a.test/p/q");
         assert_eq!(url_for_log(&format!("https://a.test/p#{SECRET}")), "https://a.test/p");
+        assert_eq!(url_for_log("\u{5b57}\u{4f53}"), "\u{5b57}\u{4f53}");
         assert_eq!(url_for_log("about:blank"), "about:blank");
     }
 

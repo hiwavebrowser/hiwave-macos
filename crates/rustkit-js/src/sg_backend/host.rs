@@ -613,7 +613,7 @@ fn rk_blob_get<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let name = url.split('#').next().unwrap_or(&url);
     let found = state.blobs.borrow().get(realm, name).map(|r| (r.bytes.clone(), r.mime.clone()));
     let Some((bytes, mime)) = found else { return Ok(cx.undefined()) };
-    let buf = sg_builtins::host_buffer(cx, bytes)?;
+    let buf = sg_builtins::host_buffer(cx, bytes.to_vec())?;
     let mime_val = cx.string(&mime)?;
     cx.array_of(&[buf, mime_val])
 }

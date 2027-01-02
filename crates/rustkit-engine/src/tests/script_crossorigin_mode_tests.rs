@@ -308,9 +308,9 @@ s.src = "data:text/javascript,log.push('ran inserted')"; document.head.appendChi
     }
 }
 
-/// What differs from Chrome, whatever `crossorigin` says: blob: URLs do not reach the module loader.
-/// One that starts to match fails the test, so the list cannot go stale.
-const GAPS: &[&str] = &["import blob"];
+/// What differs from Chrome, whatever `crossorigin` says: nothing now. One that starts to match fails the test, so the
+/// list cannot go stale.
+const GAPS: &[&str] = &[];
 
 /// data: and blob: URLs as scripts, sheets, images, fonts, fetch(), XHR and import(), each with every
 /// `crossorigin`: what Chrome 148 makes of them (docs/diagnostics/2026-12-21/data_blob_crossorigin_cft148.json).
