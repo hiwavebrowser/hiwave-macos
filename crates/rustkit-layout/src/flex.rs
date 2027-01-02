@@ -366,7 +366,7 @@ fn max_inner_main_size(container: &LayoutBox) -> f32 {
 }
 
 /// Whether an in-flow child of `b` has a percentage in one of the lengths that `of` names.
-fn has_percent_child(b: &LayoutBox, of: fn(&ComputedStyle) -> [&Length; 3]) -> bool {
+fn has_percent_child(b: &LayoutBox, of: fn(&rustkit_css::ComputedStyle) -> [&Length; 3]) -> bool {
     b.children.iter().any(|c| {
         !matches!(c.position, crate::Position::Absolute | crate::Position::Fixed) && of(&c.style).into_iter().any(has_percentage)
     })
@@ -1100,7 +1100,14 @@ fn layout_flex_container_at_run(
                     // vertically centred card's `height: 50%` child sees an
                     // indefinite height and the card stays as tall as its
                     // flow.
-                    let percent_child = has_percent_child(item.layout_box, |s| [&s.height, &s.min_height, &s.max_height]);
+                    // A percentage bound counts where the item ends at the
+                    // height it has here: an automatic minimum may still raise
+                    // it to content that such a bound would have cut (Chrome
+                    // 148: `max-height: 100%` around 600px in a `flex: 1` item
+                    // of a 500px column, all 600).
+                    let percent_child = has_percent_height_child(item.layout_box)
+                        || (has_own_height(item) || !item.auto_min_main)
+                            && has_percent_child(item.layout_box, |s| [&s.min_height, &s.max_height, &s.max_height]);
                     let stretched = cross_axis == Axis::Vertical
                         && wrap == FlexWrap::NoWrap
                         && !item.has_explicit_cross_size
