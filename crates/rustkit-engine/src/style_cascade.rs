@@ -2,8 +2,10 @@ use super::*;
 
 /// `line-height`, `letter-spacing` and `word-spacing` in `em` or a percentage
 /// compute to pixels in the element's own font, and are inherited as those.
+/// So is the thickness of a text decoration, but a percentage of it: that is of
+/// the font size of each text it is drawn for.
 /// Run once the font size is in pixels.
-pub(crate) fn absolutize_text_lengths(style: &mut ComputedStyle) {
+pub(crate) fn absolutize_text_lengths(style: &mut ComputedStyle, viewport: Option<(f32, f32)>) {
     let rustkit_css::Length::Px(font) = style.font_size else {
         return;
     };
@@ -15,6 +17,17 @@ pub(crate) fn absolutize_text_lengths(style: &mut ComputedStyle) {
             *spacing = rustkit_css::Length::Px(em * font);
         }
     }
+    if has_relative_thickness(style) {
+        let (vw, vh) = viewport.unwrap_or_default();
+        let px = style.text_decoration_thickness.to_px_with_viewport(font, rustkit_css::root_font_px(), font, vw, vh);
+        style.text_decoration_thickness = rustkit_css::Length::Px(px);
+    }
+}
+
+/// Whether the thickness of its text decoration is still to be made pixels.
+pub(crate) fn has_relative_thickness(style: &ComputedStyle) -> bool {
+    use rustkit_css::Length::{Auto, FitContent, Percent, Px};
+    !matches!(style.text_decoration_thickness, Auto | FitContent | Percent(_) | Px(_))
 }
 
 impl layout_ctx::LayoutCtx {
@@ -97,7 +110,7 @@ impl layout_ctx::LayoutCtx {
                 style.line_height = parent.line_height;
             }
         }
-        absolutize_text_lengths(style);
+        absolutize_text_lengths(style, self.building_viewport());
     }
 
     /// Compute a basic style for an element based on its tag and attributes.

@@ -614,7 +614,7 @@
         'place-content place-items place-self pointer-events position quotes right rotate row-gap scale ' +
         'scrollbar-color scrollbar-width stop-color stop-opacity stroke stroke-linecap stroke-linejoin ' +
         'stroke-opacity stroke-width text-align text-decoration text-decoration-color text-decoration-line ' +
-        'text-decoration-style text-overflow text-rendering text-transform text-wrap text-wrap-mode top transform transform-origin ' +
+        'text-decoration-style text-decoration-thickness text-overflow text-rendering text-transform text-wrap text-wrap-mode top transform transform-origin ' +
         'transition transition-delay transition-duration transition-property transition-timing-function ' +
         'translate vertical-align visibility white-space white-space-collapse width will-change word-break word-spacing word-wrap ' +
         'z-index';

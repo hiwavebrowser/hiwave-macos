@@ -1,0 +1,113 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "nothing said",
+   "html": "<!doctype html><style>.x{font-size:16px;}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "auto"
+  },
+  {
+   "name": "a length",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:3px}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3px"
+  },
+  {
+   "name": "ems",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:.25em}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "4px"
+  },
+  {
+   "name": "a percentage",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:25%}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "25%"
+  },
+  {
+   "name": "in the shorthand",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration:underline 3px red}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3px"
+  },
+  {
+   "name": "a shorthand without it after it",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:3px;text-decoration:underline}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "auto"
+  },
+  {
+   "name": "no value",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:3px;text-decoration-thickness:thick}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3px"
+  },
+  {
+   "name": "auto after a length",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:3px;text-decoration-thickness:auto}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "auto"
+  },
+  {
+   "name": "not inherited",
+   "html": "<!doctype html><div style='text-decoration:underline 3px'><p class=x>a</div>",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "auto"
+  },
+  {
+   "name": "inherit",
+   "html": "<!doctype html><div style='text-decoration:underline 3px'><p class=x style='text-decoration-thickness:inherit'>a</div>",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3px"
+  },
+  {
+   "name": "set by script",
+   "html": "<!doctype html><style>.x{font-size:16px;}</style><p class=x>a",
+   "js": "(function(){var e=document.querySelector('.x');e.style.textDecorationThickness='5px';return e.getAttribute('style')+' '+getComputedStyle(e).textDecorationThickness})()",
+   "chrome": "text-decoration-thickness: 5px; 5px"
+  },
+  {
+   "name": "supports",
+   "html": "<!doctype html><style>.x{font-size:16px;}</style><p class=x>a",
+   "js": "[CSS.supports('text-decoration-thickness','3px'),CSS.supports('text-decoration-thickness: 10%'),'textDecorationThickness' in document.body.style].join()",
+   "chrome": "true,true,true"
+  },
+  {
+   "name": "rems",
+   "html": "<!doctype html><style>html{font-size:20px}.x{font-size:16px;text-decoration-thickness:.25rem}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "5px"
+  },
+  {
+   "name": "max() of px and rem",
+   "html": "<!doctype html><style>html{font-size:20px}.x{font-size:16px;text-decoration-thickness:max(1px,.1875rem)}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3.75px"
+  },
+  {
+   "name": "calc()",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:calc(1px + .25em)}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "5px"
+  },
+  {
+   "name": "a viewport unit",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:.5vw}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "4px"
+  },
+  {
+   "name": "zero",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:0}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "0px"
+  },
+  {
+   "name": "of a pseudo-element in rems",
+   "html": "<!doctype html><style>html{font-size:20px}.x::before{content:'a';text-decoration:underline .25rem}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x'),'::before').textDecorationThickness",
+   "chrome": "5px"
+  }
+ ]
+}

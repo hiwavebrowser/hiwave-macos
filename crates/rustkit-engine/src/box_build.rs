@@ -1521,6 +1521,7 @@ impl layout_ctx::LayoutCtx {
                         s.text_align = parent.text_align;
                         s.text_decoration_line = parent.text_decoration_line;
                         s.text_decoration_color = parent.text_decoration_color;
+                        s.text_decoration_thickness = parent.text_decoration_thickness.clone();
                         s.letter_spacing = parent.letter_spacing.clone();
                         s.word_spacing = parent.word_spacing.clone();
                         s.text_transform = parent.text_transform;
@@ -2075,7 +2076,7 @@ impl layout_ctx::LayoutCtx {
                 pseudo_style.line_height = parent.line_height;
             }
         }
-        style_cascade::absolutize_text_lengths(&mut pseudo_style);
+        style_cascade::absolutize_text_lengths(&mut pseudo_style, self.building_viewport());
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);
