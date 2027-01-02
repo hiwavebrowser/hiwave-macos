@@ -84,3 +84,21 @@ fn a_nested_selector_that_doubles_at_each_level_stays_bounded() {
         .unwrap();
     assert!(longest <= 64 * 1024, "{rules} rules, the longest selector {longest} bytes");
 }
+
+#[test]
+fn many_nested_selectors_under_the_bound_for_one_are_bounded_together() {
+    // Fourteen doubling levels make a selector of 32 KiB, under the bound for one selector; a thousand rules
+    // nested in it would each carry it again: 32 MiB of selector text from a sheet of about 14 KiB. The sheet's
+    // total stops that: the rules past it are left out.
+    let siblings: String = (0..1000).map(|i| format!("& .b{i} {{ color: red }} ")).collect();
+    let css = format!(".a {{ {}{siblings}{} }}", "&& { ".repeat(14), " }".repeat(14));
+    let total = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || parse_stylesheet(&css).unwrap().rules.iter().map(|r| r.selector.len()).sum::<usize>())
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(total <= 4 * 1024 * 1024, "{total} bytes of selectors");
+    // A sheet after it starts from nothing: the total is one sheet's.
+    assert_eq!(parse_stylesheet(".a { & .b { color: red } }").unwrap().rules.len(), 1);
+}
