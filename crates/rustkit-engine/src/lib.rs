@@ -561,6 +561,9 @@ mod form_submit_entries_engine_tests;
 #[path = "tests/form_data_form_engine_tests.rs"]
 mod form_data_form_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_edges_tests.rs"]
+mod inline_edges_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/module_error_detail_tests.rs"]
 mod module_error_detail_tests;
 #[cfg(all(test, feature = "headless"))]
