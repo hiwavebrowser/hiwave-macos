@@ -459,6 +459,8 @@ impl Node {
             AUTOFOCUS_SEEN.with(|seen| seen.set(true));
         }
         let svg_bits = Cell::new(svg_track::initial_bits(&node_type));
+        #[cfg(test)]
+        NODES_MADE.with(|made| made.set(made.get() + 1));
         Rc::new(Self {
             id,
             node_type,
@@ -1107,9 +1109,12 @@ fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
     found
 }
 
-/// Sink for building a Document from HTML parsing.
-struct DocumentSink {
-    doc: Document,
+/// Sink for building a Document from HTML parsing, or a fragment for one that is there (`for_fragment`).
+struct DocumentSink<D: std::ops::Deref<Target = Document> = Box<Document>> {
+    /// Whose nodes the parser makes.
+    doc: D,
+    /// What the parser builds under: the document's root, or the fragment's.
+    root: Rc<Node>,
     /// A `<template shadowrootmode>` was seen: declarative shadow roots
     /// are attached once the parse is done (`shadow::attach_declarative`).
     saw_declarative_shadow: bool,
@@ -1128,8 +1133,33 @@ struct DocumentSink {
 
 impl DocumentSink {
     fn new() -> Self {
+        let doc = Box::new(Document::new());
+        let root = doc.root.clone();
+        Self::under(doc, root)
+    }
+}
+
+impl<'a> DocumentSink<&'a Document> {
+    /// The parser makes its nodes in `doc`, under a fragment that is in no tree. That one is not in the node table: it
+    /// is gone when the parser has ended.
+    fn for_fragment(doc: &'a Document) -> Self {
+        Self::under(doc, Node::new(doc.root.id, NodeType::DocumentFragment))
+    }
+
+    /// The fragment's nodes, detached. The nursery holds each, and so what is under it, as if script had made them.
+    fn into_nodes(mut self) -> Vec<Rc<Node>> {
+        self.finish();
+        let nodes = self.root.take_children_for_move();
+        self.doc.nursery.borrow_mut().extend(nodes.iter().cloned());
+        nodes
+    }
+}
+
+impl<D: std::ops::Deref<Target = Document>> DocumentSink<D> {
+    fn under(doc: D, root: Rc<Node>) -> Self {
         Self {
-            doc: Document::new(),
+            doc,
+            root,
             saw_declarative_shadow: false,
             attr_merges: HashMap::new(),
             grown: HashMap::new(),
@@ -1200,11 +1230,11 @@ impl DocumentSink {
     }
 }
 
-impl rustkit_html::TreeSink for DocumentSink {
+impl<D: std::ops::Deref<Target = Document>> rustkit_html::TreeSink for DocumentSink<D> {
     type NodeId = Rc<Node>;
 
     fn document(&mut self) -> Rc<Node> {
-        self.doc.root.clone()
+        self.root.clone()
     }
 
     fn same_node(&self, a: &Rc<Node>, b: &Rc<Node>) -> bool {
@@ -1213,11 +1243,14 @@ impl rustkit_html::TreeSink for DocumentSink {
 
     fn append_doctype(&mut self, name: String, public_id: String, system_id: String) {
         let node = self.create_node(NodeType::DocumentType { name, public_id, system_id });
-        self.doc.root.append_child(node);
+        self.root.append_child(node);
     }
 
     fn set_quirks_mode(&mut self, mode: QuirksMode) {
-        self.doc.quirks_mode.set(mode);
+        // A fragment has no say in its document's mode.
+        if Rc::ptr_eq(&self.root, &self.doc.root) {
+            self.doc.quirks_mode.set(mode);
+        }
     }
 
     fn create_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> Rc<Node> {
@@ -1486,7 +1519,7 @@ impl Document {
         if sink.saw_declarative_shadow {
             shadow::attach_declarative(&sink.doc);
         }
-        Ok(sink.doc)
+        Ok(*sink.doc)
     }
 
 
@@ -1954,8 +1987,8 @@ impl Document {
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
-    /// fragment parsing algorithm behind `innerHTML`) and adopt the result
-    /// into this document. Returns the top-level nodes in order, detached
+    /// fragment parsing algorithm behind `innerHTML`). The parser makes the
+    /// nodes in this document. Returns the top-level ones in order, detached
     /// and with fresh NodeIds; ids in the fragment join the id table.
     pub fn parse_fragment(&self, html: &str, context: &str) -> Result<Vec<Rc<Node>>, DomError> {
         self.parse_fragment_in(html, FragmentContext::new(context), self.scripting.get())
@@ -1972,25 +2005,7 @@ impl Document {
         scripting: bool,
     ) -> Result<Vec<Rc<Node>>, DomError> {
         context.quirks = self.quirks_mode.get();
-        let mut sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
-        sink.finish();
-        Ok(sink
-            .doc
-            .root
-            .children()
-            .iter()
-            .map(|n| self.adopt_subtree(n))
-            .collect())
-    }
-
-    /// Copy `node` and its descendants (from another Document) into this
-    /// one as a detached subtree.
-    fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
-        let copy = self.create_node(node.node_type.clone());
-        for child in node.children() {
-            copy.append_child(self.adopt_subtree(&child));
-        }
-        copy
+        Ok(rustkit_html::parse_fragment(html, DocumentSink::for_fragment(self), context, scripting).into_nodes())
     }
 
     /// The document's title as `document.title` reads it (HTML §3.1.3):
@@ -2514,6 +2529,8 @@ thread_local! {
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
     /// Children looked at to find one.
     static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// Every `Node::new`, whoever asked for it.
+    static NODES_MADE: Cell<u64> = const { Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -2522,6 +2539,8 @@ mod child_visit_tests;
 mod form_encoding_tests;
 #[cfg(test)]
 mod form_generation_tests;
+#[cfg(test)]
+mod fragment_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
 #[cfg(test)]
