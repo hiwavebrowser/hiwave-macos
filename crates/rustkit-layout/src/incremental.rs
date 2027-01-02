@@ -1270,7 +1270,9 @@ fn scan(laid: &LayoutBox, r: &[usize], stop: Option<usize>) -> Result<(), Fallba
 fn holds_an_outside_absolute(b: &LayoutBox) -> bool {
     if b.position == Position::Absolute {
         let set = |l: &Option<Length>| l.as_ref().is_some_and(|l| !matches!(l, Length::Auto));
-        return set(&b.style.top) || set(&b.style.bottom) || percent(&b.style.height);
+        return set(&b.style.top)
+            || set(&b.style.bottom)
+            || [&b.style.height, &b.style.min_height, &b.style.max_height].into_iter().any(percent);
     }
     !b.is_abspos_containing_block() && b.children.iter().any(holds_an_outside_absolute)
 }

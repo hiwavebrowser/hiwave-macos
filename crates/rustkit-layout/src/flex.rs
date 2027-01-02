@@ -365,16 +365,20 @@ fn max_inner_main_size(container: &LayoutBox) -> f32 {
     }
 }
 
-/// Whether an in-flow child of `b` has a percentage `height`.
+/// Whether an in-flow child of `b` has a percentage in its `height`, `min-height` or `max-height`.
 fn has_percent_height_child(b: &LayoutBox) -> bool {
     b.children.iter().any(|c| {
         !matches!(c.position, crate::Position::Absolute | crate::Position::Fixed)
-            && match &c.style.height {
-                Length::Percent(_) => true,
-                Length::Calc(sum) => sum.percent != 0.0,
-                _ => false,
-            }
+            && [&c.style.height, &c.style.min_height, &c.style.max_height].into_iter().any(has_percentage)
     })
+}
+
+/// The border-box height of what `b` holds in the flow beside its children with a percentage `height`.
+fn height_without_percent_children(b: &LayoutBox, pb: f32) -> f32 {
+    let beside = b.children.iter().filter(|c| {
+        !matches!(c.position, crate::Position::Absolute | crate::Position::Fixed) && !has_percentage(&c.style.height)
+    });
+    beside.map(|c| c.dimensions.margin_box().height).sum::<f32>() + pb
 }
 
 /// The block pre-pass marks the children of a content-sized box so their
@@ -1553,6 +1557,15 @@ fn layout_flex_container_at_run(
                 // Specified size suggestion: a definite height caps it.
                 if let Some(h) = item.specified_main {
                     auto_min = auto_min.min(h);
+                } else if !item.main_size_from_content
+                    && style_definite_inner_main.or(inset_inner_main).is_none()
+                    && has_percent_height_child(item.layout_box)
+                {
+                    // A percentage of the item's own height counts as `auto`
+                    // in its content; laid out it has the whole basis, and
+                    // would push the item past it. What it holds itself is
+                    // not measured here.
+                    auto_min = auto_min.min(height_without_percent_children(item.layout_box, item.main_pb()));
                 }
                 let auto_min = auto_min.min(item.max_main_size);
                 if auto_min > item.min_main_size + 0.01 {

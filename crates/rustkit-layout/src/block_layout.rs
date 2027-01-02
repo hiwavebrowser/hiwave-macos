@@ -294,7 +294,7 @@ impl LayoutBox {
         self.children_laid_at = definite_for_children.map(|h| (self.dimensions.content.width, h));
 
         // Height depends on children - use definite_height for percentage resolution
-        self.calculate_block_height(definite_height);
+        self.calculate_block_height(definite_height, definite_height);
     }
 
     /// Layout a block-level box with margin collapse.
@@ -467,9 +467,11 @@ impl LayoutBox {
         }
 
         // Height depends on children
-        self.calculate_block_height(percent_height_base.or_else(|| {
-            (containing_block.content.height > 0.0).then_some(containing_block.content.height)
-        }));
+        self.calculate_block_height(
+            percent_height_base
+                .or_else(|| (containing_block.content.height > 0.0).then_some(containing_block.content.height)),
+            percent_height_base,
+        );
 
         // An empty block: its margins and whatever is pending collapse as one,
         // with the next box's too. When the parent's chain already took them,
@@ -839,9 +841,11 @@ impl LayoutBox {
             percent_height_base.is_some(),
         );
         self.layout_block_children(definite_for_children);
-        self.calculate_block_height(percent_height_base.or_else(|| {
-            (containing_block.content.height > 0.0).then_some(containing_block.content.height)
-        }));
+        self.calculate_block_height(
+            percent_height_base
+                .or_else(|| (containing_block.content.height > 0.0).then_some(containing_block.content.height)),
+            percent_height_base,
+        );
         // A floated grid container is still one: the pass above re-flowed
         // its items as blocks, one under the other, at the float's width
         // (GR1: `float: left; display: grid; grid-template-columns: 100px

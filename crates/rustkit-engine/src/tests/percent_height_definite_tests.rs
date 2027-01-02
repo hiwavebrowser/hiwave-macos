@@ -20,8 +20,8 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 const GAPS: &[&str] = &[
     // The item grows to its content first, and its children's percentages are of that height (40, we have 20).
     "column-item-two-children-basis-0-over-height",
-    // The automatic minimum counts a percentage child as `auto` (40); ours counts it at its used height (320).
-    "column-item-two-children-basis-px",
+    // The same with a basis of 100 px and content of 320 (with the text of the percentage child, which is not counted).
+    "column-item-basis-and-tall-sibling",
 ];
 
 #[test]

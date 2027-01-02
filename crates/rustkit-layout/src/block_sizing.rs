@@ -481,7 +481,7 @@ impl LayoutBox {
         } else {
             specified
         };
-        let base = (base_is_definite || containing_block_height > 0.0).then_some(containing_block_height);
+        let base = base_is_definite.then_some(containing_block_height);
         let padding_border = self.dimensions.padding.top
             + self.dimensions.padding.bottom
             + self.dimensions.border.top
@@ -507,7 +507,9 @@ impl LayoutBox {
     /// `Some(0.0)` is a DEFINITE zero and resolves to zero: a bare `f32` could
     /// not tell the two apart, so a `height: 0` parent handed its percentage
     /// child the viewport.
-    pub(crate) fn calculate_block_height(&mut self, percent_base: Option<f32>) {
+    /// `bound_base` is that height for `min-height` and `max-height`, `None` when there is none: `percent_base` may be the
+    /// place on the flow that the box starts at, which is no height of anything.
+    pub(crate) fn calculate_block_height(&mut self, percent_base: Option<f32>, bound_base: Option<f32>) {
         // Get padding and border for box-sizing calculations
         let padding_top = self.dimensions.padding.top;
         let padding_bottom = self.dimensions.padding.bottom;
@@ -678,7 +680,7 @@ impl LayoutBox {
         }
 
         // Apply min-height constraint (also respects box-sizing)
-        let min_height_raw = self.height_bound(&self.style.min_height, percent_base, 0.0);
+        let min_height_raw = self.height_bound(&self.style.min_height, bound_base, 0.0);
         let min_height = if min_height_raw > 0.0 {
             self.content_size_for_box_sizing(min_height_raw, padding_border_height)
         } else {
@@ -690,7 +692,7 @@ impl LayoutBox {
 
         // Apply max-height constraint (also respects box-sizing)
         let max_height_raw =
-            self.height_bound(&self.style.max_height, percent_base, f32::INFINITY);
+            self.height_bound(&self.style.max_height, bound_base, f32::INFINITY);
         let max_height = if max_height_raw < f32::INFINITY {
             self.content_size_for_box_sizing(max_height_raw, padding_border_height)
         } else {
@@ -786,8 +788,8 @@ impl LayoutBox {
     fn height_bound(&self, length: &Length, base: Option<f32>, fallback: f32) -> f32 {
         match base {
             _ if !crate::flex::has_percentage(length) => self.resolve_viewport_height_bound(length, fallback),
+            _ if self.percent_height_is_auto => fallback,
             Some(base) => self.length_to_px(length, base),
-            None if self.percent_height_is_auto => fallback,
             None => self.resolve_viewport_height_bound(length, fallback),
         }
     }
