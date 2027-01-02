@@ -7179,6 +7179,9 @@ fn main() {
             // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
+                if let Ok(mut s) = state_for_events.try_lock() {
+                    s.save_blocklist_on_exit();
+                }
                 rustkit_engine::flush_frame_log_on_exit();
                 // A file half arrived is not left behind.
                 #[cfg(target_os = "macos")]

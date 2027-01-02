@@ -6503,6 +6503,10 @@
             showCookieNotice: function(what) {
                 const bar = document.getElementById('cookieNotice');
                 if (!bar || (what !== 'held' && what !== 'free' && what !== 'blocklist')) return;
+                // A list of blocked sites that is not saved stands before the cookies' message, which comes back after it.
+                const shown = bar.classList.contains('hidden') ? '' : bar.dataset.what;
+                if (what !== 'blocklist') bar.dataset.before = '';
+                else if (shown && shown !== 'blocklist') bar.dataset.before = shown;
                 bar.dataset.what = what;
                 document.getElementById('cookieNoticeText').textContent = what === 'held'
                     ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
@@ -6518,6 +6522,10 @@
             hideCookieNotice: function() {
                 const bar = document.getElementById('cookieNotice');
                 if (!bar || bar.classList.contains('hidden')) return;
+                if (bar.dataset.before) {
+                    this.showCookieNotice(bar.dataset.before);
+                    return;
+                }
                 bar.classList.add('hidden');
                 collapseChromePanel();
             },

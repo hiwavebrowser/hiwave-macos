@@ -36,4 +36,13 @@ fn the_notice_that_the_blocklist_is_not_saved_goes_when_it_is() {
     assert_eq!(bar(&app), "hidden");
     run("hiwaveChrome.showCookieNotice('held'); hiwaveChrome.showBlocklistUnsaved(false)");
     assert!(bar(&app).contains("Another HiWave window"));
+    // It stands before the cookies' message, which comes back: once it is saved, and when it is closed.
+    for ends in ["hiwaveChrome.showBlocklistUnsaved(false)", "document.getElementById('cookieNoticeClose').click()"] {
+        run("hiwaveChrome.showBlocklistUnsaved(true); hiwaveChrome.showBlocklistUnsaved(true)");
+        assert!(bar(&app).contains("could not be saved"));
+        run(ends);
+        assert!(bar(&app).contains("Another HiWave window"), "{ends}: {}", bar(&app));
+    }
+    run("document.getElementById('cookieNoticeClose').click()");
+    assert_eq!(bar(&app), "hidden");
 }

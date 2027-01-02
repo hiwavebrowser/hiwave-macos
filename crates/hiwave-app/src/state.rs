@@ -926,6 +926,13 @@ impl AppState {
         self.save_blocklist(removed)
     }
 
+    /// At exit: a list that could not be saved gets one more try.
+    pub fn save_blocklist_on_exit(&mut self) {
+        if let Err(e) = self.save_blocklist(false) {
+            tracing::warn!("The blocklist is not saved: {}", e);
+        }
+    }
+
     /// Save the list when it `changed`, or when the last save failed. A change counts for this run also when it
     /// cannot be saved.
     fn save_blocklist(&mut self, changed: bool) -> HiWaveResult<bool> {
@@ -2773,7 +2780,15 @@ mod other_state_files_tests {
         std::fs::remove_dir(&path).unwrap();
         assert!(!s.block_domain("news.test".into()).unwrap(), "there already");
         assert!(!s.user_blocklist.unsaved);
-        assert!(AppState::new(config).unwrap().user_blocklist.domains.contains("news.test"));
+        assert!(AppState::new(config.clone()).unwrap().user_blocklist.domains.contains("news.test"));
+
+        // An unblocking that could not be saved, tried again at exit.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(s.unblock_domain("news.test").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        s.save_blocklist_on_exit();
+        assert!(path.is_file() && AppState::new(config).unwrap().user_blocklist.domains.is_empty());
     }
 
     #[test]
