@@ -129,6 +129,9 @@ mod selection_tests;
 #[cfg(test)]
 #[path = "tests/avif_image_tests.rs"]
 mod avif_image_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_module_tests.rs"]
+mod blob_module_tests;
 #[cfg(test)]
 #[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
