@@ -164,6 +164,9 @@ pub(crate) struct MemoKey {
     /// FLEX-REMEASURE: the box shares its parent's float context, which is empty (a box whose shared
     /// context holds floats is not memoised): a restore writes the empty context back.
     shares_floats: bool,
+    /// The box is laid out inside a grid item's measurement, where a grid leaves its second pass to
+    /// the layout at the final size (`grid::measuring`): such a result is not the final one.
+    measuring: bool,
 }
 
 struct MemoEntry {
@@ -173,12 +176,14 @@ struct MemoEntry {
     end_margin: MarginCollapseContext,
     /// FLEX-MEMO: the flex container's own content width after the run (block entries: unused).
     end_width: f32,
+    /// A grid in the run left its second pass to the grid around it (`grid::noting_deferred`): a hit says so again.
+    deferred: bool,
 }
 
 impl MemoEntry {
-    fn new(key: MemoKey, outputs: Vec<BoxOutputs>, end_height: f32, end_margin: MarginCollapseContext) -> Self {
+    fn new(key: MemoKey, outputs: Vec<BoxOutputs>, end_height: f32, end_margin: MarginCollapseContext, deferred: bool) -> Self {
         LIVE.with(|n| n.set(n.get() + 1));
-        MemoEntry { key, outputs, end_height, end_margin, end_width: f32::NAN }
+        MemoEntry { key, outputs, end_height, end_margin, end_width: f32::NAN, deferred }
     }
 }
 
@@ -341,6 +346,7 @@ fn key_for_with_inputs(b: &LayoutBox, definite_height: Option<f32>, margin: &Mar
         margin: margin.clone(),
         inputs,
         shares_floats: b.context_floats.is_some(),
+        measuring: crate::grid::measuring(),
     }
 }
 
@@ -532,6 +538,9 @@ impl LayoutBox {
                         self.dimensions.content.height = entry.end_height;
                         self.note_content_height(self.dimensions.content.height);
                         *margin_context = entry.end_margin.clone();
+                        if entry.deferred {
+                            crate::grid::defer_second_pass();
+                        }
                         if entry.key.shares_floats {
                             // The recorded run left the shared context empty (see the store below).
                             self.context_floats = Some(FloatContext::new());
@@ -586,7 +595,9 @@ impl LayoutBox {
         // prepared tree, could never match a result recorded under the key taken before it.
         let margin_in = margin_context.clone();
         let shares_in = self.context_floats.is_some();
-        self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true);
+        let ((), deferred) = crate::grid::noting_deferred(|| {
+            self.layout_block_children_with_collapse_run(margin_context, float_context, definite_height, true)
+        });
 
         if verifying {
             count_one(1);
@@ -596,6 +607,7 @@ impl LayoutBox {
                     actual.len() == recorded.outputs.len()
                         && actual.iter().zip(&recorded.outputs).all(|(a, r)| a.close_to(r))
                         && close(self.dimensions.content.height, recorded.end_height)
+                        && deferred == recorded.deferred
                         && format!("{:?}", margin_context) == format!("{:?}", recorded.end_margin)
                 }
                 None => false,
@@ -635,7 +647,7 @@ impl LayoutBox {
                     let m = memo.get_or_insert_with(|| BoxMemo::new_boxed(epoch));
                     m.entries.insert(
                         0,
-                        MemoEntry::new(key, outputs, self.dimensions.content.height, margin_context.clone()),
+                        MemoEntry::new(key, outputs, self.dimensions.content.height, margin_context.clone(), deferred),
                     );
                     m.entries.truncate(2);
                 }
@@ -874,6 +886,7 @@ fn flex_key_with_inputs(
         margin: MarginCollapseContext::new(),
         inputs,
         shares_floats: false,
+        measuring: crate::grid::measuring(),
     }
 }
 
@@ -930,7 +943,7 @@ impl LayoutBox {
             let key = flex_key(self, container_box, positioning_cb, used_inner_height, resolved, percent_min);
             memo.entries.iter().position(|e| e.key == key)
         };
-        let mut verify: Option<(Vec<BoxOutputs>, f32, f32)> = None;
+        let mut verify: Option<(Vec<BoxOutputs>, f32, f32, bool)> = None;
         let mut predicted: Option<String> = None;
         match (found, mode) {
             (Some(i), MemoMode::On) => {
@@ -942,6 +955,9 @@ impl LayoutBox {
                     count_hit(entry.outputs.len());
                     self.dimensions.content.height = entry.end_height;
                     self.dimensions.content.width = entry.end_width;
+                    if entry.deferred {
+                        crate::grid::defer_second_pass();
+                    }
                     self.layout_memo = Some(memo);
                     return;
                 }
@@ -970,11 +986,11 @@ impl LayoutBox {
                         predicted = Some(settled(&probe));
                     }
                 }
-                verify = Some((e.outputs.clone(), e.end_height, e.end_width));
+                verify = Some((e.outputs.clone(), e.end_height, e.end_width, e.deferred));
             }
             _ => count_one(2),
         }
-        run(self);
+        let ((), deferred) = crate::grid::noting_deferred(|| run(self));
         // Entries a nested block-children layout of this box recorded during the run.
         if let Some(mut inner) = self.layout_memo.take().filter(|m| m.epoch == epoch) {
             for e in std::mem::take(&mut inner.entries) {
@@ -983,12 +999,13 @@ impl LayoutBox {
                 }
             }
         }
-        if let Some((outputs, h, w)) = verify {
+        if let Some((outputs, h, w, recorded_deferred)) = verify {
             count_one(1);
             let ok = snapshot(self)
                 .is_some_and(|a| a.len() == outputs.len() && a.iter().zip(&outputs).all(|(x, y)| x.close_to(y)))
                 && close(self.dimensions.content.height, h)
-                && close(self.dimensions.content.width, w);
+                && close(self.dimensions.content.width, w)
+                && deferred == recorded_deferred;
             assert!(
                 ok,
                 "FLEX-MEMO layout memo verify: restoring the recorded flex layout would differ from laying it out ({} descendants)",
@@ -1018,7 +1035,7 @@ impl LayoutBox {
                         inputs,
                     );
                     let mut entry =
-                        MemoEntry::new(key, outputs, self.dimensions.content.height, MarginCollapseContext::new());
+                        MemoEntry::new(key, outputs, self.dimensions.content.height, MarginCollapseContext::new(), deferred);
                     entry.end_width = self.dimensions.content.width;
                     memo.entries.retain(|e| e.key != entry.key);
                     memo.entries.insert(0, entry);
