@@ -391,6 +391,9 @@ fn a_stop_ends_a_script_that_calls_itself_again_from_finally() {
     // The stopped script's `finally` blocks get a bounded amount of work, and it is one amount for the whole
     // turn: a run the script starts from a `finally` (here through `forEach`) draws on it too. Counted in calls,
     // not in time: before, one level made about 131,000 calls after the stop and two levels did not end.
+    // The bound is the amount itself (1024 units). What a call costs is the engine's: an interpreted spin ends
+    // at a refuel (16 units), a compiled one with the run it began (1), so the arm64 JIT makes some 260 calls
+    // where the interpreter makes fewer than 64.
     for depth in [1, 3] {
         let mut page = page();
         page.runtime.evaluate_script(SPIN_AGAIN).unwrap();
@@ -398,7 +401,7 @@ fn a_stop_ends_a_script_that_calls_itself_again_from_finally() {
         assert!(result.is_err() && stopped, "depth {depth}: {result:?}");
         let calls = page.runtime.evaluate_script("calls").unwrap();
         let rustkit_js::JsValue::Number(calls) = calls else { panic!("a number: {calls:?}") };
-        assert!(calls <= 100.0, "depth {depth}: {calls} calls after the stop");
+        assert!(calls <= 1100.0, "depth {depth}: {calls} calls after the stop");
         // The next turn runs: the stop was that turn's.
         let (result, stopped, _) = page.turn("1 + 1", BUDGET);
         assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
