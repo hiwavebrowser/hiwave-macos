@@ -13,7 +13,11 @@ const CHROME: &str = include_str!("../../../../tools/parity_oracle/inline_edges_
 
 /// Shapes that differ from Chrome for another reason than the edges. One that starts to match fails the test.
 #[cfg(target_os = "macos")]
-const GAPS: &[&str] = &[];
+const GAPS: &[&str] = &[
+    "space",                     // a space is 0.1 px narrower than Chrome's
+    "super", "middle", "raised", // `vertical-align` does not move an inline box, so its line is not taller
+    "wraps", "wrapsmid", "breaks", // an inline over several lines has one rect, as wide as the widest line with its edges
+];
 
 /// On macOS, where the recorded font is: the page has the places of texts.
 #[test]
