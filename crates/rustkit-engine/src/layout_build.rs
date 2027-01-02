@@ -632,12 +632,12 @@ impl layout_ctx::LayoutCtx {
                 // CQ3: only a size that changes an answer the build gave
                 // is worth another build and layout. The new sizes are
                 // stored either way; the next build answers with them.
-                let gained = lay.container_facts.borrow_mut().take_gained();
+                let trust_moved = lay.container_facts.borrow_mut().take_trust_moved();
                 let moved = lay
                     .container_facts
                     .borrow()
                     .answers_change(&lay.container_sizes.borrow(), &sizes)
-                    || gained
+                    || trust_moved
                     || unwalked_cq;
                 *lay.container_sizes.borrow_mut() = sizes;
                 if !moved {
@@ -1482,7 +1482,7 @@ impl layout_ctx::LayoutCtx {
             // inline style is another cascade than the one before it.
             containers: self
                 .with_building_lay(|lay| {
-                    containers_fingerprint(&lay.container_sizes.borrow()) ^ u64::from(lay.cq_units_seen.get())
+                    containers_fingerprint(&lay.container_sizes.borrow(), &lay.container_facts.borrow()) ^ u64::from(lay.cq_units_seen.get())
                 })
                 .unwrap_or(0),
         };

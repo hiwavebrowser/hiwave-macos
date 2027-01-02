@@ -292,7 +292,7 @@ impl Stamp {
             images: lctx.image_generation(lay),
             element_scrolls: lay.element_scrolls.borrow().generation,
             animated: lay.animated.borrow().generation,
-            containers: crate::containers_fingerprint(&lay.container_sizes.borrow()),
+            containers: crate::containers_fingerprint(&lay.container_sizes.borrow(), &lay.container_facts.borrow()),
             unsettled: None,
         }
     }

@@ -157,6 +157,39 @@ fn containers_beside_floats_answer_as_in_a_whole_build_after_every_write() {
     }
 }
 
+/// A container that a `cq*` unit asked is measured also while a float leaves its size unknown to the queries. What its
+/// queries say under it must follow the float, though no measured size moved and nothing under it was written.
+#[test]
+fn a_container_that_a_unit_asked_follows_the_floats_before_it() {
+    let page = "<!doctype html><style>body{margin:0;font:10px/10px monospace}#w{width:400px}.c{container-type:inline-size}.f{float:left}\
+        .b::before{content:'';float:left;width:80px;height:45px}i{display:block;width:10cqw}@container (min-width:1px){.q{z-index:7}}</style>\
+        <body><div id=w><b id=x>x</b><div id=p><div id=s class=c><p id=q class=q>t</p><i>i</i></div></div><u id=u>u</u></div>";
+    let ask = "getComputedStyle(document.getElementById('q')).zIndex";
+    let answers = |mode, in_task: bool| -> Vec<String> {
+        let _kept = Kept::new(mode);
+        let (mut engine, view) = load(page);
+        run(&mut engine, view, "window.N = {}; [].forEach.call(document.querySelectorAll('[id]'), function (e) { N[e.id] = e; })");
+        let writes = [
+            "0", "N.p.className = 'b'", "N.u.style.height = '1px'", "N.p.className = ''", "N.u.style.height = '2px'",
+            "N.x.className = 'f'", "N.u.style.height = '3px'", "N.x.className = ''", "N.p.className = 'b'; N.u.style.height = '4px'", "N.p.className = ''",
+        ];
+        writes.iter().map(|write| match in_task {
+            true => run(&mut engine, view, &format!("{write}; {ask}")),
+            false => {
+                run(&mut engine, view, write);
+                run(&mut engine, view, ask)
+            }
+        }).collect()
+    };
+    for in_task in [true, false] {
+        let whole = answers(RetainedStyles::Off, in_task);
+        assert!(whole.iter().any(|z| z == "7") && whole.iter().any(|z| z == "auto"), "{whole:?}");
+        for mode in [RetainedStyles::Boxes, RetainedStyles::BoxesVerify] {
+            assert_eq!(answers(mode, in_task), whole, "{mode:?}, in the task: {in_task}");
+        }
+    }
+}
+
 /// Elements before the one written are not built, though the page has containers and a float among them.
 #[test]
 fn a_write_behind_many_siblings_builds_only_what_was_written() {

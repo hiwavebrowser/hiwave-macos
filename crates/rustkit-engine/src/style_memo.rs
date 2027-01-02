@@ -42,13 +42,17 @@ pub(crate) struct StyleMemoKey {
 }
 
 /// A fingerprint of a view's measured container sizes: a build that answers
-/// its `@container` queries with other sizes is another cascade.
-pub(crate) fn containers_fingerprint(sizes: &container_query::MeasuredContainers) -> u64 {
+/// its `@container` queries with other sizes is another cascade. So is one that may not answer them
+/// with the same size any more, or may now: a container that a `cq*` unit asked is measured either way.
+pub(crate) fn containers_fingerprint(
+    sizes: &container_query::MeasuredContainers,
+    facts: &container_query::BuildFacts,
+) -> u64 {
     if sizes.is_empty() {
         return 0;
     }
     use std::hash::{Hash, Hasher};
-    let mut entries: Vec<_> = sizes.iter().map(|(n, (i, b))| (*n, i.to_bits(), b.to_bits())).collect();
+    let mut entries: Vec<_> = sizes.iter().map(|(n, (i, b))| (*n, i.to_bits(), b.to_bits(), facts.trusted.contains(n))).collect();
     entries.sort_unstable();
     let mut h = rustkit_layout::hashers::fingerprint_hasher();
     entries.hash(&mut h);

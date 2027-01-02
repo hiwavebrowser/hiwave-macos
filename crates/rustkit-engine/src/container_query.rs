@@ -243,7 +243,7 @@ impl Drop for DocumentScope {
             LAST_TRUSTED.with(|t| {
                 *t.borrow_mut() = Some(BuildFacts {
                     floats_moved,
-                    gained: false,
+                    trust_moved: false,
                     trusted: state.trusted,
                     untrusted: state.untrusted,
                     asked: state.asked,
@@ -325,9 +325,9 @@ pub(crate) struct BuildFacts {
     /// Builds of some elements only changed out of which elements a float comes, and a container they left out may
     /// stand after one: the page is to be built whole.
     pub(crate) floats_moved: bool,
-    /// A container became a trusted one in a build that replayed styles. What is under it had its queries answered
-    /// without it, and nothing was asked again.
-    gained: bool,
+    /// A container became a trusted one, or no longer is one, in a build that replayed styles. What is under it had
+    /// its queries answered as before, and nothing was asked again.
+    trust_moved: bool,
 }
 
 /// What a build of some elements only takes over for the others.
@@ -379,7 +379,8 @@ impl BuildFacts {
             *self = later;
             return;
         }
-        self.gained |= later.trusted.iter().any(|node| self.untrusted.contains(node));
+        self.trust_moved |= later.trusted.iter().any(|node| self.untrusted.contains(node))
+            || later.untrusted.iter().any(|node| self.trusted.contains(node));
         self.floats_moved = later.partial && (self.floats_moved || later.floats_moved);
         self.trusted = later.trusted;
         self.untrusted = later.untrusted;
@@ -402,9 +403,9 @@ impl BuildFacts {
         self.trusted.union(&self.cq_nodes).copied().collect()
     }
 
-    /// Whether a container became a trusted one since this was last asked (`gained`).
-    pub(crate) fn take_gained(&mut self) -> bool {
-        std::mem::take(&mut self.gained)
+    /// Whether a container became a trusted one, or stopped being one, since this was last asked.
+    pub(crate) fn take_trust_moved(&mut self) -> bool {
+        std::mem::take(&mut self.trust_moved)
     }
 
     /// Whether the build would answer some query differently with `sizes`
@@ -1069,7 +1070,7 @@ mod build_facts_tests {
             floats_out: HashSet::new(),
             partial: false,
             floats_moved: false,
-            gained: false,
+            trust_moved: false,
         }
     }
 
