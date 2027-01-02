@@ -7,6 +7,7 @@ use super::css_cases::check;
 const CLIP: &str = include_str!("../../../../tools/parity_oracle/overflow_clip_cases.json");
 const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cases.json");
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
+const PSEUDO: &str = include_str!("../../../../tools/parity_oracle/pseudo_line_cases.json");
 
 #[test]
 fn margins_collapse_through_a_box_that_clips() {
@@ -39,4 +40,10 @@ fn some_attributes_match_without_regard_to_case() {
 fn a_query_matches_some_attributes_without_regard_to_case() {
     check(CASE, "queries");
     check(CASE, "closest ");
+}
+
+/// How tall a line is with a pseudo-element's box and its text in it.
+#[test]
+fn a_pseudo_elements_text_does_not_make_its_line_taller() {
+    check(PSEUDO, "");
 }
