@@ -386,7 +386,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         }
         "letter-spacing" => sizes!(letter_spacing),
         "word-spacing" => sizes!(word_spacing),
-        "text-align" => take!(text_align),
+        "text-align" => take!(text_align, text_align_blocks),
         "text-transform" => take!(text_transform),
         "text-decoration" => take!(
             text_decoration_line,

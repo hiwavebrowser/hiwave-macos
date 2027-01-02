@@ -3637,6 +3637,8 @@ pub struct ComputedStyle {
     pub font_family: String,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
+    /// `text_align` is one of `-webkit-left`, `-webkit-right`, `-webkit-center`, which align the blocks in the box too.
+    pub text_align_blocks: bool,
 
     // Typography - Advanced
     pub font_stretch: FontStretch,
@@ -4219,6 +4221,7 @@ impl ComputedStyle {
             font_family: parent.font_family.clone(),
             line_height: parent.line_height,
             text_align: parent.text_align,
+            text_align_blocks: parent.text_align_blocks,
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
             text_indent: parent.text_indent.clone(),

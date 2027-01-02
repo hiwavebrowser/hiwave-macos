@@ -136,6 +136,7 @@ impl layout_ctx::LayoutCtx {
             style.letter_spacing = parent.letter_spacing.clone();
             style.word_spacing = parent.word_spacing.clone();
             style.text_align = parent.text_align;
+            style.text_align_blocks = parent.text_align_blocks;
             style.white_space = parent.white_space;
             style.word_break = parent.word_break;
             style.overflow_wrap = parent.overflow_wrap;
@@ -441,6 +442,8 @@ impl layout_ctx::LayoutCtx {
                 // unset and `hr { border-style: solid }` took medium there
                 // (CH2.B18 R1: 1/3/3/3, height 4). Inset paints as solid here.
                 style.display = rustkit_css::Display::Block;
+                style.margin_left = rustkit_css::Length::Auto;
+                style.margin_right = rustkit_css::Length::Auto;
                 style.overflow_x = rustkit_css::Overflow::Hidden;
                 style.overflow_y = rustkit_css::Overflow::Hidden;
                 let one = rustkit_css::Length::Px(1.0);
@@ -518,6 +521,7 @@ impl layout_ctx::LayoutCtx {
                 // A table's `width` is its border-box width in every browser.
                 style.box_sizing = rustkit_css::BoxSizing::BorderBox;
                 style.text_indent = rustkit_css::Length::Zero;
+                attribute_hints::quirky_table(&mut style);
             }
             "caption" => {
                 style.display = rustkit_css::Display::TableCaption;
@@ -629,6 +633,7 @@ impl layout_ctx::LayoutCtx {
             "center" => {
                 style.display = rustkit_css::Display::Block;
                 style.text_align = rustkit_css::TextAlign::Center;
+                style.text_align_blocks = true;
             }
             "meter" | "progress" => {
                 style.display = rustkit_css::Display::InlineBlock;
@@ -899,6 +904,7 @@ impl layout_ctx::LayoutCtx {
         let lower_t = lower_tag(tag_name);
         let mut hints = table_presentational_hints(&lower_t, attributes);
         replaced_aspect_ratio_hints(&lower_t, attributes, &mut hints);
+        attribute_hints::attribute_hints(&lower_t, attributes, &mut hints);
         if self.nested_contexts.get() {
             hints.extend(frame_presentational_hints(&lower_t, attributes));
         }
@@ -1206,6 +1212,7 @@ impl layout_ctx::LayoutCtx {
             None => vars,
         };
         style.custom_properties = vars;
+        attribute_hints::align_as_block(&mut style, parent_style);
 
         let style = rustkit_layout::LayoutStyle::from(style);
         style_share_store(share, &style);

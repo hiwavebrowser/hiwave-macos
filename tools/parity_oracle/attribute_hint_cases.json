@@ -1,0 +1,329 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "<img align=left >",
+   "html": "<!doctype html><img class=x align=left src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"cssFloat\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "left"
+  },
+  {
+   "name": "<img align=right >",
+   "html": "<!doctype html><img class=x align=right src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"cssFloat\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "right"
+  },
+  {
+   "name": "<img align=middle >",
+   "html": "<!doctype html><img class=x align=middle src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"cssFloat\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "none"
+  },
+  {
+   "name": "<img align=absmiddle >",
+   "html": "<!doctype html><img class=x align=absmiddle src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"verticalAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "middle"
+  },
+  {
+   "name": "<img align=top >",
+   "html": "<!doctype html><img class=x align=top src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"verticalAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "top"
+  },
+  {
+   "name": "<img border=3 >",
+   "html": "<!doctype html><img class=x border=3 src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"borderTopWidth\", \"borderTopStyle\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "3px | solid"
+  },
+  {
+   "name": "<img hspace=4 vspace=5 >",
+   "html": "<!doctype html><img class=x hspace=4 vspace=5 src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\">",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"marginLeft\", \"marginTop\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "4px | 5px"
+  },
+  {
+   "name": "<font color=red size=5 face=Courier>a</font>",
+   "html": "<!doctype html><font class=x color=red size=5 face=Courier>a</font>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"color\", \"fontSize\", \"fontFamily\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "rgb(255, 0, 0) | 24px | Courier"
+  },
+  {
+   "name": "<font size=\"+2\">a</font>",
+   "html": "<!doctype html><font class=x size=\"+2\">a</font>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"fontSize\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "24px"
+  },
+  {
+   "name": "<font color=\"ff0000\">a</font>",
+   "html": "<!doctype html><font class=x color=\"ff0000\">a</font>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"color\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "rgb(255, 0, 0)"
+  },
+  {
+   "name": "<hr width=\"50%\" size=5 color=red noshade>",
+   "html": "<!doctype html><hr class=x width=\"50%\" size=5 color=red noshade>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"width\", \"height\", \"backgroundColor\", \"borderTopStyle\", \"borderTopColor\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "392px | 3px | rgb(255, 0, 0) | solid | rgb(255, 0, 0)"
+  },
+  {
+   "name": "<hr align=left width=50>",
+   "html": "<!doctype html><hr class=x align=left width=50>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"marginLeft\", \"marginRight\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "0px | 732px"
+  },
+  {
+   "name": "<br clear=all>",
+   "html": "<!doctype html><br class=x clear=all>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"clear\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "both"
+  },
+  {
+   "name": "<table><tr><td nowrap>a</table>",
+   "html": "<!doctype html><table><tr><td class=x nowrap>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"whiteSpace\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "nowrap"
+  },
+  {
+   "name": "<table bgcolor=yellow><tr><td>a</table>",
+   "html": "<!doctype html><table class=x bgcolor=yellow><tr><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"backgroundColor\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "rgb(255, 255, 0)"
+  },
+  {
+   "name": "<table><tr bgcolor=yellow><td>a</table>",
+   "html": "<!doctype html><table><tr class=x bgcolor=yellow><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"backgroundColor\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "rgb(255, 255, 0)"
+  },
+  {
+   "name": "<table><tr valign=top><td>a</table>",
+   "html": "<!doctype html><table><tr class=x valign=top><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"verticalAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "top"
+  },
+  {
+   "name": "<table><tr valign=top><td>a</table>",
+   "html": "<!doctype html><table><tr valign=top><td class=x>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"verticalAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "top"
+  },
+  {
+   "name": "<table bordercolor=red border=1><tr><td>a</table>",
+   "html": "<!doctype html><table class=x bordercolor=red border=1><tr><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"borderTopColor\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "rgb(255, 0, 0)"
+  },
+  {
+   "name": "<table><tr height=50><td>a</table>",
+   "html": "<!doctype html><table><tr height=50 class=x><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"height\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "50px"
+  },
+  {
+   "name": "<table height=77><tr><td>a</table>",
+   "html": "<!doctype html><table class=x height=77><tr><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"height\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "77px"
+  },
+  {
+   "name": "<center>a</center>",
+   "html": "<!doctype html><center class=x>a</center>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"textAlign\", \"display\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "-webkit-center | block"
+  },
+  {
+   "name": "<div align=center>a</div>",
+   "html": "<!doctype html><div class=x align=center>a</div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"textAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "-webkit-center"
+  },
+  {
+   "name": "<p align=right>a</p>",
+   "html": "<!doctype html><p class=x align=right>a</p>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"textAlign\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "-webkit-right"
+  },
+  {
+   "name": "<table background=\"a.png\"><tr><td>a</table>",
+   "html": "<!doctype html><table class=x background=\"a.png\"><tr><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"backgroundImage\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "url(\"a.png\")"
+  },
+  {
+   "name": "<nobr>a</nobr>",
+   "html": "<!doctype html><nobr class=x>a</nobr>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"whiteSpace\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "nowrap"
+  },
+  {
+   "name": "<table><tr><td width=30% height=20>a</table>",
+   "html": "<!doctype html><table><tr><td class=x width=30% height=20>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"height\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "20px"
+  },
+  {
+   "name": "<div><table align=right><tr><td>a</table></div>",
+   "html": "<!doctype html><div><table class=x align=right><tr><td>a</table></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"cssFloat\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "right"
+  },
+  {
+   "name": "<table cellspacing=5><tr><td>a</table>",
+   "html": "<!doctype html><table class=x cellspacing=5><tr><td>a</table>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"borderSpacing\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "5px"
+  },
+  {
+   "name": "<textarea rows=3 cols=10 wrap=off></textarea>",
+   "html": "<!doctype html><textarea class=x rows=3 cols=10 wrap=off></textarea>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"whiteSpace\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "pre"
+  },
+  {
+   "name": "<abbr title=q>a</abbr>",
+   "html": "<!doctype html><abbr class=x title=q>a</abbr>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [\"textDecorationLine\", \"textDecorationStyle\"].map(function(p){return c[p]}).join(' | ')})()",
+   "chrome": "underline | dotted"
+  },
+  {
+   "name": "<body bgcolor text leftmargin topmargin>",
+   "html": "<!doctype html><style>html{background:white}</style><body bgcolor=\"#eeffee\" text=\"#112233\" leftmargin=7 topmargin=9>t",
+   "js": "(function(){var c=getComputedStyle(document.body);return [c.backgroundColor,c.color,c.marginLeft,c.marginTop].join(' | ')})()",
+   "chrome": "rgb(238, 255, 238) | rgb(17, 34, 51) | 7px | 9px"
+  },
+  {
+   "name": "<iframe align=right>",
+   "html": "<!doctype html><iframe class=x width=40 height=30 align=right></iframe>",
+   "js": "getComputedStyle(document.querySelector('.x')).cssFloat",
+   "chrome": "right"
+  },
+  {
+   "name": "<h2 align=center>",
+   "html": "<!doctype html><h2 class=x align=center>a</h2>",
+   "js": "getComputedStyle(document.querySelector('.x')).textAlign",
+   "chrome": "center"
+  },
+  {
+   "name": "the page wins over an attribute",
+   "html": "<!doctype html><style>.x{color:blue;text-align:left}</style><div class=x align=center><font class=x color=red>a</font></div>",
+   "js": "[].map.call(document.querySelectorAll('.x'),function(e){return getComputedStyle(e).color+getComputedStyle(e).textAlign}).join()",
+   "chrome": "rgb(0, 0, 255)left,rgb(0, 0, 255)left"
+  },
+  {
+   "name": "an attribute set by script",
+   "html": "<!doctype html><table><tr class=x><td>a</table>",
+   "js": "(function(){var e=document.querySelector('.x'),g=function(){return getComputedStyle(e).backgroundColor},a=g();e.setAttribute('bgcolor','red');return a+g()})()",
+   "chrome": "rgba(0, 0, 0, 0)rgb(255, 0, 0)"
+  },
+  {
+   "name": "<center> with a block",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div class=m></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "<center> with a table",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><table class=m><tr><td></table></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "<div align=center>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><div align=center><div class=m></div></div>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "<div align=right>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><div align=right><div class=m></div></div>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "160"
+  },
+  {
+   "name": "<div align=left>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><div align=left><div class=m></div></div>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "<td align=center>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><table width=300><tr><td align=center><table class=m><tr><td></table></table>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "a block deeper in it",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><p style=\"margin:0\"><b style=\"display:block\" class=m></b></p></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "text-align: center moves no block",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><div style=\"text-align:center\"><div class=m></div></div>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "text-align ends it",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div style=\"text-align:center\"><div class=m></div></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "a block with text-align of its own",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div class=m style=\"text-align:left\"></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "a float in it",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div class=m style=\"float:left\"></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "a flex container in it",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div style=\"display:flex\"><div class=m></div></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "a wide block in it",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><center><div class=m style=\"width:400px\"></div></center>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "-webkit-center in a sheet",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><div style=\"text-align:-webkit-center\"><div class=m></div></div>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "80"
+  },
+  {
+   "name": "<hr align>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><hr class=m align=left width=50><hr class=m align=right width=50><hr class=m width=50>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "0,158,79"
+  },
+  {
+   "name": "<table align=right>",
+   "html": "<!doctype html><style>body{margin:0;width:300px}.m{width:140px;height:20px}table{border-spacing:0}td{padding:0}</style><table class=m align=right><tr><td></table>",
+   "js": "(function(){return [].map.call(document.querySelectorAll('.m'),function(e){return Math.round(e.getBoundingClientRect().left)}).join()})()",
+   "chrome": "160"
+  },
+  {
+   "name": "a table in quirks mode",
+   "html": "<div style=\"text-align:right;font:italic 700 20px/30px Arial;white-space:pre\"><table class=x><tr><td>a</table></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [c.textAlign,c.fontSize,c.fontWeight,c.fontStyle,c.whiteSpace,document.compatMode].join(' | ')})()",
+   "chrome": "start | 16px | 400 | normal | normal | BackCompat"
+  },
+  {
+   "name": "a table in standards mode",
+   "html": "<!doctype html><div style=\"text-align:right;font:italic 700 20px/30px Arial;white-space:pre\"><table class=x><tr><td>a</table></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('.x'));return [c.textAlign,c.fontSize,c.fontWeight,c.fontStyle,c.whiteSpace,document.compatMode].join(' | ')})()",
+   "chrome": "right | 20px | 700 | italic | pre | CSS1Compat"
+  }
+ ]
+}

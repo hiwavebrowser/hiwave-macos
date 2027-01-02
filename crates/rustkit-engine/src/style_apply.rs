@@ -914,7 +914,8 @@ impl layout_ctx::LayoutCtx {
                 // every fixture was a no-op — centered headlines painted
                 // left-aligned and the alignment machinery in rustkit-layout
                 // only ever saw the Left default.
-                style.text_align = match value.trim().to_ascii_lowercase().as_str() {
+                let value = value.trim().to_ascii_lowercase();
+                style.text_align = match value.as_str() {
                     "start" => rustkit_css::TextAlign::Start,
                     "end" => rustkit_css::TextAlign::End,
                     "left" | "-webkit-left" => rustkit_css::TextAlign::Left,
@@ -924,6 +925,7 @@ impl layout_ctx::LayoutCtx {
                     // Invalid: the earlier value stays.
                     _ => return,
                 };
+                style.text_align_blocks = value.starts_with("-webkit-");
             }
             "border-radius" => {
                 // 1–4 values in box order: top-left, top-right,
