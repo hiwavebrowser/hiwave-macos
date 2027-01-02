@@ -3,8 +3,10 @@
 //! attribute, which the parser reads. An svg in an HTML page is styled by the page's cascade instead.
 //!
 //! Selectors: type, class, id, `*`, compounds of them, descendants and children. A rule with another one has no effect.
+//!
+//! What this writes and how much it compares have a bound ([`Bounds`]); a file beyond it is drawn without its sheets.
 
-use rustkit_css::{PropertyValue, Stylesheet};
+use rustkit_css::{PropertyValue, Rule, Stylesheet};
 use std::borrow::Cow;
 
 struct Compound<'a> {
@@ -18,6 +20,26 @@ struct Compound<'a> {
 struct Selector<'a> {
     compounds: Vec<Compound<'a>>,
     weight: (usize, usize, usize),
+}
+
+/// What is left for one file.
+struct Bounds {
+    /// Bytes of declarations to write.
+    text: usize,
+    /// Names to compare, and declarations to look at.
+    steps: usize,
+}
+
+impl Bounds {
+    const OF_A_FILE: Self = Bounds { text: 16 << 20, steps: 50_000_000 };
+
+    fn step(&mut self, n: usize) {
+        self.steps = self.steps.saturating_sub(n);
+    }
+
+    fn reached(&self) -> bool {
+        self.text == 0 || self.steps == 0
+    }
 }
 
 struct Open {
@@ -51,7 +73,9 @@ pub(crate) fn with_own_styles(xml: &str) -> Cow<'_, str> {
         return Cow::Borrowed(xml);
     }
     let (mut out, mut copied, mut open) = (String::with_capacity(xml.len() * 2), 0, Vec::<Open>::new());
+    let mut left = Bounds::OF_A_FILE;
     tokens(xml, |token| match token {
+        _ if left.reached() => {}
         Token::End => {
             open.pop();
         }
@@ -63,20 +87,18 @@ pub(crate) fn with_own_styles(xml: &str) -> Cow<'_, str> {
                 id: value("id"),
                 classes: value("class").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
             });
-            let mut matched: Vec<_> = rules.iter().filter(|(s, _)| s.matches(&open)).collect();
+            let mut matched: Vec<_> = rules.iter().filter(|(s, _)| s.matches(&open, &mut left)).collect();
             if !matched.is_empty() {
                 matched.sort_by_key(|(s, _)| s.weight);
-                let declared = |important: bool| {
-                    matched.iter().flat_map(|(_, rule)| &rule.declarations).filter(move |d| d.important == important).filter_map(|d| match &d.value {
-                        PropertyValue::Specified(value) => Some(format!("{}:{};", d.property, value.replace('"', "'"))),
-                        _ => None,
-                    })
-                };
                 let (place, own) = attribute(text, "style").unwrap_or((0..0, String::new()));
-                let style: String = declared(false).chain([own.replace('"', "'"), ";".to_string()]).chain(declared(true)).collect();
                 let behind_name = 1 + name.len();
                 out.push_str(&xml[copied..at + behind_name]);
-                out.push_str(&format!(" style=\"{style}\""));
+                out.push_str(" style=\"");
+                declare(&matched, false, &mut out, &mut left);
+                out.push_str(&own.replace('"', "'"));
+                out.push(';');
+                declare(&matched, true, &mut out, &mut left);
+                out.push('"');
                 // The element's own one is in it now.
                 out.push_str(&text[behind_name..place.start.max(behind_name)]);
                 copied = at + place.end.max(behind_name);
@@ -87,8 +109,26 @@ pub(crate) fn with_own_styles(xml: &str) -> Cow<'_, str> {
         }
         Token::Style(_) => {}
     });
+    if left.reached() {
+        return Cow::Borrowed(xml);
+    }
     out.push_str(&xml[copied..]);
     Cow::Owned(out)
+}
+
+/// Writes the declarations of `matched` that are `important`, or those that are not.
+fn declare(matched: &[&(Selector<'_>, &Rule)], important: bool, out: &mut String, left: &mut Bounds) {
+    for d in matched.iter().flat_map(|(_, rule)| &rule.declarations) {
+        left.step(1);
+        if left.reached() {
+            return;
+        }
+        if let (true, PropertyValue::Specified(value)) = (d.important == important, &d.value) {
+            let before = out.len();
+            out.extend([d.property.as_str(), ":", &value.replace('"', "'"), ";"]);
+            left.text = left.text.saturating_sub(out.len() - before);
+        }
+    }
 }
 
 /// Where the attribute `name` stands in the start tag `tag`, and its value.
@@ -157,27 +197,36 @@ fn selector(text: &str) -> Option<Selector<'_>> {
 
 impl Selector<'_> {
     /// Whether the innermost of `open` is its subject.
-    fn matches(&self, open: &[Open]) -> bool {
-        fn from(compounds: &[Compound<'_>], open: &[Open]) -> bool {
-            let (Some((c, rest)), Some((e, above))) = (compounds.split_first(), open.split_last()) else {
-                return compounds.is_empty();
+    fn matches(&self, open: &[Open], left: &mut Bounds) -> bool {
+        let (Some((subject, outer)), Some((e, above))) = (self.compounds.split_first(), open.split_last()) else {
+            return false;
+        };
+        if !subject.matches(e, left) {
+            return false;
+        }
+        // Where the compound before can stand, innermost first. Of a descendant the innermost place counts, as any
+        // place of the next one out is above it too: each element is looked at once for a compound.
+        let (mut places, mut child) = (vec![above.len()], subject.child);
+        for c in outer {
+            let candidates = match child {
+                true => places.iter().filter_map(|place| place.checked_sub(1)).collect(),
+                false => (0..places.first().copied().unwrap_or(0)).rev().collect::<Vec<_>>(),
             };
-            if !c.matches(e) {
+            places = candidates.into_iter().filter(|place| c.matches(&above[*place], left)).collect();
+            if places.is_empty() {
                 return false;
             }
-            match rest.is_empty() {
-                true => true,
-                false if c.child => from(rest, above),
-                false => (1..=above.len()).rev().any(|n| from(rest, &above[..n])),
-            }
+            child = c.child;
         }
-        from(&self.compounds, open)
+        true
     }
 }
 
 impl Compound<'_> {
-    fn matches(&self, e: &Open) -> bool {
-        self.name.is_none_or(|n| n == e.name)
+    fn matches(&self, e: &Open, left: &mut Bounds) -> bool {
+        left.step(1 + self.ids.len() + self.classes.len() * (1 + e.classes.len()));
+        !left.reached()
+            && self.name.is_none_or(|n| n == e.name)
             && self.ids.iter().all(|id| e.id.as_deref() == Some(id))
             && self.classes.iter().all(|c| e.classes.iter().any(|own| own == c))
     }
@@ -277,5 +326,31 @@ mod tests {
         let commented = "<?xml?><!DOCTYPE svg [<!ENTITY a \"<g>\">]><svg><!-- <g class='a'> --><style><![CDATA[.a{fill:red}]]></style><g class='a'/></svg>";
         assert!(with_own_styles(commented).contains("<g style=\"fill:red;;\" class='a'/>"));
         assert!(with_own_styles(commented).contains("<!-- <g class='a'> -->"));
+    }
+
+    #[test]
+    fn a_descendant_is_looked_for_above_every_place_that_fits() {
+        let inner = r#"<g><x><y><x><path class="a"/></x></y></x></g>"#;
+        let styled = r#"<path style="fill:red;;" class="a"/>"#;
+        for (selector, fits) in [("g>x .a", true), ("g>x>.a", false), ("y>x>.a", true), ("g y .a", true), ("y g .a", false), ("g>x x>.a", true), ("x x x .a", false)] {
+            assert_eq!(of(&format!("{selector}{{fill:red}}"), inner).contains(styled), fits, "{selector}");
+        }
+    }
+
+    #[test]
+    fn a_long_selector_in_a_deep_file_takes_little_time() {
+        let body = format!("{}{}{}", "<g>".repeat(60), r#"<path class="x"/>"#.repeat(200), "</g>".repeat(60));
+        let start = std::time::Instant::now();
+        assert!(!of(&format!("q {}.x{{fill:red}}", "g ".repeat(20)), &body).contains("fill"));
+        assert!(of(&format!("{}.x{{fill:red}}", "g ".repeat(20)), &body).contains("fill"));
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn many_rules_for_many_elements_write_a_bounded_text() {
+        let xml = |n: usize| format!("<svg><style>{}</style>{}</svg>", "*{fill:red}".repeat(n), "<path/>".repeat(n));
+        assert!(with_own_styles(&xml(100)).len() > 100 * 100 * 9);
+        let many = xml(4000);
+        assert!(with_own_styles(&many) == many, "a file beyond the bound is left as it was");
     }
 }
