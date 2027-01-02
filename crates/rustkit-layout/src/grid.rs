@@ -3510,7 +3510,7 @@ fn layout_grid_pass(
                                 None => f32::INFINITY,
                             };
                             match ratio_height {
-                                Some(h) if grandchild.children.is_empty() => h.min(cap),
+                                Some(h) if grandchild.holds_nothing() => h.min(cap),
                                 Some(h) => h.max(d.content.height).min(cap),
                                 None => d.content.height,
                             }
@@ -3756,7 +3756,7 @@ fn layout_grid_pass(
                         // by `min-height` like the rest.
                         let mut wanted: Option<f32> = match real_heights.get(idx) {
                             Some(Some(real_h)) => Some(real_h + pb),
-                            _ if child.children.is_empty() => Some(pb),
+                            _ if child.holds_nothing() => Some(pb),
                             _ => None,
                         };
                         let is_border_box = child.style.box_sizing == BoxSizing::BorderBox;
@@ -4295,7 +4295,7 @@ fn layout_grid_pass(
                 // height this pass does not know, and keeps the area.
                 let content = match real_heights.get(item_idx) {
                     Some(Some(real_h)) => Some(*real_h),
-                    _ if child.children.is_empty()
+                    _ if child.holds_nothing()
                         && matches!(child.box_type, crate::BoxType::Block) =>
                     {
                         Some(0.0)

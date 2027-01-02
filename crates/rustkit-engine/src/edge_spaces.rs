@@ -196,6 +196,29 @@ pub(crate) fn holds_a_space(b: &LayoutBox) -> bool {
     shares_lines(b) && first_on_the_line(&b.children).is_some()
 }
 
+/// A word that goes on behind an empty inline stays in one run of text, so that no line breaks inside it: the empty
+/// inline goes in front of the run. (Chrome has it where the word is parted; its place on the line differs by that.)
+pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
+    let mut word = None;
+    for i in 0..boxes.len() {
+        let b = &boxes[i];
+        let BoxType::Text(text) = &b.box_type else {
+            if !b.is_off_the_line() {
+                word = None;
+            }
+            continue;
+        };
+        let parted = |&w: &usize| {
+            w + 1 < i && !text.starts_with(char::is_whitespace) && boxes[w].link_href == b.link_href && boxes[w].style == b.style
+        };
+        let (ends_in_word, parted) = (text.chars().next_back().is_some_and(|c| !c.is_whitespace()), word.filter(parted));
+        if let Some(w) = parted {
+            boxes[w..i].rotate_left(1);
+        }
+        word = ends_in_word.then_some(i);
+    }
+}
+
 /// An inline box's edges before the box around it took any space from them: whether it put
 /// anything on the line, whether that was only a space, and whether it had one at each edge.
 fn raw_edges(b: &LayoutBox) -> (bool, bool, bool, bool) {

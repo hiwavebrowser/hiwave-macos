@@ -173,10 +173,15 @@ impl LayoutBox {
         for child in &mut self.children {
             let leads = !seen;
             seen |= child.is_in_flow_child();
-            // Cross-node shaping inside the inline (`seam_kern`).
-            let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+            // Cross-node shaping inside the inline (`seam_kern`), and across an empty one in it.
+            let kern = if child.is_off_the_line() {
+                0.0
+            } else {
+                let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+                seam = Self::seam_edge(child, true);
+                kern
+            };
             cursor_x += kern;
-            seam = Self::seam_edge(child, true);
             if let Some(f) = flow.as_mut() {
                 pen += kern;
                 let mut cb = self.dimensions.clone();

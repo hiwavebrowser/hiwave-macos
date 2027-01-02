@@ -634,14 +634,25 @@ impl LayoutBox {
         !matches!(self.position, Position::Absolute | Position::Fixed) && self.float == Float::None && !self.is_off_the_line()
     }
 
-    /// A positioned inline with only out-of-flow boxes in it: their containing block, and nothing else.
+    /// An inline with nothing in the flow in it: an empty element, which has a place that script reads and a fragment
+    /// scrolls to, or the containing block of the out-of-flow boxes in it, and nothing else.
     pub fn only_anchors(&self) -> bool {
         matches!(self.box_type, BoxType::Inline)
             && self.style.display == rustkit_css::Display::Inline
-            && self.style.position != rustkit_css::Position::Static
+            && (self.node_id.is_some() || self.style.position != rustkit_css::Position::Static && !self.children.is_empty())
             && self.is_in_flow_position()
-            && !self.children.is_empty()
             && self.children.iter().all(|c| !c.is_in_flow_position() || c.only_anchors())
+    }
+
+    /// Whether nothing in this box takes room or makes a line: it has no children, or only empty inlines.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.children.iter().all(|c| c.is_off_the_line())
+    }
+
+    /// An inline that is off the line and on a line that holds nothing: it has no height there.
+    fn flatten_empty_inline(&mut self) {
+        self.dimensions.content.height = 0.0;
+        self.children.iter_mut().filter(|c| c.is_off_the_line()).for_each(Self::flatten_empty_inline);
     }
 
     /// `only_anchors`, without an edge of its own that makes a line (CSS 2.1 §9.4.2): the line it
@@ -980,6 +991,9 @@ impl LayoutBox {
         for &(i, band_width) in inline_oof {
             if line_ranges.iter().any(|&(start, end)| start <= i && i < end) {
                 continue;
+            }
+            if children[i].is_off_the_line() {
+                children[i].flatten_empty_inline();
             }
             let dx = match text_align {
                 TextAlign::Right | TextAlign::End => band_width.max(0.0),
