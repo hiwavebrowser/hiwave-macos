@@ -10,11 +10,17 @@ function,string,function,function,undefined,undefined,function|function,string,f
 ==== sg-case 755ac7ed4cb03c80
 0,false,function,undefined 3,false,function,undefined 4,false,function,undefined 101,false,function,undefined
 # ok
-==== sg-case 0a820f52db98e627
+==== sg-case 930e98803a2ff49b
 undefined
 string
 undefined
+object
 far
 near
 far
+# ok
+==== sg-case 9a3a9f83e127c22d
+true
+other prototype
+true
 # ok

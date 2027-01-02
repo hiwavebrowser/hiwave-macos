@@ -101,6 +101,24 @@ fn a_computed_key_is_not_answered_by_an_entry_for_another_name() {
 }
 
 #[test]
+fn a_getter_on_string_prototype_sees_this_as_its_own_mode_says() {
+    assert_same(
+        r#"
+        function read(s) { return s.tag; } function sloppy() { var r; for (var i = 0; i < 40; i++) r = read('a'); return r; } print(sloppy()); Object.defineProperty(String.prototype, 'tag', {configurable: true, get: function () { 'use strict'; return typeof this; }}); print(sloppy()); delete String.prototype.tag; print(sloppy()); Object.defineProperty(String.prototype, 'tag', {configurable: true, get: function () { return typeof this; }}); print(sloppy()); delete String.prototype.tag; Object.prototype.tag = 'far'; print(sloppy()); String.prototype.tag = 'near'; print(sloppy()); delete String.prototype.tag; print(sloppy());
+        "#,
+    );
+}
+
+#[test]
+fn a_new_prototype_for_string_prototype_is_seen_with_a_live_entry() {
+    assert_same(
+        r#"
+        function has(s) { var r; for (var i = 0; i < 40; i++) r = s.hasOwnProperty('0'); return r; } print(has('ab')); Object.setPrototypeOf(String.prototype, { hasOwnProperty: function () { return 'other prototype'; } }); print(has('ab')); Object.setPrototypeOf(String.prototype, Object.prototype); print(has('ab'));
+        "#,
+    );
+}
+
+#[test]
 fn a_second_realm_reads_its_own_string_prototype() {
     let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
     sg_builtins::install(&vm).expect("builtins");

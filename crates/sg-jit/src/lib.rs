@@ -381,7 +381,8 @@ pub struct JitHelpers {
 /// - a cache entry it fills is true of that store: its shapes, slots and functions exist, and entries go when they do;
 /// - [`JitHost::jit_catch_throw`] answers 0, or the [`CompiledFn::pc_offset`] of an instruction of that same function,
 ///   plus 1: machine code goes on there;
-/// - [`JitHost::jit_nursery_range`] is the nursery as it is now.
+/// - [`JitHost::jit_nursery_range`] is the nursery as it is now;
+/// - [`JitHost::jit_string_proto`] is the active realm's `String.prototype`, or undefined.
 pub trait JitHost {
     /// Refuels execution (interrupt check). Returns `0` to continue or `EXIT_INTERRUPTED`.
     fn jit_refuel(&self) -> u32;
