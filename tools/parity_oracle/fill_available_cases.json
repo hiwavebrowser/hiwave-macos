@@ -1,0 +1,197 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "block with edges",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available;margin:0 10px;padding:0 5px;border:2px solid\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "10,280,24"
+  },
+  {
+   "name": "border-box",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available;box-sizing:border-box;margin:0 10px;padding:0 5px\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "10,280,20"
+  },
+  {
+   "name": "edges in em and percent",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available;margin:0 1em;padding:0 10%\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "16,268,20"
+  },
+  {
+   "name": "auto margins",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available;margin:0 auto\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "grid item at the start",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"width:-webkit-fill-available;justify-self:start\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "grid item in a column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;grid-template-columns:100px 1fr\"><i></i><div class=x style=\"width:-webkit-fill-available;place-self:start;margin-left:8px\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "108,192,20"
+  },
+  {
+   "name": "two in one grid cell",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"grid-area:1/-1;place-self:start;width:-webkit-fill-available\"><div style=\"width:100px\">a</div></div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "flex item",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex\"><div class=x style=\"width:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "flex item beside another",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex\"><div class=x style=\"width:-webkit-fill-available\">a</div><div style=\"width:100px;flex:none\">b</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,200,20"
+  },
+  {
+   "name": "item of a column at the start",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;align-items:flex-start\"><div class=x style=\"width:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "item of a centred column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;align-items:center\"><div class=x style=\"width:-webkit-fill-available;margin:0 20px\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "20,260,20"
+  },
+  {
+   "name": "float",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"float:left;width:-webkit-fill-available\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "inline-block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"display:inline-block;width:-webkit-fill-available\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "absolute",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"position:relative\"><div class=x style=\"position:absolute;left:20px;width:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "20,280,20"
+  },
+  {
+   "name": "image",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><img class=x style=\"display:block;width:-webkit-fill-available;height:10px\">",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,10"
+  },
+  {
+   "name": "field",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><input class=x style=\"display:block;height:20px;width:-webkit-fill-available\">",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,26"
+  },
+  {
+   "name": "button",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><button class=x style=\"display:block;height:20px;width:-webkit-fill-available\">a</button>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "max-width",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:max-content;max-width:-webkit-fill-available;height:20px\">word word word word word word word word word word word word word word word word word word word word </div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "min-width",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:10px;min-width:-webkit-fill-available\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "stretch",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"width:stretch;justify-self:start\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "in capitals",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"width:-WEBKIT-Fill-Available;justify-self:start\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "-moz-available is no value",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"justify-self:start;width:50px;width:-moz-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,50,20"
+  },
+  {
+   "name": "a later length wins",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"width:-webkit-fill-available;width:50px\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,50,20"
+  },
+  {
+   "name": "through a variable",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid\"><div class=x style=\"--w:-webkit-fill-available;width:var(--w);justify-self:start\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "in a box that shrinks",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"float:left\"><div class=x style=\"width:-webkit-fill-available\"><div style=\"width:30px\">a</div></div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,30,20"
+  },
+  {
+   "name": "height",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px\"><div class=x style=\"height:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,100"
+  },
+  {
+   "name": "height with edges",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px;overflow:hidden\"><div class=x style=\"height:-webkit-fill-available;margin:5px 0;padding:3px 0\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,90"
+  },
+  {
+   "name": "height in an auto parent",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div><div class=x style=\"height:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "min-height",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px\"><div class=x style=\"min-height:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,100"
+  },
+  {
+   "name": "min-height after 100vh",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"min-height:100vh;min-height:-webkit-fill-available\">a</div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,20"
+  },
+  {
+   "name": "max-height",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px\"><div class=x style=\"height:200px;max-height:-webkit-fill-available\">a</div></div>",
+   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
+   "chrome": "0,300,100"
+  }
+ ]
+}
