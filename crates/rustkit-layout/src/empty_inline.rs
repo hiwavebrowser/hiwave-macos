@@ -17,7 +17,7 @@ impl LayoutBox {
         self.identity.as_ref().is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"))
     }
 
-    /// What this inline holds, in one walk. With `edges`, one that has an edge of its own, which makes a line, counts as
+    /// What this inline holds, in one walk. A `<wbr>` is no box at all (Chrome: no client rect). With `edges`, one that has an edge of its own, which makes a line, counts as
     /// content (CSS 2.1 §9.4.2).
     fn inline_holds(&self, edges: bool) -> InlineHolds {
         let none = |l: &Length| matches!(l, Length::Auto | Length::Zero | Length::Px(0.0));
@@ -26,6 +26,7 @@ impl LayoutBox {
             || s.display != rustkit_css::Display::Inline
             || !self.is_in_flow_position()
             || self.is_replaced_inline()
+            || self.identity.as_ref().is_some_and(|i| i.tag == "wbr")
             || (edges
                 && ![&s.margin_left, &s.margin_right, &s.padding_left, &s.padding_right, &s.border_left_width, &s.border_right_width]
                     .into_iter()

@@ -346,12 +346,13 @@
             }
             return isShown(canvas);
         }
-        if (!rectsOf.call(el).length && !isRendered(el)) return false;
+        // An area has a box of its own where it is written, and is shown where its image is.
+        if ((el.localName === 'area' || !rectsOf.call(el).length) && !isRendered(el)) return false;
         var visibility = styleOf.call(g, el).visibility;
         return visibility !== 'hidden' && visibility !== 'collapse';
     }
-    // For an element without a box, which the engine also has for some that are rendered (an empty inline, a table
-    // column, an SVG shape): the styles at and above it say.
+    // For an element without a box, which the engine also has for some that are rendered (a table column, an SVG
+    // shape): the styles at and above it say.
     var NEVER_RENDERED = 'defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, datalist';
     var CONTENTS_NOT_RENDERED = 'select, video, audio, iframe, object';
     function isRendered(el) {
