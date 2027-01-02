@@ -992,7 +992,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "width" => {
-                let length = parse_size_length(value);
+                let length = parse_filling_size(value);
                 container_query::note_width_value(style, 1, length.is_some(), value);
                 if let Some(length) = length {
                     style.width = length;
@@ -1008,12 +1008,12 @@ impl layout_ctx::LayoutCtx {
                     .all(|part| part.eq_ignore_ascii_case("auto"));
             }
             "height" => {
-                if let Some(length) = parse_size_length(value) {
+                if let Some(length) = parse_filling_size(value) {
                     style.height = length;
                     style.size_declared[1] = true;
                 }
             }
-            "min-width" => crate::ua_defaults::apply_min_width(style, value, parse_size_length),
+            "min-width" => crate::ua_defaults::apply_min_width(style, value, parse_filling_size),
             "min-height" => crate::ua_defaults::apply_min_height(style, value, parse_size_length),
             // `none` (no limit) is `Length::Auto` here; it was not parsed,
             // so an earlier limit stayed (#782 R2).
@@ -1021,7 +1021,7 @@ impl layout_ctx::LayoutCtx {
                 let length = if value.eq_ignore_ascii_case("none") {
                     Some(rustkit_css::Length::Auto)
                 } else {
-                    parse_size_length(value)
+                    parse_filling_size(value)
                 };
                 container_query::note_width_value(style, 4, length.is_some(), value);
                 if let Some(length) = length {

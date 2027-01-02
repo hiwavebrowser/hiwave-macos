@@ -840,7 +840,7 @@ impl layout_ctx::LayoutCtx {
         if matches!(name, "width" | "height" | "inline-size" | "block-size")
             && next_var(raw).is_some()
             && !has_ch_unit(&value)
-            && parse_size_length(value.trim()).is_none()
+            && parse_filling_size(value.trim()).is_none()
             && !value.trim().eq_ignore_ascii_case("inherit")
             && !(matches!(name, "width" | "inline-size") && is_width_keyword(value.trim()))
         {

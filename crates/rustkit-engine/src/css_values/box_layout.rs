@@ -48,9 +48,6 @@ pub(crate) fn is_width_keyword(value: &str) -> bool {
 /// right (CH2.B7: a `height:0` column flex 84px tall, Chromium 0). Stored as
 /// `Px(0.0)`, the same as `font-size: 0`.
 pub(crate) fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
-    if let Some(fill) = parse_fill(value) {
-        return Some(fill);
-    }
     match parse_length(value)? {
         rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
         other => Some(other),

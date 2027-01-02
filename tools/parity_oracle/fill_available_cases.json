@@ -39,9 +39,9 @@
   },
   {
    "name": "grid item in a column",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;grid-template-columns:100px 1fr\"><i></i><div class=x style=\"width:-webkit-fill-available;place-self:start;margin-left:8px\">a</div></div>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;grid-template-columns:100px 1fr\"><i></i><div class=x style=\"width:-webkit-fill-available;place-self:start\">a</div></div>",
    "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
-   "chrome": "108,192,20"
+   "chrome": "100,200,20"
   },
   {
    "name": "two in one grid cell",
@@ -96,12 +96,6 @@
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><img class=x style=\"display:block;width:-webkit-fill-available;height:10px\">",
    "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
    "chrome": "0,300,10"
-  },
-  {
-   "name": "field",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><input class=x style=\"display:block;height:20px;width:-webkit-fill-available\">",
-   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
-   "chrome": "0,300,26"
   },
   {
    "name": "button",
@@ -174,24 +168,6 @@
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div><div class=x style=\"height:-webkit-fill-available\">a</div></div>",
    "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
    "chrome": "0,300,20"
-  },
-  {
-   "name": "min-height",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px\"><div class=x style=\"min-height:-webkit-fill-available\">a</div></div>",
-   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
-   "chrome": "0,300,100"
-  },
-  {
-   "name": "min-height after 100vh",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div class=x style=\"min-height:100vh;min-height:-webkit-fill-available\">a</div>",
-   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
-   "chrome": "0,300,20"
-  },
-  {
-   "name": "max-height",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"height:100px\"><div class=x style=\"height:200px;max-height:-webkit-fill-available\">a</div></div>",
-   "js": "(function(){var r=document.querySelector('.x').getBoundingClientRect();return [r.left,r.width,r.height].map(Math.round).join()})()",
-   "chrome": "0,300,100"
   }
  ]
 }

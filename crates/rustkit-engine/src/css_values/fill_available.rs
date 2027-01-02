@@ -2,6 +2,7 @@
 //! borders and padding taken off. That is `calc(100% - them)`, and like a percentage it is `auto` where the containing
 //! block's size is not definite.
 
+use super::parse_size_length;
 use rustkit_css::{BorderStyle, BoxSizing, CalcSum, ComputedStyle, Length, Position};
 
 /// The value while the declarations are applied. No other value is written like this: a `calc()` of one unit is that unit.
@@ -9,9 +10,14 @@ fn pending() -> Length {
     Length::Calc(Box::new(CalcSum { percent: 100.0, ..CalcSum::default() }))
 }
 
-pub(crate) fn parse_fill(value: &str) -> Option<Length> {
+/// A size that may be to fill: `width`, `height`, `min-width`, `max-width`. LIMIT: not `min-height` and `max-height`, where
+/// layout takes a percentage of the viewport; they stay unread.
+pub(crate) fn parse_filling_size(value: &str) -> Option<Length> {
     let value = value.trim();
-    (value.eq_ignore_ascii_case("stretch") || value.eq_ignore_ascii_case("-webkit-fill-available")).then(pending)
+    if value.eq_ignore_ascii_case("stretch") || value.eq_ignore_ascii_case("-webkit-fill-available") {
+        return Some(pending());
+    }
+    parse_size_length(value)
 }
 
 /// Once every declaration is applied: the sizes that fill are less than the whole by the box's own edges.
@@ -32,8 +38,8 @@ pub(crate) fn settle_fills(s: &mut ComputedStyle) {
             }
         }
     }
-    if [&s.height, &s.min_height, &s.max_height].into_iter().any(is_pending) {
-        let size = less(
+    if is_pending(&s.height) {
+        s.height = less(
             [&s.margin_top, &s.margin_bottom],
             [&s.padding_top, &s.padding_bottom],
             [(&s.border_top_width, s.border_top_style), (&s.border_bottom_width, s.border_bottom_style)],
@@ -41,11 +47,6 @@ pub(crate) fn settle_fills(s: &mut ComputedStyle) {
             s,
             false,
         );
-        for l in [&mut s.height, &mut s.min_height, &mut s.max_height] {
-            if is_pending(l) {
-                *l = size.clone();
-            }
-        }
     }
 }
 
