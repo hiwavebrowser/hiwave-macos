@@ -681,9 +681,11 @@ impl layout_ctx::LayoutCtx {
     /// are all element boxes at block level, so no anonymous box would have to change. `None`
     /// (the caller builds in full) for anything else; the kept tree is used up either way.
     /// The kept tree's inline svgs (`Image` boxes keyed `inline-svg:`) whose key is not their
-    /// styled markup's now (`inline_svg_key_for`, through the pre-pass memo).
-    pub(crate) fn stale_inline_svgs(&self, tree: &LayoutBox, document: &Document) -> Vec<usize> {
-        fn walk(lctx: &layout_ctx::LayoutCtx, b: &LayoutBox, document: &Document, out: &mut Vec<usize>) {
+    /// styled markup's now (`inline_svg_key_for`, through the pre-pass memo). And the largest element number in the tree:
+    /// every short read needs both, and on a large page each walk is a part of what it costs.
+    pub(crate) fn stale_inline_svgs(&self, tree: &LayoutBox, document: &Document) -> (Vec<usize>, usize) {
+        fn walk(lctx: &layout_ctx::LayoutCtx, b: &LayoutBox, document: &Document, out: &mut Vec<usize>, max: &mut usize) {
+            *max = b.element_id().unwrap_or(0).max(*max);
             if let (BoxType::Image { url, .. }, Some(raw)) = (&b.box_type, b.node_id) {
                 if url.starts_with("inline-svg:") {
                     let stale = document
@@ -695,12 +697,12 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             for child in &b.children {
-                walk(lctx, child, document, out);
+                walk(lctx, child, document, out, max);
             }
         }
-        let mut out = Vec::new();
-        walk(self, tree, document, &mut out);
-        out
+        let (mut out, mut max) = (Vec::new(), 0);
+        walk(self, tree, document, &mut out, &mut max);
+        (out, max)
     }
 
     pub(crate) fn spliced_build(
@@ -731,15 +733,15 @@ impl layout_ctx::LayoutCtx {
         }
         // A parent whose new child turns out not to fit among its kept boxes is built itself.
         let mut closed = std::collections::HashSet::new();
-        let (mut roots, mut found, open) = loop {
+        let (mut roots, mut found, open, max) = loop {
             let (nodes, open) = written.open(&tree, document, &closed, &lay.container_facts.borrow());
-            let (roots, found) = match self.build_written(lay, document, external_stylesheets, javascript_enabled, &tree, &nodes, !open.is_empty()) {
+            let (roots, found, max) = match self.build_written(lay, document, external_stylesheets, javascript_enabled, &tree, &nodes, !open.is_empty()) {
                 Ok(built) => built,
                 Err(why) => return miss(why),
             };
             let refused = open.refused(&found);
             if refused.is_empty() {
-                break (roots, found, open);
+                break (roots, found, open, max);
             }
             closed.extend(refused);
         };
@@ -750,7 +752,7 @@ impl layout_ctx::LayoutCtx {
             SPLICES.with(|c| c.set(c.get() + 1));
             return Some(tree);
         }
-        let mut next_id = max_element_id(&tree) + 1;
+        let mut next_id = max + 1;
         let built: HashSet<usize> = roots.iter().copied().collect();
         if let Err(why) = open.place(&mut tree, document, &built, &mut found, &mut next_id) {
             return miss(why);
@@ -911,7 +913,7 @@ impl layout_ctx::LayoutCtx {
         if let Some(numbers) = numbering.as_mut() {
             numbers.finish(&mut tree);
         } else {
-            number_in_document_order(&mut tree);
+            number_in_document_order(&mut tree, next_id);
         }
         SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
@@ -964,7 +966,8 @@ impl layout_ctx::LayoutCtx {
                     work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
                     if retained_styles_mode().keeps_boxes() {
-                        number_in_document_order(&mut tree);
+                        let below = max_element_id(&tree) + 1;
+                        number_in_document_order(&mut tree, below);
                     }
                     tree
                 };

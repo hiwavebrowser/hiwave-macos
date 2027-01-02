@@ -1385,7 +1385,8 @@ pub(crate) fn differing_fields(a: &str, b: &str) -> String {
 /// numbers on entry must tell elements apart (`number_spliced_boxes`). The layout memo, the
 /// intrinsic-size cache, the incremental layout's comparison and the grid read these numbers:
 /// renumbered, they read what a full build would give them. boxes-verify compares them.
-pub(crate) fn number_in_document_order(tree: &mut LayoutBox) {
+/// `below`: a number that no element in the tree has, and above all of theirs.
+pub(crate) fn number_in_document_order(tree: &mut LayoutBox, below: usize) {
     fn walk(b: &mut LayoutBox, numbers: &mut [usize], last: &mut usize) {
         if let Some(identity) = b.identity() {
             let number = &mut numbers[identity.element_id];
@@ -1400,7 +1401,7 @@ pub(crate) fn number_in_document_order(tree: &mut LayoutBox) {
         }
     }
     // By old number. Every read after a write numbers the page again: a hash map here is what a short read costs.
-    let mut numbers = vec![0; max_element_id(tree) + 1];
+    let mut numbers = vec![0; below];
     walk(tree, &mut numbers, &mut 0);
 }
 

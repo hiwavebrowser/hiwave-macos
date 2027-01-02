@@ -309,12 +309,28 @@ impl IdentityWrites {
     }
 }
 
+/// Whether `child` came behind all other children of `parent`, and two or more of its tag: no other one's segment counts
+/// otherwise. Asked without a look at every child: pages append to long lists, one element at a time.
+fn came_last(document: &Document, parent: &Rc<Node>, child: usize) -> bool {
+    let Some(node) = document.get_node(NodeId::new(child)) else {
+        return false;
+    };
+    if parent.shadow_root().is_some() || node.next_sibling().is_some() || !node.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)) {
+        return false;
+    }
+    let same = |n: &Rc<Node>| n.tag_name().zip(node.tag_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    std::iter::successors(node.previous_sibling(), |n| n.previous_sibling()).take(16).filter(same).count() >= 2
+}
+
 /// The children of `parent` whose selector segment counts otherwise after `changed` came or went: a segment counts the
 /// siblings of its own tag, and only when there is more than one.
 fn renamed_children(document: &Document, parent: usize, changed: &HashMap<usize, bool>) -> Vec<usize> {
     let Some(parent) = document.get_node(NodeId::new(parent)) else {
         return Vec::new();
     };
+    if changed.len() == 1 && changed.iter().all(|(child, left)| !*left && came_last(document, &parent, *child)) {
+        return Vec::new();
+    }
     let children: Vec<_> = parent.flat_children().into_iter().filter(|c| c.is_element()).collect();
     let mut came: HashSet<usize> = HashSet::new();
     let mut tags: HashMap<String, bool> = HashMap::new();
@@ -342,7 +358,7 @@ fn renamed_children(document: &Document, parent: usize, changed: &HashMap<usize,
 
 impl layout_ctx::LayoutCtx {
     /// Builds the elements `nodes`, what animates and what no longer fits its kept box in `tree`, and nothing else of the
-    /// page. The topmost of them, and the boxes of those that have one.
+    /// page. The topmost of them, the boxes of those that have one, and the largest element number in `tree`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_written(
         &self,
@@ -353,7 +369,7 @@ impl layout_ctx::LayoutCtx {
         tree: &LayoutBox,
         nodes: &[usize],
         lists: bool,
-    ) -> Result<(Vec<usize>, HashMap<usize, LayoutBox>), &'static str> {
+    ) -> Result<(Vec<usize>, HashMap<usize, LayoutBox>, usize), &'static str> {
         // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
         // as that ancestor.
         let mut drawn_by: Vec<usize> = Vec::with_capacity(nodes.len());
@@ -378,7 +394,8 @@ impl layout_ctx::LayoutCtx {
         // Cluster D: a kept inline svg whose paint moved with no write reaching it (a `:focus` or
         // `:hover` paint rule, the paint map of another build's element state) is built again: its
         // kept box holds the key, and so the raster, of its old styled markup.
-        for raw in self.stale_inline_svgs(tree, document) {
+        let (stale, max) = self.stale_inline_svgs(tree, document);
+        for raw in stale {
             if !drawn_by.contains(&raw) {
                 drawn_by.push(raw);
             }
@@ -394,7 +411,7 @@ impl layout_ctx::LayoutCtx {
             relayout_cause::set_last_build_partial(true);
             let lost = unstyled_since(&lay.animations.borrow(), document, &[]);
             lay.animations.borrow_mut().end_part(&lost);
-            return Ok((Vec::new(), HashMap::new()));
+            return Ok((Vec::new(), HashMap::new(), max));
         }
         let plan = restyle_plan(document, &drawn_by)?;
         for root in &plan.roots {
@@ -437,6 +454,6 @@ impl layout_ctx::LayoutCtx {
         for root in &build.dropped {
             found.remove(root);
         }
-        Ok((plan.roots, found))
+        Ok((plan.roots, found, max))
     }
 }

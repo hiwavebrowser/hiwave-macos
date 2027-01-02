@@ -765,24 +765,7 @@ fn memoized_pseudo_style_kept(
                 return hit;
             }
         }
-        let fresh = compute();
-        STYLE_MEMO.with(|m| {
-            if let Some(memo) = m.borrow_mut().as_mut() {
-                let before = memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
-                // As for the elements: what a replay would have served, and wrongly.
-                let differs = |before: Option<Box<ComputedStyle>>| match (&before, &fresh) {
-                    (Some(before), Some(fresh)) => !same_computed_style(before, fresh),
-                    (before, fresh) => before.is_some() != fresh.is_some(),
-                };
-                if memo.verify && !memo.recomputed.contains(&node) && before.is_some_and(differs) {
-                    memo.mismatches += 1;
-                    #[cfg(test)]
-                    RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));
-                    warn!(?node, ?pseudo, "Retained styles: a pseudo-element's replay would differ from a fresh cascade");
-                }
-            }
-        });
-        return fresh;
+        return cascade_pseudo_style(node, pseudo, compute);
     }
     through_memo(
         |m| &mut m.pseudos,
@@ -796,6 +779,32 @@ fn memoized_pseudo_style_kept(
         },
         compute,
     )
+}
+
+/// Cascades and records it. Nearly every element has no such pseudo-element: no style is moved for one.
+fn cascade_pseudo_style(
+    node: rustkit_dom::NodeId,
+    pseudo: Pseudo,
+    compute: impl FnOnce() -> Option<ComputedStyle>,
+) -> Option<ComputedStyle> {
+    let fresh = compute();
+    STYLE_MEMO.with(|m| {
+        if let Some(memo) = m.borrow_mut().as_mut() {
+            let before = memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
+            // As for the elements: what a replay would have served, and wrongly.
+            let differs = |before: Option<Box<ComputedStyle>>| match (&before, &fresh) {
+                (Some(before), Some(fresh)) => !same_computed_style(before, fresh),
+                (before, fresh) => before.is_some() != fresh.is_some(),
+            };
+            if memo.verify && !memo.recomputed.contains(&node) && before.is_some_and(differs) {
+                memo.mismatches += 1;
+                #[cfg(test)]
+                RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));
+                warn!(?node, ?pseudo, "Retained styles: a pseudo-element's replay would differ from a fresh cascade");
+            }
+        }
+    });
+    fresh
 }
 
 /// Record, replay or verify one memo entry, per the build in progress.

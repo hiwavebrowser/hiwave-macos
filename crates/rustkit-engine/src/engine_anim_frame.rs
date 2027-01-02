@@ -580,6 +580,8 @@ impl Engine {
                         retained_list = view.display_list.as_ref().filter(|list| list.patchable_paint()).cloned();
                     }
                     view.lay.forced_reuses.set(view.lay.forced_reuses.get() + 1);
+                    // The tree kept beside this one was named after the same writes.
+                    view.lay.splice_identity.borrow_mut().clear();
                     // As the build this stands for would have (`LayoutCtx::with_building`): the
                     // clock it was built at. Nothing animates, so nothing was captured.
                     let mut anims = view.lay.animations.borrow_mut();
