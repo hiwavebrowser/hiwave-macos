@@ -4,7 +4,7 @@ use crate::{
     paint_line, run_line_height, seat_metrics, shape_line_advances, BoxType, LayoutBox,
     PaintedLine, Rect, SELECTION_COLOR,
 };
-use rustkit_css::Length;
+use rustkit_css::{device_scale as device, Length};
 
 impl DisplayList {
     /// Render text with decorations.
@@ -374,19 +374,18 @@ impl DisplayList {
                         rustkit_css::TextDecorationStyle::Wavy => TextDecorationStyleValue::Wavy,
                     };
 
-                    // Calculate thickness from style or font metrics
+                    // `auto` is a tenth of the font size, whatever the font
+                    // says, and a line is drawn in whole rows, one at least
+                    // (Chrome 148, tools/parity_oracle/underline_rows.json).
+                    // A font's own 0.8 px between two rows was no line.
+                    let auto = (font_size / 10.0).max(1.0);
                     let thickness = match style.text_decoration_thickness {
                         Length::Px(px) => px,
                         Length::Em(em) => em * font_size,
-                        _ => {
-                            // Use font metrics if available, otherwise fallback
-                            if metrics.underline_thickness > 0.0 {
-                                metrics.underline_thickness
-                            } else {
-                                font_size / 14.0
-                            }
-                        }
+                        Length::Percent(percent) => percent / 100.0 * font_size,
+                        _ => auto,
                     };
+                    let thickness = device::floor(thickness).max(1.0);
 
                     // Use actual metrics for positioning
                     let ascent = if metrics.ascent > 0.0 {
@@ -395,15 +394,11 @@ impl DisplayList {
                         font_size * 0.8
                     };
 
-                    // Underline: position below baseline using font metrics
+                    // Underline: half an `auto` thickness below the baseline
+                    // that the glyphs are on, in whole pixels, one at least.
                     if decoration_line.underline {
-                        let underline_y = if metrics.underline_offset != 0.0 {
-                            // Font provides underline position (negative = below baseline)
-                            y + ascent - metrics.underline_offset
-                        } else {
-                            // Fallback: position slightly below baseline
-                            y + ascent + font_size * 0.1
-                        };
+                        let gap = (auto / 2.0).ceil().max(1.0);
+                        let underline_y = device::round(y + seat_ascent) + gap;
 
                         self.commands.push(DisplayCommand::TextDecoration {
                             x,
@@ -422,6 +417,7 @@ impl DisplayList {
                         } else {
                             y // At top of text box
                         };
+                        let overline_y = device::round(overline_y);
 
                         self.commands.push(DisplayCommand::TextDecoration {
                             x,
@@ -441,6 +437,7 @@ impl DisplayList {
                             // Fallback: approximately middle of x-height
                             y + ascent * 0.35
                         };
+                        let strikethrough_y = device::round(strikethrough_y);
 
                         self.commands.push(DisplayCommand::TextDecoration {
                             x,

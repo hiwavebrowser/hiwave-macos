@@ -1293,6 +1293,7 @@ impl layout_ctx::LayoutCtx {
                 let mut decoration = rustkit_css::TextDecorationStyle::Solid;
                 let mut line = rustkit_css::TextDecorationLine::NONE;
                 let mut saw_line_keyword = false;
+                let mut thickness = rustkit_css::Length::Auto;
                 for part in split_top_level_whitespace(value) {
                     match part.to_lowercase().as_str() {
                         "underline" => {
@@ -1316,12 +1317,15 @@ impl layout_ctx::LayoutCtx {
                                 decoration = parsed;
                             } else if let Some(parsed) = parse_color(token) {
                                 color = Some(parsed);
+                            } else if let Some(length) = parse_length(token) {
+                                thickness = length;
                             }
                         }
                         _ => {}
                     }
                 }
                 if shorthand {
+                    style.text_decoration_thickness = thickness;
                     style.text_decoration_color = color;
                     style.text_decoration_style = decoration;
                 }
@@ -1339,6 +1343,11 @@ impl layout_ctx::LayoutCtx {
                     style.text_decoration_style = parsed;
                 }
             }
+            "text-decoration-thickness" => match parse_length(value) {
+                Some(length) => style.text_decoration_thickness = length,
+                None if value.eq_ignore_ascii_case("from-font") => style.text_decoration_thickness = rustkit_css::Length::Auto,
+                None => {}
+            },
             "letter-spacing" => {
                 if let Some(length) = parse_length(value) {
                     style.letter_spacing = length;
