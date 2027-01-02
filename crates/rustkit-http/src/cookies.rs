@@ -638,9 +638,17 @@ fn stands_in(new: &CookieKey, old: &CookieKey) -> bool {
 /// case): `__Secure-` is Secure; `__Host-` is Secure and `of_host` (no
 /// `Domain`, and `Path=/`); `__Http-` is Secure and HttpOnly, and
 /// `__Host-Http-` all of these. A cookie without a name may not look like one.
+/// White space beyond ASCII before a name does not make it another one here,
+/// which is stricter than Chrome 148.
 fn keeps_prefix(name: &[u8], value: &[u8], secure: bool, http_only: bool, of_host: bool) -> bool {
-    let lower = if name.is_empty() { value } else { name }.to_ascii_lowercase();
-    let is = |prefix: &str| lower.starts_with(prefix.as_bytes());
+    // What is not UTF-8 reads as U+FFFD, and may be such a space in another encoding.
+    let after_spaces = |text: &[u8]| {
+        let space = |c: char| c.is_whitespace() || matches!(c, '\u{FEFF}' | '\u{FFFD}');
+        String::from_utf8_lossy(text).trim_start_matches(space).to_ascii_lowercase()
+    };
+    let name = after_spaces(name);
+    let lower = if name.is_empty() { after_spaces(value) } else { name.clone() };
+    let is = |prefix: &str| lower.starts_with(prefix);
     let (host_http, host) = (is("__host-http-"), is("__host-"));
     let http = host_http || is("__http-");
     if name.is_empty() {
@@ -702,16 +710,16 @@ fn parse(url: &Url, header: &[u8], source: CookieSource) -> Option<Cookie> {
     };
     let mut max_age = None;
     let (mut domain, mut root_given) = (None, false);
-    // None of them means anything with a character beyond ASCII, so what is not text may become U+FFFD.
+    // None of them means anything with a character beyond ASCII, so what is not text may become U+FFFD. Only spaces and
+    // tabs are trimmed: with another space beside it an attribute is an unknown one, as in Chrome 148 (spaces148.json).
     let attrs: Vec<_> = parts.map(String::from_utf8_lossy).collect();
     for attr in &attrs {
-        let (key, val) = match attr.split_once('=') {
-            Some((k, v)) => (k.trim(), v.trim()),
-            None => (attr.trim(), ""),
-        };
+        let (key, val) = attr.split_once('=').unwrap_or((attr, ""));
+        let (key, val) = (key.trim_matches([' ', '\t']), val.trim_matches([' ', '\t']));
         match key.to_ascii_lowercase().as_str() {
             "expires" => {
-                if let Ok(when) = httpdate::parse_http_date(val) {
+                // The one that Chrome reads with any space around it.
+                if let Ok(when) = httpdate::parse_http_date(val.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')) {
                     cookie.expires = Some(when);
                 }
             }

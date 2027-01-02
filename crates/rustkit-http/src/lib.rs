@@ -1507,18 +1507,10 @@ image/avif,image/webp,*/*;q=0.8",
     }
     let mut written: Vec<&str> = vec![];
     for (name, default) in ORDERED_H2 {
-        // Same as before the extract: a non-UTF-8 caller value falls through
-        // to the default (or is omitted when there is none).
-        let value = headers
-            .get(*name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-            .or_else(|| header_default(name, *default, headers).map(str::to_string));
-        if let Some(v) = value {
-            out.push((
-                HeaderName::from_static(*name),
-                HeaderValue::from_str(&v).unwrap_or_else(|_| HeaderValue::from_static("")),
-            ));
+        // The caller's value keeps its place whatever its bytes are.
+        let value = headers.get(*name).cloned().or_else(|| header_default(name, *default, headers).map(HeaderValue::from_static));
+        if let Some(value) = value {
+            out.push((HeaderName::from_static(name), value));
             written.push(name);
         }
     }
@@ -1790,16 +1782,28 @@ async fn read_headers<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, room: 
     loop {
         line.clear();
         read_head_line(reader, &mut line, room).await?;
-        let text = line.trim_ascii();
-        if text.is_empty() {
+        if line.trim_ascii().is_empty() {
             return Ok(headers);
         }
-        let Some(colon) = text.iter().position(|byte| *byte == b':') else { continue };
-        let (name, value) = (text[..colon].trim_ascii(), text[colon + 1..].trim_ascii());
-        if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name), HeaderValue::from_bytes(value)) {
+        if let Some((name, value)) = header_of(&line) {
             add_header(&mut headers, name, value)?;
         }
     }
+}
+
+/// The header on a line of an answer's head. Of a cookie only spaces, tabs and the line's end are trimmed: another
+/// control character around it refuses it, as in Chrome 148 (docs/diagnostics/2027-01-01/header_bytes).
+fn header_of(line: &[u8]) -> Option<(HeaderName, HeaderValue)> {
+    let colon = line.iter().position(|byte| *byte == b':')?;
+    let name = HeaderName::from_bytes(line[..colon].trim_ascii()).ok()?;
+    let mut value = line[colon + 1..].trim_ascii();
+    if name == http::header::SET_COOKIE {
+        value = &line[colon + 1..];
+        while let [b' ' | b'\t' | b'\r' | b'\n', rest @ ..] | [rest @ .., b' ' | b'\t' | b'\r' | b'\n'] = value {
+            value = rest;
+        }
+    }
+    Some((name, HeaderValue::from_bytes(value).ok()?))
 }
 
 /// A line with its end, taking its bytes from `room`: a server that never ends a line, or never ends its

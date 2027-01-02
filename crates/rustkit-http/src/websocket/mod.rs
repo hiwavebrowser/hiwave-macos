@@ -194,13 +194,11 @@ async fn read_head(io: &mut (impl AsyncRead + Unpin)) -> Result<(u16, HeaderMap,
         read.extend_from_slice(&chunk[..n]);
     };
     let early = read.split_off(end);
-    let mut lines = read.split(|b| *b == b'\n').map(<[u8]>::trim_ascii);
-    let (_, status) = parse_status_line(&String::from_utf8_lossy(lines.next().unwrap_or_default()))?;
+    let mut lines = read.split(|b| *b == b'\n');
+    let (_, status) = parse_status_line(&String::from_utf8_lossy(lines.next().unwrap_or_default().trim_ascii()))?;
     let mut headers = HeaderMap::new();
     for line in lines {
-        let mut halves = line.splitn(2, |b| *b == b':').map(<[u8]>::trim_ascii);
-        let (Some(name), Some(value)) = (halves.next(), halves.next()) else { continue };
-        if let (Ok(name), Ok(value)) = (header::HeaderName::from_bytes(name), HeaderValue::from_bytes(value)) {
+        if let Some((name, value)) = crate::header_of(line) {
             headers.append(name, value);
         }
     }

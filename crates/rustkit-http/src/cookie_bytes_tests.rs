@@ -210,6 +210,127 @@ fn control_characters_in_a_cookie_are_as_in_chrome() {
     assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// Spaces of every kind around a cookie's name, value and attributes, set by a server and by a script: what goes to the
+/// server and what a script reads, as in Chrome (`spaces148.json`). Two differences are meant to be: a cookie whose name
+/// is a prefix's after such a space has to keep what the prefix promises, and U+FEFF is not left out of a `Domain`.
+#[test]
+fn spaces_around_the_parts_of_a_cookie_are_as_in_chrome() {
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../../docs/diagnostics/2027-01-01/header_bytes/spaces148.json")).unwrap();
+    let (mut wrong, mut seen, mut stricter) = (Vec::new(), 0, 0);
+    for scheme in ["https", "http"] {
+        let at = |path: &str| Url::parse(&format!("{scheme}://sub.site.test{path}")).unwrap();
+        for (by, source, from) in [("server", CookieSource::Http, at("/set/1")), ("script", CookieSource::Script, at("/page"))] {
+            for (line, outcomes) in recorded[scheme][by].as_object().unwrap() {
+                for outcome in outcomes.as_array().unwrap() {
+                    for name in outcome["spaces"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()) {
+                        let space = recorded["spaces"][name].as_str().unwrap();
+                        let jar = jar(&at("/page"));
+                        jar.set(&from, line.replace('~', space), source, SiteAccess::SameSite);
+                        let sent = jar.header_value(&at("/x/cookie"), SiteAccess::SameSite).unwrap();
+                        let ours = (sent.as_bytes().to_vec(), jar.header_for(&at("/page"), true, SiteAccess::SameSite).unwrap_or_default());
+                        // What was sent is recorded as bytes, with `~` for the space.
+                        let sent: Vec<u8> = outcome["sent"].as_str().unwrap().split('~').map(bytes).collect::<Vec<_>>().join(space.as_bytes());
+                        let mut chrome = (sent, outcome["script"].as_str().unwrap().replace('~', space));
+                        let stricter_here = match line.to_ascii_lowercase().split(';').next().unwrap() {
+                            "~__host-a=1" => !line.contains("; Secure") || line.contains("Domain"),
+                            "~__secure-a=1" => !line.contains("; Secure"),
+                            "~__host-a" | "=~__host-a" | "~=__host-a" => true,
+                            _ => scheme == "http" && name == "U+FEFF" && line.contains("Domain") && line.contains("site.test"),
+                        };
+                        if stricter_here && !space.is_ascii() {
+                            assert_ne!(chrome.0, b"other=1", "{scheme} {by} {line} {name}: Chrome takes it");
+                            chrome = (b"other=1".to_vec(), "other=1".into());
+                            stricter += 1;
+                        }
+                        seen += 1;
+                        if ours != chrome {
+                            wrong.push(format!("{scheme} {by} {line} {name}: {:?}, in Chrome {:?}", ours.0.escape_ascii().to_string(), chrome.0.escape_ascii().to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 52 lines over https and 20 over http, by both, with nine spaces. Stricter: of 28 lines with a prefix 22, with five
+    // spaces, and two with a `Domain`.
+    assert_eq!((seen, stricter), (72 * 2 * 9, 2 * (22 * 5 + 2)));
+    assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The same spaces when they are not UTF-8, and in the cookies kept from an earlier run.
+#[test]
+fn a_prefix_behind_a_space_keeps_its_promise_in_any_encoding_and_after_a_restart() {
+    let at = Url::parse("https://sub.site.test/").unwrap();
+    for name in [&b"\xa0__Host-a"[..], b"\x85__hOSt-a", b"\xe2\x80\x80\xa0__HOST-a"] {
+        for (more, kept) in [("; Path=/; Secure", true), ("; Path=/; Secure; Domain=site.test", false)] {
+            let jar = CookieJar::new();
+            jar.set(&at, [name, b"=1", more.as_bytes()].concat(), CookieSource::Http, SiteAccess::SameSite);
+            assert_eq!(jar.header_value(&at, SiteAccess::SameSite).is_some(), kept, "{}{more}", name.escape_ascii());
+        }
+        let saved = PersistentCookie {
+            name: name.to_vec(),
+            value: b"1".to_vec(),
+            domain: "site.test".into(),
+            host_only: false,
+            path: "/".into(),
+            expires: std::time::SystemTime::now() + Duration::from_secs(60),
+            secure: true,
+            http_only: false,
+            same_site: None,
+            created: 1,
+        };
+        assert_eq!(CookieJar::new().restore(vec![saved]).len(), 1, "{}", name.escape_ascii());
+    }
+}
+
+/// One cookie that is not UTF-8 hides all of them from a script, but not when it is `HttpOnly` (`mixed` in `spaces148.json`).
+#[test]
+fn a_cookie_that_is_not_text_and_the_others_in_a_script_are_as_in_chrome() {
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../../docs/diagnostics/2027-01-01/header_bytes/spaces148.json")).unwrap();
+    let at = Url::parse("http://sub.site.test/").unwrap();
+    for (line, chrome) in recorded["http"]["mixed"].as_object().unwrap() {
+        let jar = jar(&at);
+        jar.set(&at, bytes(line), CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_value(&at, SiteAccess::SameSite).unwrap().as_bytes(), bytes(chrome["sent"].as_str().unwrap()));
+        assert_eq!(jar.header_for(&at, true, SiteAccess::SameSite).unwrap_or_default(), chrome["script"].as_str().unwrap(), "{line}");
+    }
+}
+
+/// A control character at the end of a server's line gets to the cookie, and refuses it (`controls148.json`).
+#[tokio::test]
+async fn a_form_feed_at_the_end_of_a_servers_line_refuses_the_cookie() {
+    let lines = [("ab=1", true), ("ab=1 \t", true), ("ab=1\x0c", false), ("ab=1; Path=/\x0c", false), ("ab=1; Path=/\x0c ", false)];
+    let (base, _) = site(false, lines.iter().map(|(line, _)| line.as_bytes().to_vec()).collect()).await;
+    let at = Url::parse(&base).unwrap();
+    for (n, (line, kept)) in lines.iter().enumerate() {
+        let jar = jar(&at);
+        get(&client().with_cookies(Some(jar.clone())), &format!("{base}/set/{n}")).await.unwrap();
+        // `/set/<n>` is the cookie's default path.
+        let sent = jar.header_for(&at.join("/set/x").unwrap(), false, SiteAccess::SameSite).unwrap();
+        assert_eq!(sent.contains("ab=1"), *kept, "{line:?}: {sent}");
+    }
+    assert_eq!(header_of(b"Content-Length: 5\x0c\r\n").unwrap().1, "5", "other headers as they were");
+}
+
+/// The bytes of a cookie do not move it among the headers of an HTTP/2 request.
+#[test]
+fn a_cookie_keeps_its_place_over_http_2_whatever_its_bytes() {
+    let names = |cookie: &[u8]| {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-a", HeaderValue::from_static("1"));
+        headers.insert("cookie", HeaderValue::from_bytes(cookie).unwrap());
+        headers.insert("x-b", HeaderValue::from_static("1"));
+        let pairs = h2_request_headers("HiWave/test", &headers);
+        assert!(pairs.iter().any(|(name, value)| name == "cookie" && value.as_bytes() == cookie));
+        pairs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let plain = names(b"a=1");
+    assert!(plain.iter().position(|n| n == "cookie") < plain.iter().position(|n| n == "x-a"));
+    assert_eq!(names(b"a=\xe9"), plain);
+}
+
 /// Nor does a saved one come back: its key is among the ones to drop.
 #[test]
 fn a_saved_cookie_with_a_control_character_is_left_out() {
