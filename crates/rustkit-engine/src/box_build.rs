@@ -2151,6 +2151,9 @@ impl Engine {
             let mut text_style = pseudo_style.clone();
             text_style.content = None;
             text_style.content_counters = None;
+            // The text is in the box and no box of its kind: as an inline-block it stood on the bottom of its line, which
+            // the strut made taller.
+            text_style.display = rustkit_css::Display::Inline;
             let text_box = LayoutBox::new(BoxType::Text(content), text_style);
             pseudo_box.children.push(text_box);
         }
