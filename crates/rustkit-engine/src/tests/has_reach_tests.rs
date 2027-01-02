@@ -227,6 +227,11 @@ fn random_writes_leave_no_has_subject_behind() {
                     }
                 };
                 done.push(writes);
+                if splice_mismatches_for_test() != mismatches {
+                    let last = done[done.len().saturating_sub(3)..].join(" || ");
+                    wrong.push(format!("{selector}, turn {turn}: a splice is not what the whole page builds: {last}"));
+                    break;
+                }
                 if !off.contains("<0>") {
                     let last = done[done.len().saturating_sub(3)..].join(" || ");
                     wrong.push(format!("{selector}, turn {turn}, in the task: {in_task}, off {off}: {last}"));
@@ -234,9 +239,6 @@ fn random_writes_leave_no_has_subject_behind() {
                 }
             }
             partly += splices_for_test().0 - before;
-            if splice_mismatches_for_test() != mismatches {
-                wrong.push(format!("{selector}: a splice is not what the whole page builds"));
-            }
         }
     }
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));

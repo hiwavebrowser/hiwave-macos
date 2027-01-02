@@ -839,7 +839,7 @@ pub(crate) struct ViewLayout {
     /// unless `RUSTKIT_RETAINED_STYLES` turns kept boxes off; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<crate::splice_lists::Written>>,
     /// RETAINED-STYLES-SPLICE cluster B: the writes for which this build's splice sets kept
-    /// boxes' identity selectors again (set beside `splice_roots`).
+    /// boxes' identity selectors again (added to beside `splice_roots`, until a build keeps a tree).
     pub(crate) splice_identity: RefCell<crate::splice_lists::IdentityWrites>,
     /// The elements that animated when the kept tree (`script_unlaid`) was built, by CSS or by script: their boxes hold
     /// a value of that time. A splice builds them again, and those that animate at its own time. Also those whose boxes

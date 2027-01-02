@@ -723,6 +723,10 @@ pub(crate) fn memoized_pseudo_style(
     pseudo: Pseudo,
     compute: impl FnOnce() -> Option<ComputedStyle>,
 ) -> Option<ComputedStyle> {
+    // A style is large: where nothing animates it is handed on as it is returned, not moved once more.
+    if !STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.unsteady.contains_key(&node))) {
+        return memoized_pseudo_style_kept(node, pseudo, compute);
+    }
     let style = memoized_pseudo_style_kept(node, pseudo, compute);
     STYLE_MEMO.with(|m| {
         if let Some(memo) = m.borrow_mut().as_mut() {
@@ -762,11 +766,11 @@ fn memoized_pseudo_style_kept(
             if let Some(memo) = m.borrow_mut().as_mut() {
                 let before = memo.pseudos.insert((node, pseudo), fresh.as_ref().map(|s| Box::new(s.clone())));
                 // As for the elements: what a replay would have served, and wrongly.
-                let differs = before.is_some_and(|before| match (&before, &fresh) {
+                let differs = |before: Option<Box<ComputedStyle>>| match (&before, &fresh) {
                     (Some(before), Some(fresh)) => !same_computed_style(before, fresh),
                     (before, fresh) => before.is_some() != fresh.is_some(),
-                });
-                if memo.verify && differs && !memo.recomputed.contains(&node) {
+                };
+                if memo.verify && !memo.recomputed.contains(&node) && before.is_some_and(differs) {
                     memo.mismatches += 1;
                     #[cfg(test)]
                     RETAINED_MISMATCHES.with(|c| c.set(c.get() + 1));

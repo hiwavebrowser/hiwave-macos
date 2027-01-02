@@ -151,7 +151,12 @@ impl OpenLists {
                 let raw = child.id.raw();
                 if kept.children.get(passed).is_some_and(|c| c.node_id == Some(raw)) {
                     passed += 1;
-                } else if let Some(mut fresh) = found.remove(&raw).filter(|f| changed.contains(&raw) && f.node_id.is_some()) {
+                    continue;
+                }
+                let Some(mut fresh) = changed.contains(&raw).then(|| found.remove(&raw)).flatten() else {
+                    continue;
+                };
+                if fresh.node_id.is_some() {
                     number_spliced_boxes(&mut fresh, None, next_id);
                     came.push((passed, fresh));
                 }
@@ -198,6 +203,13 @@ fn at_or_under(node: &Rc<Node>, built: &HashSet<usize>) -> bool {
         at = flat_parent(&node);
     }
     false
+}
+
+/// Whether the parent of `node` is an inline, or has no box: where its blocks stand depends on all of them.
+pub(crate) fn in_an_inline(tree: &LayoutBox, document: &Document, node: usize) -> bool {
+    let parent = document.get_node(NodeId::new(node)).and_then(|node| flat_parent(&node));
+    let parent = parent.and_then(|parent| box_of_node(tree, parent.id.raw()));
+    parent.is_none_or(|b| b.style.display == Display::Inline)
 }
 
 /// Whether a block box stands beside one of `inlines` that no longer belongs there. An inline that holds a block or a
@@ -248,7 +260,7 @@ pub(crate) struct IdentityWrites {
     /// Elements whose class or id was written (their own segment, or `#id`), and parents whose children were replaced.
     own: HashSet<usize>,
     /// Parents, and each child that came or went. `true`: it left from some place.
-    lists: HashMap<usize, Vec<(usize, bool)>>,
+    lists: HashMap<usize, HashMap<usize, bool>>,
 }
 
 impl IdentityWrites {
@@ -258,7 +270,7 @@ impl IdentityWrites {
         for record in &log.records {
             match (record.kind, record.child, record.attr.as_deref()) {
                 (MutationKind::ChildList, Some(child), _) => {
-                    writes.lists.entry(record.node).or_default().push((child, record.gap.is_some()));
+                    *writes.lists.entry(record.node).or_default().entry(child).or_default() |= record.gap.is_some();
                     continue;
                 }
                 (MutationKind::Attribute, _, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {}
@@ -268,6 +280,15 @@ impl IdentityWrites {
             writes.own.insert(record.node);
         }
         writes
+    }
+
+    /// Adds later writes. They add up until a build keeps a new box tree: one that reaches no box is not built for.
+    pub(crate) fn add(&mut self, later: Self) {
+        self.own.extend(later.own);
+        for (parent, changed) in later.lists {
+            let children = self.lists.entry(parent).or_default();
+            changed.into_iter().for_each(|(child, left)| *children.entry(child).or_default() |= left);
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -290,7 +311,7 @@ impl IdentityWrites {
 
 /// The children of `parent` whose selector segment counts otherwise after `changed` came or went: a segment counts the
 /// siblings of its own tag, and only when there is more than one.
-fn renamed_children(document: &Document, parent: usize, changed: &[(usize, bool)]) -> Vec<usize> {
+fn renamed_children(document: &Document, parent: usize, changed: &HashMap<usize, bool>) -> Vec<usize> {
     let Some(parent) = document.get_node(NodeId::new(parent)) else {
         return Vec::new();
     };

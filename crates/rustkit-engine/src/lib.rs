@@ -3103,6 +3103,7 @@ impl ViewState {
         self.lay.rule_reads.borrow_mut().take();
         self.pending_dirty = None;
         self.pending_identity.clear();
+        self.lay.splice_identity.borrow_mut().clear();
         self.retained_styles = None;
         self.last_dirty = None;
         self.pointer_restyle = false;

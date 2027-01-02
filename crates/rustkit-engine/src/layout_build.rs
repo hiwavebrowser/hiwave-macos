@@ -744,6 +744,7 @@ impl layout_ctx::LayoutCtx {
             closed.extend(refused);
         };
         if roots.is_empty() && open.is_empty() {
+            refresh_identities(&mut tree, document, &lay.splice_identity.borrow().roots(document, &HashSet::new()));
             SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit:empty".to_string());
             #[cfg(test)]
             SPLICES.with(|c| c.set(c.get() + 1));
@@ -769,7 +770,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("an inline the kept tree split around a block or a line break");
             }
         }
-        let (mut moved_lines, mut inlines) = (Vec::new(), Vec::new());
+        let (mut moved_lines, mut joined_the_flow, mut inlines) = (Vec::new(), Vec::new(), Vec::new());
         let mut numbering = lay.forced_numbering.borrow_mut();
         if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
             if roots.as_slice() != [target] {
@@ -818,6 +819,14 @@ impl layout_ctx::LayoutCtx {
                         || kept_records::other_table_part(kept, &fresh)
                     {
                         return miss("a box changed level");
+                    }
+                    // An inline holds a block in the flow beside itself, not in itself, and one that holds nothing else
+                    // is a block itself (`rebox_culled_inline`).
+                    if matches!(kept.box_type, BoxType::Inline) != matches!(fresh.box_type, BoxType::Inline) {
+                        return miss("an inline took in or lost what makes it a line");
+                    }
+                    if Engine::is_in_flow_block_level(kept) != Engine::is_in_flow_block_level(&fresh) {
+                        joined_the_flow.push(*root);
                     }
                     if !self.settle_spliced(&mut fresh, kept) {
                         return miss("a space at an inline's edge");
@@ -890,6 +899,9 @@ impl layout_ctx::LayoutCtx {
         }
         if moved_lines.iter().any(|root| edge_spaces::beside_a_line(&tree, document, *root)) {
             return miss("a box left or joined a line");
+        }
+        if joined_the_flow.iter().any(|root| splice_lists::in_an_inline(&tree, document, *root)) {
+            return miss("a block in an inline joined or left the flow");
         }
         if splice_lists::a_split_left_a_box(&tree, document, &inlines) {
             return miss("a block left an inline that was split around it");
@@ -1020,6 +1032,7 @@ impl layout_ctx::LayoutCtx {
             *lay.script_unlaid_around.borrow_mut() = around;
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
+            lay.splice_identity.borrow_mut().clear();
             lay.script_unlaid_unsettled.set(false);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
                 && !lay.container_rules.get() && !lay.cq_units_seen.get()

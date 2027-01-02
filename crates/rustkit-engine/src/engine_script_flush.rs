@@ -964,7 +964,7 @@ impl Engine {
                     *lay.resize.borrow_mut() = forced_reuse::Resize::of(node, log, laid, &lctx, &lay, &document, &building, bounds);
                 }
                 *lay.splice_roots.borrow_mut() = roots;
-                *lay.splice_identity.borrow_mut() = log.as_ref().map(splice_lists::IdentityWrites::of).unwrap_or_default();
+                lay.splice_identity.borrow_mut().add(log.as_ref().map(splice_lists::IdentityWrites::of).unwrap_or_default());
             }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
@@ -981,7 +981,6 @@ impl Engine {
             lay.resize.borrow_mut().take();
             let resized = lay.resized.take();
             lay.splice_roots.borrow_mut().take();
-            lay.splice_identity.borrow_mut().clear();
             drop(memo_aside);
             kept_records::drop_if_doubled(&lay, None, &document);
             baseline.restore(&lay);

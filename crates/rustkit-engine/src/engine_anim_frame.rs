@@ -208,12 +208,11 @@ impl Engine {
                 (true, Some(dirty)) if !dirty.nodes.is_empty() => Some(dirty.written(true)),
                 _ => None,
             };
-            *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
+            view.lay.splice_identity.borrow_mut().add(std::mem::take(&mut identity));
         }
         let layout_skipped = self.relayout_uncounted(id);
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
-            view.lay.splice_identity.borrow_mut().clear();
         }
         self.leave_retained_styles(id, retained);
         let mut script_walked = None;
