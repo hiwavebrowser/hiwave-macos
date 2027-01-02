@@ -519,8 +519,9 @@ impl Engine {
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let loader = self.loader.clone();
 
-        // Rules of one file (a variable font, a face per weight) share its fetch.
-        let mut targets: Vec<(Vec<rustkit_layout::FontCacheKey>, String, Url)> = Vec::new();
+        // Rules of one file (a variable font, a face per weight) share its fetch, and the sources to try after
+        // it are those of the first such rule.
+        let mut targets: Vec<(Vec<rustkit_layout::FontCacheKey>, String, Vec<Url>)> = Vec::new();
         {
             let Some(view) = self.views.get_mut(&id) else {
                 return 0;
@@ -535,9 +536,12 @@ impl Engine {
                     if !view.fonts_in_flight.insert(key.clone()) {
                         continue;
                     }
-                    match targets.iter_mut().find(|(_, _, target)| *target == url) {
+                    match targets.iter_mut().find(|(_, _, urls)| urls[0] == url) {
                         Some((keys, _, _)) => keys.push(key),
-                        None => targets.push((vec![key], rule.family, url)),
+                        None => {
+                            let urls = remote_sources(base.as_ref(), url, &rule.more_src);
+                            targets.push((vec![key], rule.family, urls));
+                        }
                     }
                 }
             }
@@ -547,49 +551,15 @@ impl Engine {
             return 0;
         }
         let mut started: Vec<script_net::LiveFuture<FetchedFont>> = Vec::with_capacity(count);
-        for (keys, family, url) in targets {
+        for (keys, family, urls) in targets {
             let loader = loader.clone();
             let referrer = referrer.clone();
             let inspector = inspector.clone();
             let family_for_task = family.clone();
             let keys_fallback = keys.clone();
             let work = async move {
-                info!(%family_for_task, url = %url_for_log(&url), "Loading web font (async)");
-                let load = async {
-                    let guard = inspector
-                        .as_ref()
-                        .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
-                        .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
-                    match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
-                        Ok(response) if response.ok() => {
-                            let received = guard.map(|g| g.received(&response));
-                            match response.bytes().await {
-                                Ok(bytes) => {
-                                    if let Some(received) = received {
-                                        received.read(bytes.len());
-                                    }
-                                    Ok(bytes.to_vec())
-                                }
-                                Err(e) => {
-                                    if let Some(received) = received {
-                                        received.fail(FailureStage::Connect, "body cut off");
-                                    }
-                                    Err(format!("Failed to read web font body: {e:?}"))
-                                }
-                            }
-                        }
-                        Ok(response) => {
-                            if let Some(guard) = guard {
-                                guard.received(&response).unread();
-                            }
-                            Err(format!("Failed to fetch web font: status {}", response.status))
-                        }
-                        Err(e) => {
-                            inspector::fail_net(guard, &e);
-                            Err(format!("Failed to fetch web font: {e:?}"))
-                        }
-                    }
-                };
+                info!(%family_for_task, url = %url_for_log(&urls[0]), "Loading web font (async)");
+                let load = fetch_first_font(&loader, &referrer, inspector.as_ref(), &urls, deadline);
                 let outcome = tokio::time::timeout_at(deadline, load)
                     .await
                     .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
@@ -630,7 +600,8 @@ impl Engine {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
-                targets.push((key, rule.family, url));
+                let urls = remote_sources(base.as_ref(), url, &rule.more_src);
+                targets.push((key, rule.family, urls));
             }
         }
 
@@ -646,47 +617,13 @@ impl Engine {
         let referrer = &referrer;
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let inspector = &inspector;
-        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url))| async move {
-            info!(%family, url = %url_for_log(&url), "Loading web font");
-            let load = async {
-                let guard = inspector
-                    .as_ref()
-                    .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
-                    .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
-                match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
-                    Ok(response) if response.ok() => {
-                        let received = guard.map(|g| g.received(&response));
-                        match response.bytes().await {
-                            Ok(bytes) => {
-                                if let Some(received) = received {
-                                    received.read(bytes.len());
-                                }
-                                Ok(bytes.to_vec())
-                            }
-                            Err(e) => {
-                                if let Some(received) = received {
-                                    received.fail(FailureStage::Connect, "body cut off");
-                                }
-                                Err(format!("Failed to read web font body: {e:?}"))
-                            }
-                        }
-                    }
-                    Ok(response) => {
-                        if let Some(guard) = guard {
-                            guard.received(&response).unread();
-                        }
-                        Err(format!("Failed to fetch web font: status {}", response.status))
-                    }
-                    Err(e) => {
-                        inspector::fail_net(guard, &e);
-                        Err(format!("Failed to fetch web font: {e:?}"))
-                    }
-                }
-            };
+        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, urls))| async move {
+            info!(%family, url = %url_for_log(&urls[0]), "Loading web font");
+            let load = fetch_first_font(loader, referrer, inspector.as_ref(), &urls, deadline);
             let outcome = tokio::time::timeout_at(deadline, load)
                 .await
                 .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
-            (index, key, family, url, outcome)
+            (index, key, family, urls, outcome)
         });
         let mut fetched: Vec<_> = stream::iter(fetches)
             .buffer_unordered(MAX_IN_FLIGHT)
@@ -695,14 +632,15 @@ impl Engine {
 
         fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
-        for (_, key, family, url, outcome) in fetched {
+        for (_, key, family, urls, outcome) in fetched {
+            let url = &urls[0];
             match outcome.and_then(readable_font) {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
                     loaded += 1;
                 }
                 Err(reason) => {
-                    warn!(%family, url = %url_for_log(&url), %reason, "Web font not loaded");
+                    warn!(%family, url = %url_for_log(url), %reason, "Web font not loaded");
                     view.fonts_failed.borrow_mut().insert(key);
                 }
             }
@@ -711,6 +649,80 @@ impl Engine {
         loaded
     }
 
+}
+
+/// The addresses to fetch a rule's font from, in the rule's order: its first source, then those of the sources
+/// after it that the network can fetch.
+fn remote_sources(base: Option<&Url>, first: Url, more: &[String]) -> Vec<Url> {
+    let more = more.iter().filter_map(|src| match resolve_font_source(base, src) {
+        FontSource::Remote(url) => Some(url),
+        _ => None,
+    });
+    std::iter::once(first).chain(more).collect()
+}
+
+/// One font file from the network.
+async fn fetch_font(
+    loader: &ResourceLoader,
+    referrer: &SubresourceReferrer,
+    inspector: Option<&Arc<Inspector>>,
+    url: &Url,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<u8>, String> {
+    let guard = inspector
+        .and_then(|i| i.begin_request(url, "GET", ResourceType::Font, Some("css")))
+        .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
+    match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
+        Ok(response) if response.ok() => {
+            let received = guard.map(|g| g.received(&response));
+            match response.bytes().await {
+                Ok(bytes) => {
+                    if let Some(received) = received {
+                        received.read(bytes.len());
+                    }
+                    Ok(bytes.to_vec())
+                }
+                Err(e) => {
+                    if let Some(received) = received {
+                        received.fail(FailureStage::Connect, "body cut off");
+                    }
+                    Err(format!("Failed to read web font body: {e:?}"))
+                }
+            }
+        }
+        Ok(response) => {
+            if let Some(guard) = guard {
+                guard.received(&response).unread();
+            }
+            Err(format!("Failed to fetch web font: status {}", response.status))
+        }
+        Err(e) => {
+            inspector::fail_net(guard, &e);
+            Err(format!("Failed to fetch web font: {e:?}"))
+        }
+    }
+}
+
+/// The first of `urls` that answers with a font (CSS Fonts 4 §4.3: a source that can not be loaded, or that is
+/// no font, gives way to the next in the list). When none does, why the first did not.
+async fn fetch_first_font(
+    loader: &ResourceLoader,
+    referrer: &SubresourceReferrer,
+    inspector: Option<&Arc<Inspector>>,
+    urls: &[Url],
+    deadline: tokio::time::Instant,
+) -> Result<Vec<u8>, String> {
+    let mut first_failure = None;
+    for url in urls {
+        match fetch_font(loader, referrer, inspector, url, deadline).await.and_then(readable_font) {
+            Ok(bytes) => return Ok(bytes),
+            Err(reason) => {
+                debug!(url = %url_for_log(url), %reason, "A font source gave no font");
+                first_failure.get_or_insert(reason);
+            }
+        }
+    }
+    Err(first_failure.unwrap_or_else(|| "No source to fetch".to_string()))
 }
 
 /// `bytes`, if they are a font: an address can answer 200 with a page that says it is not there.
