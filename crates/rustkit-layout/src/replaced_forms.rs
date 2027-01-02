@@ -844,7 +844,8 @@ impl LayoutBox {
         if let Some(mw) = min_width {
             if width < mw {
                 if height_is_auto && width > 0.0 {
-                    height = mw * height / width;
+                    // No further than `max-height` lets it (§10.4, the table).
+                    height = (mw * height / width).min(max_height.unwrap_or(f32::INFINITY)).max(height);
                 }
                 width = mw;
             }
