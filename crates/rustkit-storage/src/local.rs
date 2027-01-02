@@ -287,8 +287,8 @@ fn run(mut conn: Connection, waiting: &Waiting, healthy: Arc<AtomicBool>) {
 /// The last place given to an item, by area. One that is too high does no harm.
 type Places = HashMap<Partition, i64>;
 
-/// Do `piece` in one transaction, then answer who asked for something in it. When that fails, everything but its new
-/// values is done once more: a value that cannot be written does not keep in the file what was removed or cleared.
+/// Do `piece` in one transaction, then answer who asked for something in it. One that fails is done again in halves, in
+/// order, so that in the end only the write that cannot be made is lost.
 fn write(conn: &mut Connection, piece: &[Op], places: &mut Places, healthy: &AtomicBool) {
     let fails = |error: &rusqlite::Error| {
         if healthy.swap(false, Ordering::Relaxed) {
@@ -296,12 +296,19 @@ fn write(conn: &mut Connection, piece: &[Op], places: &mut Places, healthy: &Ato
         }
     };
     let mut replies = Vec::new();
-    let mut result = transact(conn, piece, places, true, &mut replies);
-    if let Err(error) = &result {
-        fails(error);
+    let mut result = transact(conn, piece, places, &mut replies).inspect_err(fails);
+    if result.is_err() {
         places.clear();
-        replies.clear();
-        result = transact(conn, piece, places, false, &mut replies);
+        match piece {
+            [_, _, ..] => {
+                let (first, rest) = piece.split_at(piece.len() / 2);
+                write(conn, first, places, healthy);
+                return write(conn, rest, places, healthy);
+            }
+            // The key was removed before its new value came, and that can be done without it.
+            [Op::Set(partition, set)] if set.removed_first => result = remove(conn, partition, &set.key),
+            _ => {}
+        }
     }
     if result.is_ok() && piece.iter().any(|op| matches!(op, Op::Clear(_) | Op::ClearAll(_))) {
         result = truncate_log(conn).inspect_err(fails);
@@ -322,8 +329,7 @@ fn write(conn: &mut Connection, piece: &[Op], places: &mut Places, healthy: &Ato
     }
 }
 
-/// `values`: new ones are written too.
-fn transact(conn: &mut Connection, piece: &[Op], places: &mut Places, values: bool, replies: &mut Vec<Reply>) -> rusqlite::Result<()> {
+fn transact(conn: &mut Connection, piece: &[Op], places: &mut Places, replies: &mut Vec<Reply>) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     for op in piece {
         match op {
@@ -339,9 +345,6 @@ fn transact(conn: &mut Connection, piece: &[Op], places: &mut Places, values: bo
             Op::Set(partition, set) => {
                 if set.removed_first {
                     remove(&tx, partition, &set.key)?;
-                }
-                if !values {
-                    continue;
                 }
                 let place = next_place(&tx, places, partition)?;
                 tx.execute(
@@ -514,9 +517,8 @@ mod tests {
         Connection::open(dir.join(FILE)).unwrap().execute_batch(trigger).unwrap();
     }
 
-    /// A write that fails, alone in its piece. No flush from then on says that every write reached the file.
+    /// A write that fails, in a piece with what waits before it. No flush from then on says that every write reached the file.
     fn fails(store: &LocalStore, site: &Partition) {
-        store.flush(FLUSH);
         store.add(site, "bad", "v");
         assert!(!store.flush(FLUSH) && !store.flush(FLUSH) && !store.healthy());
     }
@@ -532,10 +534,10 @@ mod tests {
         done.recv_timeout(FLUSH).is_ok()
     }
 
-    /// What waits when the store closes is written in pieces; one that fails takes neither the others nor the close
+    /// What waits when the store closes is written in pieces; a write that fails takes neither the others nor the close
     /// with it.
     #[test]
-    fn a_write_that_fails_costs_its_piece_and_the_file_still_closes() {
+    fn a_write_that_fails_costs_only_itself_and_the_file_still_closes() {
         let dir = tempfile::tempdir().unwrap();
         let p = partition("https://a.test", "https://a.test");
         refuses_bad(dir.path());
@@ -543,44 +545,50 @@ mod tests {
         assert!(write_and_close(dir.path(), |waiting| {
             keys(0..PIECE + 9).for_each(|key| waiting.set(&p, &key, "v".into(), true));
             waiting.set(&p, "bad", "v".into(), true);
+            keys(PIECE + 9..PIECE + 12).for_each(|key| waiting.set(&p, &key, "v".into(), true));
         }));
         let store = LocalStore::open(dir.path()).expect("the lock is free");
         let kept: Vec<String> = store.load(&p).unwrap().into_iter().map(|(key, _)| key).collect();
-        assert!(kept.into_iter().eq(keys(0..PIECE)), "the piece before the one that failed");
+        assert!(kept.into_iter().eq(keys(0..PIECE + 12)), "all but the one that failed, in order");
     }
 
-    /// What is removed and cleared is gone from the file whatever becomes of the values written in the same piece.
+    /// A value the file refuses leaves the other writes of its piece as they are: another origin's clear and new values,
+    /// removals, and a clear of everything.
     #[test]
-    fn a_value_that_cannot_be_written_keeps_nothing_that_was_removed() {
+    fn a_value_that_cannot_be_written_leaves_the_other_writes_alone() {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (partition("https://a.test", "https://a.test"), partition("https://b.test", "https://b.test"));
-        refuses_bad(dir.path());
         let saved = || {
             let store = LocalStore::open(dir.path()).unwrap();
-            [&a, &b].map(|p| store.load(p).unwrap().into_iter().map(|(key, _)| key).collect::<Vec<_>>().join(" "))
+            [&a, &b].map(|p| store.load(p).unwrap().into_iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join(" "))
         };
+        drop(LocalStore::open(dir.path()).unwrap());
         assert!(write_and_close(dir.path(), |waiting| {
-            ["k", "l", "m"].iter().for_each(|key| waiting.set(&a, key, "old".into(), true));
-            waiting.set(&b, "k", "old".into(), true);
+            ["bad", "k", "l", "m"].iter().for_each(|key| waiting.set(&a, key, "old".into(), true));
+            ["k", "l"].iter().for_each(|key| waiting.set(&b, key, "old".into(), true));
         }));
-        assert_eq!(saved(), ["k l m", "k"]);
+        refuses_bad(dir.path());
         assert!(write_and_close(dir.path(), |waiting| {
-            waiting.remove(&a, "k", true);
-            waiting.remove(&a, "l", true);
-            waiting.set(&a, "l", "new".into(), false);
             waiting.clear(&b);
-            waiting.set(&a, "bad", "v".into(), true);
+            waiting.set(&b, "l", "new".into(), true);
+            waiting.remove(&a, "k", true);
+            waiting.set(&a, "k", "new".into(), false);
+            waiting.remove(&a, "bad", true);
+            waiting.set(&a, "bad", "new".into(), false);
+            waiting.set(&b, "k", "new".into(), true);
+            waiting.remove(&a, "l", true);
         }));
-        assert_eq!(saved(), ["m", ""]);
+        assert_eq!(saved(), ["m=old k=new", "l=new k=new"]);
 
         let ((flush, flushed), (clear, cleared)) = (mpsc::channel(), mpsc::channel());
         assert!(write_and_close(dir.path(), |waiting| {
             waiting.set(&b, "bad", "v".into(), true);
             waiting.push(Op::Flush(flush));
             waiting.push(Op::ClearAll(clear));
+            waiting.set(&b, "k", "after".into(), true);
         }));
         assert_eq!((flushed.recv(), cleared.recv()), (Ok(false), Ok(Ok(()))));
-        assert_eq!(saved(), ["", ""]);
+        assert_eq!(saved(), ["", "k=after"]);
     }
 
     /// Once a write has failed the file may hold what was removed: a key new to the area is not new to the file.

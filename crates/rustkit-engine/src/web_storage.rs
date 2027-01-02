@@ -60,9 +60,12 @@ struct Gone {
 }
 
 impl Gone {
+    /// What one key costs besides its text, so that many short ones have a bound too.
+    const PER_KEY: usize = 100;
+
     /// Keys of up to one quota's size are kept.
     fn add(&mut self, key: &str) {
-        let bytes = self.bytes + utf16_bytes(key);
+        let bytes = self.bytes + utf16_bytes(key) + Self::PER_KEY;
         if !self.all && bytes <= QUOTA_BYTES && self.keys.insert(key.to_string()) {
             self.bytes = bytes;
         }
@@ -194,8 +197,10 @@ struct Store {
     /// Why saved site data exists that this process cannot reach (the file would not open, or
     /// did not close): a clear cannot remove it, so it must not report success.
     unreachable: Option<String>,
-    /// [`set_dir`] is at work on a file.
-    taking_over: bool,
+    /// [`set_dir`] is at work: it opens or closes a file.
+    replacing: bool,
+    /// All site data was cleared while the file was out of reach: it is cleared before it is used.
+    clear_first: bool,
     /// Held by [`in_turn`].
     turn: Arc<Mutex<()>>,
     /// Bumped by every clear of all areas: a disk read begun before it is stale.
@@ -217,7 +222,7 @@ impl Store {
     /// `key` was taken out of `partition`'s `localStorage` area, which `had` it or not: take it out of the file too,
     /// unless the file is known not to have it.
     fn remove_saved(&mut self, partition: &Partition, key: &str, had: bool) {
-        let out_of_reach = self.taking_over || self.unreachable.is_some();
+        let out_of_reach = self.replacing || self.unreachable.is_some();
         let disk = disk_for(self, Area::Local, partition);
         let Some(area) = self.local.get_mut(partition) else { return };
         match disk {
@@ -229,7 +234,7 @@ impl Store {
 
     /// [`Self::remove_saved`] for all of the area.
     fn clear_saved(&mut self, partition: &Partition, had: bool) {
-        let out_of_reach = self.taking_over || self.unreachable.is_some();
+        let out_of_reach = self.replacing || self.unreachable.is_some();
         let disk = disk_for(self, Area::Local, partition);
         let Some(area) = self.local.get_mut(partition) else { return };
         match disk {
@@ -537,10 +542,14 @@ fn call_in(
             let old = area_items.set(key, value)?;
             let added = old.is_none() && area_items.whole;
             let new = area_items.values.get(key).cloned();
-            if old.as_deref() != Some(value) {
-                if let (Some(disk), Some(new)) = (disk_for(s, area, origin), &new) {
+            let changed = old.as_deref() != Some(value);
+            if let (Some(disk), Some(new)) = (disk_for(s, area, origin), &new) {
+                // After a write that failed the file may lack what the area has.
+                if changed || !disk.healthy() {
                     disk.set(origin, key, new, added);
                 }
+            }
+            if changed {
                 notify(s, area, caller, origin, || StorageEvent {
                     area,
                     key: Some(key.to_string()),
@@ -622,7 +631,7 @@ pub(crate) fn set_dir(dir: Option<&std::path::Path>) -> Result<(), String> {
 fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<(), String> {
     in_turn(shared, || {
         let result = replace_file(shared, dir);
-        lock(shared).taking_over = false;
+        lock(shared).replacing = false;
         result
     })
 }
@@ -646,7 +655,7 @@ fn replace_file(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<
     let old = {
         let mut s = lock(shared);
         s.disk = None;
-        s.taking_over = dir.is_some();
+        s.replacing = true;
         s.memory_only.clear();
         s.reads_off = false;
         s.open.take()
@@ -668,13 +677,20 @@ fn replace_file(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<
             return Err(error.to_string());
         }
     };
-    take_over(shared, opened.clone(), Some(opened));
-    Ok(())
+    take_over(shared, opened.clone(), Some(opened))
 }
 
 /// Use `file` from now on. A late takeover: areas pages already use get the file's items they do
-/// not have (what a page wrote or took out meanwhile wins), and the file gets theirs.
-fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalStore>>) {
+/// not have (what a page wrote or took out meanwhile wins), and the file gets theirs. `Err` when
+/// it was to be cleared first and could not be: then it is not used.
+fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalStore>>) -> Result<(), String> {
+    if lock(shared).clear_first {
+        if let Err(error) = file.begin_clear_all()() {
+            lock(shared).unreachable = Some("the saved site data could not be cleared".into());
+            return Err(error);
+        }
+        lock(shared).clear_first = false;
+    }
     // Read outside the lock, as `ensure_loaded` does, until no area came into use meanwhile.
     let mut saved = HashMap::new();
     let mut guard = loop {
@@ -693,7 +709,12 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
     for (partition, rows) in saved {
         let Some(area) = s.local.get_mut(&partition) else { continue };
         let gone = std::mem::take(&mut area.gone);
+        if gone.all {
+            file.clear(&partition);
+        }
+        gone.keys.iter().for_each(|key| file.remove(&partition, key));
         let rows = match rows {
+            _ if gone.all => Vec::new(),
             Ok(rows) => rows,
             Err(error) => {
                 tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
@@ -702,16 +723,9 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
                 continue;
             }
         };
-        if gone.all {
-            file.clear(&partition);
-        }
         area.whole = true;
         for (key, value) in rows {
-            if gone.all {
-                break;
-            } else if gone.keys.contains(&key) {
-                file.remove(&partition, &key);
-            } else {
+            if !gone.keys.contains(&key) {
                 // Past one quota's worth memory wins, and the row stays in the file only.
                 area.whole &= area.values.contains_key(&key) || area.set(&key, &value).is_ok();
             }
@@ -725,6 +739,7 @@ fn take_over(shared: &Mutex<Store>, file: Arc<dyn Disk>, open: Option<Arc<LocalS
     s.unreachable = None;
     s.disk = Some(file);
     s.open = open;
+    Ok(())
 }
 
 /// SITE-STORAGE: delete the saved `localStorage` files in `dir` (keeping site data was turned
@@ -740,7 +755,8 @@ fn delete_dir_files_in(shared: &Mutex<Store>, dir: &std::path::Path) -> Result<(
     }
     match rustkit_storage::local::delete_files(dir) {
         Ok(()) => {
-            lock(shared).unreachable = None;
+            let mut s = lock(shared);
+            (s.unreachable, s.clear_first) = (None, false);
             Ok(())
         }
         Err(rustkit_storage::StorageError::Locked(_)) => {
@@ -761,7 +777,8 @@ const FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// "Clear browsing data": every `localStorage` area, in memory and on disk. Session areas are
 /// the open tabs' own and stay. No `storage` event fires, as in Chrome. `Err` when the file
 /// could not be cleared: the caller must not report it cleared. While [`set_dir`] is at work it
-/// waits for that, and clears the file that is in use then.
+/// waits for that, and clears the file that is in use then. A file that is out of reach is
+/// cleared when a later [`set_dir`] gets it, before anything of it is used; the answer is `Err`.
 pub(crate) fn clear_all_local() -> Result<(), String> {
     clear_all_in(store())
 }
@@ -773,6 +790,7 @@ fn clear_all_in(shared: &Mutex<Store>) -> Result<(), String> {
             let mut s = lock(shared);
             s.local.clear();
             s.clear_generation += 1;
+            s.clear_first |= s.disk.is_none() && s.unreachable.is_some();
             (s.disk.as_ref().map(|disk| disk.begin_clear_all()), s.unreachable.clone())
         };
         match (pending, unreachable) {
@@ -1030,6 +1048,10 @@ mod tests {
         disk.unhealthy.store(true, Ordering::SeqCst);
         assert_eq!(told("remove", Some("big")), ["remove big"]);
         assert_eq!(told("clear", None), ["clear"]);
+        for _ in 0..2 {
+            set_in(&shared, &page, "k", "1");
+            assert_eq!(std::mem::take(&mut *disk.changes.lock().unwrap()).len(), 1, "the same value again is written too");
+        }
         op(&shared, Area::Session, &page, "remove", Some("big"), None);
         assert!(told("length", None).is_empty());
     }
@@ -1060,13 +1082,13 @@ mod tests {
     #[test]
     fn a_takeover_merges_the_areas_that_come_into_use_meanwhile() {
         let file = Arc::new(FakeDisk { saved: vec![("k".into(), "saved".into()), ("l".into(), "saved".into())], ..Default::default() });
-        let shared = Arc::new(Mutex::new(Store { taking_over: true, ..Default::default() }));
+        let shared = Arc::new(Mutex::new(Store { replacing: true, ..Default::default() }));
         let (first, late) = (p("https://a.test", "https://a.test"), p("https://b.test", "https://b.test"));
         set_in(&shared, &first, "m", "1");
         let held = file.gate.lock().unwrap();
         let taker = {
             let (shared, file) = (shared.clone(), file.clone());
-            std::thread::spawn(move || take_over(&shared, file, None))
+            std::thread::spawn(move || take_over(&shared, file, None).unwrap())
         };
         until(|| file.reading.load(Ordering::SeqCst));
         set_in(&shared, &late, "m", "1");
@@ -1242,6 +1264,68 @@ mod tests {
         assert_eq!(sites.each_ref().map(|site| keys_in(&dir, site).join(" ")), ["m l", "", "k l m"]);
     }
 
+    /// A clear of all site data that could not reach the file says so, and is done before the file is used.
+    #[test]
+    fn a_clear_of_all_site_data_out_of_reach_is_done_at_the_takeover() {
+        let dir = TempProfile::new("clear-later");
+        let [used, unused] = ["a", "b"].map(|name| p(&format!("https://{name}.test"), &format!("https://{name}.test")));
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        [&used, &unused].iter().for_each(|site| set_in(&first, site, "k", "saved"));
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        assert!(clear_all_in(&second).is_err(), "not cleared yet");
+        set_in(&second, &used, "l", "after the clear");
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        assert_eq!((get_in(&second, &used, "k"), get_in(&second, &unused, "k")), (None, None));
+        set_dir_in(&second, None).unwrap();
+        assert_eq!((keys_in(&dir, &used), keys_in(&dir, &unused)), (vec!["l".to_string()], vec![]));
+
+        // A file that cannot be cleared is not used.
+        let refuses = Arc::new(FakeDisk { fail_clears: true, ..Default::default() });
+        let shared = Mutex::new(Store { clear_first: true, ..Default::default() });
+        assert!(take_over(&shared, refuses, None).is_err() && lock(&shared).disk.is_none());
+        assert!(clear_all_in(&shared).is_err() && lock(&shared).clear_first);
+    }
+
+    /// What was taken out reaches a file whose areas cannot be read, and nothing else does.
+    #[test]
+    fn what_was_removed_reaches_a_file_that_cannot_be_read() {
+        let sites = ["a", "b"].map(|name| p(&format!("https://{name}.test"), &format!("https://{name}.test")));
+        let shared = Mutex::new(Store { replacing: true, ..Default::default() });
+        set_in(&shared, &sites[0], "l", "1");
+        op(&shared, Area::Local, &sites[0], "remove", Some("k"), None);
+        let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
+        take_over(&shared, file.clone(), None).unwrap();
+        assert_eq!(*file.changes.lock().unwrap(), ["remove k"]);
+
+        let shared = Mutex::new(Store { replacing: true, ..Default::default() });
+        op(&shared, Area::Local, &sites[1], "clear", None, None);
+        set_in(&shared, &sites[1], "l", "1");
+        let file = Arc::new(FakeDisk { fail_reads: true, ..Default::default() });
+        take_over(&shared, file.clone(), None).unwrap();
+        assert_eq!(*file.changes.lock().unwrap(), ["clear", "set l=1"], "a cleared area needs no reading");
+    }
+
+    /// A key taken out while the file is being closed is taken out of it when it is opened again.
+    #[test]
+    fn what_is_removed_during_a_close_stays_removed() {
+        let dir = TempProfile::new("closing");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let shared = Mutex::new(Store::default());
+        set_dir_in(&shared, Some(&dir.0)).unwrap();
+        ["k", "l"].iter().for_each(|key| set_in(&shared, &site, key, "saved"));
+        // Without the end of `set_dir_in`: as it is while the file closes.
+        replace_file(&shared, None).unwrap();
+        op(&shared, Area::Local, &site, "remove", Some("k"), None);
+        set_dir_in(&shared, None).unwrap();
+        set_dir_in(&shared, Some(&dir.0)).unwrap();
+        assert_eq!(get_in(&shared, &site, "k"), None);
+        set_dir_in(&shared, None).unwrap();
+        assert_eq!(keys_in(&dir, &site), ["l"]);
+    }
+
     /// "Clear browsing data" while the file is being taken over clears that file, and its answer waits for it.
     #[test]
     fn a_clear_of_all_site_data_during_a_takeover_clears_the_file() {
@@ -1262,7 +1346,8 @@ mod tests {
             let second = second.clone();
             std::thread::spawn(move || clear_all_in(&second))
         };
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The store, the taker and the clearer, which waits for its turn.
+        until(|| Arc::strong_count(&lock(&second).turn) == 3);
         set_dir_in(&first, None).unwrap();
         taker.join().unwrap().expect("taken over within the wait");
         clearer.join().unwrap().expect("cleared");
