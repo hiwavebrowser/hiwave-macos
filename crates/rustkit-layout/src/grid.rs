@@ -4671,6 +4671,16 @@ fn max_content_contribution_width(child: &LayoutBox) -> f32 {
     estimate_max_content_width(child).min(length_max_width_border_box(child))
 }
 
+/// As [`max_content_contribution_width`], the min-content width: between a `min-width` and a
+/// `max-width` that are lengths. Neither applies to an inline box.
+fn min_content_contribution_width(child: &LayoutBox) -> f32 {
+    let content = estimate_min_content_width(child);
+    if matches!(child.box_type, BoxType::Inline) && child.style.display == Display::Inline {
+        return content;
+    }
+    content.min(length_max_width_border_box(child)).max(length_min_width_border_box(child).unwrap_or(0.0))
+}
+
 /// The border-box width a `max-width` that is a length holds a box to, never below its
 /// `min-width`; infinite without one, and for a percentage, which counts as `none` here
 /// (css-sizing-3 §5.2.1).
@@ -4932,7 +4942,7 @@ fn min_content_width_container(layout_box: &LayoutBox, style: &ComputedStyle, pa
                     continue;
                 }
             }
-            sum += estimate_min_content_width(child) + horizontal_margins(&child.style);
+            sum += min_content_contribution_width(child) + horizontal_margins(&child.style);
             item_count += 1;
         }
         // Floored at the container's own `min-width`, as the max-content
@@ -4982,9 +4992,15 @@ fn min_content_width_container(layout_box: &LayoutBox, style: &ComputedStyle, pa
             }
             continue;
         }
+        // A forced break ends the run: the lines are beside nothing of each other.
+        if matches!(child.box_type, BoxType::LineBreak) {
+            max_contribution = max_contribution.max(std::mem::take(&mut inline_run));
+            (run_has_content, pending_space) = (false, 0.0);
+            continue;
+        }
         let inline_level =
             child.style.display.is_inline_level() || matches!(child.box_type, BoxType::Text(_));
-        let outer = estimate_min_content_width(child) + horizontal_margins(&child.style);
+        let outer = min_content_contribution_width(child) + horizontal_margins(&child.style);
         if inline_level && nowrap {
             inline_run += pending_space + outer;
             pending_space = 0.0;
