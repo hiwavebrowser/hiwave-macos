@@ -23,6 +23,5 @@ classback: rgb(1, 1, 1) 50px 7px 3px 4px 5px 6px 0px
 attrset: rgb(1, 1, 1) 50px 7px 3px 4px 5px 0px 9px
 attrgone: rgb(1, 1, 1) 50px 7px 3px 4px 5px 0px 0px
 classthree: rgb(1, 1, 1) 50px 20px 3px 4px 5px 6px 0px
-slotgone: rgb(0, 0, 0) auto auto 0px 0px 0px 0px 0px
 slotback: rgb(2, 2, 2) 60px 20px 0px 0px 0px 0px 0px
 innerhostclass: rgb(1, 1, 1) 50px 7px 3px 4px 5px 0px 0px

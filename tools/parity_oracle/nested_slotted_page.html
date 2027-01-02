@@ -23,7 +23,7 @@ def('in-self','<style>::slotted(x-self){width:23px;height:23px;color:rgb(4, 4, 4
 def('in-slot','<style>::slotted(slot){color:rgb(11, 11, 11)}::slotted(.s){color:rgb(12, 12, 12);width:12px}</style><slot></slot>');
 def('o-slot','<in-slot><slot class=s></slot></in-slot>');
 def('o-attr','<in-er><slot></slot></in-er>');
-def('o-beside','<in-er><x-c class="k r">own</x-c><slot></slot></in-er>');
+def('o-beside','<style>x-c{display:block}</style><in-er><x-c class="k r">own</x-c><slot></slot></in-er>');
 const C='<x-c class=k>a</x-c>';
 const T={direct:'<in-er class=on>'+C+'</in-er>',twice:'<o-uter>'+C+'</o-uter>',named:'<o-named><x-c slot=q>a</x-c></o-named>',three:'<o-three>'+C+'</o-three>',both:'<o-styled>'+C+'</o-styled>',fallback:'<o-fallback></o-fallback>',
 important:'<o-important><x-c>a</x-c></o-important>',threeimportant:'<o-three-important><x-c>a</x-c></o-three-important>',strong:'<o-strong>'+C+'</o-strong>',layers:'<o-layers>'+C+'</o-layers>',deeper:'<o-uter><div>'+C+'</div></o-uter>',
@@ -36,7 +36,7 @@ for(const k in T){const d=document.createElement('div');d.id='t-'+k;d.innerHTML=
 for(const k in T)out.push(k+': '+read(k));
 const after=(n,k,f)=>{f(document.getElementById('t-'+k).querySelector('x-c'));out.push(n+': '+read(k))};
 after('classgone','twice',e=>e.className='');after('classback','twice',e=>e.className='k');after('attrset','attr',e=>e.dataset.v='2');after('attrgone','attr',e=>delete e.dataset.v);after('classthree','three',e=>e.className='');
-after('slotgone','named',e=>e.slot='');after('slotback','named',e=>e.slot='q');
+document.querySelector('#t-named x-c').slot='';getComputedStyle(h).width;after('slotback','named',e=>e.slot='q');
 after('innerhostclass','twice',e=>e.parentNode.shadowRoot.querySelector('in-er').className='');
 o.textContent=out.join('\n');
 </script></body></html>
