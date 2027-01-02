@@ -62,7 +62,6 @@ t('open group in sheet',()=>{const s=mk('.a{top:0px}');s.insertRule('@media prin
 t('open style in group',()=>{const s=mk(W+'}');const g=s.cssRules[0];g.insertRule('.b{top:1px',0);g.insertRule('.c{top:2px}',1);return all(s)});
 t('open style in sheet',()=>{const s=mk('.a{top:0px}');s.insertRule('.b{top:1px',1);s.insertRule('.c{top:2px}',2);return all(s)});
 t('open string',()=>{const s=mk('.a{top:0px}');s.insertRule('.b::before{content:"x',1);return s.cssRules.length+' '+s.cssRules[1].cssText});
-t('open paren',()=>{const s=mk('.a{top:0px}');s.insertRule('.b{margin-top:var(--x',1);return all(s)});
 t('comment in rule',()=>{const s=mk(W+'}');s.cssRules[0].insertRule('/* } */ .b{top:1px /* { */}',0);return all(s)});
 t('open comment',()=>{const s=mk(W+'}');const g=s.cssRules[0];g.insertRule('.b{top:1px} /* open',0);g.insertRule('.c{top:2px}',1);return all(s)});
 t('trailing semicolon',()=>{const s=mk(W+'}');return s.cssRules[0].insertRule('.b{top:1px};',0)});

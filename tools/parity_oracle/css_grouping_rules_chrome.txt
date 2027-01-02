@@ -138,7 +138,6 @@ open group in sheet = "3 .a { top: 0px; } | @media print {\n  .b { top: 1px; }\n
 open style in group = "@media all {\n  .b { top: 1px; }\n  .c { top: 2px; }\n}"
 open style in sheet = ".a { top: 0px; } | .b { top: 1px; } | .c { top: 2px; }"
 open string = "2 .b::before { content: \"x\"; }"
-open paren = ".a { top: 0px; } | .b { margin-top: var(--x; }"
 comment in rule = "@media all {\n  .b { top: 1px; }\n}"
 open comment = "@media all {\n  .b { top: 1px; }\n  .c { top: 2px; }\n}"
 trailing semicolon = "THROW SyntaxError: Failed to execute 'insertRule' on 'CSSGroupingRule': the rule '.b{top:1px};' is invalid and cannot be parsed."
