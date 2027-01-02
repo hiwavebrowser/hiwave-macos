@@ -91,9 +91,11 @@ struct HostEntry {
 struct SlotEntry {
     /// The host whose children this slot's assigned nodes are.
     host: usize,
-    /// The `::slotted` rules of the slot's tree whose slot part matched the
-    /// slot.
-    rules: Vec<(Rc<TreeStyle>, usize)>,
+    /// The `::slotted` rules whose slot part matched the slot, each with its
+    /// tree's rank ([`ExtraRule::rank`]). A slot that is assigned to another
+    /// slot hands its nodes on to it (CSS Scoping 1 §3.2: assigned after
+    /// flattening), so that one's rules are here too.
+    rules: Vec<(Rc<TreeStyle>, usize, usize)>,
 }
 
 struct BuildState {
@@ -236,9 +238,16 @@ pub(crate) struct ExtraRule {
     tree: Rc<TreeStyle>,
     host: bool,
     index: usize,
+    /// How far out the rule's tree is, for the order of contexts (CSS Cascade 4 §6.1): 0 is the
+    /// element's own shadow tree, then the trees of the slots it is in, the innermost first.
+    rank: usize,
 }
 
 impl ExtraRule {
+    pub(crate) fn rank(&self) -> usize {
+        self.rank
+    }
+
     fn scoped(&self) -> &ScopedRule {
         match self.host {
             true => &self.tree.host_rules[self.index],
@@ -1029,8 +1038,15 @@ impl SlotScope {
                 .find(|e| e.host == host.id.raw())
                 .map(|e| (e.light_chain.clone(), e.outer.clone()))
         })?;
-        let rules = match current_tree() {
-            Some(tree) => (0..tree.slotted_rules.len())
+        // The rules of the slot that this one is assigned to, if it is.
+        let parent = slot.parent().map(|p| p.id.raw());
+        let mut rules = SLOTS.with(|s| match s.borrow().last() {
+            Some(outer) if Some(outer.host) == parent => outer.rules.clone(),
+            _ => Vec::new(),
+        });
+        let rank = rules.iter().map(|r| r.2).max().unwrap_or(0) + 1;
+        if let Some(tree) = current_tree() {
+            let own = (0..tree.slotted_rules.len())
                 .filter(|&i| {
                     SelectorMatcher.selector_matches(
                         &tree.slotted_rules[i].target,
@@ -1041,10 +1057,9 @@ impl SlotScope {
                         sib,
                     )
                 })
-                .map(|i| (tree.clone(), i))
-                .collect(),
-            None => Vec::new(),
-        };
+                .map(|i| (tree.clone(), i, rank));
+            rules.extend(own);
+        }
         SLOTS.with(|s| s.borrow_mut().push(SlotEntry { host: host.id.raw(), rules }));
         push_tree(outer.clone());
         Some(SlotScope { chain, outer })
@@ -1094,20 +1109,21 @@ impl OwnRules {
                         .as_deref()
                         .is_none_or(|ctx| host_matches(ctx, true, tag, attributes, ancestors, sib));
                 if matched {
-                    extras.push(ExtraRule { tree: tree.clone(), host: true, index });
+                    extras.push(ExtraRule { tree: tree.clone(), host: true, index, rank: 0 });
                 }
             }
         }
         let parent = node.parent().map(|p| p.id.raw());
         SLOTS.with(|s| {
             let s = s.borrow();
-            let Some(slot) = s.last().filter(|e| Some(e.host) == parent) else {
+            // A slot is not among the nodes of the slot it is assigned to: its own are.
+            let Some(slot) = s.last().filter(|e| Some(e.host) == parent && !node.is_slot()) else {
                 return;
             };
-            for (tree, index) in &slot.rules {
+            for (tree, index, rank) in &slot.rules {
                 let arg = tree.slotted_rules[*index].arg.as_deref().unwrap_or("*");
                 if SelectorMatcher.selector_matches(arg, tag, attributes, &[], &[], sib) {
-                    extras.push(ExtraRule { tree: tree.clone(), host: false, index: *index });
+                    extras.push(ExtraRule { tree: tree.clone(), host: false, index: *index, rank: *rank });
                 }
             }
         });

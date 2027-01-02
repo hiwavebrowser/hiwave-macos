@@ -1556,8 +1556,16 @@ impl DirtySet {
         }
         // The host side: a host's own tree (`:host(x)`), the tree it is slotted into (`::slotted(x)`).
         if let (MutationKind::Attribute | MutationKind::FormValue, Some(name)) = (record.kind, attr.as_deref()) {
-            let reached = [node.shadow_root(), node.parent().and_then(|p| p.shadow_root())];
-            for root in reached.into_iter().flatten() {
+            let mut reached: Vec<Rc<Node>> = node.shadow_root().into_iter().collect();
+            // And each tree further in that its slot is slotted into.
+            let mut slotted = Some(node.clone());
+            while let Some(n) = slotted.take() {
+                if let Some(root) = n.parent().and_then(|p| p.shadow_root()) {
+                    reached.push(root);
+                    slotted = n.assigned_slot();
+                }
+            }
+            for root in reached {
                 // SHADOW-UNMET-TREES: a tree no build has met styles nothing: its host was never
                 // styled, and what is slotted into it is drawn only through it.
                 if trees.unmet(&root) {
