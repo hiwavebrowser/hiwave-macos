@@ -214,6 +214,16 @@
    "name": "image-max",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}</style></head><body><div id=r><div id=s><div id=f><img id=p width=200 height=10 style=\"max-width:50px\"></div></div><div id=after style=\"flex:1\">x</div></div></body></html>",
    "chrome_boxes": "r:0:0:400:20 s:0:0:50:20 f:0:0:50:20 p:0:5:50:10 after:50:0:350:20"
+  },
+  {
+   "name": "pseudo-inline-min-of-a-word",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"x \";min-width:90px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:18:40 p:0:0:18:40 after:18:0:382:40"
+  },
+  {
+   "name": "pseudo-inline-max-of-a-word",
+   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}p{margin:0}#r{display:flex;width:400px}#s{flex:0 0 1px}.q::before{content:\"xxxxxxxx \";max-width:10px}</style></head><body><div id=r><div id=s><p id=p class=q>ab</p></div><div id=after style=\"flex:1\">x</div></div></body></html>",
+   "chrome_boxes": "r:0:0:400:40 s:0:0:64:40 p:0:0:64:40 after:64:0:336:40"
   }
  ],
  "chrome": "148.0.7778.216"

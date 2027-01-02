@@ -19,7 +19,19 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 /// Shapes that do not match Chrome yet, each with its reason. A shape listed
 /// here that starts to match fails the test, so the list cannot go stale.
 #[cfg(target_os = "macos")]
-const GAPS: &[&str] = &[];
+const GAPS: &[&str] = &[
+    // The widths are right. An inline-block made for a pseudo-element stands on the line's bottom, not on its text's
+    // baseline: the line is 4 px taller.
+    "pseudo-inline-block-min",
+    "pseudo-inline-block-min-nowrap",
+    "pseudo-inline-block-max",
+    "pseudo-only",
+    // The width is right. An inline-block around a table stands on the table's text, in Chrome on its bottom.
+    "table-max-in-inline-block",
+    // The bounds do not count, as in Chrome. A word that goes on from one inline box to the next is measured as two.
+    "pseudo-inline-min",
+    "pseudo-inline-max",
+];
 
 /// On macOS, where the recorded font is: the widths are those of texts.
 #[test]
