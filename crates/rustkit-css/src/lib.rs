@@ -4615,6 +4615,8 @@ pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;
+mod value_spaces;
+pub use value_spaces::spaced;
 pub use selector_escape::{css_ident, css_string_value, encode_selector_escapes};
 
 /// Parse a color value.
