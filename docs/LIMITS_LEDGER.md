@@ -62,10 +62,10 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | CSSOM | The engine does not apply adoptedStyleSheets or constructed sheets. | #492 | Feed constructed and adopted sheets into the engine cascade. | yes |
 | CSSOM | A sheet's disabled flag is recorded but not honoured by the engine. | #492 | Honour sheet disabled in the cascade. | yes |
 | CSSOM | A link element's sheet has no rules because the bindings never see the fetched text. | #492 | Pass fetched stylesheet text to the bindings. | yes |
-| CSSOM | At-rules are generic CSSRule objects with no subclasses, no nested cssRules and no insertRule into them. | #492 | CSSMediaRule and other grouping-rule subclasses. | yes |
+| CSSOM | At-rules are generic CSSRule objects with no subclasses, no nested cssRules and no insertRule into them. | #492 | Partly retired: `@media`, `@supports`, `@container`, `@layer`, `@scope` and `@starting-style` have their classes, `cssRules`, `insertRule` and `deleteRule`. Left: `@font-face`, `@keyframes`, `@page`, `@property` and `@counter-style` are still generic. | yes |
 | CSSOM | Editing any rule rewrites the style element's whole text and comments between rules are lost. | #492 | Preserve comments on rule rewrites. | yes |
 | CSSOM | CSS.supports checks values only for display and position; any balanced value is accepted for other properties. | #492 | Per-property value validation in CSS.supports. | yes |
-| CSSOM | sheet.media is a plain object, not a live MediaList. | #492 | A live MediaList. | yes |
+| CSSOM | sheet.media is a plain object, not a live MediaList. | #492 | Partly retired: it is a MediaList. Left: a write to the list of a `<style>` or `<link>` sheet is ignored. | yes |
 | CSSOM | link rel=stylesheet reflection, getComputedStyle, matchMedia evaluation and DOMMatrix remain missing. | #492 | Partly retired: getComputedStyle by #501, DOMMatrix by #513. `matchMedia` evaluation retired by #818 (window.matchMedia shares the `@media` evaluator; `change` after a resize). Still open in the 2026-10-05 census: `link` `.sheet`. | yes |
 | CSSOM | getComputedStyle is not provided by this slice. | #494 | Retired by #501 (getComputedStyle reads the cascade). | yes |
 | CSSOM | getComputedStyle values come from the last layout plus inline overrides, so a class-toggled rule change shows only after the next layout. | #501 | Slice 1b (layout on a dirty read). | yes |
