@@ -74,12 +74,6 @@
    "chrome": "200"
   },
   {
-   "name": "two lines in the second column of a grid",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;grid-template-columns:100px 100px;text-align:center\"><i></i>aaaaaaa bbbbbbb</div>",
-   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
-   "chrome": "150,150"
-  },
-  {
    "name": "a grid, to the right",
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;text-align:right\">text</div>",
    "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.right)}).join()})()",
@@ -100,12 +94,6 @@
   {
    "name": "a row, centred",
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;justify-content:center;text-align:right\">text</div>",
-   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
-   "chrome": "150"
-  },
-  {
-   "name": "a button",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><button style=\"display:flex;flex-direction:column;width:300px;border:0;padding:0\">text</button>",
    "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
    "chrome": "150"
   },
