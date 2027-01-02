@@ -1,0 +1,16 @@
+{
+ "chrome": "148.0.7778.216",
+ "requests_before_the_probe": [
+  "/ahem.ttf",
+  "/missing2.ttf"
+ ],
+ "requests": [
+  "/ahem.ttf",
+  "/missing2.ttf"
+ ],
+ "log": [
+  "load: resolved 1 loaded width=100",
+  "load broken: rejected NetworkError",
+  "ready: set=loaded web=loaded width=100"
+ ]
+}

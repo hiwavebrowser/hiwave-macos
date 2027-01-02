@@ -555,6 +555,9 @@ mod error_page_script_tests;
 #[path = "tests/resource_url_log_tests.rs"]
 mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/font_face_set_tests.rs"]
+mod font_face_set_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/font_face_src_tests.rs"]
 mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
