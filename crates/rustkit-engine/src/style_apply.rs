@@ -35,7 +35,7 @@ impl layout_ctx::LayoutCtx {
         value: &str,
         inherited_weight: rustkit_css::FontWeight,
     ) {
-        let value = value.trim();
+        let value = &*rustkit_css::spaced(value.trim());
 
         // Logical properties (css-logical-1) had no arms, so Tailwind's
         // `ms-*`/`px-*`/`start-*` utilities and `margin-inline: auto`

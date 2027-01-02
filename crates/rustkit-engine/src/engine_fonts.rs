@@ -148,7 +148,7 @@ pub(crate) enum FontSource {
 /// font file the way wptserve would have served it.
 pub(crate) fn resolve_font_source(base: Option<&Url>, src: &str) -> FontSource {
     let src = src.trim();
-    if src.len() >= 5 && src[..5].eq_ignore_ascii_case("data:") {
+    if src.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
         return match decode_data_url(src) {
             Some(bytes) => FontSource::Data(bytes),
             None => FontSource::Blocked("undecodable data: URI"),

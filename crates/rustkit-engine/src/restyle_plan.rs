@@ -230,17 +230,61 @@ pub(crate) fn check_frame_over(
     if changes.iter().any(|c| Some(c.node) == root || Some(c.node) == body) {
         return Err("the root element or body animates".into());
     }
-    let mut found = std::collections::HashSet::new();
+    let mut found = FrameBoxes::default();
     check_animation_frame(layout, by_node, &mut found)?;
     // An element without a box (`display: contents`) passes its colour to
-    // boxes this frame does not know.
+    // boxes this frame does not know. So does an inline that is split around
+    // a block: that one's box stands beside the inline's.
+    if a_split_inline_is_among(layout, document, &found.coloured_inlines) {
+        return Err("an inline split around a block changes colour".into());
+    }
     for change in changes {
         let colour = change.props.iter().any(|(i, _, _)| animations::prop_name(*i) == "color");
-        if colour && !found.contains(&change.node) {
+        if colour && !found.nodes.contains(&change.node) {
             return Err("an element without a box changes colour".into());
         }
     }
     Ok(())
+}
+
+/// What [`check_animation_frame`] met of the elements that change.
+#[derive(Default)]
+pub(crate) struct FrameBoxes {
+    nodes: HashSet<usize>,
+    /// The inlines among them whose colour changes, a split one once for each of its pieces.
+    coloured_inlines: Vec<usize>,
+}
+
+/// Whether a box of an element in one of `inlines` stands outside that inline's box. One walk over the tree for all of
+/// them, and none where they hold no elements, as most links do.
+fn a_split_inline_is_among(layout: &LayoutBox, document: &Document, inlines: &[usize]) -> bool {
+    type Holders = rustkit_layout::hashers::FxHashMap<usize, usize>;
+    fn strays(b: &LayoutBox, holders: &Holders, inlines: &HashSet<usize>, open: &mut Vec<usize>) -> bool {
+        #[cfg(test)]
+        BOX_LOOKUP_VISITS.with(|c| c.set(c.get() + 1));
+        if b.node_id.and_then(|raw| holders.get(&raw)).is_some_and(|inline| !open.contains(inline)) {
+            return true;
+        }
+        let opens = b.node_id.filter(|raw| inlines.contains(raw));
+        open.extend(opens);
+        let found = b.children.iter().any(|child| strays(child, holders, inlines, open));
+        if opens.is_some() {
+            open.pop();
+        }
+        found
+    }
+    let inlines: HashSet<usize> = inlines.iter().copied().collect();
+    let mut holders = Holders::default();
+    for inline in &inlines {
+        let mut under: Vec<Rc<Node>> = document.get_node(rustkit_dom::NodeId::new(*inline)).into_iter().collect();
+        while let Some(node) = under.pop() {
+            for child in node.flat_children().into_iter().filter(|child| child.is_element()) {
+                holders.insert(child.id.raw(), *inline);
+                under.push(child);
+            }
+        }
+    }
+    !holders.is_empty() && strays(layout, &holders, &inlines, &mut Vec::new())
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
@@ -464,10 +508,10 @@ pub(crate) fn forced_read_probe(
 pub(crate) fn check_animation_frame(
     b: &LayoutBox,
     changes: &HashMap<usize, &layout_ctx::FrameChange>,
-    found: &mut std::collections::HashSet<usize>,
+    found: &mut FrameBoxes,
 ) -> Result<(), String> {
     if let Some(change) = animation_key_of(b).and_then(|key| changes.get(&key)) {
-        found.insert(change.node);
+        found.nodes.insert(change.node);
         // `color` has its own check below: it inherits by itself.
         let mut moved = change.settled.map_or(0, |_| animations::prop_mask("opacity"));
         for (index, _, _) in &change.props {
@@ -497,6 +541,9 @@ pub(crate) fn check_animation_frame(
                 }
                 "color" => {
                     let animations::AnimValue::Color(old) = was else { continue };
+                    if matches!(b.box_type, BoxType::Inline) {
+                        found.coloured_inlines.push(change.node);
+                    }
                     if let Some(why) = inherits_colour_elsewhere(b, change.node, old) {
                         return Err(why);
                     }
