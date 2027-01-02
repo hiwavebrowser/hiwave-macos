@@ -2345,6 +2345,7 @@ fn layout_grid_container_in(
     if lends_rows {
         SUBGRID_ROW_REPORT.with(|r| *r.borrow_mut() = Some((address, pass.row_needs)));
     }
+    container.align_text_items();
 }
 
 thread_local! {

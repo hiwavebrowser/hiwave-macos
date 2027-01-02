@@ -1148,6 +1148,30 @@ impl LayoutBox {
         }
     }
 
+    /// A text among the items of a flex or grid container is an item as it is, with no block around it (css-flexbox-1 §4):
+    /// its lines are aligned in the width the item was given.
+    pub(crate) fn align_text_items(&mut self) {
+        for c in self.children.iter_mut().filter(|c| matches!(c.box_type, BoxType::Text(_))) {
+            let share = match c.style.text_align {
+                TextAlign::Right | TextAlign::End => 1.0,
+                TextAlign::Center => 0.5,
+                TextAlign::Start | TextAlign::Left | TextAlign::Justify => continue,
+            };
+            let width = c.dimensions.content.width;
+            if let Some(lines) = c.text_lines.as_mut().map(std::sync::Arc::make_mut) {
+                for line in lines {
+                    line.x_offset = (width - line.width).max(0.0) * share;
+                }
+                continue;
+            }
+            let slack = width - c.text_single_line_width();
+            if slack > 0.01 {
+                c.dimensions.content.x += slack * share;
+                c.dimensions.content.width -= slack;
+            }
+        }
+    }
+
     /// Apply text-align offset to inline children on a line.
     ///
     /// IFC Slice A: this is the SOLE owner of horizontal alignment. Leaves
