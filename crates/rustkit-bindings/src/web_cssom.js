@@ -73,7 +73,7 @@
             if (q) { if (c === q) q = null; continue; }
             if (c === '"' || c === "'") q = c;
             else if (c === '(' || c === '[' || c === '{') depth++;
-            else if (c === ')' || c === ']' || c === '}') depth--;
+            else if ((c === ')' || c === ']' || c === '}') && depth > 0) depth--;
             else if (c === sep && depth === 0) { parts.push(s.slice(start, i)); start = i + 1; }
         }
         parts.push(s.slice(start));
@@ -101,8 +101,10 @@
             rest = (i > s.length ? rest + '\\' : rest) + (q || '') + open.reverse().join('');
             rules.push(open.length || left[0] !== '@' ? rest : rest + ';');
         }
-        rules = rules.map(function (r) { return r.trim(); }).filter(function (r) { return r && (all || r !== ';'); });
-        rules.open = !!left || (s !== css && css.lastIndexOf('/*') > css.lastIndexOf('*/'));
+        rules = rules.map(function (r) { return r.trim(); });
+        var lone = rules[rules.length - 1] === ';';   // what follows it is read as one rule with it
+        rules = rules.filter(function (r) { return r && (all || r !== ';'); });
+        rules.open = !!left || lone || (s !== css && css.lastIndexOf('/*') > css.lastIndexOf('*/'));
         return rules;
     }
     // A style rule's block: the text of its own declarations, and the rest from its first nested rule on.
@@ -115,7 +117,7 @@
             if (c === '"' || c === "'") q = c;
             else if (c === '{' && depth === 0 && !/^\s*--[^:{]*:/.test(text.slice(start, i))) return [text.slice(0, start), text.slice(start)];
             else if (c === '(' || c === '[' || c === '{') depth++;
-            else if (c === ')' || c === ']' || c === '}') depth--;
+            else if ((c === ')' || c === ']' || c === '}') && depth > 0) depth--;
             else if (c === ';' && depth === 0) start = i + 1;
         }
         return [text, ''];
@@ -364,7 +366,7 @@
         'starting-style': iface('CSSStartingStyleRule', null, CSSGroupingRule)
     }, null);
     // Where the bracket at or after `from` is, or ends: `find` is '{' for a block's start, null for the end of the
-    // bracket open at `from`. -1 when there is none.
+    // bracket open at `from`. -1 when there is none. A closer that closes nothing is passed by.
     function bracket(s, from, find) {
         var depth = 0, q = null;
         for (var i = from; i < s.length; i++) {
@@ -374,7 +376,7 @@
             if (c === '"' || c === "'") q = c;
             else if (c === find && depth === 0) return i;
             else if (c === '(' || c === '[' || c === '{') depth++;
-            else if ((c === ')' || c === ']' || c === '}') && --depth === 0 && !find) return i;
+            else if ((c === ')' || c === ']' || c === '}') && depth > 0 && --depth === 0 && !find) return i;
         }
         return -1;
     }
@@ -383,9 +385,9 @@
         if (r._rules) return r;
         var src = r._src, start = bracket(src, 0, '{');
         r._name = /^@([-\w]+)/.exec(src)[1].toLowerCase();
-        r._prelude = src.slice(r._name.length + 1, start).trim();
+        r._prelude = src.slice(r._name.length + 1, start < 0 ? src.length : start).trim();
         r._rules = [];
-        splitRules(src.slice(start + 1, -1)).forEach(function (raw) {
+        splitRules(start < 0 ? '' : src.slice(start + 1, -1)).forEach(function (raw) {
             var inner = parseRule(raw, null, r);
             if (inner && !/^@(import|charset|namespace)\b/i.test(raw)) r._rules.push(inner);
         });
