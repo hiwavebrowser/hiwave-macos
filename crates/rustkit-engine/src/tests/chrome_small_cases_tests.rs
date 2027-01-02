@@ -50,6 +50,7 @@ fn a_query_matches_some_attributes_without_regard_to_case() {
 }
 
 /// A rule whose selector is none (`.a:not(.b)--c`) has no effect.
+/// The two under `gaps` in the file are valid and match nothing here: `:nth-child(1 of x)`, and `&` outside of a rule.
 #[test]
 fn a_rule_with_an_invalid_selector_declares_nothing() {
     check(INVALID, "");

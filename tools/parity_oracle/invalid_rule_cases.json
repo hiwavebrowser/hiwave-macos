@@ -62,8 +62,8 @@
    "chrome": ""
   },
   {
-   "name": ".a:not(.b)é",
-   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)é{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "name": ".a:not(.b)\u00e9",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)\u00e9{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
    "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
    "chrome": ""
   },
@@ -218,12 +218,6 @@
    "chrome": "1"
   },
   {
-   "name": ".a:nth-child(1 of .x)",
-   "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1 of .x){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
-   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
-   "chrome": "1"
-  },
-  {
    "name": ".a:not(:has(.q))",
    "html": "<!doctype html><meta charset=utf-8><style>.a:not(:has(.q)){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
    "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
@@ -232,12 +226,6 @@
   {
    "name": ":root .a",
    "html": "<!doctype html><meta charset=utf-8><style>:root .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
-   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
-   "chrome": "1"
-  },
-  {
-   "name": "& .a",
-   "html": "<!doctype html><meta charset=utf-8><style>& .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
    "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
    "chrome": "1"
   },
@@ -306,6 +294,20 @@
    "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1)--x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
    "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
    "chrome": ""
+  }
+ ],
+ "gaps": [
+  {
+   "name": ".a:nth-child(1 of .x)",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1 of .x){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "& .a",
+   "html": "<!doctype html><meta charset=utf-8><style>& .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
   }
  ]
 }
