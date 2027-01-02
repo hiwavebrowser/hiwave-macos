@@ -4626,9 +4626,11 @@ impl TopLevelSite {
 
 /// Identity of a cached font face WITHIN a partition.
 ///
-/// Face identity is the full (family, weight, style, stretch, src) tuple, not
+/// Face identity is the full (family, weight, style, stretch, sources) tuple, not
 /// just the family: one family routinely ships as many files, and keying on
-/// family alone would serve the regular weight where bold was asked for.
+/// family alone would serve the regular weight where bold was asked for. The
+/// sources are the whole list a rule may be loaded from, since the font a face
+/// ends with can be that of any of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FontCacheKey {
     pub partition: TopLevelSite,
@@ -4643,6 +4645,8 @@ pub struct FontCacheKey {
     pub style: String,
     pub stretch: String,
     pub src: String,
+    /// The sources tried after `src`, in order ([`with_sources`](Self::with_sources)).
+    pub more_src: Vec<String>,
     /// The rule's `unicode-range` as written: two rules for one file with
     /// different ranges are two faces (WEBFONT-UNICODE-RANGE).
     pub unicode_range: String,
@@ -4660,8 +4664,20 @@ impl FontCacheKey {
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
+            more_src: Vec::new(),
             unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
+    }
+
+    /// The key of a face that loads from `sources`: the addresses a rule's list comes to, each as it is
+    /// fetched (made absolute), in the rule's order. An empty list leaves the key as it was.
+    pub fn with_sources(mut self, sources: Vec<String>) -> Self {
+        let mut sources = sources.into_iter();
+        if let Some(first) = sources.next() {
+            self.src = first;
+            self.more_src = sources.collect();
+        }
+        self
     }
 
     /// The face as text is matched to it, without its bytes.
@@ -5572,6 +5588,23 @@ mod tests {
         assert_eq!(loader.pending_count(), 1);
         assert_eq!(loader.take_pending().len(), 1);
         assert_eq!(loader.pending_count(), 0, "take_pending drains the queue");
+    }
+
+    /// A face's key is its whole list of sources: lists alike up to a point are different faces.
+    #[test]
+    fn a_key_with_other_later_sources_is_another_face() {
+        let site = TopLevelSite::from_host("a.test");
+        let key = |list: &[&str]| {
+            FontCacheKey::new(site.clone(), &face("T", "/written.ttf")).with_sources(list.iter().map(|s| s.to_string()).collect())
+        };
+        assert_eq!(key(&["http://a.test/a.bin", "http://a.test/one.woff2"]), key(&["http://a.test/a.bin", "http://a.test/one.woff2"]));
+        assert_ne!(key(&["http://a.test/a.bin", "http://a.test/one.woff2"]), key(&["http://a.test/a.bin", "http://a.test/two.woff2"]));
+        assert_ne!(key(&["http://a.test/a.bin", "http://a.test/one.woff2"]), key(&["http://a.test/a.bin"]));
+        assert_ne!(key(&["http://a.test/x/f.ttf"]), key(&["http://a.test/y/f.ttf"]));
+        assert_ne!(key(&["http://a.test/a", "http://a.test/b"]), key(&["http://a.test/b", "http://a.test/a"]), "the order is part of it");
+        // No list: the key of the rule as written.
+        assert_eq!(key(&[]), FontCacheKey::new(site.clone(), &face("T", "/written.ttf")));
+        assert_eq!(key(&["/written.ttf"]), FontCacheKey::new(site.clone(), &face("T", "/written.ttf")));
     }
 
     #[test]

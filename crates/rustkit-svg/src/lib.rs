@@ -550,8 +550,8 @@ impl Default for Transform2D {
 fn parse_transform_function(s: &str) -> Option<(Transform2D, &str)> {
     // Find function name
     let open = s.find('(')?;
-    let close = s.find(')')?;
-    
+    let close = open + s[open..].find(')')?;
+
     let name = s[..open].trim();
     let args: Vec<f32> = s[open + 1..close]
         .split(|c: char| c == ',' || c.is_whitespace())

@@ -50,7 +50,7 @@ SUITES = [  # name, cargo args, timeout s
     ("css", "test -p rustkit-css", 1800),
     ("cssparser", "test -p rustkit-cssparser", 1800),
     ("text", "test -p rustkit-text", 1800),
-    ("svg", "test -p rustkit-svg --lib --test nesting_depth", 1800),
+    ("svg", "test -p rustkit-svg --lib --test nesting_depth --test transform_text", 1800),
     ("canvas", "test -p rustkit-canvas", 1800),
     ("renderer", "test -p rustkit-renderer", 1800),
     ("compositor", "test -p rustkit-compositor", 1800),
