@@ -5130,7 +5130,7 @@
                     const decayLevel = tab.decay_level || 0;
                     const lockedClass = tab.locked ? ' locked' : '';
                     return `
-                        <div class="workspace-tab ${tab.is_active ? 'active' : ''}${lockedClass}" data-tab-id="${tab.id}" data-workspace-id="${ws.id}" data-decay="${decayLevel}">
+                        <div class="workspace-tab ${tab.is_active ? 'active' : ''}${lockedClass}" data-tab-id="${escapeHtml(tab.id)}" data-workspace-id="${escapeHtml(ws.id)}" data-decay="${decayLevel}">
                             <span class="workspace-tab-decay-indicator"></span>
                             <span class="workspace-tab-title">${escapeHtml(getDisplayName(tab))}</span>
                             <button type="button" class="workspace-tab-lock-btn ${tab.locked ? 'locked' : ''}" data-locked="${tab.locked ? '1' : '0'}" title="${tab.locked ? 'Unlock tab' : 'Lock tab'}">
@@ -5141,8 +5141,8 @@
                 }).join('') || '<div class="workspace-tab-empty">No pages yet</div>';
 
                 return `
-                    <div class="workspace-entry" data-id="${ws.id}">
-                        <div class="workspace-item ${ws.is_active && allowWorkspaceHighlight ? 'active' : ''}" data-id="${ws.id}" data-name="${escapeHtml(ws.name)}">
+                    <div class="workspace-entry" data-id="${escapeHtml(ws.id)}">
+                        <div class="workspace-item ${ws.is_active && allowWorkspaceHighlight ? 'active' : ''}" data-id="${escapeHtml(ws.id)}" data-name="${escapeHtml(ws.name)}">
                             <span class="workspace-icon">${escapeHtml(icon)}</span>
                             <span class="workspace-name">${escapeHtml(ws.name)}</span>
                             <span class="workspace-tab-count" title="${(ws.tab_count || 0)} page${(ws.tab_count || 0) === 1 ? '' : 's'}">${ws.tab_count || 0}</span>
@@ -5510,7 +5510,7 @@
                         : `${item.daysRemaining} days remaining`;
                 const tooltipWarning = item.daysRemaining <= 1 ? 'warning' : '';
                 return `
-                    <div class="shelf-item ${decayClass}" data-id="${item.id}" draggable="true">
+                    <div class="shelf-item ${decayClass}" data-id="${escapeHtml(item.id)}" draggable="true">
                         <div class="decay-tooltip ${tooltipWarning}">${tooltipText}</div>
                         <div class="shelf-item-header">
                             <div class="shelf-favicon"></div>

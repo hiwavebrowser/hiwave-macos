@@ -1,0 +1,26 @@
+# Chrome 148.0.7778.216
+plain = 7
+module type = 7
+no type = REJECT TypeError (not fetched)
+text/plain = REJECT TypeError (not fetched)
+charset type = 7
+utf8 = é✓
+bom = 1
+nested import fn = 8
+static import = 10
+bare in blob = REJECT TypeError
+absolute in blob = dep
+meta = true
+same twice = 1
+revoked after = 5
+revoked again = 5
+revoked before = REJECT TypeError (not fetched)
+unknown = REJECT TypeError (not fetched)
+syntax error = REJECT SyntaxError
+throws = REJECT RangeError
+data url = 3
+element = load a
+element revoked = load b
+element no type = error
+element data = load d
+element imports = load e

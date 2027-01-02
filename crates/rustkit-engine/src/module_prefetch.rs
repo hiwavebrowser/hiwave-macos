@@ -197,9 +197,9 @@ pub(crate) async fn walk(
     // run has asked for it yet.
     let fetch = |url: String| -> PrefetchedModule {
         let (policy, loader, document, inspector) = (policy.clone(), loader.clone(), document.clone(), inspector.clone());
-        let integrity = rules.integrity(&url);
+        let wanted = rustkit_js::WantedModule { integrity: rules.integrity(&url), url, blob: None };
         let task = tokio::spawn(async move {
-            fetch_module(&policy, &loader, &url, integrity.as_deref(), &document, deadline, &inspector).await
+            fetch_module(&policy, &loader, &wanted, &document, deadline, &inspector).await
         });
         prefetch.0.tasks.borrow_mut().push(task.abort_handle());
         async move {

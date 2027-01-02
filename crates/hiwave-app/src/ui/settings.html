@@ -1419,7 +1419,7 @@
                 const workspace = item.workspace;
                 const cellaredDate = new Date(item.cellared_at * 1000).toLocaleDateString();
                 return `
-                    <div class="cellar-item" data-id="${item.id}">
+                    <div class="cellar-item" data-id="${escapeHtml(item.id)}">
                         <div class="cellar-item-info">
                             <div class="cellar-item-title">${escapeHtml(title)}</div>
                             <div class="cellar-item-meta">
@@ -1559,7 +1559,7 @@
             }
 
             elements.credentialsList.innerHTML = vaultCredentials.map(cred => `
-                <div class="credential-item" data-id="${cred.id}" style="display: flex; align-items: center; padding: 0.5rem; border-bottom: 1px solid #1e293b; gap: 0.75rem;">
+                <div class="credential-item" data-id="${escapeHtml(cred.id)}" style="display: flex; align-items: center; padding: 0.5rem; border-bottom: 1px solid #1e293b; gap: 0.75rem;">
                     <div style="flex: 1; min-width: 0;">
                         <div style="font-size: 0.85rem; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(cred.url)}</div>
                         <div style="font-size: 0.75rem; color: #94a3b8;">${escapeHtml(cred.username)}</div>

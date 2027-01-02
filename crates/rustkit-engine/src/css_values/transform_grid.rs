@@ -943,14 +943,6 @@ pub(crate) fn is_grid_ident(value: &str) -> bool {
         && !matches!(value, "auto" | "span" | "-")
 }
 
-/// A grid line `<integer>` written as `calc()` (`calc(10 - 3 + 1)`, with any
-/// `var()` already substituted), rounded to the nearest integer, halves up
-/// (css-values-4 §10.9).
-pub(crate) fn grid_calc_integer(value: &str) -> Option<i32> {
-    let n = rustkit_css::parse_calc_number(value)?;
-    Some((n + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
-}
-
 /// `value` split at each `/` outside parentheses, so a `calc(22 / 2)` line
 /// stays whole.
 pub(crate) fn split_grid_slashes(value: &str) -> Vec<&str> {

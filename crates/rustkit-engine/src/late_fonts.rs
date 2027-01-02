@@ -305,7 +305,7 @@ impl Engine {
         let loader = &self.lctx.font_loader;
         let mut families: HashMap<String, Family> = HashMap::new();
         for rule in rules {
-            let key = FontCacheKey::new(site.clone(), &Self::layout_font_face(&rule));
+            let key = Self::font_key(&site, view.url.as_ref(), &rule);
             let state = if loader.is_loaded_key(&key) || view.fonts_in_flight.contains(&key) {
                 State::There
             } else if view.fonts_failed.borrow().contains(&key) || !matches!(resolve_font_source(view.url.as_ref(), &rule.src), FontSource::Remote(_)) {

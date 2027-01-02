@@ -1,0 +1,32 @@
+<!DOCTYPE html><!-- Module scripts behind blob: URLs: one line of #o for each question. blob_modules_log.mjs records Chrome's lines in
+ blob_modules_chrome.txt; crates/rustkit-engine/src/tests/blob_module_tests.rs compares. -->
+<html><head></head><body><pre id=o></pre><script>
+const out=[];const say=(n,v)=>{out.push(n+' = '+v);o.textContent=out.join('\n');};
+const B=(s,t='text/javascript')=>URL.createObjectURL(new Blob([s],{type:t}));
+const ask=(n,p)=>p.then(v=>say(n,v),e=>say(n,'REJECT '+e.name+(/^Failed to fetch dynamically imported module: blob:/.test(e.message)?' (not fetched)':'')));
+(async()=>{
+await ask('plain',import(B('export default 7')).then(m=>m.default));
+await ask('module type',import(B('export default 7','application/javascript')).then(m=>m.default));
+await ask('no type',import(B('export default 7','')).then(m=>m.default));
+await ask('text/plain',import(B('export default 7','text/plain')).then(m=>m.default));
+await ask('charset type',import(B('export default 7','text/javascript;charset=utf-8')).then(m=>m.default));
+await ask('utf8',import(B('export default "é✓"')).then(m=>m.default));
+await ask('bom',import(B('\uFEFFexport default 1')).then(m=>m.default));
+await ask('nested import fn',import(B('export default u=>import(u)')).then(m=>m.default(B('export default 8'))).then(m=>m.default));
+await ask('static import',import(B('import x from "'+B('export default 9')+'"; export default x+1')).then(m=>m.default));
+await ask('bare in blob',import(B('import "./x.js"')).then(()=>'ok'));
+await ask('absolute in blob',import(B('import {v} from "'+location.origin+'/dep.js"; export default v')).then(m=>m.default));
+await ask('meta',import(B('export default import.meta.url')).then(m=>m.default.startsWith('blob:'+location.origin+'/')));
+{const u=B('globalThis.n=(globalThis.n||0)+1; export default n');await ask('same twice',Promise.all([import(u),import(u)]).then(a=>a[0]===a[1]&&globalThis.n))}
+{const u=B('export default 5');const p=import(u);URL.revokeObjectURL(u);await ask('revoked after',p.then(m=>m.default));await ask('revoked again',import(u).then(m=>m.default))}
+{const u=B('export default 5');URL.revokeObjectURL(u);await ask('revoked before',import(u).then(m=>m.default))}
+await ask('unknown',import('blob:'+location.origin+'/00000000-0000-0000-0000-000000000000').then(m=>m.default));
+await ask('syntax error',import(B('export default (')).then(()=>1));
+await ask('throws',import(B('throw new RangeError("x")')).then(()=>1));
+await ask('data url',import('data:text/javascript,export default 3').then(m=>m.default));
+const el=(n,src,revoke)=>new Promise(r=>{const s=document.createElement('script');s.type='module';s.src=src;s.onload=()=>{say(n,'load '+globalThis.hit);r()};s.onerror=()=>{say(n,'error');r()};document.head.append(s);if(revoke)URL.revokeObjectURL(src)});
+await el('element',B('globalThis.hit="a"'));await el('element revoked',B('globalThis.hit="b"'),1);await el('element no type',B('globalThis.hit="c"',''));
+await el('element data','data:text/javascript,globalThis.hit="d"');
+await el('element imports',B('import v from "'+B('export default "e"')+'"; globalThis.hit=v'));
+window.done=1})();
+</script></body></html>
