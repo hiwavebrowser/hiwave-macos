@@ -322,6 +322,9 @@ pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
+/// A font file's fetch: the faces it is for, a family of theirs, and the bytes or why there are none.
+pub(crate) type FetchedFont = (Vec<rustkit_layout::FontCacheKey>, String, Result<Vec<u8>, String>);
+
 impl Engine {
     // -----------------------------------------------------------------
     // Web fonts (@font-face)
@@ -335,16 +338,12 @@ impl Engine {
     // partition's faces to the text stack before each layout and paint.
     // -----------------------------------------------------------------
 
-    /// The font-cache partition a document belongs to: its host for
-    /// http(s), the opaque bucket for inline/about:/file: content.
-    pub(crate) fn font_partition(url: Option<&Url>) -> rustkit_layout::TopLevelSite {
-        match url {
-            Some(u) if matches!(u.scheme(), "http" | "https") => u
-                .host_str()
-                .map(rustkit_layout::TopLevelSite::from_host)
-                .unwrap_or_else(rustkit_layout::TopLevelSite::opaque),
-            _ => rustkit_layout::TopLevelSite::opaque(),
-        }
+    /// The font-cache partition of view `id`: the site of its top-level page
+    /// ([`Self::top_site`]), so a frame's faces are filed under its page; the
+    /// opaque bucket for inline/about:/file: content.
+    pub(crate) fn font_site(&self, id: EngineViewId) -> rustkit_layout::TopLevelSite {
+        self.cache_site(id)
+            .map_or_else(rustkit_layout::TopLevelSite::opaque, |site| rustkit_layout::TopLevelSite::from_site(&site))
     }
 
     pub(crate) fn layout_font_face(rule: &rustkit_css::FontFaceRule) -> rustkit_layout::FontFaceRule {
@@ -355,6 +354,8 @@ impl Engine {
             src: rule.src.clone(),
             weight: rule.weight,
             weights: rule.weights,
+            stretches: rule.stretches,
+            variations: rule.variations.clone(),
             style: rule.style,
             stretch: rule.stretch,
             unicode_range: rule.unicode_range.clone(),
@@ -368,8 +369,9 @@ impl Engine {
         }
     }
 
-    /// Every `@font-face` a view's document declares, in cascade order:
-    /// inline `<style>` sheets, then the loaded external sheets.
+    /// Every `@font-face` a view's document declares, in the order the cascade
+    /// has its sheets (`sheet_document_order`). A sheet outside that order (its
+    /// link was just disabled or removed) comes first, so it overrides nothing.
     pub(crate) fn view_font_face_rules(&self, id: EngineViewId) -> Vec<rustkit_css::FontFaceRule> {
         let Some(view) = self.views.get(&id) else {
             return Vec::new();
@@ -377,38 +379,62 @@ impl Engine {
         let Some(document) = view.document.as_ref() else {
             return Vec::new();
         };
+        let javascript_enabled = self.config.javascript_enabled;
+        let inline = self.lctx.inline_sheets(document, Some(&*view.lay), javascript_enabled);
+        let external = &view.external_stylesheets;
+        let order =
+            sheet_document_order(document, &inline, external.len(), &view.external_sheet_owners, javascript_enabled);
+        let mut placed = vec![false; external.len()];
         let mut rules = Vec::new();
-        for sheet in self.inline_sheets(document, Some(id)) {
-            rules.extend(sheet.font_face_rules());
+        for (sheet, _) in &order {
+            match sheet {
+                SheetRef::Inline(i) => rules.extend(inline[*i].1.font_face_rules()),
+                SheetRef::External(i) => {
+                    placed[*i] = true;
+                    rules.extend(external[*i].font_face_rules());
+                }
+            }
         }
-        for sheet in view.external_stylesheets.iter() {
-            rules.extend(sheet.font_face_rules());
+        let mut unplaced: Vec<_> =
+            external.iter().zip(placed).filter(|(_, placed)| !placed).flat_map(|(s, _)| s.font_face_rules()).collect();
+        unplaced.append(&mut rules);
+        for text in document.root().adopted_styles() {
+            unplaced.extend(Stylesheet::parse(&text).into_iter().flat_map(|sheet| sheet.font_face_rules()));
         }
-        rules
+        unplaced
     }
 
     /// Load every face reachable WITHOUT the network — `data:` payloads,
     /// `file:` URLs and (for local documents) filesystem paths — into the
-    /// partition for `base`. Returns how many faces newly loaded; remote
+    /// `partition`; `base` resolves their URLs. Returns how many faces newly loaded; remote
     /// sources are left for [`load_remote_web_fonts`](Self::load_remote_web_fonts).
     pub(crate) fn load_local_web_fonts_from(
         &self,
+        partition: &rustkit_layout::TopLevelSite,
         base: Option<&Url>,
         rules: &[rustkit_css::FontFaceRule],
     ) -> usize {
-        let partition = Self::font_partition(base);
+        let key_of = |rule: &rustkit_css::FontFaceRule| {
+            rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule))
+        };
+        self.lctx.font_loader.rule_order.set(partition, rules.iter().map(key_of).collect());
         let mut loaded = 0;
         for rule in rules {
-            let face = Self::layout_font_face(rule);
-            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            let key = key_of(rule);
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
             match resolve_font_source(base, &rule.src) {
-                FontSource::Data(bytes) => {
-                    self.lctx.font_loader.insert_loaded(key, bytes);
-                    loaded += 1;
-                }
+                FontSource::Data(bytes) => match readable_font(bytes) {
+                    Ok(bytes) => {
+                        self.lctx.font_loader.insert_loaded(key, bytes);
+                        loaded += 1;
+                    }
+                    Err(reason) => {
+                        warn!(family = %rule.family, %reason, "@font-face: data font not loaded");
+                        self.lctx.font_loader.mark_failed(key);
+                    }
+                },
                 FontSource::File(path) => match std::fs::read(&path) {
                     Ok(bytes) => {
                         debug!(family = %rule.family, ?path, len = bytes.len(), "@font-face: loaded local font");
@@ -427,18 +453,162 @@ impl Engine {
                 }
             }
         }
+        self.trim_web_fonts();
         loaded
+    }
+
+    /// Hold the faces no open view's document declares to the loader's budget.
+    pub(crate) fn trim_web_fonts(&self) {
+        if !self.lctx.font_loader.over_budget() {
+            return;
+        }
+        let mut declared = std::collections::HashSet::new();
+        for id in self.views.keys() {
+            let site = self.font_site(*id);
+            let key = |rule| rustkit_layout::FontCacheKey::new(site.clone(), &Self::layout_font_face(rule));
+            declared.extend(self.view_font_face_rules(*id).iter().map(key));
+        }
+        self.lctx.font_loader.trim(&declared);
     }
 
     /// [`load_local_web_fonts_from`](Self::load_local_web_fonts_from) for a view's own document.
     pub(crate) fn load_local_web_fonts(&self, id: EngineViewId) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
         let rules = self.view_font_face_rules(id);
-        let n = self.load_local_web_fonts_from(base.as_ref(), &rules);
+        let n = self.load_local_web_fonts_from(&self.font_site(id), base.as_ref(), &rules);
         if n > 0 {
             info!(?id, count = n, "Loaded local web fonts");
         }
         n
+    }
+
+    /// Filter `view_font_face_rules(id)` down to faces actually demanded by the document's CSS
+    /// `font-family` declarations and text/CSS-`content` codepoints (`unicode-range`).
+    pub(crate) fn demanded_font_face_rules(&self, id: EngineViewId) -> Vec<rustkit_css::FontFaceRule> {
+        let rules = self.view_font_face_rules(id);
+        let Some(view) = self.views.get(&id) else {
+            return rules;
+        };
+        let Some(document) = view.document.as_ref() else {
+            return rules;
+        };
+        let inline = self
+            .lctx
+            .inline_sheets(document, Some(&view.lay), self.config.javascript_enabled);
+        let mut sheet_refs: Vec<&Stylesheet> = Vec::with_capacity(inline.len() + view.external_stylesheets.len());
+        for (_, s) in &inline {
+            sheet_refs.push(s.as_ref());
+        }
+        for s in view.external_stylesheets.iter() {
+            sheet_refs.push(s);
+        }
+        crate::load_schedule::filter_demanded_font_faces(document.as_ref(), &sheet_refs, rules)
+    }
+
+    /// Spawn demanded remote `@font-face` fetches onto the background `rustkit-net` runtime into
+    /// `view.live_fonts` so first paint and script execution never block on remote web fonts.
+    pub(crate) fn start_live_remote_web_fonts(
+        &mut self,
+        id: EngineViewId,
+        rules: Vec<rustkit_css::FontFaceRule>,
+    ) -> usize {
+        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let partition = self.font_site(id);
+        let deadline = self.subresource_deadline();
+        let referrer = self.subresource_referrer(id);
+        let inspector = self.views.get(&id).map(|v| v.inspector.clone());
+        let loader = self.loader.clone();
+
+        // Rules of one file (a variable font, a face per weight) share its fetch.
+        let mut targets: Vec<(Vec<rustkit_layout::FontCacheKey>, String, Url)> = Vec::new();
+        {
+            let Some(view) = self.views.get_mut(&id) else {
+                return 0;
+            };
+            for rule in rules {
+                let face = Self::layout_font_face(&rule);
+                let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+                if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
+                    continue;
+                }
+                if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
+                    if !view.fonts_in_flight.insert(key.clone()) {
+                        continue;
+                    }
+                    match targets.iter_mut().find(|(_, _, target)| *target == url) {
+                        Some((keys, _, _)) => keys.push(key),
+                        None => targets.push((vec![key], rule.family, url)),
+                    }
+                }
+            }
+        }
+        let count = targets.len();
+        if count == 0 {
+            return 0;
+        }
+        let mut started: Vec<script_net::LiveFuture<FetchedFont>> = Vec::with_capacity(count);
+        for (keys, family, url) in targets {
+            let loader = loader.clone();
+            let referrer = referrer.clone();
+            let inspector = inspector.clone();
+            let family_for_task = family.clone();
+            let keys_fallback = keys.clone();
+            let work = async move {
+                info!(%family_for_task, url = %url_for_log(&url), "Loading web font (async)");
+                let load = async {
+                    let guard = inspector
+                        .as_ref()
+                        .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
+                        .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
+                    match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
+                        Ok(response) if response.ok() => {
+                            let received = guard.map(|g| g.received(&response));
+                            match response.bytes().await {
+                                Ok(bytes) => {
+                                    if let Some(received) = received {
+                                        received.read(bytes.len());
+                                    }
+                                    Ok(bytes.to_vec())
+                                }
+                                Err(e) => {
+                                    if let Some(received) = received {
+                                        received.fail(FailureStage::Connect, "body cut off");
+                                    }
+                                    Err(format!("Failed to read web font body: {e:?}"))
+                                }
+                            }
+                        }
+                        Ok(response) => {
+                            if let Some(guard) = guard {
+                                guard.received(&response).unread();
+                            }
+                            Err(format!("Failed to fetch web font: status {}", response.status))
+                        }
+                        Err(e) => {
+                            inspector::fail_net(guard, &e);
+                            Err(format!("Failed to fetch web font: {e:?}"))
+                        }
+                    }
+                };
+                let outcome = tokio::time::timeout_at(deadline, load)
+                    .await
+                    .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
+                (keys, family_for_task, outcome)
+            };
+            let fut: script_net::LiveFuture<_> = match script_net::spawn_on_net(work) {
+                Ok(spawned) => Box::pin(async move {
+                    spawned.await.unwrap_or_else(|| {
+                        (keys_fallback, family, Err("web font task panicked".to_string()))
+                    })
+                }),
+                Err(inline) => Box::pin(inline),
+            };
+            started.push(fut);
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(started);
+        }
+        count
     }
 
     /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded.
@@ -447,13 +617,16 @@ impl Engine {
         id: EngineViewId,
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
-        let base = self.views.get(&id).and_then(|v| v.url.clone());
-        let partition = Self::font_partition(base.as_ref());
+        let Some(view) = self.views.get(&id) else {
+            return 0;
+        };
+        let base = view.url.clone();
+        let partition = self.font_site(id);
         let mut targets = Vec::new();
         for rule in rules {
             let face = Self::layout_font_face(&rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
-            if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
+            if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
@@ -523,20 +696,29 @@ impl Engine {
         fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
         for (_, key, family, url, outcome) in fetched {
-            match outcome {
+            match outcome.and_then(readable_font) {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
                     loaded += 1;
                 }
                 Err(reason) => {
                     warn!(%family, url = %url_for_log(&url), %reason, "Web font not loaded");
-                    self.lctx.font_loader.mark_failed(key);
+                    view.fonts_failed.borrow_mut().insert(key);
                 }
             }
         }
+        self.trim_web_fonts();
         loaded
     }
 
+}
+
+/// `bytes`, if they are a font: an address can answer 200 with a page that says it is not there.
+pub(crate) fn readable_font(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    match rustkit_layout::webfonts::inspect(&bytes) {
+        Ok(_) => Ok(bytes),
+        Err(reason) => Err(format!("Not a font: {reason:?}")),
+    }
 }
 
 impl layout_ctx::LayoutCtx {
@@ -545,9 +727,9 @@ impl layout_ctx::LayoutCtx {
     /// fonts — the registry is a slot the engine swaps, not a shared cache.
     pub(crate) fn install_web_fonts_for(&self, partition: &rustkit_layout::TopLevelSite) {
         let faces = self.font_loader.faces_for(partition);
-        // The tag names the installed set; the loader only ever grows a
-        // partition, so partition + count identifies it exactly.
-        let tag = format!("{}#{}", partition.as_str(), faces.len());
+        // The tag names the installed set, with the version of the order the rules are in.
+        let set = self.font_loader.set_version(partition);
+        let tag = format!("{}#{set:?}#{}", partition.as_str(), self.font_loader.rule_order.version());
         let accepted = rustkit_layout::webfonts::install(&tag, &faces);
         if accepted < faces.len() {
             debug!(
@@ -561,19 +743,18 @@ impl layout_ctx::LayoutCtx {
 
 
 impl layout_ctx::LayoutCtx {
-    /// Loaded faces in the partition of the view being built (the opaque one
+    /// Which faces are loaded in the partition of the view being built (the opaque one
     /// for a view-less build).
-    pub(crate) fn web_font_count(&self) -> usize {
-        let base = self.building_url();
-        self.font_loader.faces_for(&Engine::font_partition(base.as_ref())).len()
+    pub(crate) fn web_font_set(&self) -> (usize, u64) {
+        let site = self.building.borrow().as_ref().map_or_else(rustkit_layout::TopLevelSite::opaque, |b| b.font_site.clone());
+        self.font_loader.set_version(&site)
     }
 }
 
 impl Engine {
 
     pub(crate) fn install_web_fonts(&self, id: EngineViewId) {
-        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        self.lctx.install_web_fonts_for(&Self::font_partition(base));
+        self.lctx.install_web_fonts_for(&self.font_site(id));
         // ROOT-REM (R1 nit 2 on #1408): `rem` is per thread too. The frames that paint over boxes
         // already laid out (an animation frame, an element scroll) and the glyph raster come here
         // without a layout, after another view's layout set its own `rem`.

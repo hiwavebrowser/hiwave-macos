@@ -1,0 +1,1135 @@
+==== sg-case 8232238ed0f0bc95
+run ./a.js
+run ./m.js
+ReferenceError
+u.y undefined true
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+r has default,y
+r x false undefined
+r y true adefault
+r z false undefined
+r default true adefault
+r.x undefined true
+r.y string true
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+t.x undefined true
+# ok
+==== sg-case 552d53e78c166eea
+run ./b.js
+ReferenceError
+run ./d.js
+run ./c.js
+t has x,y,z
+t x true dx
+t y true dy
+t z true dz
+t default false undefined
+t.x string true
+t.default undefined true
+run ./a.js
+ReferenceError
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+run ./m.js
+w has default,z
+w x false undefined
+w y false undefined
+w z true bz
+w default true cdefault
+w.x undefined true
+w.z string true
+# ok
+==== sg-case 89d7ca3d693d75dd
+run ./m.js
+# ok
+==== sg-case 893459405b48e8bb
+run ./b.js
+v has x,y,z
+v x true undefined
+v y true 4
+v z true 4
+v default false undefined
+run ./m.js
+s has x,y,z
+s x true bx
+s y true 4
+s z true 4
+s default false undefined
+s.x string true
+s.default undefined true
+# throw Error: ./m.js
+==== sg-case 1bc23c90c04e28ab
+run ./b.js
+run ./a.js
+run ./c.js
+r has x,y,z
+r x true bx
+r y true by
+r z true bz
+r default false undefined
+r.z string true
+r.default undefined true
+run ./m.js
+w has x,y,z
+w x true cx
+w y true 4
+w z true cz
+w default false undefined
+w.y object true
+w.default undefined true
+# throw Error: ./m.js
+==== sg-case 4c650a4293d27e8e
+run ./m.js
+# ok
+==== sg-case 4a2a9ab15a5f49b1
+run ./a.js
+p undefined
+v undefined
+run ./m.js
+# ok
+==== sg-case 81b33f2a8a4669d5
+run ./m.js
+# ok
+==== sg-case 42162e71a653ae81
+run ./a.js
+ReferenceError
+run ./c.js
+run ./m.js
+t has x,y,z
+t x true 4
+t y true ay
+t z true az
+t default false undefined
+t.default undefined true
+t.y string true
+# ok
+==== sg-case 91ca582a95f104e9
+run ./d.js
+run ./a.js
+run ./c.js
+run ./m.js
+q has x
+q x true dx
+q y false undefined
+q z false undefined
+q default false undefined
+q.z undefined true
+q.y undefined true
+s has y,z
+s x false undefined
+s y true cy
+s z true cz
+s default false undefined
+s.y string true
+s.x undefined true
+r dx
+# ok
+==== sg-case 688c444e18236ff2
+run ./c.js
+run ./b.js
+run ./m.js
+t has default
+t x false undefined
+t y false undefined
+t z false undefined
+t default true bdefault
+t.z undefined true
+t.y undefined true
+# ok
+==== sg-case 965bc493255dac58
+run ./a.js
+ReferenceError
+run ./m.js
+ReferenceError
+w.y object true
+w.x undefined true
+# ok
+==== sg-case 386dd8aaaef18cc1
+run ./m.js
+# ok
+==== sg-case 078bf21bfdec8afe
+run ./m.js
+# ok
+==== sg-case c4425d235b51ad74
+run ./a.js
+run ./b.js
+v ax
+run ./m.js
+ReferenceError
+s.x string true
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+# ok
+==== sg-case 718768193cba2990
+run ./a.js
+ReferenceError
+v.y undefined true
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+run ./c.js
+# throw Error: ./c.js
+==== sg-case 08dfb0dda9722c0f
+run ./m.js
+# ok
+==== sg-case 0de7f805b1c3e0f7
+run ./a.js
+run ./m.js
+v has x,y,z
+v x true undefined
+v y true adefault
+v z true adefault
+v default false undefined
+v.y string true
+v.default undefined true
+# ok
+==== sg-case c349cf9f2bc173f0
+run ./m.js
+# throw Error: ./m.js
+==== sg-case 896eb447ec9518e3
+run ./a.js
+ReferenceError
+q.z undefined true
+q.default undefined true
+run ./b.js
+r has y
+r x false undefined
+r y true ay
+r z false undefined
+r default false undefined
+r.z undefined true
+r.x undefined true
+run ./m.js
+s by
+# ok
+==== sg-case 34b3a8553a68b118
+run ./c.js
+run ./a.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+v.x string true
+run ./b.js
+p has default,x,y
+p x true cx
+p y true ay
+p z false undefined
+p default true adefault
+p.y string true
+p.x string true
+run ./m.js
+p has default,z
+p x false undefined
+p y false undefined
+p z true bz
+p default true bz
+p.x undefined true
+p.z string true
+# ok
+==== sg-case f7e680318b3111e4
+run ./c.js
+ReferenceError
+w.y undefined true
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+run ./b.js
+t has default,x,z
+t x true cx
+t y false undefined
+t z true cz
+t default true cdefault
+t.default string true
+t.y undefined true
+run ./m.js
+# ok
+==== sg-case df5cc30f08395bc4
+run ./b.js
+ReferenceError
+run ./m.js
+u has y,z
+u x false undefined
+u y true 4
+u z true 4
+u default false undefined
+u.z object true
+u.default undefined true
+# ok
+==== sg-case 072eb04e5a6ca221
+run ./b.js
+run ./a.js
+ReferenceError
+run ./m.js
+ReferenceError
+v.x string true
+v.z undefined true
+# ok
+==== sg-case 537ab0e1f83fa46e
+run ./m.js
+# ok
+==== sg-case 8d68d64b3717b233
+run ./b.js
+ReferenceError
+s.x undefined true
+s.default undefined true
+r has z
+r x false undefined
+r y false undefined
+r z true 4
+r default false undefined
+r.default undefined true
+r.y undefined true
+run ./c.js
+run ./a.js
+run ./m.js
+v ax
+# ok
+==== sg-case c3bad42db9a8fd6c
+run ./m.js
+ReferenceError
+ReferenceError
+u.x object true
+u.default undefined true
+# ok
+==== sg-case c8113dcb6a93d5f0
+run ./m.js
+# throw Error: ./m.js
+==== sg-case a3424a222c0a7cc9
+run ./a.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+ReferenceError
+run ./m.js
+# ok
+==== sg-case f273bbb7deb72010
+run ./a.js
+run ./m.js
+ReferenceError
+v.y undefined true
+v.z object true
+# ok
+==== sg-case 02fcd03e957d0bb9
+run ./m.js
+# ok
+==== sg-case 7a13cfbde2d57397
+run ./a.js
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+s.y object true
+run ./b.js
+ReferenceError
+q.x object true
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+run ./c.js
+ReferenceError
+q.y object true
+q.z undefined true
+run ./m.js
+# ok
+==== sg-case 0cb9267cc32b2949
+run ./a.js
+v has x
+v x true undefined
+v y false undefined
+v z false undefined
+v default false undefined
+v.default undefined true
+v.x undefined true
+s has x
+s x true undefined
+s y false undefined
+s z false undefined
+s default false undefined
+s.z undefined true
+s.y undefined true
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+u.y undefined true
+# throw Error: ./a.js
+==== sg-case 14bb6ae5bf46098b
+run ./m.js
+# ok
+==== sg-case f183ddaab215d81e
+run ./d.js
+ReferenceError
+run ./b.js
+run ./m.js
+t bx
+# ok
+==== sg-case 506b31a6d7692299
+run ./m.js
+# ok
+==== sg-case 779337f0d335fcc3
+run ./a.js
+run ./m.js
+p has default,x
+p x true ax
+p y false undefined
+p z false undefined
+p default true adefault
+p.z undefined true
+p.x string true
+# ok
+==== sg-case d77ff6fce2aa2f7c
+run ./a.js
+ReferenceError
+ReferenceError
+run ./m.js
+p has x,y
+p x true ax
+p y true ay
+p z false undefined
+p default false undefined
+p.y string true
+p.x string true
+# ok
+==== sg-case 6868cae406cc1cbb
+run ./b.js
+run ./c.js
+run ./a.js
+run ./d.js
+s has z
+s x false undefined
+s y false undefined
+s z true cz
+s default false undefined
+s.default undefined true
+s.y undefined true
+ReferenceError
+t.z undefined true
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+p has default,x,y,z
+p x true ax
+p y true ay
+p z true az
+p default true adefault
+p.x string true
+p.default string true
+run ./m.js
+r cz
+# ok
+==== sg-case e98bc84c9a604a8c
+run ./a.js
+r has x,y,z
+r x true 3
+r y true undefined
+r z true 4
+r default false undefined
+ReferenceError
+w.z undefined true
+w.y object true
+run ./b.js
+q has x,z
+q x true 3
+q y false undefined
+q z true 3
+q default false undefined
+q.x object true
+q.default undefined true
+run ./c.js
+r has x,y,z
+r x true 3
+r y true undefined
+r z true 4
+r default false undefined
+r.y undefined true
+r.default undefined true
+run ./d.js
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+s.y object true
+p has x,y,z
+p x true 3
+p y true cy
+p z true 4
+p default false undefined
+p.x object true
+p.y string true
+run ./m.js
+# ok
+==== sg-case c9f29b788c842b6f
+run ./m.js
+ReferenceError
+u.z undefined true
+u.y object true
+# ok
+==== sg-case d23af3b436af3abd
+run ./a.js
+run ./m.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+# ok
+==== sg-case 7f5f832aa9f981cc
+run ./m.js
+# ok
+==== sg-case bfb4a03277ca7b9f
+run ./c.js
+run ./a.js
+w has default,x,z
+w x true undefined
+w y false undefined
+w z true undefined
+w default true 5
+w.default object true
+w.z undefined true
+run ./b.js
+q az
+run ./m.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+u.default undefined true
+# ok
+==== sg-case 1787b5017ecea19e
+run ./b.js
+run ./a.js
+v bx
+run ./m.js
+q has default,x
+q x true ax
+q y false undefined
+q z false undefined
+q default true adefault
+q.x string true
+q.z undefined true
+# ok
+==== sg-case f1cd0426a76f849c
+run ./m.js
+# ok
+==== sg-case 736d457974a86152
+run ./m.js
+ReferenceError
+u.z undefined true
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+# ok
+==== sg-case b6dff26009a0e755
+run ./m.js
+# ok
+==== sg-case d5c08f6ca771db77
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case 657e37130ef27a1d
+run ./a.js
+r undefined
+run ./m.js
+w has default,y,z
+w x false undefined
+w y true ay
+w z true az
+w default true adefault
+w.default string true
+w.x undefined true
+ReferenceError
+s.default undefined true
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+# ok
+==== sg-case 97fb679e5884018b
+run ./c.js
+run ./m.js
+# ok
+==== sg-case e4d002582e0637c4
+run ./a.js
+ReferenceError
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+t.x undefined true
+run ./m.js
+# ok
+==== sg-case 1351390383d24d09
+run ./a.js
+run ./m.js
+p adefault
+# ok
+==== sg-case 8b340c5778b720e8
+run ./b.js
+ReferenceError
+t.y undefined true
+t.z undefined true
+run ./a.js
+# throw Error: ./a.js
+==== sg-case 23cf982c5ff3f27b
+run ./a.js
+run ./m.js
+ReferenceError
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+ReferenceError
+# ok
+==== sg-case a33bbc742d05ff46
+run ./m.js
+# ok
+==== sg-case 8a267225b6ef50c5
+run ./m.js
+# ok
+==== sg-case 6ce3575d3863dccb
+run ./a.js
+p undefined
+run ./m.js
+w has default,x,y,z
+w x true ax
+w y true ay
+w z true az
+w default true adefault
+w.x string true
+w.z string true
+v adefault
+# ok
+==== sg-case e9f672e571072af0
+run ./m.js
+# ok
+==== sg-case e9e44f3a26955a46
+run ./m.js
+# throw Error: ./m.js
+==== sg-case 9aec07f0c2746218
+run ./c.js
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+p.z undefined true
+run ./b.js
+ReferenceError
+run ./a.js
+run ./m.js
+v has default,x,y
+v x true ax
+v y true ay
+v z false undefined
+v default true 4
+v.y string true
+v.x string true
+# ok
+==== sg-case cbc6d677209f4397
+run ./c.js
+run ./m.js
+s cdefault
+# ok
+==== sg-case a2c7544a68782957
+run ./m.js
+# ok
+==== sg-case 89eab789ef841994
+run ./c.js
+run ./b.js
+ReferenceError
+t.default object true
+Failed to read the 'x' property from 'Module': Cannot access 'x' before initialization
+run ./a.js
+p has z
+p x false undefined
+p y false undefined
+p z true bz
+p default false undefined
+p.x undefined true
+p.y undefined true
+run ./m.js
+# ok
+==== sg-case f9685f8f368eb01b
+run ./b.js
+u undefined
+run ./a.js
+run ./m.js
+r has 
+r x false undefined
+r y false undefined
+r z false undefined
+r default false undefined
+r.y undefined true
+r.default undefined true
+s has 
+s x false undefined
+s y false undefined
+s z false undefined
+s default false undefined
+s.default undefined true
+s.x undefined true
+# ok
+==== sg-case 07f0cb94d9433838
+run ./m.js
+# throw Error: ./m.js
+==== sg-case 788a009ff416092d
+run ./a.js
+run ./m.js
+t has y
+t x false undefined
+t y true ay
+t z false undefined
+t default false undefined
+t.default undefined true
+t.y string true
+# ok
+==== sg-case cecf98ba48f880de
+run ./b.js
+run ./a.js
+ReferenceError
+w.x undefined true
+w.y object true
+run ./m.js
+# throw Error: ./m.js
+==== sg-case 90098679047cd524
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 0db1ede91e0865d9
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case 8d869281cab2e63f
+run ./c.js
+run ./b.js
+ReferenceError
+w.y string true
+w.x undefined true
+run ./m.js
+q has default,x,z
+q x true bx
+q y false undefined
+q z true bz
+q default true cy
+q.z string true
+q.y undefined true
+# ok
+==== sg-case 5eabcd07ba4973d2
+run ./m.js
+# ok
+==== sg-case 2cb7870e3170ca2a
+run ./m.js
+# ok
+==== sg-case f590a81135b340c1
+run ./b.js
+ReferenceError
+run ./c.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+p.x undefined true
+ReferenceError
+run ./a.js
+ReferenceError
+ReferenceError
+r.default object true
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+run ./m.js
+s has default,x
+s x true cx
+s y false undefined
+s z false undefined
+s default true cdefault
+s.default string true
+s.y undefined true
+# ok
+==== sg-case ef4f6d6af7a2f1d9
+run ./d.js
+run ./a.js
+ReferenceError
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+run ./b.js
+ReferenceError
+run ./c.js
+run ./m.js
+w has x,y,z
+w x true ax
+w y true cy
+w z true cz
+w default false undefined
+w.y string true
+w.default undefined true
+# ok
+==== sg-case 6833ac8aa02ddded
+run ./m.js
+# ok
+==== sg-case e5e3e178914eee00
+run ./m.js
+# ok
+==== sg-case 77b79490f1453d0e
+run ./a.js
+run ./b.js
+run ./m.js
+r bdefault
+s has y,z
+s x false undefined
+s y true ay
+s z true az
+s default false undefined
+s.y string true
+s.z string true
+# ok
+==== sg-case 7545e4c23abe75ce
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'z'
+==== sg-case 6549d4a7a23137b9
+run ./m.js
+# ok
+==== sg-case ebe5f1ef14ce42ea
+run ./c.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 1ef399075de77248
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'x'
+==== sg-case 1186b94eb83108af
+run ./b.js
+run ./a.js
+t has x,y,z
+t x true bx
+t y true by
+t z true bz
+t default false undefined
+t.x string true
+t.y string true
+run ./m.js
+q has y,z
+q x false undefined
+q y true ay
+q z true 4
+q default false undefined
+q.default undefined true
+q.x undefined true
+# ok
+==== sg-case aca593a6ae6cb554
+run ./m.js
+# ok
+==== sg-case d881170c539ed110
+# throw SyntaxError: The requested module './a.js' does not provide an export named 'y'
+==== sg-case a76e38e9706d7525
+run ./b.js
+run ./a.js
+ReferenceError
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+t.default undefined true
+run ./c.js
+run ./m.js
+r az
+# ok
+==== sg-case 004d2106216ca010
+run ./m.js
+# ok
+==== sg-case c3f7a2887d6bd49a
+run ./a.js
+w has default,x,z
+w x true undefined
+w y false undefined
+w z true undefined
+w default true 4
+w.default object true
+w.x undefined true
+r has default,x,z
+r x true 4
+r y false undefined
+r z true 4
+r default true 4
+r.default object true
+r.y undefined true
+run ./b.js
+v has default,x,z
+v x true 4
+v y false undefined
+v z true 4
+v default true 4
+run ./c.js
+t has default,x,z
+t x true ax
+t y false undefined
+t z true az
+t default true adefault
+run ./m.js
+s has default,x,z
+s x true ax
+s y false undefined
+s z true az
+s default true adefault
+s.y undefined true
+s.z string true
+# ok
+==== sg-case e00c24c09ab31972
+run ./a.js
+ReferenceError
+r.z undefined true
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+s undefined
+run ./m.js
+s az
+# ok
+==== sg-case 4a8af73563d80b26
+run ./c.js
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 45543883a2efbcf7
+run ./a.js
+run ./m.js
+w has x,y
+w x true ax
+w y true ay
+w z false undefined
+w default false undefined
+w.default undefined true
+w.y string true
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+# ok
+==== sg-case 1067721b8070bacd
+# throw SyntaxError: Detected cycle while resolving name 'default' in './m.js'
+==== sg-case 8d1ed4b9fca6bc9a
+run ./b.js
+ReferenceError
+run ./a.js
+r has default,y
+r x false undefined
+r y true by
+r z false undefined
+r default true 5
+r.z undefined true
+r.y string true
+u has default,y
+u x false undefined
+u y true by
+u z false undefined
+u default true 5
+u.x undefined true
+u.y string true
+ReferenceError
+v.y undefined true
+v.z object true
+run ./m.js
+q has default,x,y,z
+q x true ax
+q y true undefined
+q z true 3
+q default true 3
+# ok
+==== sg-case 471cd132d24b89a9
+run ./b.js
+run ./m.js
+u has 
+u x false undefined
+u y false undefined
+u z false undefined
+u default false undefined
+u.x undefined true
+u.y undefined true
+# ok
+==== sg-case ff89cf1bfe3365b7
+run ./m.js
+# ok
+==== sg-case a604cd144f085b73
+run ./d.js
+run ./c.js
+ReferenceError
+v.x string true
+v.y undefined true
+run ./b.js
+run ./m.js
+# ok
+==== sg-case 503ba6010d90a4bd
+run ./a.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+ReferenceError
+run ./m.js
+u has y,z
+u x false undefined
+u y true 4
+u z true az
+u default false undefined
+u.y object true
+u.x undefined true
+# ok
+==== sg-case b88e97152c72bb52
+run ./c.js
+run ./a.js
+ReferenceError
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+q.default string true
+ReferenceError
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+Failed to read the 'y' property from 'Module': Cannot access 'y' before initialization
+run ./b.js
+run ./m.js
+# ok
+==== sg-case c9093489a18ebac1
+run ./m.js
+# ok
+==== sg-case 262bc290f371b681
+run ./d.js
+run ./a.js
+run ./b.js
+run ./c.js
+run ./m.js
+p has x,y,z
+p x true cx
+p y true 3
+p z true bz
+p default false undefined
+p.z string true
+p.y object true
+# ok
+==== sg-case 79e383b661f3c9b4
+run ./c.js
+ReferenceError
+Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+v.z undefined true
+run ./d.js
+p has x
+p x true cx
+p y false undefined
+p z false undefined
+p default false undefined
+p.default undefined true
+p.x string true
+run ./m.js
+# ok
+==== sg-case abf503d2cb5ba9ac
+run ./c.js
+v undefined
+run ./b.js
+ReferenceError
+r.default undefined true
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+run ./d.js
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 4337507b40fdbf74
+run ./m.js
+# ok
+==== sg-case 0e1397d9bd290409
+run ./a.js
+run ./m.js
+t ay
+w has default,y
+w x false undefined
+w y true ay
+w z false undefined
+w default true adefault
+w.y string true
+w.z undefined true
+# ok
+==== sg-case 2ce97f304249b662
+run ./a.js
+run ./b.js
+p has y,z
+p x false undefined
+p y true ay
+p z true az
+p default false undefined
+p.y string true
+p.z string true
+run ./m.js
+u bdefault
+# ok
+==== sg-case 5c0fab2579a8144e
+run ./m.js
+# ok
+==== sg-case 940228634af77229
+run ./a.js
+run ./b.js
+run ./c.js
+v has x,z
+v x true bx
+v y false undefined
+v z true bz
+v default false undefined
+v.default undefined true
+v.y undefined true
+run ./m.js
+q has default,y
+q x false undefined
+q y true 3
+q z false undefined
+q default true az
+q.z undefined true
+q.x undefined true
+# ok
+==== sg-case c457afdf97f98225
+run ./b.js
+ReferenceError
+v.x object true
+v.default undefined true
+run ./a.js
+run ./m.js
+# ok
+==== sg-case 0fd430595462c2dc
+run ./m.js
+# ok
+==== sg-case db4861be69d3d04b
+run ./a.js
+ReferenceError
+s.y undefined true
+s.default undefined true
+run ./c.js
+ReferenceError
+w.default undefined true
+Failed to read the 'z' property from 'Module': Cannot access 'z' before initialization
+run ./m.js
+# ok
+==== sg-case cf92d742afc27be4
+run ./a.js
+run ./m.js
+w has default,x
+w x true ax
+w y false undefined
+w z false undefined
+w default true 3
+w.z undefined true
+w.x string true
+# ok
+==== sg-case c9161b845e684ce4
+run ./m.js
+# ok
+==== sg-case 7be1f4ec65c8772e
+run ./m.js
+# ok
+==== sg-case 0008235dd611bf48
+run ./m.js
+# throw Error: ./m.js
+==== sg-case f38cdc4ec0335dd8
+run ./a.js
+ReferenceError
+q.x undefined true
+q.z undefined true
+run ./b.js
+s has default,x
+s x true ax
+s y false undefined
+s z false undefined
+s default true adefault
+s.y undefined true
+s.default string true
+ReferenceError
+q.x undefined true
+q.z undefined true
+run ./d.js
+run ./c.js
+w has default,x,y
+w x true dx
+w y true dy
+w z false undefined
+w default true ddefault
+w.y string true
+w.z undefined true
+run ./m.js
+ReferenceError
+q.default string true
+q.x undefined true
+# ok
+==== sg-case d5f4b1b5d077953f
+run ./b.js
+ReferenceError
+u.default undefined true
+u.z undefined true
+run ./m.js
+# ok
+==== sg-case d0923a9365abfd73
+run ./b.js
+run ./a.js
+v bx
+run ./m.js
+w has x,y,z
+w x true ax
+w y true ay
+w z true az
+w default false undefined
+w.x string true
+w.default undefined true
+# ok
+==== sg-case 625632beb3e2b3cc
+run ./m.js
+# ok
+==== sg-case bef9940b609893ee
+run ./m.js
+# ok
+==== sg-case 33881fb0c03db491
+run ./m.js
+ReferenceError
+# throw Error: ./m.js

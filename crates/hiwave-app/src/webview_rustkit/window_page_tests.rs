@@ -30,7 +30,8 @@ fn server() -> String {
     base
 }
 
-/// `/once` answers its first request only (`once`: it has).
+/// `/once` and `/cut` answer their first request only (`once`: it has): then
+/// one says nothing more and the other hangs up. Nothing is kept in the cache.
 fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool) {
     let mut request = Vec::new();
     let mut buf = [0u8; 2048];
@@ -49,7 +50,8 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         "/script" => ("200 OK", page("S", &format!("<script src=/no-answer></script>{BLUE}")), false),
         "/headers" => ("200 OK", String::new(), true),
         "/partial" => ("200 OK", page("P", "<p>some"), true),
-        "/once" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
+        "/once" | "/cut" if !once.swap(true, std::sync::atomic::Ordering::SeqCst) => ("200 OK", page("O", BLUE), false),
+        "/cut" => return,
         "/no-content" => ("204 No Content", String::new(), false),
         "/redirect" => {
             let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -61,7 +63,7 @@ fn answer(mut stream: std::net::TcpStream, once: &std::sync::atomic::AtomicBool)
         }
     };
     let length = body.len() + if stall { 5000 } else { 0 };
-    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+    let _ = write!(stream, "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
     if stall {
         std::thread::sleep(Duration::from_secs(25));
     }
@@ -76,6 +78,8 @@ struct Window {
     chrome: RecordingChrome,
     bar: String,
     loading: bool,
+    /// Whether the chrome's Back and Forward buttons work.
+    buttons: (bool, bool),
     _dir: tempfile::TempDir,
 }
 
@@ -85,8 +89,16 @@ impl Window {
         let base = server();
         let (state, dir) = state_with_tab(&format!("{base}/a"));
         let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
-        let mut window =
-            Self { base, view, state, chrome: RecordingChrome::default(), bar: String::new(), loading: false, _dir: dir };
+        let mut window = Self {
+            base,
+            view,
+            state,
+            chrome: RecordingChrome::default(),
+            bar: String::new(),
+            loading: false,
+            buttons: (false, false),
+            _dir: dir,
+        };
         window.go("/a", NavInitiator::Browser);
         assert!(window.until(|w| w.picture() == "green" && !w.loading), "page A did not load");
         window.shows("/a", "page A");
@@ -115,6 +127,7 @@ impl Window {
                 on_tab_page_update(&self.state, &self.chrome, tab, &ChromeUpdates { url, title, settled, ..Default::default() });
             }
             UserEvent::SetLoading(loading) => crate::chrome_loading(&self.chrome, loading),
+            UserEvent::NavigationStateChanged { can_go_back, can_go_forward } => self.buttons = (can_go_back, can_go_forward),
             UserEvent::UpdateUrl(_) | UserEvent::UpdateActiveTabUrl(_) => panic!("the view has a tab: {event:?}"),
             _ => {}
         }
@@ -335,11 +348,165 @@ fn a_history_step_ends_an_address_on_its_way() {
         w.go("/no-answer", NavInitiator::Browser);
         w.holds(Duration::from_millis(300), |_| {});
         assert!(w.bar.ends_with("/no-answer"), "{name}: {}", w.bar);
-        // The same page again, which does not answer this time.
         assert!(crate::on_history_step(&w.state, &w.chrome, &w.view, step), "{name}");
         w.read_chrome();
-        w.holds(Duration::from_millis(500), |w| w.shows("/once", name));
+        w.shows("/once", name);
+        // Back is from the page on screen. Reload asks for the address again.
+        if name == "back" {
+            assert!(w.until(|w| w.picture() == "green" && !w.loading), "{name}: page A");
+            w.shows("/a", name);
+        }
     }
+}
+
+/// The person's own Reload gives the page the keyboard (`page_takes_keyboard`); a Back with nowhere to go gives it to
+/// nobody.
+#[test]
+fn a_step_that_starts_decides_who_has_the_keyboard() {
+    use crate::address_bar::{on_step_event, HistoryStep};
+    let mut w = Window::on_a();
+    w.read_chrome();
+    let released = |w: &Window| w.chrome.scripts.borrow().iter().any(|s| s == crate::RELEASE_ADDRESS_BAR_JS);
+    w.chrome.scripts.borrow_mut().clear();
+    on_step_event(&w.state, &w.chrome, &w.view, HistoryStep::Back);
+    assert!(w.chrome.scripts.borrow().is_empty(), "{:?}", w.chrome.scripts.borrow());
+    on_step_event(&w.state, &w.chrome, &w.view, HistoryStep::Reload);
+    assert!(released(&w));
+}
+
+fn step(w: &mut Window, step: fn(&RustKitView) -> bool) -> bool {
+    let started = crate::on_history_step(&w.state, &w.chrome, &w.view, step);
+    w.read_chrome();
+    started
+}
+
+fn arrives(w: &mut Window, path: &str, what: &str) {
+    let url = format!("{}{path}", w.base);
+    assert!(w.until(|w| w.bar == url && active_tab_url(&w.state) == url && !w.loading), "{what}: at {}", w.bar);
+    w.shows(path, what);
+}
+
+/// The user selects tab `id`.
+fn select(w: &mut Window, id: hiwave_core::types::TabId) {
+    let answer = crate::ipc::commands::handle_message(&w.state, crate::IpcMessage::ActivateTab { id: id.0.to_string() });
+    assert!(matches!(answer, crate::ipc::IpcResponse::Success { .. }), "{answer:?}");
+    crate::show_selected_tab_view(&w.state, &w.view, &w.chrome, id.0, |_| false);
+    w.read_chrome();
+}
+
+#[test]
+fn back_and_forward_stay_in_the_tab() {
+    use crate::webview::IWebContent as _;
+    let mut w = Window::on_a();
+    let first = hiwave_core::types::TabId(w.view.page_tab().unwrap());
+    w.go("/b", NavInitiator::Page);
+    arrives(&mut w, "/b", "the first tab");
+    let second = crate::open_page_tab(&w.state, &format!("{}/a", w.base)).expect("a tab");
+    w.go("/a", NavInitiator::Browser);
+    arrives(&mut w, "/a", "the second tab");
+    assert!(!w.view.can_go_back() && !step(&mut w, |v| v.nav_back()), "the first tab's pages");
+    w.go("/redirect", NavInitiator::Browser);
+    arrives(&mut w, "/b", "the second tab, sent on");
+    // Selected again, each tab is where it was, and has been where it had.
+    select(&mut w, first);
+    arrives(&mut w, "/b", "the first tab again");
+    assert!(!w.view.can_go_forward(), "nothing is ahead");
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back in the first tab");
+    assert!(!w.view.can_go_back() && w.view.can_go_forward());
+    select(&mut w, second);
+    arrives(&mut w, "/b", "the second tab again");
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back in the second tab");
+    assert!(!w.view.can_go_back());
+}
+
+#[test]
+fn an_address_whose_page_never_came_is_nowhere_to_go_back_to() {
+    use crate::webview::IWebContent as _;
+    for path in ["/no-answer", "/no-content"] {
+        let mut w = Window::on_a();
+        w.go(path, NavInitiator::Browser);
+        w.holds(Duration::from_millis(300), |_| {});
+        w.view.stop_load();
+        assert!(!w.view.can_go_back(), "{path}");
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", path);
+        assert!(step(&mut w, |v| v.nav_back()), "{path}");
+        arrives(&mut w, "/a", path);
+        assert!(!w.view.can_go_back(), "{path}");
+    }
+}
+
+/// The buttons go by where a Back leads, and by the page on screen again when
+/// that Back ends without its page.
+#[test]
+fn the_buttons_follow_a_step_that_ends_without_its_page() {
+    for path in ["/once", "/cut"] {
+        let mut w = Window::on_a();
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", "page B");
+        // The entry before the last one answers no second time.
+        w.go(path, NavInitiator::Browser);
+        arrives(&mut w, path, "the page that comes once");
+        w.go("/a", NavInitiator::Browser);
+        arrives(&mut w, "/a", "the last page");
+        assert!(w.until(|w| w.buttons == (true, false)), "{path}: {:?}", w.buttons);
+        assert!(step(&mut w, |v| v.nav_back()), "{path}");
+        if path == "/once" {
+            assert!(w.until(|w| w.buttons == (true, true)), "on its way: {:?}", w.buttons);
+            assert!(w.view.stop_load());
+        }
+        assert!(w.until(|w| !w.view.page_loading() && w.buttons == (true, false)), "{path}: {:?}", w.buttons);
+        w.shows("/a", path);
+    }
+}
+
+/// Reload while another page is on its way, or after it did not come, is the
+/// page on screen again: it stays the entry it was.
+#[test]
+fn a_reload_is_the_entry_of_the_page_it_loads() {
+    for stopped in [false, true] {
+        for back in [false, true] {
+            let mut w = Window::on_a();
+            w.go("/once", NavInitiator::Browser);
+            arrives(&mut w, "/once", "the page that comes once");
+            w.go("/b", NavInitiator::Browser);
+            arrives(&mut w, "/b", "page B");
+            if back {
+                assert!(step(&mut w, |v| v.nav_back()));
+            } else {
+                w.go("/no-answer", NavInitiator::Browser);
+            }
+            w.holds(Duration::from_millis(300), |_| {});
+            if stopped {
+                assert!(w.view.stop_load());
+                w.holds(Duration::from_millis(100), |_| {});
+            }
+            let what = format!("back {back}, stopped {stopped}");
+            assert!(step(&mut w, |v| v.nav_reload()), "{what}");
+            assert!(w.until(|w| !w.view.page_loading() && w.buttons == (true, false)), "{what}: {:?}", w.buttons);
+            w.shows("/b", &what);
+            let list = w.view.history.borrow();
+            assert_eq!(list.shown.paths(), (vec!["/a", "/once", "/b"], 2), "{what}");
+        }
+    }
+}
+
+/// The address of the page on screen, given again.
+#[test]
+fn a_page_loaded_again_is_one_entry() {
+    use crate::webview::IWebContent as _;
+    let mut w = Window::on_a();
+    w.go("/b", NavInitiator::Browser);
+    arrives(&mut w, "/b", "page B");
+    for by in [NavInitiator::Browser, NavInitiator::Page] {
+        w.go("/b", by);
+        assert!(w.until(|w| !w.loading), "{by:?}");
+    }
+    assert!(step(&mut w, |v| v.nav_back()));
+    arrives(&mut w, "/a", "back");
+    assert!(!w.view.can_go_back());
 }
 
 #[test]
@@ -385,4 +552,114 @@ fn an_emptied_view_has_no_accessibility_tree() {
     crate::open_page_tab(&w.state, &format!("{}/no-answer", w.base)).expect("a tab");
     w.go("/no-answer", NavInitiator::Page);
     w.holds(Duration::from_millis(500), |w| assert!(w.view.accessibility.borrow().is_none()));
+}
+
+/// Page A says a title, takes the focus, asks for a menu, to go to page B and to close its tab. The window
+/// has heard nothing of it when the last tab closes, and hears nothing of it after.
+#[test]
+fn nothing_of_an_unloaded_page_comes_back() {
+    let w = Window::on_a();
+    let view = &w.view;
+    let _ = view.take_chrome_updates();
+    view.set_close_rights(true);
+    view.secondary_down(20.0, 20.0);
+    let mut said = view.eval_answer(
+        "document.title = 'late'; var f = document.body.appendChild(document.createElement('input')); f.focus(); \
+         window.close(); location.href = '/b'; 'said'",
+    );
+    let deadline = Instant::now() + crate::HELD_LIMIT;
+    while said.try_recv().is_err() {
+        assert!(Instant::now() < deadline, "the page never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    view.unload_to_blank();
+    let mut told = ChromeUpdates::default();
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        view.process_events();
+        let updates = view.take_chrome_updates();
+        told.url = updates.url.or(told.url);
+        told.title = updates.title.or(told.title);
+        assert_eq!(view.take_script_navigation(), None);
+        assert_eq!(view.take_context_menu(), None);
+        assert!(!view.take_close_request());
+        assert!(!view.page_focused.get() && !view.page_text_focused.get(), "the focus");
+        assert_eq!(w.picture(), "blank");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((told.url.as_deref(), told.title.as_deref()), (Some(""), Some("")));
+    assert_eq!((view.current_url.borrow().clone(), view.current_title.borrow().clone()), (None, None));
+    // The next page's own reports do come.
+    view.wry_load_url(&format!("{}/b", w.base)).unwrap();
+    let deadline = Instant::now() + crate::HELD_LIMIT;
+    while w.picture() != "blue" || view.current_title.borrow().as_deref() != Some("B") {
+        assert!(Instant::now() < deadline, "page B never came");
+        view.process_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Back in the tab opened after the last one closed does not lead to the closed tab's pages; a tab that is still
+/// open (moved to another workspace) has its own again.
+#[test]
+fn an_unloaded_view_does_not_go_back_to_the_closed_tabs_pages() {
+    use crate::webview::IWebContent as _;
+    for closed in [true, false] {
+        let mut w = Window::on_a();
+        w.go("/b", NavInitiator::Browser);
+        arrives(&mut w, "/b", "page B");
+        assert!(w.view.can_go_back());
+        let tab = w.view.page_tab().unwrap();
+        if closed {
+            w.state.lock().unwrap().close_tab(hiwave_core::types::TabId(tab)).unwrap();
+        }
+        w.view.unload_to_blank();
+        assert!(!w.view.can_go_back(), "closed {closed}: no tab");
+        w.view.set_storage_tab(tab + 1);
+        assert!(!w.view.can_go_back(), "closed {closed}: another tab");
+        w.view.set_storage_tab(tab);
+        assert_eq!(w.view.can_go_back(), !closed, "closed {closed}: the tab");
+    }
+}
+
+/// Page code that panics, for the page `/panic`.
+struct Breaks;
+
+impl rustkit_net::InterceptHandler for Breaks {
+    fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
+        assert!(request.url.path() != "/panic", "page code panics (test)");
+        rustkit_net::InterceptAction::Allow
+    }
+}
+
+/// The page broke and its tab closed before the window saw it: the view stays empty, and the next page has a new thread.
+#[test]
+fn a_page_that_broke_as_it_was_unloaded_shows_no_error_page() {
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(Breaks));
+    let view = RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300));
+    let base = server();
+    let wait_for = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + crate::EVENT_LIMIT;
+        while !done() {
+            assert!(Instant::now() < deadline, "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    view.wry_load_url(&format!("{base}/panic")).unwrap();
+    wait_for("the page broke", &|| view.content.as_ref().unwrap().failure().is_some());
+    view.unload_to_blank();
+    for _ in 0..40 {
+        view.process_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((view.current_url.borrow().clone(), view.recovery.failed_url.borrow().clone()), (None, None));
+    assert!(view.recovery.restarts.borrow().is_empty(), "an error page was made");
+    assert!(!view.nav_reload(), "Reload has no page");
+    view.wry_load_url(&format!("{base}/b")).unwrap();
+    wait_for("page B", &|| {
+        view.process_events();
+        view.current_title.borrow().as_deref() == Some("B")
+    });
 }

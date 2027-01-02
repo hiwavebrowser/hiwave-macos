@@ -155,13 +155,14 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
                 .commands
         ));
     }
-    let before = cascades_for_test();
+    // Hidden elements are styled for the read (`hidden_styles`); the page is not built for it.
+    let builds = |engine: &Engine| {
+        let stats = engine.relayout_stats(view).expect("view");
+        (stats.forced_layouts, stats.forced_styles, stats.relayouts)
+    };
+    let before = builds(&engine);
     let html = engine.execute_script(view, &DUMP.replace("SVG", "false")).expect("dump");
-    assert_eq!(
-        cascades_for_test(),
-        before,
-        "the read of a clean document built nothing"
-    );
+    assert_eq!(builds(&engine), before, "the read of a clean document built it");
     let svg = engine.execute_script(view, &DUMP.replace("SVG", "true")).expect("dump svg content");
     let styles = format!("{html:?}\n{svg:?}");
     set_retained_styles_for_test(None);
@@ -676,7 +677,7 @@ fn an_image_that_arrived_since_the_kept_build_is_not_spliced_stale() {
     assert!(spliced > 0, "the frames before the image spliced (last miss {:?})", splices_for_test().1);
     // The image arrives; no relayout of its own runs before the next script write.
     let url = Url::parse(&format!("http://127.0.0.1:{}/late.png", server.port)).unwrap();
-    engine.lctx.image_manager.insert_fetched(&url, Some("image/png"), PNG).expect("the PNG decodes");
+    engine.images_of(view).manager.insert_fetched(&url, Some("image/png"), PNG).expect("the PNG decodes");
     write(&mut engine, 40);
     frame(&mut engine, view);
     let (now, miss) = splices_for_test();
@@ -752,8 +753,7 @@ fn a_written_culled_inline_matches_a_full_build() {
 
 /// #1247 R1 item 1: a list item that is shown or hidden renumbers the items after it, and the dirty
 /// set never marks them (a counter is not a selector). A box that comes or goes among list items is
-/// not spliced. (RustKit draws no list markers and no `counter()` yet, so the display lists agree
-/// either way; the refusal is what keeps them agreeing once it does.)
+/// not spliced.
 #[test]
 fn a_list_item_shown_and_hidden_builds_in_full() {
     assert_same_as_a_full_build(
@@ -784,9 +784,8 @@ fn an_insert_among_list_items_rebuilds_the_list() {
 }
 
 /// #1247 R1 item 1, counters: block siblings that number themselves with `counter-increment` and
-/// show the count in `::before`. The counter properties and `counter()` generate nothing in RustKit
-/// yet (`rustkit_css::content::content_string`), so this pins that a splice still agrees with a full
-/// build here; `spliced_build` says what must refuse it once counters are drawn.
+/// show the count in `::before`. A spliced tree is numbered whole (`lists::number_tree`), so it agrees
+/// with a full build.
 #[test]
 fn an_insert_among_counted_siblings_matches_a_full_build() {
     assert_same_as_a_full_build(
@@ -1303,7 +1302,7 @@ fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read(
     );
 }
 
-/// #1840 R2: svg content styled for a read, then more than `HIDDEN_WALK_GRACE_BUILDS` restyle
+/// #1840 R2: svg content styled for a read, then more than `SVG_WALK_GRACE_BUILDS` restyle
 /// builds with no read of it (its svg leaves `svg_walked`), then a paint-only theme write on the
 /// svg (`style.color`). The restyle builds the svg again but neither styled its content nor dropped
 /// the old notes: the path read the old black. Chrome 148.0.7778.216 reads `rgb(0, 0, 0)` then
@@ -1333,14 +1332,14 @@ fn svg_content_read_after_a_quiet_spell_follows_a_restyle() {
         frame(engine, view);
         (1..20).contains(&(built_elements_for_test() - built))
     };
-    let partial = (0..(HIDDEN_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
+    let partial = (0..(SVG_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
     engine
         .execute_script(view, "document.querySelector('svg').style.color = 'rgb(255, 0, 0)'")
         .expect("svg colour");
     let restyled = restyle(&mut engine);
     let after = read(&mut engine);
     set_retained_styles_for_test(None);
-    assert!(partial > HIDDEN_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
+    assert!(partial > SVG_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
     assert_eq!(
         (before.as_str(), after.as_str()),
         ("String(\"rgb(0, 0, 0)\")", "String(\"rgb(255, 0, 0)\")"),

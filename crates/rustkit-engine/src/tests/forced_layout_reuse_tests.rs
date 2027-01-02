@@ -40,12 +40,13 @@ const PAGE: &str = "<!doctype html><html><head><style id=s>\
 const WRITE_READ: &str = "var r = document.documentElement; r.classList.toggle('alt');\
     r.style.cursor = r.classList.contains('alt') ? 'default' : ''; window.__h = document.body.offsetHeight;";
 
-/// The default path whatever the environment says: reuse on and incremental layout off (a suite
-/// run with `RUSTKIT_INCREMENTAL_LAYOUT=verify` builds in full beside every reuse instead, which
-/// these tests count as none).
+/// The default path for forced-splice / root-restyle tests: reuse on, incremental layout off,
+/// and retained styles off (those paths run when `RUSTKIT_RETAINED_STYLES=off`; `Boxes` has its
+/// own `spliced_build` and shares end-of-task `forced_tree` reuse).
 fn default_modes() {
     forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::On));
     incremental_layout::set_mode_for_test(Some(incremental_layout::Mode::Off));
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
 }
 
 fn engine_with(page: &str) -> (Engine, EngineViewId) {
@@ -239,6 +240,8 @@ fn web_fonts_installed_after_the_read_are_built() {
             family: "ReuseFace".into(),
             weight: 400,
             weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: std::sync::Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),
@@ -262,8 +265,8 @@ fn an_image_that_arrives_after_the_read_is_built() {
     let images = held(&mut engine, view, |engine| {
         let url = Url::parse("http://forced-reuse.invalid/dot.png").unwrap();
         engine
-            .lctx
-            .image_manager
+            .images_of(view)
+            .manager
             .insert_fetched(&url, Some("image/png"), PNG)
             .expect("a 1x1 png decodes");
     });

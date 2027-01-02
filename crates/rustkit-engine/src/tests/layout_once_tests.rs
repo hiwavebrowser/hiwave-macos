@@ -46,6 +46,7 @@ const BLOCK: (&str, &str) = ("<div>", "</div>");
 const INLINE_BLOCK: (&str, &str) = ("<div style=\"display:inline-block\"><span>a</span>", "</div>");
 const FLOAT: (&str, &str) = ("<div style=\"float:left\">", "</div>");
 const ABSPOS: (&str, &str) = ("<div style=\"position:absolute;inset:0\">", "</div>");
+const FIXED: (&str, &str) = ("<div style=\"position:fixed;inset:0\">", "</div>");
 
 /// Elements in the page (a stand-in for boxes: every `div` makes one, plus html and body).
 fn boxes(html: &str) -> u64 {
@@ -54,11 +55,58 @@ fn boxes(html: &str) -> u64 {
 
 #[test]
 fn plain_blocks_and_abspos_are_laid_out_once_each() {
-    for parts in [&[BLOCK][..], &[ABSPOS][..]] {
+    for parts in [&[BLOCK][..], &[ABSPOS][..], &[FIXED, ABSPOS, BLOCK][..]] {
         let html = nest(parts, 24);
         let (v, b) = (visits(&html), boxes(&html));
         assert!(v <= b + b / 4, "{v} visits for {b} boxes: {html:.80}");
     }
+}
+
+#[test]
+fn an_abspos_box_in_a_narrower_static_box_is_laid_out_once() {
+    // Laid out at the static box's width first and at its containing block's after, each level
+    // doubled the work for everything inside it.
+    const PADDED: (&str, &str) = ("<div style=\"padding:1px\">", "</div>");
+    const ITEM: (&str, &str) = ("<div style=\"position:relative;display:flex\"><div style=\"width:90%\">", "</div></div>");
+    const MENU: (&str, &str) = ("<div style=\"position:absolute;width:100%\">", "</div>");
+    let html = nest(&[PADDED, MENU], 24);
+    let (v, b) = (visits(&html), boxes(&html));
+    assert!(v <= 2 * b, "static box: {v} visits for {b} boxes");
+    let html = nest(&[ITEM, MENU], 12);
+    let (v, b) = (visits(&html), boxes(&html));
+    assert!(v <= 8 * b, "flex item: {v} visits for {b} boxes");
+    for (name, html) in [("static", nest(&[PADDED, MENU], 8)), ("flex", nest(&[ITEM, MENU], 6))] {
+        assert_same_in_every_mode(name, &html);
+    }
+}
+
+/// Pages of one shape nested in itself: name, parts, depth, and the most layout visits. The most
+/// is near what these cost when an absolute box took its parent's width (38, 38, 22 at 12 levels,
+/// 192, 192, 22, 224 and 67); flex and grid items double by themselves (LAT21), and the flex item
+/// that is a flex box costs a sixth more now (223).
+/// `MENU` is padded: its content is then narrower than the width it is the containing block with.
+const MENU: (&str, &str) = ("<div style=\"position:absolute;width:100%;padding:1px\">", "</div>");
+const NESTED_ABSOLUTE: &[(&str, &[(&str, &str)], usize, u64)] = &[
+    ("inline", &[MENU, ("<span>a", "</span>")], 24, 48),
+    ("relative inline", &[MENU, ("<span style=\"position:relative\">a", "</span>")], 24, 48),
+    ("inline-block in a relative inline", &[MENU, ("<span style=\"position:relative\">a<b style=\"display:inline-block;padding:1px\">", "</b></span>")], 24, 96),
+    ("flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;padding:1px\">", "</div></div>")], 12, 230),
+    ("relative flex item that is a flex box", &[MENU, ("<div style=\"display:flex\"><div style=\"display:flex;position:relative;padding:1px\">", "</div></div>")], 12, 200),
+    ("grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"padding:1px\">", "</div></div>")], 12, 28),
+    ("relative grid item", &[MENU, ("<div style=\"display:grid\"><div style=\"position:relative;padding:1px\">", "</div></div>")], 12, 232),
+    ("relative flex item", &[MENU, ("<div style=\"display:flex\"><div style=\"position:relative;padding:1px\">", "</div></div>")], 12, 70),
+];
+
+#[test]
+fn absolute_boxes_nested_in_each_kind_of_parent_do_not_double_the_work() {
+    let mut rows = Vec::new();
+    let mut over = false;
+    for (name, parts, depth, most) in NESTED_ABSOLUTE {
+        let (half, all) = (visits(&nest(parts, depth / 2)), visits(&nest(parts, *depth)));
+        over |= all > *most;
+        rows.push(format!("{name}: {half} visits at {} levels, {all} at {depth}, at most {most}", depth / 2));
+    }
+    assert!(!over, "\n{}", rows.join("\n"));
 }
 
 #[test]
@@ -266,18 +314,20 @@ fn wrapping_text_and_floats_at_shifting_origins_restore_exactly() {
     assert!(c.hits > 0, "the memo never hit on the rich page: {c:?}");
 }
 
-/// Risk 2: a descendant placed against state outside its subtree (a fixed box: the viewport; a
-/// sticky one: a scroll container) is never memoised, and the page lays out as without the memo.
+/// Risk 2: a sticky box is placed against a scroll container outside the subtree and is never
+/// memoised. A fixed one is laid out by the root when all else is placed, so the subtree that
+/// holds it is. Both lay out as without the memo.
 #[test]
-fn subtrees_with_fixed_or_sticky_descendants_are_never_memoised() {
-    for (name, style) in [("fixed", "position:fixed;top:0;left:0"), ("sticky", "position:sticky;top:0")] {
+fn subtrees_with_sticky_descendants_are_never_memoised_and_those_with_fixed_ones_are() {
+    for (name, style) in [("fixed", "position:fixed;top:0;left:0"), ("fixed, no insets", "position:fixed"), ("sticky", "position:sticky;top:0")] {
         let mut inner = format!("<div style=\"{style}\">x</div>");
         for _ in 0..6 {
             inner = format!("<div style=\"display:flex;position:relative\"><span>w</span><div>{inner}</div></div>");
         }
         let html = format!("<html><body>{inner}</body></html>");
         let c = assert_same_in_every_mode(name, &html);
-        assert!(c.refused > 0, "{name}: a subtree with a {name} descendant was memoised: {c:?}");
+        assert_eq!(c.refused > 0, name == "sticky", "{name}: {c:?}");
+        assert!(c.hits > 0, "{name}: {c:?}");
     }
 }
 

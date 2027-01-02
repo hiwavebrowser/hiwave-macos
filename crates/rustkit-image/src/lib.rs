@@ -27,6 +27,8 @@ pub mod loader;
 
 pub use cache::*;
 pub use decode::*;
+/// Whether this system decodes AVIF (macOS 13 and later): `Accept`, `<source type>` and the decoder agree.
+pub use rustkit_codecs::avif_decoded;
 pub use decode_pool::{DecodeNav, DecodePool, DecodeStats};
 pub use loader::*;
 
@@ -65,6 +67,9 @@ pub enum ImageError {
     #[error("Image decode dropped: its navigation was superseded")]
     Superseded,
 }
+
+#[cfg(test)]
+mod lock_order_tests;
 
 #[cfg(test)]
 mod svg_content_type_tests {
@@ -330,12 +335,8 @@ pub struct ImageManager {
     /// The most pixels one image may have ([`MAX_IMAGE_PIXELS`])
     max_pixels: u64,
 
-    /// Maximum memory cache size in bytes
-    #[allow(dead_code)]
-    max_cache_bytes: usize,
-
     /// Where fetched images are decoded, off the page thread.
-    decode_pool: DecodePool,
+    decode_pool: Arc<DecodePool>,
 
     /// The URLs of the responses images came from (each redirect hop and
     /// the final URL), by the URL asked for: a canvas that draws one is
@@ -343,9 +344,25 @@ pub struct ImageManager {
     response_urls: Arc<RwLock<HashMap<Url, Vec<Url>>>>,
 }
 
+impl std::fmt::Debug for ImageManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageManager").finish_non_exhaustive()
+    }
+}
+
 impl ImageManager {
     /// Create a new image manager
     pub fn new() -> Self {
+        Self::with_decode_pool(Arc::new(DecodePool::new()))
+    }
+
+    /// A manager with nothing in it that shares this one's decode threads, with their navigations and
+    /// counters: the store of another page.
+    pub fn empty_sibling(&self) -> Self {
+        Self::with_decode_pool(self.decode_pool.clone())
+    }
+
+    fn with_decode_pool(decode_pool: Arc<DecodePool>) -> Self {
         let (request_tx, _request_rx) = mpsc::channel::<ImageRequest>(100);
 
         Self {
@@ -353,8 +370,7 @@ impl ImageManager {
             pending: Arc::new(RwLock::new(HashMap::new())),
             request_tx,
             max_pixels: MAX_IMAGE_PIXELS,
-            max_cache_bytes: 256 * 1024 * 1024, // 256MB
-            decode_pool: DecodePool::new(),
+            decode_pool,
             response_urls: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -369,7 +385,12 @@ impl ImageManager {
     /// final URL). Added to what was recorded before, never replacing it:
     /// a response answered from a cache may not repeat its redirects.
     pub fn record_response_urls(&self, url: &Url, urls: impl IntoIterator<Item = Url>) {
+        // `cache`, then `response_urls`: the one lock order, as in `begin_page`.
+        let cache = self.cache.read().unwrap();
         let mut map = self.response_urls.write().unwrap();
+        if map.len() >= 2048 && !map.contains_key(url) {
+            map.retain(|u, _| cache.contains(u));
+        }
         let kept = map.entry(url.clone()).or_default();
         for u in urls {
             if !kept.contains(&u) {
@@ -656,14 +677,31 @@ impl ImageManager {
         let _ = self.request_tx.try_send(ImageRequest::new(url));
     }
 
+    /// Start supplying pixels for a new document, retiring the previous document's working set.
+    pub fn begin_page(&self) {
+        self.cache.write().unwrap().begin_page();
+        let cache = self.cache.read().unwrap();
+        self.response_urls
+            .write()
+            .unwrap()
+            .retain(|u, _| cache.contains(u));
+    }
+
     /// Clear the cache
     pub fn clear_cache(&self) {
         self.cache.write().unwrap().clear();
+        self.response_urls.write().unwrap().clear();
     }
 
     /// Get cache statistics
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.read().unwrap().stats()
+    }
+
+    /// Monotonic count of `begin_page()` transitions so GPU texture caches can purge
+    /// outgoing-page textures on same-site navigations.
+    pub fn page_generation(&self) -> u64 {
+        self.cache.read().unwrap().page_generation()
     }
 
     /// How many times the memory cache changed ([`ImageCache::changes`]): it moves whenever an
@@ -691,9 +729,12 @@ impl ImageManager {
             return Ok(cached);
         }
 
-        // For data URLs, decode synchronously
+        // For data URLs, decode synchronously and cache so repeated data: icons/sprites don't
+        // re-decode on every layout/paint pass.
         if url.scheme() == "data" {
-            return self.decode_data_url(&url);
+            let decoded = self.decode_data_url(&url)?;
+            self.cache.write().unwrap().insert(url, Arc::clone(&decoded));
+            return Ok(decoded);
         }
 
         Err(Self::not_fetched(&url))
@@ -749,7 +790,7 @@ fn rgba_bytes(width: u32, height: u32, max_pixels: u64) -> ImageResult<usize> {
     usize::try_from(pixels * 4).map_err(|_| ImageError::TooLarge { width, height })
 }
 
-/// Decode `bytes` (PNG, JPEG, GIF, WebP, BMP, ICO), refusing anything over
+/// Decode `bytes` (PNG, JPEG, GIF, WebP, AVIF where the system decodes it), refusing anything over
 /// `max_pixels`. Runs on any thread.
 pub fn decode_pixels(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels> {
     // Guess format from bytes
@@ -766,6 +807,14 @@ pub fn decode_pixels(bytes: &[u8], max_pixels: u64) -> ImageResult<DecodedPixels
     // Handle animated GIFs specially
     if format == ImageFormat::Gif {
         return decode_gif(bytes, max_pixels);
+    }
+
+    // AVIF: its size (from the properties) passed the check above; the decoder checks the same
+    // limit again before its buffer is made. A sequence gives its first frame.
+    if format == ImageFormat::Avif {
+        let img = rustkit_codecs::decode_avif(bytes, max_pixels).map_err(|e| ImageError::DecodeError(e.to_string()))?;
+        let (width, height) = (img.width(), img.height());
+        return Ok(DecodedPixels { width, height, data: ImageData::Static(img), content_type: None });
     }
 
     // Decode static image
@@ -1107,8 +1156,8 @@ fn find_svg_circles(svg: &str) -> Vec<(f32, f32, f32, (u8, u8, u8, u8))> {
 fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
     let s = s.trim();
 
-    // Hex colors
-    if let Some(hex) = s.strip_prefix('#') {
+    // Hex colors. The digits are taken by byte, so only ASCII text is a hex colour.
+    if let Some(hex) = s.strip_prefix('#').filter(|hex| hex.is_ascii()) {
         match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).unwrap_or(0);
@@ -1127,7 +1176,7 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
     }
 
     // URL-encoded hex (e.g., %23ff0000 for #ff0000)
-    if let Some(hex) = s.strip_prefix("%23") {
+    if let Some(hex) = s.strip_prefix("%23").filter(|hex| hex.is_ascii()) {
         if hex.len() == 6 {
             let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
             let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
@@ -1157,6 +1206,18 @@ fn parse_svg_color(s: &str) -> (u8, u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A colour whose text after `#` has the length of a hex colour in bytes but not in characters is no hex
+    /// colour: it is read as any unknown colour is, and slicing it by bytes must not cut a character.
+    #[test]
+    fn a_hex_colour_that_is_not_ascii_is_an_unknown_colour() {
+        let unknown = parse_svg_color("nonsense");
+        for text in ["#\u{e9}1", "#a\u{e9}\u{e9}b", "%23a\u{e9}\u{e9}b", "#\u{e9}\u{e9}\u{e9}"] {
+            assert_eq!(parse_svg_color(text), unknown, "{text}");
+        }
+        assert_eq!(parse_svg_color("#f00"), (255, 0, 0, 255));
+        assert_eq!(parse_svg_color("#00ff00"), (0, 255, 0, 255));
+    }
 
     /// A PNG of a few bytes whose header declares `width` x `height`.
     fn png_that_says(width: u32, height: u32) -> Vec<u8> {
@@ -1192,6 +1253,19 @@ mod tests {
             let url = Url::parse(&format!("data:image/svg+xml,<svg {size}><rect width='9' height='9' fill='red'/></svg>")).unwrap();
             assert!(matches!(manager.decode_data_url(&url), Err(ImageError::TooLarge { .. })), "{size}");
         }
+    }
+
+    /// AVIF goes through the same size check, from its properties, before anything is decoded:
+    /// a 16x2000 picture at exactly its pixel count decodes, one pixel less refuses it.
+    #[test]
+    fn an_avif_meets_the_same_size_limit() {
+        if !rustkit_codecs::avif_decoded() {
+            return; // not decoded here (off macOS, or before macOS 13)
+        }
+        let tall = include_bytes!("../../rustkit-codecs/tests/fixtures/avif/tall.avif");
+        let got = decode_pixels(tall, 16 * 2000).expect("at the limit");
+        assert_eq!((got.width, got.height), (16, 2000));
+        assert!(matches!(decode_pixels(tall, 16 * 2000 - 1), Err(ImageError::TooLarge { width: 16, height: 2000 })));
     }
 
     #[test]

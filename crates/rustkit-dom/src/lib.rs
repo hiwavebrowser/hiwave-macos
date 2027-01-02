@@ -17,8 +17,14 @@ pub mod clipboard;
 pub mod forms;
 pub mod images;
 pub mod shadow;
+mod arrivals;
+mod autofocus;
+mod meta_csp;
+pub mod script_kind;
+mod shared_ids;
 pub mod slot_changes;
-mod svg_names;
+mod svg_track;
+pub mod writing;
 pub mod xml;
 
 pub use events::{
@@ -34,9 +40,12 @@ pub use images::{
     CrossOrigin, FaviconLink, ImageDecoding, ImageElement, ImageElementManager, ImageLoading,
     ImageLoadingState, PictureElement, PictureSource,
 };
-pub use attr_map::AttrMap;
+pub use attr_map::{value_ignores_case, AttrMap};
+pub use rustkit_html::{FragmentContext, Namespace, QuirksMode};
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
+pub use svg_track::{follow_names, style_generation, svg_generation, unnamed_generation, written_since};
 
+use rustkit_html::foreign;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -46,14 +55,20 @@ use tracing::debug;
 
 thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
-    /// META-REFERRER-STICKY: whether a `<meta name=referrer>` node was made on this thread (a page's
-    /// nodes are all made on its engine thread; an attribute write makes a new node too). Until
-    /// one is, an insertion skips the walk for one.
-    static META_REFERRER_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether a `<meta name=referrer>` or a `<meta http-equiv=Content-Security-Policy>` was made on this
+    /// thread (a page's nodes are all made on its engine thread; an attribute write makes a new node too).
+    /// Until one is, an insertion skips the walk for one.
+    static META_POLICY_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an element with `autofocus` was made on this thread, as `META_POLICY_SEEN`. From then on each subtree
+    /// that goes into a document is looked through, once per insertion.
+    static AUTOFOCUS_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Counts the changes that can move a form control (`form_generation`).
     static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Counts the changes that can affect window named access (`named_generation`).
+    static NAMED_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LAST_EVENT: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -83,7 +98,13 @@ pub fn form_generation() -> u64 {
     FORM_GENERATION.with(Cell::get)
 }
 
-/// Note a tree change of `node` (inserted or removed) for [`form_generation`].
+/// A number that changes whenever window named access (`id` or `name` on elements, or non-leaf
+/// tree structure) may have changed, so class/style/text writes keep the named-access index warm.
+pub fn named_generation() -> u64 {
+    NAMED_GENERATION.with(Cell::get)
+}
+
+/// Note a tree change of `node` (inserted or removed) for [`form_generation`] and [`named_generation`].
 fn note_form_tree_change(node: &Node) {
     let leaf = matches!(
         node.node_type,
@@ -91,26 +112,40 @@ fn note_form_tree_change(node: &Node) {
     );
     if !leaf {
         FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+        NAMED_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
     }
 }
 
-/// Note a data change from `old` to `new` for [`form_generation`].
+/// Note a data change from `old` to `new` for [`form_generation`] and [`named_generation`].
 fn note_form_data_change(old: &NodeType, new: &NodeType) {
-    let same = match (old, new) {
-        (
-            NodeType::Element { tag_name: a, attributes: x, .. },
-            NodeType::Element { tag_name: b, attributes: y, .. },
-        ) => a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
-        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => false,
-        _ => true,
+    let (form_same, named_same) = match (old, new) {
+        (NodeType::Element { tag_name: a, attributes: x, .. }, NodeType::Element { tag_name: b, attributes: y, .. }) => (
+            a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
+            a == b && x.get("id") == y.get("id") && x.get("name") == y.get("name"),
+        ),
+        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => (false, false),
+        _ => (true, true),
     };
-    if !same {
-        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
-    }
+    if !form_same { FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1))); }
+    if !named_same { NAMED_GENERATION.with(|g| g.set(g.get().wrapping_add(1))); }
 }
 
 pub(crate) fn note_mutation() {
     MUTATION_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+/// The next number for an insertion, a removal or a change of a child list. One sequence for all documents of the
+/// thread (nodes never leave it): a node can go from one to another.
+fn next_event() -> u64 {
+    LAST_EVENT.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    })
+}
+
+/// The number `next_event` gave last.
+fn last_event() -> u64 {
+    LAST_EVENT.with(Cell::get)
 }
 
 thread_local! {
@@ -285,16 +320,16 @@ pub struct Node {
     /// and are not applied. The cascade reads this; it is not a `<style>`
     /// element, so it does not change the child count.
     adopted_styles: RefCell<Vec<String>>,
-    /// How many times this node's child list changed: one of the events
+    /// When this node's child list last changed (`next_event`): one of the events
     /// that end the sheet a `<style>` element owns (CSSOM "update a style
     /// block": Chromium makes a new, enabled `CSSStyleSheet` each time).
     /// Kept on every node, since a child list does not know its parent is
     /// a `<style>`. See [`Node::sheet_generation`].
     sheet_generation: Cell<u64>,
-    /// How many times this node was inserted or removed. A connection
+    /// When this node was last inserted or removed (`next_event`). A connection
     /// change anywhere above a `<style>` ends its sheet too (a container
     /// detached and reinserted, or moved), so [`Node::sheet_generation`]
-    /// sums this count over the element and every ancestor instead of
+    /// takes the latest over the element and every ancestor instead of
     /// walking the subtree at every mutation.
     connection_generation: Cell<u64>,
     /// How many times `adoptedStyleSheets` was set on this document or
@@ -313,6 +348,10 @@ pub struct Node {
     /// DOM-NODE-TABLE: script has a wrapper for this node (the bindings set it when they make
     /// one), so a sweep of a detached subtree looks for this node's wrapper.
     wrapped: Cell<bool>,
+    /// Cached hint for this node's index in its parent's `children` vec (`child_index`).
+    child_index: Cell<usize>,
+    /// Impact flags for `svg_generation()` / `style_generation()` (`svg_track`).
+    pub(crate) svg_bits: Cell<u8>,
     /// META-REFERRER-STICKY, on a Document node only: the `<meta name=referrer>` policy set last
     /// (1 + its index in `REFERRER_POLICY_TOKENS`; 0 none). Set when a valid one is connected or a
     /// connected one's name or content changes; never cleared by a removal.
@@ -408,13 +447,18 @@ impl Node {
 
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
-        if !META_REFERRER_SEEN.with(Cell::get)
+        if !META_POLICY_SEEN.with(Cell::get)
             && matches!(&node_type, NodeType::Element { tag_name, attributes, .. }
                 if tag_name.eq_ignore_ascii_case("meta")
-                    && attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer")))
+                    && (attributes.get("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer"))
+                        || meta_csp::policy_of(&node_type).is_some()))
         {
-            META_REFERRER_SEEN.with(|seen| seen.set(true));
+            META_POLICY_SEEN.with(|seen| seen.set(true));
         }
+        if !AUTOFOCUS_SEEN.with(Cell::get) && has_autofocus(&node_type) {
+            AUTOFOCUS_SEEN.with(|seen| seen.set(true));
+        }
+        let svg_bits = Cell::new(svg_track::initial_bits(&node_type));
         Rc::new(Self {
             id,
             node_type,
@@ -430,6 +474,8 @@ impl Node {
             adopted_generation: Cell::new(0),
             owner: Cell::new(0),
             wrapped: Cell::new(false),
+            child_index: Cell::new(0),
+            svg_bits,
             meta_referrer: Cell::new(0),
         })
     }
@@ -464,27 +510,38 @@ impl Node {
     /// The current lifetime of this element's sheet: changes whenever the
     /// element's children change or it, or any ancestor, is inserted or
     /// removed. Two reads of one element are the same sheet iff they are
-    /// equal: every event adds one to a count on the chain, so the sum
-    /// only grows (a `wrapping_add` that never wraps in practice; script
-    /// reads it as a JS number, exact below 2^53, which no page reaches).
+    /// equal: every event on the chain is newer than all before it, also
+    /// than those of a chain the element has left (script reads it as a
+    /// JS number, exact below 2^53, which no page reaches).
     /// A `<style>`'s `sheet.disabled` is recorded against this number
     /// ([`Document::set_style_sheet_disabled`]) and dies with the sheet.
     pub fn sheet_generation(&self) -> u64 {
-        let mut generation = self.sheet_generation.get().wrapping_add(self.connection_generation.get());
+        let mut generation = self.sheet_generation.get().max(self.connection_generation.get());
         let mut node = self.parent();
         while let Some(ancestor) = node {
-            generation = generation.wrapping_add(ancestor.connection_generation.get());
+            generation = generation.max(ancestor.connection_generation.get());
             node = ancestor.parent();
         }
         generation
     }
 
+    /// Changes when this node or anything it is in, shadow hosts too, is inserted or removed.
+    pub fn place_generation(&self) -> u64 {
+        let mut generation = self.connection_generation.get();
+        let mut node = self.parent();
+        while let Some(ancestor) = node {
+            generation = generation.max(ancestor.connection_generation.get());
+            node = ancestor.parent().or_else(|| ancestor.shadow_host());
+        }
+        generation
+    }
+
     fn end_sheet(&self) {
-        self.sheet_generation.set(self.sheet_generation.get().wrapping_add(1));
+        self.sheet_generation.set(next_event());
     }
 
     fn moved(&self) {
-        self.connection_generation.set(self.connection_generation.get().wrapping_add(1));
+        self.connection_generation.set(next_event());
     }
 
     /// Replace the CSS text adopted by this document or shadow root.
@@ -492,6 +549,7 @@ impl Node {
     /// string is a disabled sheet and is skipped by style resolution.
     pub fn set_adopted_styles(&self, texts: Vec<String>) {
         note_mutation();
+        svg_track::note_all();
         self.adopted_generation.set(self.adopted_generation.get().wrapping_add(1));
         *self.adopted_styles.borrow_mut() = texts;
     }
@@ -514,12 +572,27 @@ impl Node {
         }
     }
 
-    /// Are the children the parser makes under this element in the SVG
-    /// namespace: an SVG element that is not an HTML integration point.
-    pub fn holds_svg_content(&self) -> bool {
-        matches!(&self.node_type, NodeType::Element { tag_name, namespace, .. }
-            if namespace == svg_names::SVG_NAMESPACE
-                && !svg_names::is_html_integration_point(tag_name))
+    /// This element as the context of a fragment parse (HTML §13.4).
+    pub fn fragment_context(self: &Rc<Self>) -> FragmentContext {
+        let NodeType::Element { tag_name, namespace, .. } = &self.node_type else {
+            return FragmentContext::new("body");
+        };
+        let mut context = match Namespace::from_uri(namespace) {
+            Some(namespace) if namespace != Namespace::Html => FragmentContext::in_namespace(tag_name, namespace),
+            _ => FragmentContext::new(tag_name),
+        };
+        context.html_annotation = self.get_attribute("encoding").is_some_and(foreign::is_html_annotation_encoding);
+        let mut up = Some(self.clone());
+        while let Some(node) = up {
+            if matches!(&node.node_type, NodeType::Element { tag_name, namespace, .. }
+                if tag_name.eq_ignore_ascii_case("form") && Namespace::from_uri(namespace) == Some(Namespace::Html))
+            {
+                context.in_form = true;
+                break;
+            }
+            up = node.parent();
+        }
+        context
     }
 
     /// Get an attribute value.
@@ -568,7 +641,7 @@ impl Node {
     /// Is this an HTML `<title>` element (not an SVG one).
     pub fn is_title_element(&self) -> bool {
         matches!(&self.node_type, NodeType::Element { tag_name, namespace, .. }
-            if tag_name.eq_ignore_ascii_case("title") && namespace != svg_names::SVG_NAMESPACE)
+            if tag_name.eq_ignore_ascii_case("title") && namespace != Namespace::Svg.uri())
     }
 
     /// Is this, or anything under it, an HTML `<title>` element.
@@ -584,6 +657,12 @@ impl Node {
     /// Get child nodes.
     pub fn children(&self) -> Vec<Rc<Node>> {
         self.children.borrow().clone()
+    }
+
+    /// Borrow child nodes without cloning the `Vec`.
+    #[inline]
+    pub fn borrow_children(&self) -> std::cell::Ref<'_, [Rc<Node>]> {
+        std::cell::Ref::map(self.children.borrow(), Vec::as_slice)
     }
 
     /// Get first child.
@@ -640,34 +719,72 @@ impl Node {
         }
 
         // Add to children
-        self.children.borrow_mut().push(child.clone());
-        self.note_meta_referrer(&child);
+        let mut children = self.children.borrow_mut();
+        child.child_index.set(children.len());
+        children.push(child.clone());
+        drop(children);
+        svg_track::on_insert(self, &child);
+        self.note_meta_policies(&child);
         slot_changes::note_inserted(self, &child);
+        self.note_autofocus(&child);
+        arrivals::inserted(&child);
+    }
+
+    /// `inserted` (now under this node) and what it holds, shadow trees too: each element with `autofocus` becomes its
+    /// document's newest candidate, if it is in one. An attribute set later does not count (Chrome 148).
+    fn note_autofocus(self: &Rc<Self>, inserted: &Rc<Node>) {
+        if !AUTOFOCUS_SEEN.with(Cell::get) {
+            return;
+        }
+        let bare = inserted.children.borrow().is_empty() && inserted.shadow_root().is_none();
+        if bare && !has_autofocus(&inserted.node_type) {
+            return;
+        }
+        let mut root = self.clone();
+        while let Some(up) = root.parent().or_else(|| root.shadow_host()) {
+            root = up;
+        }
+        if !matches!(root.node_type, NodeType::Document) {
+            return;
+        }
+        let mut found = Vec::new();
+        let mut pending = vec![inserted.clone()];
+        while let Some(node) = pending.pop() {
+            if has_autofocus(&node.node_type) {
+                found.push(node.id);
+            }
+            pending.extend(node.children.borrow().iter().rev().cloned());
+            pending.extend(node.shadow_root());
+        }
+        if !found.is_empty() {
+            autofocus::note(&root, found);
+        }
     }
 
     /// META-REFERRER-STICKY: `inserted` (now under this node) sets its document's referrer policy
     /// if it is, or holds, a valid `<meta name=referrer>` and the tree it joined is a document's
     /// (HTML "update the referrer policy": on insertion; the last such meta in the subtree wins,
     /// as they are inserted in tree order). Nothing is cleared on removal.
-    fn note_meta_referrer(self: &Rc<Self>, inserted: &Rc<Node>) {
-        // No <meta name=referrer> made on this thread yet: no subtree can hold one (the common
+    /// Each Content Security Policy `<meta>` in it gives the document its policy (`meta_csp`).
+    fn note_meta_policies(self: &Rc<Self>, inserted: &Rc<Node>) {
+        // No such <meta> made on this thread yet: no subtree can hold one (the common
         // insert pays one flag read, not a walk).
-        if !META_REFERRER_SEEN.with(Cell::get) {
+        if !META_POLICY_SEEN.with(Cell::get) {
             return;
         }
-        let mut last = None;
+        let document = std::cell::LazyCell::new(|| self.document_node().filter(|_| !meta_csp::in_contents(self)));
         let mut pending = vec![inserted.clone()];
         while let Some(node) = pending.pop() {
             // Any node may hold one (a fragment inserted whole); only an element is one.
             if let Some(token) = meta_referrer_token(&node) {
-                last = Some(token);
+                document.iter().for_each(|document| document.set_meta_referrer(token));
             }
-            // Children in reverse so the stack visits them in tree order.
-            pending.extend(node.children.borrow().iter().rev().cloned());
-        }
-        if let Some(token) = last {
-            if let Some(document) = self.document_node() {
-                document.set_meta_referrer(token);
+            if meta_csp::policy_of(&node.node_type).is_some() {
+                document.iter().for_each(|document| meta_csp::note(document, &node));
+            }
+            if !meta_csp::holds_contents(&node) {
+                // Children in reverse so the stack visits them in tree order.
+                pending.extend(node.children.borrow().iter().rev().cloned());
             }
         }
     }
@@ -719,6 +836,7 @@ impl Node {
         if let Some(parent) = self.parent() {
             slot_changes::note_removed(&parent, self);
             note_mutation();
+            svg_track::on_remove(&parent, self);
             note_form_tree_change(self);
             parent.end_sheet();
             self.moved();
@@ -731,7 +849,11 @@ impl Node {
             }
 
             // Remove from parent's children
-            parent.children.borrow_mut().retain(|c| !Rc::ptr_eq(c, self));
+            let mut siblings = parent.children.borrow_mut();
+            if let Some(at) = child_index(&siblings, self) {
+                siblings.remove(at);
+            }
+            drop(siblings);
 
             // Clear our parent reference
             *self.parent.borrow_mut() = None;
@@ -748,7 +870,7 @@ impl Node {
         note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
-        let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
+        let ref_idx = child_index(&children, &reference);
 
         if let Some(idx) = ref_idx {
             self.end_sheet();
@@ -765,18 +887,51 @@ impl Node {
                 *prev.next_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
             }
             *reference.prev_sibling.borrow_mut() = Some(Rc::downgrade(&new_child));
+            // Many can go before one node: it is found at once.
+            reference.child_index.set(idx + 1);
 
             // Insert into children
+            new_child.child_index.set(idx);
             children.insert(idx, new_child.clone());
             drop(children);
-            self.note_meta_referrer(&new_child);
+            svg_track::on_insert(self, &new_child);
+            self.note_meta_policies(&new_child);
             slot_changes::note_inserted(self, &new_child);
+            self.note_autofocus(&new_child);
+            arrivals::inserted(&new_child);
         } else {
             // Reference not found, append at end
             drop(children);
             self.append_child(new_child);
         }
     }
+
+    /// Remove all children in O(K) without per-child vector shifting.
+    pub fn clear_children(self: &Rc<Self>) {
+        self.take_children_for_move().iter().for_each(note_detached);
+    }
+
+    /// Detach and return all children in O(K) for bulk removal or fragment transfer.
+    pub fn take_children_for_move(self: &Rc<Self>) -> Vec<Rc<Node>> {
+        let kids = std::mem::take(&mut *self.children.borrow_mut());
+        if kids.is_empty() { return kids; }
+        note_mutation();
+        self.end_sheet();
+        for child in &kids {
+            svg_track::on_remove(self, child);
+            slot_changes::note_removed(self, child);
+            note_form_tree_change(child);
+            child.moved();
+            *child.parent.borrow_mut() = None;
+            *child.prev_sibling.borrow_mut() = None;
+            *child.next_sibling.borrow_mut() = None;
+        }
+        kids
+    }
+}
+
+fn has_autofocus(node: &NodeType) -> bool {
+    matches!(node, NodeType::Element { attributes, .. } if attributes.contains_key("autofocus"))
 }
 
 struct PublishedLinkSheet {
@@ -846,7 +1001,7 @@ pub struct Document {
     /// DOM-NODE-TABLE: held weakly. A node lives while the tree, the engine or a script wrapper
     /// (through its native handle) holds it; a node nothing holds is freed, and its id answers
     /// `None` from then on. Ids are never reused (`next_id` only grows).
-    nodes: RefCell<HashMap<NodeId, Weak<Node>>>,
+    nodes: RefCell<HashMap<NodeId, Weak<Node>, attr_map::NodeIdBuildHasher>>,
     /// Inserts since the table last dropped its dead entries.
     nodes_since_prune: Cell<usize>,
     /// Small resource queries repeated by the live pump, including empty results.
@@ -869,18 +1024,28 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
-    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
+    /// Elements with an id that the table above gives to another (`shared_ids`).
+    shared_ids: RefCell<shared_ids::SharedIds>,
+    /// Inserts into the two tables above since their freed entries were last dropped (`by_id_added`).
     by_id_since_prune: Cell<usize>,
+    /// How many entries were left then.
+    by_id_kept: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
+    /// The parser made the nodes below this id, in the order of its text (`writing`).
+    parsed_until: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
     /// means no node has a shadow root, so tree walks can skip the shadow
     /// checks entirely.
     shadow_roots: Cell<usize>,
+    /// True once any `<svg>` (or SVG-namespace) element has been created in this document.
+    has_svg: Cell<bool>,
     /// The scripting flag the document was parsed with (HTML §13.2.3.5):
     /// its scripts run, so `<noscript>` holds text. Fragments parsed for
     /// its elements (`innerHTML`) follow it.
     scripting: Cell<bool>,
+    /// The mode its doctype set (HTML §13.2.6.4.1).
+    quirks_mode: Cell<QuirksMode>,
     /// Custom element names `customElements.define` has defined, for
     /// `:defined` (see `shadow.rs`, `define_custom_element`).
     defined_custom_elements: RefCell<std::collections::HashSet<String>>,
@@ -923,19 +1088,31 @@ pub fn style_element_text(element: &Node) -> String {
     text
 }
 
+/// Where `node` is in `children`: checks the node's cached index hint first, then
+/// searches from both ends (the parser moves first and last children, of which there can be many).
+fn child_index(children: &[Rc<Node>], node: &Rc<Node>) -> Option<usize> {
+    let hint = node.child_index.get();
+    if children.get(hint).is_some_and(|c| Rc::ptr_eq(c, node)) {
+        return Some(hint);
+    }
+    let last = children.len().checked_sub(1)?;
+    let found = (0..=last / 2).find_map(|i| {
+        #[cfg(test)]
+        CHILD_VISITS.with(|v| v.set(v.get() + 1));
+        [i, last - i].into_iter().find(|at| Rc::ptr_eq(&children[*at], node))
+    });
+    if let Some(at) = found {
+        node.child_index.set(at);
+    }
+    found
+}
+
 /// Sink for building a Document from HTML parsing.
 struct DocumentSink {
     doc: Document,
-    /// Stack of open elements during parsing.
-    open_elements: Vec<Rc<Node>>,
     /// A `<template shadowrootmode>` was seen: declarative shadow roots
     /// are attached once the parse is done (`shadow::attach_declarative`).
     saw_declarative_shadow: bool,
-    /// A fragment whose context element holds SVG content.
-    svg_fragment: bool,
-    /// Open elements the parser has that this stack does not: 1 in a fragment parse, whose root
-    /// `<html>` element is never handed to the sink. Counted by `place_for_a_node`.
-    open_unseen: usize,
     /// Attributes from a second `<html>`/`<body>` start tag (HTML
     /// §13.2.6.4.7), applied once the parse is done: a node's data is not
     /// interior-mutable, and swapping the node mid-parse would orphan the
@@ -943,18 +1120,19 @@ struct DocumentSink {
     /// runs during `Document::parse_html` (scripts run after it). Streaming
     /// or `document.write` parsing would need the merge applied at once,
     /// i.e. interior-mutable attributes.
-    attr_merges: Vec<(NodeId, Vec<(String, String)>)>,
+    attr_merges: HashMap<NodeId, Vec<(String, String)>>,
+    /// The whole text of each text node that was joined to, written into the
+    /// node once at the end: a node's data cannot grow in place.
+    grown: HashMap<NodeId, String>,
 }
 
 impl DocumentSink {
     fn new() -> Self {
         Self {
             doc: Document::new(),
-            open_elements: vec![],
             saw_declarative_shadow: false,
-            svg_fragment: false,
-            open_unseen: 0,
-            attr_merges: Vec::new(),
+            attr_merges: HashMap::new(),
+            grown: HashMap::new(),
         }
     }
 
@@ -967,14 +1145,13 @@ impl DocumentSink {
                 continue;
             };
             let mut merged = attributes.clone();
-            let mut changed = false;
+            let mut names: HashSet<String> = attributes.keys().cloned().collect();
             for (name, value) in attrs {
-                if !merged.contains_key(&name) {
+                if names.insert(name.clone()) {
                     merged.insert(name, value);
-                    changed = true;
                 }
             }
-            if changed {
+            if merged.len() > attributes.len() {
                 let data = NodeType::Element {
                     tag_name: tag_name.clone(),
                     namespace: namespace.clone(),
@@ -983,48 +1160,6 @@ impl DocumentSink {
                 self.doc.replace_node_data(id, data);
             }
         }
-    }
-
-    /// The namespace and names of a parsed element under the current parent.
-    /// `create_element` has no parent yet, so there `in_svg` is false.
-    fn parsed_element(
-        name: String,
-        attrs: Vec<(String, String)>,
-        in_svg: bool,
-    ) -> (String, &'static str, AttrMap) {
-        let svg = name == "svg" || (in_svg && !svg_names::breaks_out_of_svg(&name, &attrs));
-        if svg {
-            let attributes = attrs
-                .into_iter()
-                .map(|(k, v)| (svg_names::adjust_attribute_name(k), v))
-                .collect();
-            (svg_names::adjust_tag_name(name), svg_names::SVG_NAMESPACE, attributes)
-        } else {
-            (name, "http://www.w3.org/1999/xhtml", attrs.into_iter().collect())
-        }
-    }
-
-    fn current_parent(&self) -> Rc<Node> {
-        self.open_elements
-            .last()
-            .cloned()
-            .unwrap_or_else(|| self.doc.root.clone())
-    }
-
-    /// Where a new element or comment goes: into the current node, or, while more than
-    /// [`MAX_OPEN_ELEMENTS`] elements are open, beside it. The new element is still opened, so
-    /// everything nested deeper lands on that one level and the tree stops getting deeper. Text is
-    /// not moved: it goes into the current node. This is what Chrome's parser does (Chrome for
-    /// Testing 148.0.7778.216: 600 nested `<div>`s are 511 deep below `<body>`, with 90 side by side
-    /// at the bottom); `tests/html_parser_depth.rs` holds the measurements.
-    fn place_for_a_node(&self) -> Rc<Node> {
-        let current = self.current_parent();
-        if self.open_elements.len() + self.open_unseen > MAX_OPEN_ELEMENTS {
-            if let Some(above) = current.parent() {
-                return above;
-            }
-        }
-        current
     }
 
     fn create_node(&mut self, node_type: NodeType) -> Rc<Node> {
@@ -1036,176 +1171,128 @@ impl DocumentSink {
         self.doc.note_default_muted(&node);
         node
     }
-}
 
-/// How many open elements the parser nests before new ones stop going deeper (Chrome's
-/// `kMaximumHTMLParserDOMTreeDepth`). `<html>` and `<body>` count, and so does the root element of a
-/// fragment parse.
-const MAX_OPEN_ELEMENTS: usize = 512;
+    /// Join `text` to `before` if it is a text node.
+    fn joined(&mut self, before: Option<Rc<Node>>, text: &str) -> bool {
+        let Some(before) = before else { return false };
+        let NodeType::Text(data) = &before.node_type else { return false };
+        self.grown.entry(before.id).or_insert_with(|| data.clone()).push_str(text);
+        true
+    }
+
+    /// What waits until the parser has ended.
+    fn finish(&mut self) {
+        // One pass over the children of each parent: there can be many joined
+        // texts beside each other.
+        let mut grown = std::mem::take(&mut self.grown);
+        let parents: HashMap<NodeId, Rc<Node>> =
+            grown.keys().filter_map(|id| self.doc.get_node(*id)?.parent()).map(|p| (p.id, p)).collect();
+        for parent in parents.values() {
+            for (at, child) in parent.children().into_iter().enumerate() {
+                #[cfg(test)]
+                CHILD_VISITS.with(|v| v.set(v.get() + 1));
+                if let Some(text) = grown.remove(&child.id) {
+                    self.doc.replace_child_data(child, Some(at), NodeType::Text(text));
+                }
+            }
+        }
+        self.apply_attr_merges();
+    }
+}
 
 impl rustkit_html::TreeSink for DocumentSink {
     type NodeId = Rc<Node>;
 
-    fn doctype(&mut self, name: String, public_id: String, system_id: String) {
-        let node = self.create_node(NodeType::DocumentType {
-            name,
-            public_id,
-            system_id,
-        });
+    fn document(&mut self) -> Rc<Node> {
+        self.doc.root.clone()
+    }
+
+    fn same_node(&self, a: &Rc<Node>, b: &Rc<Node>) -> bool {
+        Rc::ptr_eq(a, b)
+    }
+
+    fn append_doctype(&mut self, name: String, public_id: String, system_id: String) {
+        let node = self.create_node(NodeType::DocumentType { name, public_id, system_id });
         self.doc.root.append_child(node);
     }
 
-    fn start_element(
-        &mut self,
-        name: String,
-        attrs: Vec<(String, String)>,
-        self_closing: bool,
-    ) -> Self::NodeId {
-        let parent = self.current_parent();
-        let in_svg = if matches!(parent.node_type, NodeType::Document) {
-            self.svg_fragment
-        } else {
-            parent.holds_svg_content()
-        };
-        let (tag_name, namespace, attributes) = Self::parsed_element(name, attrs, in_svg);
-        if tag_name == "template" && attributes.contains_key("shadowrootmode") {
+    fn set_quirks_mode(&mut self, mode: QuirksMode) {
+        self.doc.quirks_mode.set(mode);
+    }
+
+    fn create_element(&mut self, name: String, namespace: Namespace, attrs: Vec<(String, String)>) -> Rc<Node> {
+        let attributes: AttrMap = attrs.into_iter().collect();
+        if name == "template" && attributes.contains_key("shadowrootmode") {
             self.saw_declarative_shadow = true;
         }
-
         let node = self.create_node(NodeType::Element {
-            tag_name,
-            namespace: namespace.to_string(),
+            tag_name: name,
+            namespace: namespace.uri().to_string(),
             attributes,
         });
-
-        // Index by ID attribute
-        if let Some(id) = node.get_attribute("id") {
-            self.doc.by_id_put(id, &node);
+        if let Some(id) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.doc.by_id_first(id, &node);
         }
-
-        self.place_for_a_node().append_child(node.clone());
-
-        // Push onto stack for nested elements (but not void/self-closing elements)
-        // CRITICAL: Void elements like <meta>, <br>, <img> must not stay on the stack
-        // or they will corrupt the DOM tree by becoming incorrect parents
-        if !self_closing {
-            self.open_elements.push(node.clone());
-        }
-
         node
     }
 
-    fn end_element(&mut self, _name: String) {
-        self.open_elements.pop();
+    fn create_comment(&mut self, data: String) -> Rc<Node> {
+        self.create_node(NodeType::Comment(data))
     }
 
-    fn text(&mut self, data: String) {
-        if !data.is_empty() {
-            let node = self.create_node(NodeType::Text(data));
-            let parent = self.current_parent();
+    fn create_processing_instruction(&mut self, target: String, data: String) -> Rc<Node> {
+        self.create_node(NodeType::ProcessingInstruction { target, data })
+    }
+
+    fn append(&mut self, parent: &Rc<Node>, child: Rc<Node>) {
+        meta_csp::by_parser(|| parent.append_child(child));
+    }
+
+    fn insert_before(&mut self, sibling: &Rc<Node>, child: Rc<Node>) {
+        if let Some(parent) = sibling.parent() {
+            meta_csp::by_parser(|| parent.insert_before(child, sibling.clone()));
+        }
+    }
+
+    fn append_text(&mut self, parent: &Rc<Node>, text: String) {
+        if !self.joined(parent.last_child(), &text) {
+            let node = self.create_node(NodeType::Text(text));
             parent.append_child(node);
         }
     }
 
-    fn comment(&mut self, data: String) {
-        let node = self.create_node(NodeType::Comment(data));
-        self.place_for_a_node().append_child(node);
-    }
-
-    fn current_node(&self) -> Option<Self::NodeId> {
-        self.open_elements.last().cloned()
-    }
-
-    fn reopen(&mut self, node: Self::NodeId) {
-        self.open_elements.push(node);
-    }
-
-    fn remove_open(&mut self, node: Self::NodeId) {
-        if let Some(at) = self.open_elements.iter().rposition(|n| Rc::ptr_eq(n, &node)) {
-            self.open_elements.remove(at);
-        }
-    }
-
-    fn add_attrs_if_missing(&mut self, target: Self::NodeId, attrs: Vec<(String, String)>) {
-        self.attr_merges.push((target.id, attrs));
-    }
-
-    fn in_scope(&self, tag_name: &str) -> bool {
-        for node in self.open_elements.iter().rev() {
-            if node.tag_name() == Some(tag_name) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn pop_until(&mut self, tag_name: &str) {
-        while let Some(node) = self.open_elements.last() {
-            let should_stop = node.tag_name() == Some(tag_name);
-            self.open_elements.pop();
-            if should_stop {
-                break;
+    fn insert_text_before(&mut self, sibling: &Rc<Node>, text: String) {
+        if !self.joined(sibling.previous_sibling(), &text) {
+            let node = self.create_node(NodeType::Text(text));
+            if let Some(parent) = sibling.parent() {
+                parent.insert_before(node, sibling.clone());
             }
         }
     }
 
-    fn close_p_element_in_button_scope(&mut self) {
-        // Simplified: just pop until we find a p element
-        while let Some(node) = self.open_elements.last() {
-            let is_p = node.tag_name() == Some("p");
-            self.open_elements.pop();
-            if is_p {
-                break;
-            }
-        }
-    }
-
-    fn reconstruct_active_formatting_elements(&mut self) {
-        // Simplified: not implemented for this initial version
-    }
-
-    // ==================== AAA (Adoption Agency Algorithm) Methods ====================
-
-    fn create_element(&mut self, name: String, attrs: Vec<(String, String)>) -> Self::NodeId {
-        let (tag_name, namespace, attributes) = Self::parsed_element(name, attrs, false);
-        self.create_node(NodeType::Element {
-            tag_name,
-            namespace: namespace.to_string(),
-            attributes,
-        })
-    }
-
-    fn append_child(&mut self, parent: Self::NodeId, child: Self::NodeId) {
-        parent.append_child(child);
-    }
-
-    fn remove_from_parent(&mut self, node: Self::NodeId) {
-        node.remove_from_parent();
-    }
-
-    fn reparent_children(&mut self, from: Self::NodeId, to: Self::NodeId) {
-        // Move all children from 'from' to 'to'
-        let children = from.children();
-        for child in children {
-            child.remove_from_parent();
-            to.append_child(child);
-        }
-    }
-
-    fn insert_before(&mut self, parent: Self::NodeId, node: Self::NodeId, reference: Option<Self::NodeId>) {
-        if let Some(ref_node) = reference {
-            parent.insert_before(node, ref_node);
-        } else {
-            parent.append_child(node);
-        }
-    }
-
-    fn get_parent(&self, node: Self::NodeId) -> Option<Self::NodeId> {
+    fn parent(&self, node: &Rc<Node>) -> Option<Rc<Node>> {
         node.parent()
     }
 
-    fn get_tag_name(&self, node: Self::NodeId) -> Option<String> {
-        node.tag_name().map(|s| s.to_string())
+    fn detach(&mut self, node: &Rc<Node>) {
+        node.remove_from_parent();
+    }
+
+    fn reparent_children(&mut self, from: &Rc<Node>, to: &Rc<Node>) {
+        let children = from.children();
+        // The last first: taking the first out moves all the others.
+        for child in children.iter().rev() {
+            child.remove_from_parent();
+        }
+        for child in children {
+            meta_csp::by_parser(|| to.append_child(child));
+        }
+    }
+
+    fn add_attrs_if_missing(&mut self, target: &Rc<Node>, attrs: Vec<(String, String)>) {
+        if !attrs.is_empty() {
+            self.attr_merges.entry(target.id).or_default().extend(attrs);
+        }
     }
 }
 
@@ -1213,7 +1300,7 @@ impl Document {
     /// Create a new empty document.
     pub fn new() -> Self {
         let root = Node::new(NodeId::new(0), NodeType::Document);
-        let mut nodes = HashMap::new();
+        let mut nodes = HashMap::with_hasher(attr_map::NodeIdBuildHasher);
         nodes.insert(NodeId::new(0), Rc::downgrade(&root));
 
         Self {
@@ -1226,10 +1313,15 @@ impl Document {
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
+            shared_ids: Default::default(),
             by_id_since_prune: Cell::new(0),
+            by_id_kept: Cell::new(0),
             next_id: Cell::new(1),
+            parsed_until: Cell::new(0),
             shadow_roots: Cell::new(0),
+            has_svg: Cell::new(false),
             scripting: Cell::new(false),
+            quirks_mode: Cell::new(QuirksMode::NoQuirks),
             defined_custom_elements: RefCell::new(std::collections::HashSet::new()),
             custom_element_definitions_settled: Cell::new(false),
             settled_custom_elements: RefCell::new(std::collections::HashSet::new()),
@@ -1246,6 +1338,7 @@ impl Document {
     pub fn set_parser_sheets(&self, scope: Option<(Rc<ParserSheets>, usize)>) {
         // A forced layout made in this scope must not be reused outside it.
         note_mutation();
+        svg_track::note_all();
         *self.parser_sheets.borrow_mut() = scope;
     }
 
@@ -1261,6 +1354,7 @@ impl Document {
     /// again after one.
     pub fn set_style_sheet_disabled(&self, element: &Node, disabled: bool) {
         note_mutation();
+        svg_track::note_all();
         let mut map = self.disabled_style_sheets.borrow_mut();
         if disabled {
             map.insert(element.id, element.sheet_generation());
@@ -1335,6 +1429,7 @@ impl Document {
             return false;
         }
         note_mutation();
+        svg_track::note_all();
         list.push((name.to_string(), rule));
         true
     }
@@ -1363,6 +1458,11 @@ impl Document {
         Self::parse_html_scripted(html, false)
     }
 
+    /// The mode the document's doctype set, or the lack of one.
+    pub fn quirks_mode(&self) -> QuirksMode {
+        self.quirks_mode.get()
+    }
+
     /// Whether the document's scripts run (see `parse_html_scripted`).
     pub fn scripting(&self) -> bool {
         self.scripting.get()
@@ -1375,11 +1475,10 @@ impl Document {
     pub fn parse_html_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
         debug!(len = html.len(), "Parsing HTML (rustkit-html)");
 
-        let sink = DocumentSink::new();
-        let mut sink = rustkit_html::parse_scripted(html, sink, scripting)
-            .map_err(|e| DomError::ParseError(e.to_string()))?;
+        let mut sink = rustkit_html::parse(html, DocumentSink::new(), scripting);
         sink.doc.scripting.set(scripting);
-        sink.apply_attr_merges();
+        sink.doc.parsed_until.set(sink.doc.next_id.get());
+        sink.finish();
 
         debug!(node_count = sink.doc.nodes.borrow().len(), "HTML parsed");
         // Declarative shadow DOM is a document-parser feature: the fragment
@@ -1394,6 +1493,11 @@ impl Document {
     /// Get the document root.
     pub fn root(&self) -> &Rc<Node> {
         &self.root
+    }
+
+    /// Whether the parser made `node` from the document's own text, and not a script.
+    pub fn is_parsed(&self, node: NodeId) -> bool {
+        node.raw() < self.parsed_until.get()
     }
 
     /// Get the document element (<html>).
@@ -1433,7 +1537,8 @@ impl Document {
         self.get_elements_by_tag_name("body").into_iter().next()
     }
 
-    /// Get element by ID.
+    /// The element the id table names, in the tree or not. For the first in the tree of several
+    /// with one id: `first_element_with_id`.
     pub fn get_element_by_id(&self, id: &str) -> Option<Rc<Node>> {
         self.elements_by_id.borrow().get(id).and_then(Weak::upgrade)
     }
@@ -1442,42 +1547,53 @@ impl Document {
     /// freed.
     fn by_id_first(&self, key: &str, node: &Rc<Node>) {
         let held = self.elements_by_id.borrow().get(key).is_some_and(|held| held.strong_count() > 0);
-        if !held {
+        if held {
+            self.note_shared_id(key, node);
+        } else {
             self.by_id_put(key, node);
         }
     }
 
     /// Put `node` in the id table under `key`, whoever held it. Every insert goes through here
     /// (the tree builder's, fragments included, and a data write's), and every so often the
-    /// entries of freed elements go, amortised as `table_insert` does: a data write no longer
-    /// scans the table, which used to drop them (#1488).
+    /// entries of freed elements go (`by_id_added`), amortised as `table_insert` does: a data
+    /// write no longer scans the table, which used to drop them (#1488).
     fn by_id_put(&self, key: &str, node: &Rc<Node>) {
-        let mut by_id = self.elements_by_id.borrow_mut();
-        by_id.insert(key.to_string(), Rc::downgrade(node));
-        // Against the entries there were before these inserts, not the table's size: after a
-        // prune that keeps live entries the count starts again from 0 while the size does not, so
-        // `since >= len` would never come round again.
+        self.elements_by_id.borrow_mut().insert(key.to_string(), Rc::downgrade(node));
+        self.by_id_added();
+    }
+
+    /// An entry went into the id table or into `shared_ids`. Once there were as many as the last
+    /// prune left, the entries whose element is gone are dropped.
+    fn by_id_added(&self) {
         let since = self.by_id_since_prune.get() + 1;
-        if since >= by_id.len().saturating_sub(since).max(1024) {
-            by_id.retain(|_, w| {
-                #[cfg(test)]
-                BY_ID_VISITS.with(|v| v.set(v.get() + 1));
-                w.strong_count() > 0
-            });
-            self.by_id_since_prune.set(0);
-        } else {
+        if since < self.by_id_kept.get().max(1024) {
             self.by_id_since_prune.set(since);
+            return;
         }
+        let mut by_id = self.elements_by_id.borrow_mut();
+        by_id.retain(|_, w| {
+            #[cfg(test)]
+            BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+            w.strong_count() > 0
+        });
+        self.by_id_kept.set(by_id.len() + self.prune_shared_ids());
+        self.by_id_since_prune.set(0);
     }
 
     /// A `<video>` or `<audio>` made with a `muted` attribute is muted by default.
     fn note_default_muted(&self, node: &Rc<Node>) {
         if let NodeType::Element {
             tag_name,
+            namespace,
             attributes,
-            ..
         } = &node.node_type
         {
+            if !self.has_svg.get()
+                && (namespace == "http://www.w3.org/2000/svg" || tag_name.eq_ignore_ascii_case("svg"))
+            {
+                self.has_svg.set(true);
+            }
             if attributes.contains_key("muted")
                 && (tag_name.eq_ignore_ascii_case("video")
                     || tag_name.eq_ignore_ascii_case("audio"))
@@ -1485,6 +1601,12 @@ impl Document {
                 self.default_muted.borrow_mut().insert(node.id);
             }
         }
+    }
+
+    /// Whether any `<svg>` (or SVG-namespace) element has ever been created in this document.
+    #[inline]
+    pub fn has_svg(&self) -> bool {
+        self.has_svg.get()
     }
 
     /// Whether media element `id` was made with a `muted` attribute: its `muted` starts
@@ -1514,12 +1636,18 @@ impl Document {
     /// extraction) silently depend on document order — CSS rule order breaks
     /// ties, so random sheet order made identical renders differ run-to-run.
     pub fn get_elements_by_tag_name(&self, tag_name: &str) -> Vec<Rc<Node>> {
-        // Bound both the vocabulary and the space per entry. Script can
-        // request arbitrary tag names, and some pages have thousands of images.
-        let resource = ["meta", "img", "base"].into_iter().find(|t| *t == tag_name);
-        if let Some(tag) = resource {
+        let cached_spec: Option<(&'static str, u64, usize)> = match tag_name {
+            "meta" => Some(("meta", mutation_generation(), 256)),
+            "img" => Some(("img", mutation_generation(), 256)),
+            "base" => Some(("base", mutation_generation(), 256)),
+            "style" => Some(("style", style_generation(), 256)),
+            "link" => Some(("link", style_generation(), 256)),
+            "svg" => Some(("svg", svg_generation(), 2048)),
+            _ => None,
+        };
+        if let Some((tag, expected_gen, _)) = cached_spec {
             if let Some((generation, nodes)) = self.resource_tags.borrow().get(tag) {
-                if *generation == mutation_generation() {
+                if *generation == expected_gen {
                     if let Some(result) = nodes.iter().map(Weak::upgrade).collect::<Option<Vec<_>>>() {
                         return result;
                     }
@@ -1534,10 +1662,10 @@ impl Document {
                 result.push(n.clone());
             }
         });
-        if let Some(tag) = resource.filter(|_| result.len() <= 256) {
+        if let Some((tag, expected_gen, _)) = cached_spec.filter(|(_, _, cap)| result.len() <= *cap) {
             self.resource_tags.borrow_mut().insert(
                 tag,
-                (mutation_generation(), result.iter().map(Rc::downgrade).collect()),
+                (expected_gen, result.iter().map(Rc::downgrade).collect()),
             );
         }
         result
@@ -1656,6 +1784,16 @@ impl Document {
         self.root.meta_referrer_policy()
     }
 
+    /// The Content Security Policies of the document's `<meta>`s, in the order they came into force.
+    pub fn meta_policies(&self) -> Vec<String> {
+        meta_csp::of(&self.root)
+    }
+
+    /// The elements with `autofocus` inserted into this document since the last call, in the order they were.
+    pub fn take_autofocus_candidates(&self) -> Vec<NodeId> {
+        autofocus::take(&self.root)
+    }
+
     /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
         self.nodes.borrow().get(&id).and_then(Weak::upgrade)
@@ -1669,6 +1807,10 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
+        // A copy brings its attributes along.
+        if let Some(key) = node.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.by_id_first(key, &node);
+        }
         self.note_default_muted(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
@@ -1691,10 +1833,18 @@ impl Document {
         if Rc::ptr_eq(&old, &self.root) {
             return None;
         }
+        let at = old.parent().and_then(|p| child_index(&p.children.borrow(), &old));
+        Some(self.replace_child_data(old, at, node_type))
+    }
+
+    /// `replace_node_data` for `old`, which is its parent's child `at`.
+    fn replace_child_data(&self, old: Rc<Node>, at: Option<usize>, node_type: NodeType) -> Rc<Node> {
+        let id = old.id;
         note_mutation();
         note_form_data_change(&old.node_type, &node_type);
         slot_changes::note_data(&old, &node_type);
         let new = Node::new(id, node_type);
+        svg_track::on_replace(&old, &new);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
         new.adopted_generation.set(old.adopted_generation.get());
@@ -1717,6 +1867,7 @@ impl Document {
         // DOM-NODE-TABLE: and its wrapper (made once; a later wrap takes the cache), so the sweep
         // still finds it in a detached tree (Pollux, #1561 R1).
         new.wrapped.set(old.wrapped.get());
+        new.child_index.set(old.child_index.get());
         if let Some(p) = old.parent() {
             p.end_sheet();
         }
@@ -1740,11 +1891,9 @@ impl Document {
 
         let parent = old.parent.borrow_mut().take();
         if let Some(p) = parent.as_ref().and_then(|w| w.upgrade()) {
-            for slot in p.children.borrow_mut().iter_mut() {
-                if Rc::ptr_eq(slot, &old) {
-                    *slot = new.clone();
-                    break;
-                }
+            let mut siblings = p.children.borrow_mut();
+            if let Some(slot) = at.and_then(|at| siblings.get_mut(at)) {
+                *slot = new.clone();
             }
         }
         *new.parent.borrow_mut() = parent;
@@ -1755,12 +1904,19 @@ impl Document {
         if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
-        self.nursery.borrow_mut().push(new.clone());
+        // A node that is written again and again has one entry, not one for each text it had.
+        let mut nursery = self.nursery.borrow_mut();
+        match nursery.last_mut().filter(|last| last.id == id) {
+            Some(last) => *last = new.clone(),
+            None => nursery.push(new.clone()),
+        }
+        drop(nursery);
         // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
         // and new id can name it.
         let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
         let new_key = new.get_attribute("id").filter(|v| !v.is_empty());
         if old_key != new_key {
+            arrivals::renamed(&new);
             if let Some(key) = old_key {
                 let mut by_id = self.elements_by_id.borrow_mut();
                 if by_id.get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id) {
@@ -1790,7 +1946,11 @@ impl Document {
                 }
             }
         }
-        Some(new)
+        let policy = meta_csp::policy_of(&new.node_type);
+        if policy.is_some() && policy != meta_csp::policy_of(&old.node_type) && new.document_node().is_some_and(|d| Rc::ptr_eq(&d, &self.root)) {
+            meta_csp::note(&self.root, &new);
+        }
+        new
     }
 
     /// Parse `html` as the contents of a `context` element (the HTML
@@ -1798,62 +1958,22 @@ impl Document {
     /// into this document. Returns the top-level nodes in order, detached
     /// and with fresh NodeIds; ids in the fragment join the id table.
     pub fn parse_fragment(&self, html: &str, context: &str) -> Result<Vec<Rc<Node>>, DomError> {
-        self.parse_fragment_in(html, context, true, false)
+        self.parse_fragment_in(html, FragmentContext::new(context), self.scripting.get())
     }
 
-    /// `parse_fragment` for a context element that may be foreign:
-    /// `html_context` is false for an SVG or MathML context element, and
-    /// `svg_context` is true when the fragment's top level is SVG content
-    /// (`Node::holds_svg_content` of the context element).
+    /// `parse_fragment` for any context element (`Node::fragment_context`),
+    /// with the scripting flag given: off for a context element in a
+    /// document whose scripts do not run (a `DOMParser` document, a
+    /// template's contents) even when this one's do.
     pub fn parse_fragment_in(
         &self,
         html: &str,
-        context: &str,
-        html_context: bool,
-        svg_context: bool,
-    ) -> Result<Vec<Rc<Node>>, DomError> {
-        self.parse_fragment_scripted(html, context, html_context, svg_context, self.scripting.get())
-    }
-
-    /// `parse_fragment_in` with the scripting flag given: off for a context
-    /// element in a document whose scripts do not run (a `DOMParser`
-    /// document, a template's contents) even when this one's do.
-    pub fn parse_fragment_scripted(
-        &self,
-        html: &str,
-        context: &str,
-        html_context: bool,
-        svg_context: bool,
+        mut context: FragmentContext,
         scripting: bool,
     ) -> Result<Vec<Rc<Node>>, DomError> {
-        // HTML §13.4 step 4: a fragment whose context is a raw text element
-        // starts the tokenizer in RAWTEXT or script data state, one in title
-        // or textarea in RCDATA, and one in plaintext in PLAINTEXT. No tag is
-        // recognised, so the whole string is one text node. A framework that
-        // writes a script's code with `script.innerHTML = code` (Next.js's
-        // script loader) otherwise loses everything from the first `i<n`
-        // onward. noscript is RAWTEXT only with scripting on, which is always
-        // so for an innerHTML set from script. The states are for HTML
-        // elements only: an SVG title, script or style keeps the data state.
-        let context_lower = context.to_ascii_lowercase();
-        let verbatim = match context_lower.as_str() {
-            _ if !html_context => None,
-            "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "plaintext" => Some(html.to_string()),
-            "noscript" if scripting => Some(html.to_string()),
-            "title" | "textarea" => Some(rustkit_html::entities::decode(html)),
-            _ => None,
-        };
-        if let Some(text) = verbatim {
-            if text.is_empty() {
-                return Ok(Vec::new());
-            }
-            return Ok(vec![self.create_node(NodeType::Text(text))]);
-        }
-        let mut sink = DocumentSink::new();
-        sink.svg_fragment = svg_context;
-        sink.open_unseen = 1;
-        let sink = rustkit_html::parse_fragment_scripted(html, sink, context, scripting)
-            .map_err(|e| DomError::ParseError(e.to_string()))?;
+        context.quirks = self.quirks_mode.get();
+        let mut sink = rustkit_html::parse_fragment(html, DocumentSink::new(), context, scripting);
+        sink.finish();
         Ok(sink
             .doc
             .root
@@ -1867,9 +1987,6 @@ impl Document {
     /// one as a detached subtree.
     fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
         let copy = self.create_node(node.node_type.clone());
-        if let Some(value) = copy.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &copy);
-        }
         for child in node.children() {
             copy.append_child(self.adopt_subtree(&child));
         }
@@ -2395,14 +2512,20 @@ mod windows_parser_pins {
 thread_local! {
     /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// Children looked at to find one.
+    static CHILD_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+mod child_visit_tests;
 #[cfg(test)]
 mod form_encoding_tests;
 #[cfg(test)]
 mod form_generation_tests;
 #[cfg(test)]
 mod meta_referrer_tests;
+#[cfg(test)]
+mod named_write_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
@@ -2639,6 +2762,31 @@ mod node_write_tests {
             !doc.style_sheet_disabled(&style),
             "a moved style's sheet is a new, enabled sheet"
         );
+    }
+
+    /// Out of a parent that was itself moved, into one that never was: another place, and another sheet.
+    #[test]
+    fn a_move_is_seen_whatever_the_parents_went_through() {
+        let html = "<html><body><div id=p><div id=q><style id=s>p{}</style></div></div><div id=o></div></body></html>";
+        for (parent_moves, moved) in [(0, "s"), (1, "s"), (2, "s"), (3, "s"), (1, "q"), (2, "q")] {
+            let doc = Document::parse_html(html).unwrap();
+            let node = |id| doc.get_element_by_id(id).unwrap();
+            let (style, parent, moving) = (node("s"), node("p"), node(moved));
+            for _ in 0..parent_moves {
+                parent.remove_from_parent();
+                doc.body().unwrap().append_child(parent.clone());
+            }
+            let mut seen = vec![(style.place_generation(), style.sheet_generation())];
+            moving.remove_from_parent();
+            seen.push((style.place_generation(), style.sheet_generation()));
+            node("o").append_child(moving);
+            seen.push((style.place_generation(), style.sheet_generation()));
+            for (i, now) in seen.iter().enumerate() {
+                for before in &seen[..i] {
+                    assert!(now.0 != before.0 && now.1 != before.1, "{moved} after {parent_moves}: {seen:?}");
+                }
+            }
+        }
     }
 
     #[test]

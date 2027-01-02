@@ -1,0 +1,11 @@
+==== sg-case 3711038cf180a06e
+TypeError stack,message false w-c true true
+ReferenceError stack,message false w-c true true
+TypeError stack,message false w-c true true
+TypeError stack,message false w-c true true
+TypeError stack,message false w-c true true
+TypeError stack,message false w-c true true
+TypeError stack,message false w-c true true
+TypeError stack,message false w-c true true
+ReferenceError stack,message false w-c true true
+# ok

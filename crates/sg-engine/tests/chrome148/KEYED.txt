@@ -1,0 +1,84 @@
+==== sg-case 2f683a0233f5a8fa
+0,1,2,3,4,5,6,7,8,9 | 0,1,2,undefined,undefined,undefined,undefined,late,undefined,undefined | abch | {"a":0,"b":1,"c":2,"d":3}
+# ok
+==== sg-case d935015d6bf802df
+2
+got | get
+0,1,got,3,4,5,undefined,undefined,undefined,undefined | set 1, set 2, get
+plain
+3
+# ok
+==== sg-case 4ba7508ca7229545
+only | TypeError | only
+3 | TypeError | 3 | 0,1,2,3,4,5,undefined,undefined,undefined,undefined
+# ok
+==== sg-case f24510e2b870fc6a
+undefined | 0,1,undefined,3,4,5,6,7,undefined,undefined | abdefgh
+again | abdefghc
+undefined | abcdefg
+back | abcdefgh
+# ok
+==== sg-case 97a85bd1b1777bc9
+undefined | undefined
+from proto | from proto
+own | from proto
+undefined
+abcd | undefined | set e=1, set e=2
+abcde | fixed | TypeError
+abcdef | mine
+# ok
+==== sg-case a4dda6ecbf6d75a4
+undefined | undefined
+parent g | parent i | abcdef | parent g=1
+own i | parent i
+8 | undefined | true
+# ok
+==== sg-case 584694b338b8f641
+changed,1,2,3,undefined,undefined,undefined,undefined,undefined,undefined | TypeError | abcd
+0,changed,2,3,undefined,undefined,undefined,undefined,undefined,undefined | TypeError
+0,1,2,3,undefined,undefined,undefined,undefined,undefined,undefined | TypeError | TypeError
+0,1,2,3,undefined,undefined,undefined,undefined,undefined,undefined | abcde
+# ok
+==== sg-case c3a2073ad511309a
+1 | undefined | get b, get i
+via | new | abcdei | set b, set i
+1 | 0
+2 | get c
+own | 2 | c | set c
+# ok
+==== sg-case ed260df97b052460
+0|1|4294967294|a|b|c|d|-0|01|1.5|4294967295|1e3| 1| | v0,v1,v2,v3,v4,v5,v6,v7,v8,v9 | v0 | v1 | v4
+4294967295 | 0|1|2|4294967294|-0|01|1.5|4294967295|1e3| 1| | w0 | w1 | 3 | 4294967295
+1 | 1 | undefined | RangeError
+# ok
+==== sg-case 55829c5ccf7828cf
+2,3,4,5,6,7,8,9 | text | it | 9 | a|b|c|Symbol(s1)
+# ok
+==== sg-case d68b4870bda07332
+4498500 | 3000 | undefined
+r2 | r2 | 2999 | 1520 | k34|k36|k38
+getter | TypeError
+a2,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,9 | ja
+# ok
+==== sg-case a78c6cf3276ec79b
+2 | f | object | function
+f | 1 | TypeError
+3 | 1 | 3 | undefined | TypeError | undefined
+4 | 7 | 4 | undefined | undefined
+7 | 5 | function
+TypeError | TypeError | undefined | function | undefined
+# ok
+==== sg-case 5a8d989992b4fefa
+0 | get on child
+ab | set on child
+1 | get on child
+ab | set on child
+2 | set on child, get on child
+ab | set on child
+now a value
+own | now a value | ac
+# ok
+==== sg-case 6081c8c280a39095
+A0,A1,A2,A3,A4,A5,A6,A7,A.i,undefined | undefined,A0,A1,A2,A3,A4,A5,A6,undefined,undefined | static j | undefined | A.i
+TypeError | A.i
+# ok

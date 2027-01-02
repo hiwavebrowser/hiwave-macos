@@ -45,33 +45,34 @@ fn number(engine: &mut Engine, view: EngineViewId, js: &str) -> f64 {
         .unwrap_or_else(|| panic!("{js} = {out}"))
 }
 
-const CHAIN: u32 = 5_000;
+const DUE: u32 = 1_500;
 
-/// 5000 `setTimeout(0)` callbacks, each ~2 ms of work, started after the
-/// load's timer horizon so the live loop runs them all.
-fn chain_page() -> String {
+/// 1500 timers due at the same moment, each ~2 ms of work, after the
+/// load's timer horizon so the live loop runs them all. They were a chain
+/// of `setTimeout(0)`; deep in a chain those wait 4 ms, as in Chrome, so
+/// the slice has nothing due to hold back.
+fn due_page() -> String {
     format!(
         "<html><body><p id=p>alive</p><script>
 window.ran = 0;
 function step() {{
   var t = Date.now(); while (Date.now() - t < 2) {{}}
   window.ran++;
-  if (window.ran < {CHAIN}) setTimeout(step, 0);
 }}
-setTimeout(step, 60000);
+for (var i = 0; i < {DUE}; i++) setTimeout(step, 60000);
 </script></body></html>"
     )
 }
 
 #[test]
-fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
+fn a_page_with_many_timers_due_at_once_gets_turns_of_one_slice() {
     // A budget the 1000-callback cap overran by about twice (1000 x 2 ms).
     let config = EngineConfig {
         interrupt_scripts_at_budget: true,
         live_turn_budget_ms: 1_000,
         ..EngineConfig::default()
     };
-    let (mut engine, view) = load(config, chain_page());
+    let (mut engine, view) = load(config, due_page());
     let rt = runtime();
     let mut elapsed = 60_000;
     let mut longest = std::time::Duration::ZERO;
@@ -84,7 +85,7 @@ fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
         most = most.max(pump.timers_ran);
         turns += 1;
         elapsed = started.elapsed().as_millis() as u64;
-        if pump.timers_ran > 0 && number(&mut engine, view, "window.ran") < f64::from(CHAIN) {
+        if pump.timers_ran > 0 && number(&mut engine, view, "window.ran") < f64::from(DUE) {
             // (3) What the slice held back is due now: the loop must not
             // sleep on it.
             assert_eq!(pump.next_timer_ms, Some(0), "turn {turns}");
@@ -94,7 +95,7 @@ fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
         }
     }
     assert_eq!(over_budget(&engine, view), Vec::<String>::new(), "the watchdog never fires");
-    assert_eq!(number(&mut engine, view, "window.ran"), f64::from(CHAIN), "after {turns} turns");
+    assert_eq!(number(&mut engine, view, "window.ran"), f64::from(DUE), "after {turns} turns");
     // The slice and one callback past it. Each callback spins until `Date.now()` is 2 ms on,
     // so for more than 1 ms, and a slice holds no more of them than it has milliseconds, on
     // any machine: a slow one runs fewer. Twice that leaves room for the clocks' rounding;
@@ -105,7 +106,7 @@ fn a_page_that_chains_zero_delay_timers_gets_turns_of_one_slice() {
         "{most} callbacks in one turn (longest turn {longest:?} over {turns} turns)"
     );
     assert!(turns > 50, "{turns} turns: the slice cut none of them");
-    eprintln!("{CHAIN} callbacks in {turns} turns, at most {most} in one, longest {longest:?}");
+    eprintln!("{DUE} callbacks in {turns} turns, at most {most} in one, longest {longest:?}");
 }
 
 /// The shape of a React-style scheduler: one task per message, and the

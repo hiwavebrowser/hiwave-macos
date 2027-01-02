@@ -1,7 +1,8 @@
-    var SLOT = Symbol('rustkit.node');
+    // A wrapper's record is under this symbol. No page can list or trap it (`define_private_symbols`).
+    var SLOT = __rk.nodeSlot;
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
-    function slotRecord(id, t) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; return r; }
+    function slotRecord(id, t, tag) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; r.tag = tag || null; return r; }
     // Hooks web_shadow.js fills in so that events and tree queries can cross
     // a shadow boundary: `shadowParent(root, event)` is the host a composed
     // event goes on to from a shadow root, `retarget(target, against)` the
@@ -19,9 +20,10 @@
     // MutationObserver is watching: web_xpath.js's iterators compare it, as Blink compares its DOM tree version.
     var domVersion = 0;
     HOOKS.version = function () { return domVersion; };
-    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.rootOf = HOOKS.isAttr = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = HOOKS.slots = HOOKS.notifyObservers = HOOKS.deliver = undefined;
-    HOOKS.promote = undefined;
+    HOOKS.promote = HOOKS.parsed = undefined;
+    HOOKS.twNext = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
@@ -124,7 +126,7 @@
         };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
-        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
         g[name] = ctor;
         return ctor;
     }
@@ -137,9 +139,9 @@
             throw new TypeError("Failed to construct 'EventTarget': Please use the 'new' operator, " +
                 "this DOM object constructor cannot be called as a function.");
         }
-        PLAIN.add(this);
+        setAdd(PLAIN, this);
     };
-    Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, { value: 'EventTarget' });
+    Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, { value: 'EventTarget', configurable: true });
     g.EventTarget = EventTarget;
     var Node = iface('Node', EventTarget);
     var Document = iface('Document', Node);
@@ -216,7 +218,7 @@
         }
         function mcall(el, op, a, b) {
             var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
-            if (r === 'ok') mediaLocalOf(el).seq++;
+            if (r === 'ok' || typeof r === 'number') mediaLocalOf(el).seq++;
             return r;
         }
         function mover(el, values) {
@@ -238,22 +240,58 @@
             if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
             return v;
         }
-        media.load = function load() {
-            var s = slotOf(this);
-            __rk.mediaCall(s.gen, s.id, 'load');
-            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
-            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
-            var l = mediaLocal.get(this);
-            if (l) l.rate = l.defaultRate;
+        // A load the engine has not started yet: the element reads at once as one with no resource, the
+        // promises of the plays before it end, and what script calls after it is for the new resource (HTML
+        // §4.8.11.5; Chrome 148, media_new_source_cft148). A start position no resource has taken stays.
+        function loadOwed(el) {
+            var l = mediaLocalOf(el), t = mval(el, 'rs') === 0 ? mval(el, 't') : 0;
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once (Chrome 148, rate_limits).
+            l.rate = l.defaultRate;
+            var first = isFirst(el);
+            // In a listener of an earlier load's `abort` or `emptied`, that load's source was never taken: this one
+            // starts from the source script still reads (media_new_source_cft148 another_source_when_it_aborts).
+            var st = mstate(el);
+            if (mcall(el, 'load', mval(el, 'ns') !== 0, st.between ? st.src : undefined) !== 'ok') return;
+            if (first) { mover(el, { ns: 3 }); return; }
+            l.owed = l.seq;
+            l.over = { rs: 0, ns: 3, duration: null, buffered: [], seekable: [], w: 0, h: 0, t: t, paused: true, ended: false, seeking: false, error: null, mse: null };
+            l.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        }
+        // No load of it has begun, here or in the engine.
+        function isFirst(el) { return !mstate(el).src && mval(el, 'ns') === 0; }
+        // Script set `src`: a load, whatever the URL. The first one in the page's document the engine finds by
+        // itself, and when it is taken back before that (`removed`), a load of nothing ends it.
+        __rk.mediaSourceWritten = function (el, removed) {
+            var l = mediaLocal.get(el);
+            if (!removed) {
+                if (isFirst(el) && el.isConnected && el.ownerDocument === document) mover(el, { ns: 3 }); else loadOwed(el);
+            } else if (l && l.over && l.over.ns === 3 && !l.owed && !mstate(el).src) mcall(el, 'load', false);
         };
+        // The MediaSource the element is attached to, or null.
+        function sourceOf(el) {
+            var id = mval(el, 'mse');
+            return id === undefined || !__rk.mseRanges ? null : id;
+        }
+        // Null: not known. A MediaSource's is read live: script reads it straight after `endOfStream()` or a
+        // write of `duration` (Chrome 148, media_new_source_cft148).
+        function lengthOf(el) {
+            var id = sourceOf(el), live = id === null ? null : __rk.mseDuration(id, mval(el, 'rs') > 0);
+            return live === null ? mval(el, 'duration') : live;
+        }
+        media.load = function load() { loadOwed(this); };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
             var el = this, l = mediaLocalOf(el);
-            if (mstate(el).error === 4) {
-                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (mval(el, 'error') === 4) {
+                // That load failed in another document; the page's loads it again, and the engine has yet to come
+                // to that (media_new_source_cft148 a_video_of_a_template_moved_and_played).
+                if (l.away && el.ownerDocument === document) loadOwed(el);
+                else return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }
             var wasPaused = mval(el, 'paused');
             // An element attached to a MediaSource plays on the engine's clock, with no
@@ -264,7 +302,7 @@
                 return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
             }
             var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
-            if (!wasPaused && mval(el, 'rs') >= 3) {
+            if (!wasPaused && !l.owed && mval(el, 'rs') >= 3) {
                 // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
                 var now = l.pending.splice(0);
                 Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
@@ -273,20 +311,23 @@
             return p;
         };
         media.pause = function pause() {
-            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+            // A number: it played, and this is how far (Chrome 148, media_pause_cft148).
+            var at = mcall(this, 'pause', __rk.mediaNow());
+            if (at === 'ok') mover(this, { paused: true });
+            else if (typeof at === 'number') mover(this, { paused: true, t: at });
         };
         getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
         getter(media, 'ended', function () { return !!mval(this, 'ended'); });
         getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
         getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
             v = finite(v, 'currentTime');
-            var st = mstate(this);
-            if (mcall(this, 'seek', v) !== 'ok') return;
+            var none = mval(this, 'rs') === 0, id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, !none);
+            var end = live ? (live.length ? live[0][1] : 0) : mval(this, 'duration');
+            var to = Math.max(0, !none && end !== null && end < v ? end : v);
+            if (mcall(this, 'seek', none ? v : to, !none) !== 'ok') return;
             // Before metadata it is the default playback start position (Chrome 148:
             // the getter reads it, and the element seeks there once metadata is in).
-            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
-            var end = st.duration === null ? v : Math.min(v, st.duration);
-            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+            mover(this, none ? { t: to } : { t: to, seeking: true, ended: false, rs: 1 });
         });
         getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
             v = finite(v, 'volume');
@@ -350,7 +391,7 @@
         }, function (v) { this.setAttribute('preload', String(v)); });
         // AUDIO-CTOR: the `Audio` named constructor (HTML §4.8.10.1): a new <audio> of the
         // window's document, not inserted, with preload="auto" and, when given, the `src`
-        // attribute. Nothing loads or plays here (the element is an ordinary audio element).
+        // attribute, whose write starts the load. It is an ordinary audio element.
         function Audio() {
             if (!new.target) {
                 throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator, " +
@@ -363,9 +404,9 @@
         }
         Audio.prototype = made.HTMLAudioElement.prototype;
         Object.defineProperty(g, 'Audio', { value: Audio, writable: true, configurable: true, enumerable: false });
-        getter(media, 'readyState', function () { return mstate(this).rs; });
-        getter(media, 'networkState', function () { return mstate(this).ns; });
-        getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
+        getter(media, 'readyState', function () { return mval(this, 'rs'); });
+        getter(media, 'networkState', function () { return mval(this, 'ns'); });
+        getter(media, 'duration', function () { var d = lengthOf(this); return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
         // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
         // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
@@ -381,8 +422,8 @@
             srcObjects.set(this, v === undefined ? null : v);
         });
         getter(media, 'error', function () {
+            if (mval(this, 'error') === null) return null;
             var st = mstate(this);
-            if (st.error === null) return null;
             if (!st.errorObject) {
                 st.errorObject = Object.create(MediaError.prototype);
                 Object.defineProperty(st.errorObject, 'code', { value: st.error, enumerable: true });
@@ -413,14 +454,16 @@
         // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
         // as Chrome 148 does at an append's updateend); any other, the engine's state.
         getter(media, 'buffered', function () {
-            var st = mstate(this);
-            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
-            return ranges(live || st.buffered);
+            var id = sourceOf(this), live = id === null ? null : __rk.mseRanges(id);
+            return ranges(live || mval(this, 'buffered'));
         });
-        getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
+        getter(media, 'seekable', function () {
+            var id = sourceOf(this), live = id === null ? null : __rk.mseSeekable(id, mval(this, 'rs') > 0);
+            return ranges(live || mval(this, 'seekable'));
+        });
         var video = made.HTMLVideoElement.prototype;
-        getter(video, 'videoWidth', function () { return mstate(this).w; });
-        getter(video, 'videoHeight', function () { return mstate(this).h; });
+        getter(video, 'videoWidth', function () { return mval(this, 'w'); });
+        getter(video, 'videoHeight', function () { return mval(this, 'h'); });
         // `poster` reflects a URL attribute (HTML §4.8.9): absent is '', present is resolved against the base URL, the
         // way `src` above is.
         getter(video, 'poster', function () {
@@ -456,10 +499,15 @@
         if (!s) throw new TypeError('Illegal invocation');
         return s;
     }
-    // An element's interface; node_apis.js extends this by namespace.
-    var elementProto = function (id) {
-        return elementProtos[N.info(gen, id, 'local')] || HTMLElement.prototype;
-    };
+    // An element's interface; node_apis.js fills in SVG interfaces via setSvgProtos.
+    var svgProtos = null, svgElemProto = null;
+    var strCharCodeAt = uncurry(String.prototype.charCodeAt);
+    var strSlice = uncurry(String.prototype.slice);
+    function protoForElement(nsCode, tag) {
+        if (nsCode === 0) return elementProtos[tag] || HTMLElement.prototype;
+        if (nsCode === 1) return tag === 'svg' ? elementProtos.svg : ((svgProtos && svgProtos[tag]) || svgElemProto || HTMLElement.prototype);
+        return Element.prototype;
+    }
     // A shadow root is a fragment the DOM links to a host (dom/shadow.rs);
     // ShadowRoot is defined later, by web_interfaces.js.
     var fragmentProto = function () { return DocumentFragment.prototype; };
@@ -467,10 +515,23 @@
         if (typeof id !== 'number') return null;
         var w = cache[id];
         if (w) return w;
-        // Marks the node wrapped; 256 is added for a node off the page's tree.
-        var t = N.info(gen, id, 'wrap'), off = t >= 256, tok = null;
+        // Marks the node wrapped; elements encode ns/off-tree/tag in one string,
+        // non-elements return nodeType (+ 256 when off the page's tree).
+        var infoVal = N.info(gen, id, 'wrap'), t, off, elTag = null, elNs = 0, tok = null;
+        if (typeof infoVal === 'string') {
+            t = 1;
+            var code = strCharCodeAt(infoVal, 0) - 48;
+            off = (code & 1) !== 0;
+            elNs = code >> 1;
+            elTag = strSlice(infoVal, 1);
+        } else if (typeof infoVal === 'number') {
+            t = infoVal;
+            off = t >= 256;
+            if (off) t -= 256;
+        } else {
+            return null;
+        }
         if (off) {
-            t -= 256;
             // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
             tok = tokenOf(id);
             if (tok) {
@@ -478,15 +539,17 @@
                 if (w) return w;
             }
         }
-        var proto = t === 1 ? elementProto(id)
+        var proto = t === 1 ? protoForElement(elNs, elTag)
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
         // A node in the page's tree is held by the tree (and, once removed, until the sweep
         // gives it a token). Off the tree, the wrapper is the node's handle.
         w = (off && N.handle(gen, id, proto)) || objCreate(proto);
-        var rec = slotRecord(id, t);
-        defineOwn(w, SLOT, { value: rec });
+        var rec = slotRecord(id, t, elTag);
+        SLOT_DESC.value = rec;
+        defineOwn(w, SLOT, SLOT_DESC);
+        SLOT_DESC.value = undefined;
         if (tok) {
             rec.tok = tok;
             tok.ws[tok.n++] = w;
@@ -501,9 +564,9 @@
     // token yet, so its wrapper is its handle, as on wrap()'s off-tree path (DOM-NODE-TABLE).
     // One descriptor, its `value` set per call: defineProperty reads it at once and keeps nothing of it.
     var SLOT_DESC = objCreate(null);
-    function wrapNew(id, t, proto) {
+    function wrapNew(id, t, proto, tag) {
         var w = N.handle(gen, id, proto) || objCreate(proto);
-        SLOT_DESC.value = slotRecord(id, t);
+        SLOT_DESC.value = slotRecord(id, t, tag);
         defineOwn(w, SLOT, SLOT_DESC);
         SLOT_DESC.value = undefined;
         cache[id] = w;
@@ -543,7 +606,7 @@
             var parts = lsSplit(ids, ' ');
             for (var i = 0; i < parts.length; i++) {
                 var id = +parts[i], w = wrap(id);
-                if (w && (!onlyElements || N.info(gen, id, 'type') === 1)) {
+                if (w && (!onlyElements || w[SLOT].t === 1)) {
                     lsDef(out, n, { value: w, enumerable: true });
                     items[n] = w;
                     n++;
@@ -563,6 +626,13 @@
     HOOKS.hasMatcher = function () {
         var s = doc ? doc[SLOT] : undefined;
         return !!s && s.gen === gen && N.collect(s.gen, s.id, 'hasMatcher', '') === true;
+    };
+    HOOKS.twNext = function (root, cur, whatToShow) {
+        var sr = root != null ? root[SLOT] : undefined;
+        var sc = cur != null ? cur[SLOT] : undefined;
+        if (!sr || !sc || sr.gen !== gen || sc.gen !== gen) return undefined;
+        var id = N.twNext(gen, sr.id, sc.id, whatToShow >>> 0);
+        return id === null ? null : wrap(id);
     };
     HOOKS.byTag = function (tag) {
         var s = doc ? doc[SLOT] : undefined, out = objCreate(null), n = 0;

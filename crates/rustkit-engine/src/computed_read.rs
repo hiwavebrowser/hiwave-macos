@@ -12,7 +12,7 @@ use rustkit_css::{
     self as css, BackgroundImage, Gradient, GradientDirection, Length, TimingFunction, TransformOp,
 };
 
-use crate::{css_color, css_keyword, css_px, LayoutBox};
+use crate::{css_color, css_keyword, css_px, css_string, LayoutBox};
 
 /// A number the way Blink prints one in a computed value: six significant digits.
 fn num(v: f64) -> String {
@@ -154,12 +154,18 @@ pub(crate) fn sides(top: &str, right: &str, bottom: &str, left: &str) -> String 
 }
 
 fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String {
+    let mut z = 0.0;
     let mut m = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
     let px = |l: &Length, size: f32| f64::from(l.to_px(font_px, root_font(), size));
     let tan = |d: f32| f64::from(d).to_radians().tan();
     for op in ops {
         let n = match op {
             TransformOp::Translate(x, y) => [1.0, 0.0, 0.0, 1.0, px(x, w), px(y, h)],
+            TransformOp::Translate3d(args) => {
+                // The other supported operations act only in the XY plane.
+                z += px(&args.2, 0.0);
+                [1.0, 0.0, 0.0, 1.0, px(&args.0, w), px(&args.1, h)]
+            }
             TransformOp::TranslateX(x) => [1.0, 0.0, 0.0, 1.0, px(x, w), 0.0],
             TransformOp::TranslateY(y) => [1.0, 0.0, 0.0, 1.0, 0.0, px(y, h)],
             TransformOp::Scale(x, y) => [f64::from(*x), 0.0, 0.0, f64::from(*y), 0.0, 0.0],
@@ -183,7 +189,13 @@ fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String
             m[1] * n[4] + m[3] * n[5] + m[5],
         ];
     }
-    format!("matrix({})", m.map(num).join(", "))
+    if z == 0.0 {
+        format!("matrix({})", m.map(num).join(", "))
+    } else {
+        let [a, b, c, d, x, y] = m;
+        let matrix = [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, z, 1.];
+        format!("matrix3d({})", matrix.map(num).join(", "))
+    }
 }
 
 /// `name(args)` at the top level of a value, in order; `None` for anything else.
@@ -602,18 +614,6 @@ fn seconds(s: f32) -> String {
     format!("{}s", numf(s))
 }
 
-/// `aspect-ratio` keeps one number. A small whole ratio is what a page wrote
-/// (`16 / 9`); a `1.5` a page wrote as a number reads `3 / 2`, Chrome `1.5 / 1`.
-fn ratio(r: f32) -> String {
-    for d in 1..=64u32 {
-        let n = r * d as f32;
-        if (n - n.round()).abs() < 1e-4 {
-            return format!("{} / {d}", n.round() as i64);
-        }
-    }
-    format!("{} / 1", numf(r))
-}
-
 fn track(t: &css::TrackSize) -> String {
     use css::TrackSize as T;
     match t {
@@ -625,13 +625,17 @@ fn track(t: &css::TrackSize) -> String {
         T::Auto => "auto".into(),
         T::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         T::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        T::Length(l) => length(l, 16.0).unwrap_or_default(),
     }
 }
 
-/// A track list: Chrome reads declared tracks off a box that is not a grid and
-/// used pixels off a grid. The engine keeps no used tracks, so a grid's list is
-/// known only when every track is a length already. `''` otherwise.
-fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
+/// Grid boxes expose used sizes. Other boxes expose the declared track list.
+fn track_list(t: &css::GridTemplate, is_grid: bool, used: Option<&[f32]>) -> String {
+    if is_grid && t.final_line_names.is_empty() && t.tracks.iter().all(|d| d.line_names.is_empty()) {
+        if let Some(sizes) = used.filter(|sizes| !sizes.is_empty()) {
+            return sizes.iter().map(|p| css_px(*p)).collect::<Vec<_>>().join(" ");
+        }
+    }
     let mut tracks: Vec<&css::TrackDefinition> = t.tracks.iter().collect();
     for (at, repeat) in t.repeats.iter().rev() {
         let css::TrackRepeat::Count(n, list) = repeat else {
@@ -688,13 +692,14 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
 /// The rows for one box, each `\nname\tvalue`, appended to `computed_style_lines`.
 pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
-    let s = &*b.style;
+    let authored = b.style.with_authored_flex();
+    let s: &css::ComputedStyle = &authored;
     let d = &b.dimensions;
     // The border widths as CSS reports them. A styled scrollbar's space
     // is its own gutter (`Dimensions::scrollbar`), not border (CH2.E7).
@@ -729,10 +734,11 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
                     | Length::Calc(_)
                     | Length::Min(_)
                     | Length::Max(_)
-                    | Length::Clamp(_)
+                    | Length::Clamp(_) | Length::Round(_)
             )
         };
         let unknown = s.transform.ops.iter().any(|op| match op {
+            TransformOp::Translate3d(args) => viewport(&args.0) || viewport(&args.1) || viewport(&args.2),
             TransformOp::Translate(x, y) => viewport(x) || viewport(y),
             TransformOp::TranslateX(x) | TransformOp::TranslateY(x) => viewport(x),
             _ => false,
@@ -851,6 +857,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     match s.vertical_align {
         css::VerticalAlign::Baseline => {}
+        css::VerticalAlign::Percent(p) => row("vertical-align", &format!("{}%", numf(p))),
         css::VerticalAlign::Length(p) => row("vertical-align", &css_px(p)),
         other => row("vertical-align", &keyword(other)),
     }
@@ -868,6 +875,38 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if s.line_break != css::LineBreak::Auto {
         row("line-break", &keyword(s.line_break));
     }
+    match &s.quotes {
+        css::content::Quotes::Auto => {}
+        css::content::Quotes::None => row("quotes", "none"),
+        css::content::Quotes::Pairs(pairs) => {
+            let marks: Vec<String> = pairs.iter().flat_map(|(open, close)| [css_string(open), css_string(close)]).collect();
+            row("quotes", &marks.join(" "));
+        }
+    }
+    let list_image = s.list_style_image.as_ref().map(|u| format!("url(\"{u}\")"));
+    let list_type = s.list_style_type.css_text();
+    let list_position = if s.list_style_inside { "inside" } else { "outside" };
+    if list_type != "disc" {
+        row("list-style-type", &list_type);
+    }
+    if s.list_style_inside {
+        row("list-style-position", list_position);
+    }
+    if let Some(image) = &list_image {
+        row("list-style-image", image);
+    }
+    if list_type != "disc" || s.list_style_inside || list_image.is_some() {
+        row("list-style", &format!("{list_position} {} {list_type}", list_image.as_deref().unwrap_or("none")));
+    }
+    for (name, list) in [
+        ("counter-reset", &s.counter_reset),
+        ("counter-increment", &s.counter_increment),
+        ("counter-set", &s.counter_set),
+    ] {
+        if let Some(list) = list {
+            row(name, &list.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" "));
+        }
+    }
     let fill = s.webkit_text_fill_color.unwrap_or(s.color);
     if fill != black {
         row("-webkit-text-fill-color", &css_color(fill));
@@ -877,6 +916,26 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     if s.webkit_box_orient_vertical {
         row("-webkit-box-orient", "vertical");
+    }
+    if s.webkit_box_reverse {
+        row("-webkit-box-direction", "reverse");
+    }
+    if s.webkit_box_align != css::AlignItems::Stretch {
+        // `start` and `end`, where `align-items` says `flex-start`.
+        row("-webkit-box-align", keyword(s.webkit_box_align).trim_start_matches("flex-"));
+    }
+    if s.webkit_box_pack != css::JustifyContent::Normal {
+        row("-webkit-box-pack", match s.webkit_box_pack {
+            css::JustifyContent::FlexEnd => "end",
+            css::JustifyContent::Center => "center",
+            _ => "justify",
+        });
+    }
+    if s.webkit_box_flex != 0.0 {
+        row("-webkit-box-flex", &numf(s.webkit_box_flex));
+    }
+    if s.webkit_box_ordinal != 0 {
+        row("-webkit-box-ordinal-group", &(s.webkit_box_ordinal as u64 + 1).to_string());
     }
 
     // Background. Layers are stored bottommost first; CSS lists the top first.
@@ -904,8 +963,22 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         row("background-repeat", &each(&|l| keyword(l.repeat)));
         row("background-origin", &each(&|l| keyword(l.origin)));
         row("background-clip", &each(&clip_of));
-    } else if s.background_clip != css::BackgroundClip::BorderBox {
-        row("background-clip", &keyword(s.background_clip));
+    } else {
+        // The initial image is none, but the other longhands still compute.
+        let mut layer = css::BackgroundLayer::default();
+        s.background_longhands.apply(std::slice::from_mut(&mut layer));
+        if layer.size != css::BackgroundSize::Auto {
+            row("background-size", &bg_size(&layer.size));
+        }
+        if layer.position != css::BackgroundPosition::default() {
+            let (x, y) = (bg_axis(&layer.position.x), bg_axis(&layer.position.y));
+            row("background-position", &format!("{x} {y}"));
+            row("background-position-x", &x);
+            row("background-position-y", &y);
+        }
+        if s.background_clip != css::BackgroundClip::BorderBox {
+            row("background-clip", &keyword(s.background_clip));
+        }
     }
     let clip_declared = s.background_clip != css::BackgroundClip::BorderBox;
     if !layers.is_empty() || clip_declared || s.background_color != css::Color::TRANSPARENT {
@@ -968,50 +1041,35 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         );
     }
 
-    // Transitions and animations: one of each is what the engine keeps.
-    let property = s
-        .transition_property
-        .split(',')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let property = if property.is_empty() {
-        "all".to_string()
-    } else {
-        property
-    };
-    let (duration, delay) = (s.transition_duration, s.transition_delay);
-    let eased = s.transition_timing_function == TimingFunction::Ease;
-    if property != "all" {
-        row("transition-property", &property);
-    }
-    if duration != 0.0 {
-        row("transition-duration", &seconds(duration));
-    }
-    if delay != 0.0 {
-        row("transition-delay", &seconds(delay));
-    }
-    if !eased {
-        row(
-            "transition-timing-function",
-            &timing(&s.transition_timing_function),
-        );
-    }
-    if property != "all" || duration != 0.0 || delay != 0.0 || !eased {
-        let mut parts = Vec::new();
-        if property != "all" {
-            parts.push(property.clone());
-        }
-        if duration != 0.0 || delay != 0.0 {
-            parts.push(seconds(duration));
-        }
-        if !eased {
-            parts.push(timing(&s.transition_timing_function));
-        }
-        if delay != 0.0 {
-            parts.push(seconds(delay));
-        }
-        row("transition", &parts.join(" "));
+    // Use the same ordered items as the animation engine. The legacy scalars
+    // only carry the timing of the first item.
+    if !s.transitions.is_empty() {
+        let list = |format: fn(&css::TransitionItem) -> String| {
+            s.transitions.iter().map(format).collect::<Vec<_>>().join(", ")
+        };
+        row("transition-property", &list(|item| item.property.clone()));
+        row("transition-duration", &list(|item| seconds(item.duration)));
+        row("transition-delay", &list(|item| seconds(item.delay)));
+        row("transition-timing-function", &list(|item| timing(&item.timing)));
+        row("transition", &list(|item| {
+            let mut parts = Vec::new();
+            if item.property != "all" {
+                parts.push(item.property.clone());
+            }
+            if item.duration != 0.0 || item.delay != 0.0 {
+                parts.push(seconds(item.duration));
+            }
+            if item.timing != TimingFunction::Ease {
+                parts.push(timing(&item.timing));
+            }
+            if item.delay != 0.0 {
+                parts.push(seconds(item.delay));
+            }
+            if parts.is_empty() { "all".into() } else { parts.join(" ") }
+        }));
+    } else if s.transition_property == "none" {
+        row("transition-property", "none");
+        row("transition", "none");
     }
     let name = if s.animation_name.is_empty() {
         "none"
@@ -1086,10 +1144,18 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
 
     // Sizing. Auto is what an unset min and max hold.
-    if !matches!(s.min_width, Length::Auto) {
+    if s.min_width_min_content {
+        row("min-width", "min-content");
+    } else if s.min_width_max_content {
+        row("min-width", "max-content");
+    } else if !matches!(s.min_width, Length::Auto) {
         row("min-width", &len(&s.min_width));
     }
-    if !matches!(s.min_height, Length::Auto) {
+    if s.min_height_min_content {
+        row("min-height", "min-content");
+    } else if s.min_height_max_content {
+        row("min-height", "max-content");
+    } else if !matches!(s.min_height, Length::Auto) {
         row("min-height", &len(&s.min_height));
     }
     if !matches!(s.max_width, Length::Auto) {
@@ -1098,8 +1164,11 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if !matches!(s.max_height, Length::Auto) {
         row("max-height", &len(&s.max_height));
     }
-    if let Some(r) = s.aspect_ratio {
-        row("aspect-ratio", &ratio(r));
+    // The quotient is for layout. CSSOM preserves the authored pair, including unreduced
+    // and degenerate ratios and the optional auto keyword.
+    if let Some((w, h)) = s.aspect_ratio_pair.or(s.aspect_ratio.map(|r| (r, 1.0))) {
+        let prefix = if s.aspect_ratio_auto { "auto " } else { "" };
+        row("aspect-ratio", &format!("{prefix}{} / {}", numf(w), numf(h)));
     }
     if s.clear != css::Clear::None {
         row("clear", &keyword(s.clear));
@@ -1169,19 +1238,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let border_side = |w: f32, style: css::BorderStyle, color: css::Color| {
         format!("{} {} {}", css_px(w), keyword(style), css_color(color))
     };
-    // An unset style is stored as solid; only its zero width tells it apart.
-    let shown = |style: css::BorderStyle, w: f32| {
-        if style == css::BorderStyle::Solid && w == 0.0 {
-            css::BorderStyle::None
-        } else {
-            style
-        }
-    };
+    // The cascade already sets undeclared sides to none, even with a width.
     let (style_t, style_r, style_b, style_l) = (
-        shown(s.border_top_style, css_border.top),
-        shown(s.border_right_style, css_border.right),
-        shown(s.border_bottom_style, css_border.bottom),
-        shown(s.border_left_style, css_border.left),
+        s.border_top_style, s.border_right_style, s.border_bottom_style, s.border_left_style,
     );
     // The engine stores an unset or `currentcolor` border colour as black (its
     // initial); Chromium's initial is currentcolor. Black is read as the text
@@ -1299,7 +1358,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             &format!("{} {}", keyword(s.flex_direction), keyword(s.flex_wrap)),
         );
     }
-    let justify_content = if matches!(s.justify_content, css::JustifyContent::Normal | css::JustifyContent::FlexStart) {
+    let justify_content = if s.justify_content == css::JustifyContent::Normal {
         "normal".into()
     } else {
         keyword(s.justify_content)
@@ -1309,7 +1368,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     } else {
         keyword(s.align_content)
     };
-    let align_items = if s.align_items == css::AlignItems::Stretch {
+    let align_items = if s.align_items == css::AlignItems::Stretch && !s.align_items_stretch {
         "normal".into()
     } else {
         keyword(s.align_items)
@@ -1363,8 +1422,8 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let is_grid = matches!(s.display, css::Display::Grid | css::Display::InlineGrid);
     let blank = |t: &css::GridTemplate| t.tracks.is_empty() && t.repeats.is_empty();
     let (columns, rows_list) = (
-        track_list(&s.grid_template_columns, is_grid),
-        track_list(&s.grid_template_rows, is_grid),
+        track_list(&s.grid_template_columns, is_grid, b.used_grid_tracks.as_ref().map(|t| t.columns.as_slice())),
+        track_list(&s.grid_template_rows, is_grid, b.used_grid_tracks.as_ref().map(|t| t.rows.as_slice())),
     );
     if !blank(&s.grid_template_columns) {
         row("grid-template-columns", &columns);
@@ -1501,6 +1560,16 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let font = font_shorthand(s, font_px, line_height);
     if font != "16px Times" {
         row("font", &font);
+    }
+    let options = s.font_options();
+    if !options.variations.is_empty() {
+        row("font-variation-settings", &css::font_options::font_variation_settings_text(&options.variations));
+    }
+    if options.stretch != 100.0 {
+        row("font-stretch", &format!("{}%", options.stretch));
+    }
+    if !options.optical_sizing {
+        row("font-optical-sizing", "none");
     }
     out
 }

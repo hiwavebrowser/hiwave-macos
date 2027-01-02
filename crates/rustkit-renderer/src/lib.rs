@@ -57,6 +57,7 @@ pub mod dither;
 mod canvas_gpu;
 pub use canvas_gpu::{CanvasReplay, CANVAS_OVER_CAP_LIMIT, CANVAS_SCRATCH_BUDGET, CANVAS_TEXTURE_BUDGET, CANVAS_VERTEX_CAP};
 mod cull;
+mod scaled_list;
 mod scroll_index;
 pub use scroll_index::ScrollIndex;
 mod shadow_blur;
@@ -64,15 +65,24 @@ mod frame_stats;
 mod glyph_grid;
 mod gradient_bake;
 mod image_repeat;
+mod path_bands;
+mod path_draw;
+mod path_mask;
 use image_repeat::Sampling;
 #[cfg(test)]
 use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
 #[cfg(test)]
 mod gradient_bake_tests;
 #[cfg(test)]
+mod gradient_stops_tests;
+#[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
+mod many_passes_tests;
+#[cfg(test)]
 mod scroll_cost_tests;
+#[cfg(test)]
+mod path_cost_tests;
 #[cfg(test)]
 mod image_update_tests;
 #[cfg(test)]
@@ -83,6 +93,8 @@ mod layer_cost_tests;
 mod clip_mask_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod face_cache_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod gradient_text_clip_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod text_input_caret_tests;
 pub use frame_stats::{FrameStats, KindStats};
@@ -240,340 +252,20 @@ pub struct Uniforms {
 
 // ==================== Texture Cache ====================
 
-/// Cached texture entry.
-pub struct CachedTexture {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub bind_group: wgpu::BindGroup,
-    pub width: u32,
-    pub height: u32,
-    /// The texels are premultiplied by alpha (a canvas bitmap), so a quad
-    /// filters them premultiplied and unpremultiplies after (blit.wgsl).
-    pub premultiplied: bool,
-    repeat_groups: std::sync::OnceLock<Box<image_repeat::Repeats<wgpu::BindGroup>>>,
-}
-
-/// The vertex colour's red channel that marks a quad's texture as
-/// premultiplied for blit.wgsl (a real colour channel is never negative).
-pub(crate) const PREMULTIPLIED_TEXELS: f32 = -1.0;
-
-/// The screen rect and texture coordinates `[u0, v0, u1, v1]` a replaced
-/// image paints with: `object-fit`/`object-position` (CSS Images 3 §5.5,
-/// §5.6) resolved against the texture's intrinsic size, clipped to the
-/// content box. `cover` therefore crops by UV instead of squashing the
-/// whole texture into the box.
-pub(crate) fn image_paint_quad(
-    content_box: Rect,
-    natural: (u32, u32),
-    object_fit: ObjectFit,
-    object_position: (f32, f32),
-    object_position_offset: (f32, f32),
-) -> Option<(Rect, [f32; 4])> {
-    object_fit.paint_quad(
-        content_box,
-        natural.0 as f32,
-        natural.1 as f32,
-        object_position,
-        object_position_offset,
-    )
-}
-
-/// Shrink an RGBA image so neither side exceeds `limit`, keeping its aspect.
-/// Box filter: each output pixel is the mean of the source pixels it covers.
-/// Returns `(width, height, pixels)`.
-pub(crate) fn downscale_rgba_to_fit(width: u32, height: u32, data: &[u8], limit: u32) -> (u32, u32, Vec<u8>) {
-    let limit = limit.max(1);
-    let scale = (limit as f64 / width as f64).min(limit as f64 / height as f64).min(1.0);
-    let out_w = ((width as f64 * scale).floor() as u32).clamp(1, limit);
-    let out_h = ((height as f64 * scale).floor() as u32).clamp(1, limit);
-    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
-    for oy in 0..out_h {
-        let y0 = (oy as u64 * height as u64 / out_h as u64) as u32;
-        let y1 = (((oy + 1) as u64 * height as u64 / out_h as u64) as u32).max(y0 + 1).min(height);
-        for ox in 0..out_w {
-            let x0 = (ox as u64 * width as u64 / out_w as u64) as u32;
-            let x1 = (((ox + 1) as u64 * width as u64 / out_w as u64) as u32).max(x0 + 1).min(width);
-            let mut acc = [0u64; 4];
-            for y in y0..y1 {
-                let row = (y as usize * width as usize + x0 as usize) * 4;
-                for px in data[row..row + (x1 - x0) as usize * 4].chunks_exact(4) {
-                    for c in 0..4 {
-                        acc[c] += px[c] as u64;
-                    }
-                }
-            }
-            let n = ((y1 - y0) as u64 * (x1 - x0) as u64).max(1);
-            out.extend(acc.iter().map(|&v| ((v + n / 2) / n) as u8));
-        }
-    }
-    (out_w, out_h, out)
-}
-
-/// Texture cache for images.
-pub struct TextureCache {
-    textures: HashMap<String, CachedTexture>,
-    sampler: wgpu::Sampler,
-    repeat_samplers: image_repeat::Repeats<wgpu::Sampler>,
-    /// Nearest filtering, for baked gradients (SCROLL-LAG-2 A2b): a texel is one CPU strip or
-    /// cell and must land on exactly the pixels that strip or cell covered, not blend into its
-    /// neighbours as images do.
-    nearest_sampler: wgpu::Sampler,
-    bind_group_layout: wgpu::BindGroupLayout,
-}
-
-impl TextureCache {
-    /// Create a new texture cache.
-    pub fn new(device: &wgpu::Device, bind_group_layout: wgpu::BindGroupLayout) -> Self {
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        Self {
-            textures: HashMap::new(),
-            sampler,
-            repeat_samplers: Default::default(),
-            nearest_sampler,
-            bind_group_layout,
-        }
-    }
-
-    /// Put `data` under `key` sampled nearest (a baked gradient tile, at most the device's
-    /// texture side): written into the texture already there when the size is the same, else a
-    /// new texture.
-    pub(crate) fn put_nearest(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) {
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-        let same = self.textures.get(key).is_some_and(|t| t.width == width && t.height == height);
-        if !same {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(key),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.nearest_sampler) },
-                ],
-                label: Some("gradient_bind_group"),
-            });
-            self.textures.insert(
-                key.to_string(),
-                CachedTexture { texture, view, bind_group, width, height, premultiplied: false, repeat_groups: Default::default() },
-            );
-        }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.textures[key].texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
-            size,
-        );
-    }
-
-    /// Get or create a texture from RGBA data.
-    pub fn get_or_create(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) -> &CachedTexture {
-        if !self.textures.contains_key(key) {
-            // An image larger than the device allows in either direction
-            // (8192 under wgpu's default limits; hulu ships an 11501 px
-            // sprite) is downscaled to fit. `create_texture` would otherwise
-            // raise a validation error that takes the whole page down. The
-            // cache entry keeps the intrinsic size: background sizing reads
-            // it, and drawing samples by UV so the smaller texture is
-            // stretched back over the same rect.
-            let limit = device.limits().max_texture_dimension_2d;
-            let scaled;
-            let (tex_w, tex_h, data) = if width > limit || height > limit {
-                let (w, h, px) = downscale_rgba_to_fit(width, height, data, limit);
-                scaled = px;
-                (w, h, scaled.as_slice())
-            } else {
-                (width, height, data)
-            };
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(key),
-                size: wgpu::Extent3d {
-                    width: tex_w,
-                    height: tex_h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                // Rgba8Unorm, NOT Rgba8UnormSrgb: the render targets are linear
-                // formats and every other pipeline writes sRGB bytes through
-                // unconverted. An Srgb view would linearize on sample and paint
-                // images darker than the rest of the page.
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * tex_w),
-                    rows_per_image: Some(tex_h),
-                },
-                wgpu::Extent3d {
-                    width: tex_w,
-                    height: tex_h,
-                    depth_or_array_layers: 1,
-                },
-            );
-
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-                label: Some(&format!("{}_bind_group", key)),
-            });
-
-            self.textures.insert(key.to_string(), CachedTexture {
-                texture,
-                view,
-                bind_group,
-                width,
-                height,
-                premultiplied: false,
-                repeat_groups: Default::default(),
-            });
-        }
-
-        self.textures.get(key).unwrap()
-    }
-
-    /// Replace the pixels under `key`: written into its texture when the size is the
-    /// same (no new texture, no new bind group), else a new texture (MEDIA-AVF §3.3: a
-    /// video's frames, one key for the video's life).
-    pub fn update(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) {
-        let same = self.textures.get(key).is_some_and(|t| {
-            t.width == width && t.height == height && {
-                let size = t.texture.size();
-                size.width == width && size.height == height
-            }
-        });
-        if !same {
-            self.textures.remove(key);
-            self.get_or_create(device, queue, key, width, height, data);
-            return;
-        }
-        let texture = &self.textures[key].texture;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * width),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-
-    /// Check if a texture exists.
-    pub fn contains(&self, key: &str) -> bool {
-        self.textures.contains_key(key)
-    }
-
-    /// Get an existing texture.
-    pub fn get(&self, key: &str) -> Option<&CachedTexture> {
-        self.textures.get(key)
-    }
-
-    /// Clear all cached textures.
-    pub fn clear(&mut self) {
-        self.textures.clear();
-    }
-    
-    /// Remove a specific texture.
-    pub fn remove(&mut self, key: &str) {
-        self.textures.remove(key);
-    }
-
-    /// Keep only the textures whose key `keep` accepts.
-    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.textures.retain(|k, _| keep(k));
-    }
-}
+mod draw_arena;
+use draw_arena::{ArenaSlice, DrawArena};
+mod image_scale;
+#[cfg(test)]
+use image_scale::downscale_rgba_to_fit;
+mod texture_cache;
+pub use texture_cache::{CachedTexture, TextureCache};
+use texture_cache::{image_paint_quad, PREMULTIPLIED_TEXELS};
 
 // ==================== Renderer ====================
+
+/// A frame, or one canvas's drawing, with more render or compute passes than
+/// this is submitted in parts of this many.
+const MAX_PASSES_PER_SUBMIT: u32 = 256;
 
 /// The main display list renderer.
 pub struct Renderer {
@@ -620,6 +312,13 @@ pub struct Renderer {
     image_vertices: Vec<TextureVertex>,
     image_indices: Vec<u32>,
     image_runs: Vec<(String, Sampling, u32)>,
+    /// Quads of filled outlines (`FillPath`), drawn between colors and images through the mask atlas, and the
+    /// vector shapes that come after one, which would otherwise be drawn under it.
+    path_vertices: Vec<TextureVertex>,
+    path_indices: Vec<u32>,
+    path_masks: path_mask::PathMasks,
+    /// The mask atlas, made for the first outline.
+    path_atlas: Option<path_draw::PathAtlas>,
     /// Blurred box shadow meshes by shape (`shadow_mesh`).
     shadow_meshes: shadow_blur::MeshCache,
     /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
@@ -637,6 +336,10 @@ pub struct Renderer {
     /// The page's scroll offset, applied while a list is executed (see
     /// `set_scroll_offset`).
     scroll_offset: (f32, f32),
+    /// See `set_scale`.
+    scale: f32,
+    /// `scroll_offset` in device px, while a list is executed.
+    drawn_scroll: (f32, f32),
     /// What the open `PushWindowSticky` runs have moved things by, and that
     /// sum outside the innermost of them.
     window_sticky: (f32, f32),
@@ -648,6 +351,8 @@ pub struct Renderer {
     /// address is its replacement's and the length the edited list's, what was presented.
     last_list: (usize, usize),
     scroll_index: ScrollIndex,
+    /// The list being drawn, in device px (`set_scale`).
+    scaled: scaled_list::ScaledList,
     /// Counters of the frame being drawn (see `FrameStats`).
     stats: FrameStats,
     submits: frame_stats::SubmitCounter,
@@ -661,12 +366,14 @@ pub struct Renderer {
     /// The frame's command encoder (LAT13): every pass `execute` draws, the
     /// flushes, layer clears, layer composites and backdrop filters, is
     /// recorded into it in paint order and it is submitted once at the end
-    /// of the list (`submit_frame`). A pass that has to be submitted on its
+    /// of the list (`submit_frame`), or in parts (`MAX_PASSES_PER_SUBMIT`). A pass that has to be submitted on its
     /// own (one that writes a shared buffer first, the GPU gradients) goes
     /// through `submit`, which submits what is recorded ahead of it. Each
     /// layer used to cost four submits: 50 opacity groups took 15.3 ms a
     /// frame in a 400x300 view against 0.47 ms with none.
     frame_encoder: std::sync::Mutex<Option<wgpu::CommandEncoder>>,
+    /// Passes in `frame_encoder` (at most `MAX_PASSES_PER_SUBMIT`).
+    frame_passes: std::sync::atomic::AtomicU32,
     /// The vertex and index bytes of the frame's draws (see `DrawArena`).
     arena: std::sync::Mutex<DrawArena>,
     /// Tests: submit each recorded pass at once, as before LAT13, the
@@ -952,6 +659,10 @@ impl Renderer {
             color_glyph_indices: Vec::new(),
             image_vertices: Vec::with_capacity(256),
             image_indices: Vec::with_capacity(512),
+            path_vertices: Vec::new(),
+            path_indices: Vec::new(),
+            path_masks: Default::default(),
+            path_atlas: None,
             image_runs: Vec::with_capacity(64),
             shadow_meshes: shadow_blur::MeshCache::default(),
             size_history: crate::glyph::SizeHistory::default(),
@@ -960,17 +671,21 @@ impl Renderer {
             stacking_contexts: Vec::new(),
             transform_stack: Vec::new(),
             scroll_offset: (0.0, 0.0),
+            scale: 1.0,
+            drawn_scroll: (0.0, 0.0),
             window_sticky: (0.0, 0.0),
             window_sticky_outer: Vec::new(),
             window_sticky_outside_fixed: (0.0, 0.0),
             last_list: (0, 0),
             scroll_index: ScrollIndex::window(),
+            scaled: Default::default(),
             stats: FrameStats::default(),
             submits: Default::default(),
             arena_bytes: Default::default(),
             kind_stats: Default::default(),
             kind_nested: false,
             frame_encoder: std::sync::Mutex::new(None),
+            frame_passes: Default::default(),
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
@@ -1124,6 +839,9 @@ impl Renderer {
     }
 
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
+        if self.viewport_size == (width, height) {
+            return;
+        }
         // The uniform write below must not reach passes recorded earlier.
         self.submit_frame();
         self.viewport_size = (width, height);
@@ -1226,6 +944,8 @@ impl Renderer {
         self.color_glyph_vertices.clear();
         self.color_glyph_indices.clear();
         self.glyph_grid.clear();
+        self.path_vertices.clear();
+        self.path_indices.clear();
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
@@ -1233,8 +953,9 @@ impl Renderer {
     }
 
     /// The draws a flush of the batches issues, in paint order: solid
-    /// colours, images (each run its own texture), glyphs, colour glyphs.
-    fn batch_draws(&self) -> Vec<Draw> {
+    /// colours, outlines, images (each run its own texture), glyphs, colour glyphs.
+    fn batch_draws(&mut self) -> Vec<Draw> {
+        self.write_path_masks();
         let mut draws = Vec::new();
         if !self.color_vertices.is_empty() {
             self.split_draws(
@@ -1245,6 +966,10 @@ impl Renderer {
                 &self.color_indices,
                 0..self.color_indices.len(),
             );
+        }
+        if let (false, Some(atlas)) = (self.path_vertices.is_empty(), &self.path_atlas) {
+            let range = 0..self.path_indices.len();
+            self.split_draws(&mut draws, DrawKind::Glyph, Some(&atlas.group), &self.path_vertices, &self.path_indices, range);
         }
         self.image_draws(&mut draws);
         if !self.texture_vertices.is_empty() {
@@ -1259,14 +984,16 @@ impl Renderer {
         }
         // Color glyphs (emoji) drawn on top via the RGBA atlas + blit pipeline.
         if !self.color_glyph_vertices.is_empty() {
-            self.split_draws(
-                &mut draws,
-                DrawKind::ColorGlyph,
-                Some(self.glyph_cache.color_bind_group()),
-                &self.color_glyph_vertices,
-                &self.color_glyph_indices,
-                0..self.color_glyph_indices.len(),
-            );
+            if let Some(bg) = self.glyph_cache.color_bind_group() {
+                self.split_draws(
+                    &mut draws,
+                    DrawKind::ColorGlyph,
+                    Some(bg),
+                    &self.color_glyph_vertices,
+                    &self.color_glyph_indices,
+                    0..self.color_glyph_indices.len(),
+                );
+            }
         }
         draws
     }
@@ -1275,7 +1002,7 @@ impl Renderer {
     /// buffer; `split_draws` keeps each push under it).
     fn arena_push(&self, bytes: &[u8]) -> ArenaSlice {
         self.arena_bytes.add(bytes.len() as u64);
-        lock_arena(&self.arena).push(&self.device, bytes, self.max_buffer_bytes)
+        lock_arena(&self.arena).push(&self.device, &self.queue, bytes, self.max_buffer_bytes)
     }
 
     /// One render pass on `target` drawing `draws` in order, recorded into
@@ -1283,7 +1010,7 @@ impl Renderer {
     fn record_pass(&self, target: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>, draws: &[Draw]) {
         let buffers = {
             let mut arena = lock_arena(&self.arena);
-            arena.upload(&self.device);
+            arena.upload(&self.device, &self.queue);
             arena.buffers.clone()
         };
         let slice = |s: &ArenaSlice| buffers[s.chunk].slice(s.range.clone());
@@ -1343,8 +1070,33 @@ impl Renderer {
     /// Before this, the engine built that list itself (`scrolled_commands`):
     /// a copy of every command on every scrolled frame, 2.2M of them on
     /// the Wikipedia portal.
+    ///
+    /// Drawn at the nearest whole device pixel (`device_scroll`), as Chrome draws a scrolled page: every edge
+    /// then looks the same at every offset, and the outlines' masks are found again.
     pub fn set_scroll_offset(&mut self, offset: (f32, f32)) {
         self.scroll_offset = offset;
+    }
+
+    /// The scroll offset a list is drawn at, in whole device px.
+    fn device_scroll(&self) -> (f32, f32) {
+        ((self.scroll_offset.0 * self.scale).round(), (self.scroll_offset.1 * self.scale).round())
+    }
+
+    /// Its vertical part in the CSS px of the list.
+    fn css_scroll_y(&self) -> f32 {
+        self.device_scroll().1 / self.scale
+    }
+
+    /// Device px per CSS px for the lists drawn from here on (the display's scale times the page zoom).
+    /// A list, its scroll offset and its scroll index stay in CSS px; what is visible of it is scaled
+    /// as it is drawn, so glyphs are rasterised at the size they are shown at.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    /// The viewport's height in the CSS px of the list.
+    fn css_viewport_height(&self) -> f32 {
+        self.viewport_size.1 as f32 / self.scale
     }
 
     /// Address and length of the last list `execute` drew.
@@ -1405,6 +1157,7 @@ impl Renderer {
         ((self.color_vertices.len()
             + self.texture_vertices.len()
             + self.color_glyph_vertices.len()
+            + self.path_vertices.len()
             + self.image_vertices.len())
             / 4) as u64
     }
@@ -1474,30 +1227,43 @@ impl Renderer {
     /// (one `queue.submit`, the two in that order).
     fn submit(&self, encoder: wgpu::CommandEncoder) {
         let pending = lock_slot(&self.frame_encoder).take();
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         self.submits.bump();
         self.queue
             .submit(pending.map(|e| e.finish()).into_iter().chain(std::iter::once(encoder.finish())));
     }
 
-    /// Submit what the frame encoder holds, if anything.
-    fn submit_frame(&self) {
+    /// Submit what the frame encoder holds, if anything. The frame goes on:
+    /// draws not recorded yet (`execute_deferred_layers`) keep their bytes.
+    fn submit_part(&self) {
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         if let Some(encoder) = lock_slot(&self.frame_encoder).take() {
             self.submits.bump();
             self.queue.submit(std::iter::once(encoder.finish()));
         }
+    }
+
+    /// Submit what the frame encoder holds, the end of the frame's draws.
+    fn submit_frame(&self) {
+        self.submit_part();
         // Submitted passes hold what they draw from until the GPU is done.
         lock_arena(&self.arena).clear();
     }
 
     /// A pass was recorded into the frame encoder; a frame drawn a pass at
     /// a time (`per_pass`) submits it at once, as tests can have every
-    /// frame do (`immediate_submits`).
+    /// frame do (`immediate_submits`), and any other frame every
+    /// `MAX_PASSES_PER_SUBMIT` passes.
     fn recorded(&self) {
         #[cfg(test)]
         self.passes.bump();
+        let passes = self.frame_passes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         if self.per_pass {
             self.submit_frame();
             return;
+        }
+        if passes >= MAX_PASSES_PER_SUBMIT {
+            self.submit_part();
         }
         #[cfg(test)]
         if self.immediate_submits {
@@ -1515,6 +1281,7 @@ impl Renderer {
         self.stats.quads += quads(self.color_vertices.len())
             + quads(self.texture_vertices.len())
             + quads(self.color_glyph_vertices.len())
+            + quads(self.path_vertices.len())
             + quads(self.image_vertices.len());
         if self.measure {
             let (w, h) = (self.viewport_size.0 as f32, self.viewport_size.1 as f32);
@@ -1523,6 +1290,7 @@ impl Renderer {
             self.stats.quads_offscreen += off(&self.color_vertices, |v| v.position, w, h)
                 + off(&self.texture_vertices, tex, w, h)
                 + off(&self.color_glyph_vertices, tex, w, h)
+                + off(&self.path_vertices, tex, w, h)
                 + off(&self.image_vertices, tex, w, h);
         }
     }
@@ -1530,12 +1298,12 @@ impl Renderer {
     /// The translate a scrolled list is drawn in, as `set_scroll_offset`
     /// describes it: `sign` -1 for the page, +1 for a fixed run.
     fn scroll_translate(&mut self, sign: f32) {
-        let (x, y) = self.scroll_offset;
+        let (x, y) = self.drawn_scroll;
         self.push_transform([1.0, 0.0, 0.0, 1.0, sign * x, sign * y], (0.0, 0.0));
     }
 
     fn scrolled(&self) -> bool {
-        self.scroll_offset != (0.0, 0.0)
+        self.device_scroll() != (0.0, 0.0)
     }
 
     /// Execute a display list and render to a target.
@@ -1556,7 +1324,7 @@ impl Renderer {
         overlay: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
-        self.execute_parts(commands, &[commands, overlay], 0, false, target)
+        self.execute_parts(None, commands, &[commands, overlay], 0, false, target)
     }
 
     /// Window scroll retains the same page across frames. Keep the page's
@@ -1575,34 +1343,40 @@ impl Renderer {
         if !self.measure {
             if let Some((base, range, replacement)) = commands.panel_edit() {
                 let indexed = self.scroll_index.tracks(base);
+                let (height, scroll_y) = (self.css_viewport_height(), self.css_scroll_y());
                 let mut parts = self.scroll_index.panel_parts(
-                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                    base, range, replacement, scroll_y, height,
                 );
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
                 parts.push(overlay);
-                let drawn = self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+                let drawn = self.execute_parts(Some(base), &base.commands, &parts, skipped, rebuilt, target);
                 // What was presented is the edit: its replacement and the whole list's length, not
                 // the base list it was drawn around.
                 self.last_list = (replacement.as_ptr() as usize, commands.len());
                 return drawn;
             }
         }
+        // A scaled list pays per command drawn, so it is indexed from the first draw.
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);
-        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed) {
-            return self.execute_with_overlay(commands, overlay, target);
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed && self.scale == 1.0) {
+            return self.execute_parts(Some(list), commands, &[commands, overlay], 0, false, target);
         }
-        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let (height, scroll_y) = (self.css_viewport_height(), self.css_scroll_y());
+        let mut parts = self.scroll_index.visible(list, scroll_y, height);
         let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
-        self.execute_parts(commands, &parts, skipped, index_rebuilt, target)
+        self.execute_parts(Some(list), commands, &parts, skipped, index_rebuilt, target)
     }
 
+    /// Draw `parts` of `commands` (with overlays and edits that are not). At a scale, what is a run of
+    /// `list` is drawn from its kept device-px copy and the rest is scaled for this frame.
     fn execute_parts(
         &mut self,
+        list: Option<&Arc<rustkit_layout::DisplayList>>,
         commands: &[DisplayCommand],
         parts: &[&[DisplayCommand]],
         skipped: usize,
@@ -1610,9 +1384,48 @@ impl Renderer {
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
+        self.drawn_scroll = self.device_scroll();
+        if self.scale == 1.0 {
+            return self.draw_parts(parts, skipped, index_rebuilt, 0, target);
+        }
+        let mut kept = std::mem::take(&mut self.scaled);
+        let list = list.filter(|list| kept.hold(list, self.scale));
+        let mut scaled = 0;
+        // Each part: a run of the kept copy, or its own.
+        let device: Vec<Result<std::ops::Range<usize>, Vec<DisplayCommand>>> = parts
+            .iter()
+            .map(|part| match list.and_then(|list| scaled_list::run_of(&list.commands, part)) {
+                Some(run) => {
+                    scaled += kept.fill(commands, run.clone());
+                    Ok(run)
+                }
+                None => {
+                    scaled += part.len() as u64;
+                    Err(rustkit_layout::scale_commands(part, self.scale))
+                }
+            })
+            .collect();
+        let parts: Vec<&[DisplayCommand]> =
+            device.iter().map(|part| part.as_ref().map_or_else(|own| own.as_slice(), |run| kept.run(run.clone()))).collect();
+        let drawn = self.draw_parts(&parts, skipped, index_rebuilt, scaled, target);
+        drop(parts);
+        self.scaled = kept;
+        drawn
+    }
+
+    /// `parts` in device px, in one frame. `scaled` commands were scaled for it.
+    fn draw_parts(
+        &mut self,
+        parts: &[&[DisplayCommand]],
+        skipped: usize,
+        index_rebuilt: bool,
+        scaled: u64,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
+        self.path_masks.begin_frame();
         // And the sizes text was drawn at move back a frame.
         self.size_history.begin_frame();
         // Baked gradients: the bake budget starts over; bakes past the cache's bytes go, before
@@ -1632,57 +1445,68 @@ impl Renderer {
             index_rebuilt,
             rebuilds,
             per_pass,
+            scaled,
             ..FrameStats::default()
         };
         self.stats = fresh_stats(0, false);
         self.submits.take();
         self.arena_bytes.take();
         self.kind_stats.clear();
+        self.glyph_cache.begin_frame();
         let before = self.glyph_cache.resets();
+        self.glyph_cache.begin_walk(glyph::Walk::Whole(1));
         let drawn = self.execute_once(parts, target);
-        let resets = self.glyph_cache.resets() - before;
-        if drawn.is_err() || resets == 0 {
+        let stopped = self.glyph_cache.end_walk();
+        if drawn.is_err() || (self.glyph_cache.resets() == before && !stopped) {
             return self.finish_frame(drawn);
         }
         // The glyph atlas filled up and started over while this frame was
-        // recorded. Its passes are not submitted yet, so each would sample
+        // recorded. The passes not submitted yet would each sample
         // the atlas as it stands at the end of the frame: text recorded
         // before the reset drawn from the glyphs written over its own
         // ("static" over a page opened after others; #992 R1: every pass of
         // the frame, where a submit per pass left only the text after the
-        // reset wrong). Drop the recording and record the frame again:
+        // reset wrong). Parts of a long frame may be submitted already: the
+        // first pass of the next walk clears the target, and each layer is
+        // cleared before it is drawn into, so nothing of them is left.
+        // Drop the recording and record the frame again:
         // every glyph it needs is placed after the reset now, as long as
         // one frame's glyphs fit in the atlas. Once at most, and not when
-        // the atlas started over twice in one walk: then the frame alone
-        // holds more than one atlas and a second walk could not fit either.
+        // the walk stopped at a second start: then the frame alone holds
+        // more than one atlas and a second walk could not fit either.
         // The stats describe the walk that is shown.
         self.discard_frame();
-        if resets == 1 {
+        if !stopped {
             self.stats = fresh_stats(1, false);
             self.submits.take();
             self.arena_bytes.take();
             self.kind_stats.clear();
-            let before = self.glyph_cache.resets();
+            self.glyph_cache.begin_walk(glyph::Walk::Whole(0));
             let drawn = self.execute_once(parts, target);
-            if drawn.is_err() || self.glyph_cache.resets() == before {
+            let stopped = self.glyph_cache.end_walk();
+            if drawn.is_err() || !stopped {
                 return self.finish_frame(drawn);
             }
             self.discard_frame();
         }
         // The frame's glyphs do not fit in the atlas. Draw it as before
         // LAT13, a pass at a time with each submitted as it is recorded, so
-        // a pass samples the atlas as it was when it was recorded and only
-        // the text batched together with glyphs from after a reset is
-        // wrong. From an empty atlas, so the frame is the same every time.
-        tracing::warn!(
-            commands = count,
-            "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time, some of its text may be wrong"
-        );
+        // a pass samples the atlas as it was when it was recorded, and draw
+        // what is batched before the atlas starts over (`draw_in_passes`).
+        // From an empty atlas, so the frame is the same every time.
+        tracing::warn!(commands = count, "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time");
         self.stats = fresh_stats(self.stats.rebuilds + 1, true);
         self.submits.take();
         self.glyph_cache.start_over(&self.queue);
         self.per_pass = true;
+        self.glyph_cache.hold_when_full(true);
+        self.glyph_cache.begin_walk(glyph::Walk::Passes);
         let drawn = self.execute_once(parts, target);
+        self.glyph_cache.end_walk();
+        self.glyph_cache.hold_when_full(false);
+        if self.glyph_cache.any_left_out {
+            tracing::warn!("One frame's glyph work has a budget: its largest glyphs are left out");
+        }
         self.per_pass = false;
         self.finish_frame(drawn)
     }
@@ -1693,6 +1517,8 @@ impl Renderer {
         self.stats.submits = self.submits.take();
         self.stats.bytes_uploaded = self.arena_bytes.take();
         self.stats.draws = self.draw_counter.take();
+        self.stats.glyph_bytes = self.glyph_cache.written();
+        self.stats.glyphs_left_out = self.glyph_cache.any_left_out;
         self.trim_layer_slots();
         drawn
     }
@@ -1701,6 +1527,7 @@ impl Renderer {
     /// its draw buffers, and what the layer slots were given.
     fn discard_frame(&mut self) {
         drop(lock_slot(&self.frame_encoder).take());
+        self.frame_passes.store(0, std::sync::atomic::Ordering::Relaxed);
         lock_arena(&self.arena).clear();
         self.abandon_deferred_frame();
     }
@@ -1716,6 +1543,8 @@ impl Renderer {
         self.color_glyph_vertices.clear();
         self.color_glyph_indices.clear();
         self.glyph_grid.clear();
+        self.path_vertices.clear();
+        self.path_indices.clear();
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
@@ -1725,6 +1554,31 @@ impl Renderer {
         self.opacity_scopes.clear();
         if self.scrolled() {
             self.scroll_translate(-1.0);
+        }
+    }
+
+    /// Evict expired or over-budget clip-mask entries in LRU order.
+    fn trim_clip_mask_cache(&mut self) {
+        self.clip_mask_frame += 1;
+        let frame = self.clip_mask_frame;
+        self.clip_mask_cache
+            .retain(|_, mask| mask.used + CLIP_MASK_KEEP_FRAMES >= frame);
+        let mut bytes: usize = self.clip_mask_cache.values().map(|m| m.bytes).sum();
+        while (self.clip_mask_cache.len() > MAX_CACHED_CLIP_MASKS
+            || bytes > MAX_CACHED_CLIP_MASK_BYTES)
+            && !self.clip_mask_cache.is_empty()
+        {
+            let Some(oldest) = self
+                .clip_mask_cache
+                .iter()
+                .min_by_key(|(_, m)| m.used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.clip_mask_cache.remove(&oldest) {
+                bytes = bytes.saturating_sub(removed.bytes);
+            }
         }
     }
 
@@ -1776,17 +1630,8 @@ impl Renderer {
             let grouped = parts.iter().copied().flatten()
                 .any(|cmd| matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_) | DisplayCommand::PushClipPath { .. }));
             // Outlines no list drew in the last `CLIP_MASK_KEEP_FRAMES` are
-            // dropped. Not just the last one: a fractional scroll cycles an
-            // outline through its sub-pixel phases, and a phase comes back
-            // a few frames later (#1052 R1 nit 1). Past the count or byte
-            // budget the cache starts over.
-            self.clip_mask_frame += 1;
-            let frame = self.clip_mask_frame;
-            let bytes: usize = self.clip_mask_cache.values().map(|m| m.bytes).sum();
-            if self.clip_mask_cache.len() > MAX_CACHED_CLIP_MASKS || bytes > MAX_CACHED_CLIP_MASK_BYTES {
-                self.clip_mask_cache.clear();
-            }
-            self.clip_mask_cache.retain(|_, mask| mask.used + CLIP_MASK_KEEP_FRAMES >= frame);
+            // dropped; past the count or byte budget evict oldest entries LRU.
+            self.trim_clip_mask_cache();
             if layered && grouped && !has_backdrop && self.defer_layers() {
                 let sticky = (
                     self.window_sticky,
@@ -1806,6 +1651,7 @@ impl Renderer {
                     index_rebuilt: self.stats.index_rebuilt,
                     rebuilds: self.stats.rebuilds,
                     per_pass: self.stats.per_pass,
+                    scaled: self.stats.scaled,
                     ..FrameStats::default()
                 };
                 (self.window_sticky, self.window_sticky_outer, self.window_sticky_outside_fixed) = sticky;
@@ -1815,6 +1661,7 @@ impl Renderer {
             // rest clip to their bounding boxes.
             let mut clip_path_layers = 0usize;
             let mut cleared = false;
+            let mut flat = (!grouped && !has_backdrop && self.defer_layers()).then(DeferredFrame::default);
             let mut layers: Vec<(wgpu::TextureView, LayerEffect)> = Vec::new();
             // One entry per open clip: whether its `PopClip` closes a
             // `PushClipPath` layer.
@@ -1880,13 +1727,21 @@ impl Renderer {
                     continue;
                 }
                 let culled = self.culled(cmd);
-                if self.order_flush_needed(commands, i, culled) {
-                    self.stats.overlap_flushes += 1;
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
-                } else if !culled && self.batches_full() && !is_decoration(cmd) {
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
+                let overlap = self.order_flush_needed(commands, i, culled);
+                self.stats.overlap_flushes += u64::from(overlap);
+                if overlap || (!culled && self.batches_full() && !is_decoration(cmd)) {
+                    if let Some(frame) = flat.as_mut() {
+                        self.flush_flat(frame, target, &mut cleared, false);
+                    } else {
+                        self.flush_mid_stream(target, &layers, &mut cleared)?;
+                    }
                 }
-                if !culled {
+                if culled {
+                    continue;
+                }
+                if self.per_pass {
+                    self.draw_in_passes(cmd, target, &layers, &mut cleared)?;
+                } else {
                     self.process_command(cmd);
                 }
             }
@@ -1895,7 +1750,9 @@ impl Renderer {
             while !layers.is_empty() {
                 self.end_opacity_layer(target, &mut layers, &mut cleared)?;
             }
-            if cleared {
+            if let Some(frame) = flat.as_mut().filter(|frame| frame.base_used) {
+                self.flush_flat(frame, target, &mut cleared, true);
+            } else if cleared {
                 self.flush_batches_to(target, false)?;
             } else {
                 self.flush_to(target)?;
@@ -1931,6 +1788,19 @@ impl Renderer {
     /// on lavapipe (`scroll_cost_tests`). The answer is the same.
     fn occludes_batched(&mut self, cmd: &DisplayCommand) -> bool {
         match cull::order_probe(cmd) {
+            // The tests' old quads are in the colour batch, under the paths.
+            #[cfg(test)]
+            Some((glyph_grid::Batch::Glyph, rect))
+                if self.gradient_quads
+                    && matches!(
+                        cmd,
+                        DisplayCommand::LinearGradient { .. }
+                            | DisplayCommand::RadialGradient { .. }
+                            | DisplayCommand::ConicGradient { .. }
+                    ) =>
+            {
+                self.probe_occludes_batched(glyph_grid::Batch::Path, rect)
+            }
             Some((from, rect)) => self.probe_occludes_batched(from, rect),
             None => false,
         }
@@ -1939,12 +1809,14 @@ impl Renderer {
     fn probe_occludes_batched(&mut self, from: glyph_grid::Batch, rect: Option<Rect>) -> bool {
         if self.texture_vertices.is_empty()
             && self.color_glyph_vertices.is_empty()
+            && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
         {
             return false;
         }
         let started = self.measure.then(std::time::Instant::now);
         use glyph_grid::Batch;
+        self.glyph_grid.extend(Batch::Path, &self.path_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::Image, &self.image_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::Glyph, &self.texture_vertices, |v| v.position);
         self.glyph_grid.extend(Batch::ColorGlyph, &self.color_glyph_vertices, |v| v.position);
@@ -1983,6 +1855,8 @@ impl Renderer {
             self.texture_vertices.len() * size_of::<TextureVertex>(),
             self.color_glyph_vertices.len() * size_of::<TextureVertex>(),
             self.image_vertices.len() * size_of::<TextureVertex>(),
+            self.path_vertices.len() * size_of::<TextureVertex>(),
+            self.path_indices.len() * size_of::<u32>(),
             self.color_indices.len() * size_of::<u32>(),
             self.texture_indices.len() * size_of::<u32>(),
             self.color_glyph_indices.len() * size_of::<u32>(),
@@ -1994,8 +1868,44 @@ impl Renderer {
     fn has_batched(&self) -> bool {
         !(self.color_vertices.is_empty()
             && self.texture_vertices.is_empty()
+            && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
             && self.color_glyph_vertices.is_empty())
+    }
+
+    /// On one target, paint order requires separate draws, not a new render pass per
+    /// overlap. Record a bounded run together. Once recorded, none of its arena
+    /// slices can be used by a later draw (there are no pending layer composites).
+    fn flush_flat(
+        &mut self,
+        frame: &mut DeferredFrame,
+        target: &wgpu::TextureView,
+        cleared: &mut bool,
+        last: bool,
+    ) {
+        self.defer_flush(frame);
+        if frame.base.is_empty() {
+            return;
+        }
+        // Preserve the original submission boundary for atlas updates and retries,
+        // even though those batches now cost fewer Metal render encoders.
+        let submit = self.stats.batch_flushes % u64::from(MAX_PASSES_PER_SUBMIT) == 0;
+        if !last && !submit && frame.base.len() < 128 {
+            let arena = lock_arena(&self.arena);
+            if arena.buffers.is_empty() && arena.open.len() < 4 * 1024 * 1024 {
+                return;
+            }
+        }
+        let load = if *cleared { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(self.first_clear()) };
+        self.record_pass(target, load, &frame.base);
+        if submit {
+            self.submit_part();
+            lock_arena(&self.arena).clear();
+        } else {
+            lock_arena(&self.arena).clear_pass();
+        }
+        *cleared = true;
+        frame.base.clear();
     }
 
     /// Draw the batches now, into the innermost open opacity layer or, with
@@ -2018,6 +1928,102 @@ impl Renderer {
                 Ok(())
             }
         }
+    }
+
+    /// `process_command` for a frame whose glyphs do not fit the atlas: when it finds the atlas
+    /// full, what is batched is drawn, the atlas starts over and the command is drawn again. A run
+    /// larger than the atlas goes a glyph at a time.
+    fn draw_in_passes(
+        &mut self,
+        cmd: &DisplayCommand,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+    ) -> Result<(), RendererError> {
+        let fits = self.draw_or_make_room(base, layers, cleared, |r| {
+            r.process_command(cmd);
+            true
+        })?;
+        if fits.is_some() {
+            return Ok(());
+        }
+        if let DisplayCommand::Text { run: Some(run), x, y, color, ascent, undilated, .. } = cmd {
+            let mut one = rustkit_layout::GlyphRun { glyphs: Vec::new(), ..(**run).clone() };
+            let mut held = true;
+            for (glyph, x) in run.glyphs.iter().zip(run.pen_positions(*x)) {
+                one.glyphs.clear();
+                one.glyphs.push(glyph.clone());
+                let ascent = Some(ascent.unwrap_or(run.ascent));
+                let drawn = self.draw_or_make_room(base, layers, cleared, |r| {
+                    r.draw_glyph_run(&one, x, *y, *color, ascent, *undilated)
+                })?;
+                held = drawn != Some(false);
+                if !held {
+                    break;
+                }
+            }
+            if held {
+                return Ok(());
+            }
+        }
+        // Not a run, and larger than the atlas: some of its glyphs may be wrong.
+        self.glyph_cache.hold_when_full(false);
+        self.process_command(cmd);
+        self.glyph_cache.hold_when_full(true);
+        Ok(())
+    }
+
+    /// `draw`, and again from an empty atlas after drawing the batches if it finds the atlas full.
+    /// `None` when it is full then too; the atlas is empty and nothing of `draw` is batched.
+    fn draw_or_make_room(
+        &mut self,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+        draw: impl Fn(&mut Self) -> bool,
+    ) -> Result<Option<bool>, RendererError> {
+        for _ in 0..2 {
+            let batched = self.batch_lengths();
+            let drawn = draw(self);
+            if !self.glyph_cache.is_full() {
+                return Ok(Some(drawn));
+            }
+            self.truncate_batches(batched);
+            self.flush_mid_stream(base, layers, cleared)?;
+            self.glyph_cache.make_room(&self.queue);
+        }
+        Ok(None)
+    }
+
+    fn batch_lengths(&self) -> [usize; 11] {
+        [
+            self.color_vertices.len(),
+            self.color_indices.len(),
+            self.texture_vertices.len(),
+            self.texture_indices.len(),
+            self.color_glyph_vertices.len(),
+            self.color_glyph_indices.len(),
+            self.image_vertices.len(),
+            self.image_indices.len(),
+            self.image_runs.len(),
+            self.path_vertices.len(),
+            self.path_indices.len(),
+        ]
+    }
+
+    /// Back to `batch_lengths` before a command that drew text; it adds no image to an open run.
+    fn truncate_batches(&mut self, [cv, ci, tv, ti, gv, gi, iv, ii, runs, pv, pi]: [usize; 11]) {
+        self.color_vertices.truncate(cv);
+        self.color_indices.truncate(ci);
+        self.texture_vertices.truncate(tv);
+        self.texture_indices.truncate(ti);
+        self.color_glyph_vertices.truncate(gv);
+        self.color_glyph_indices.truncate(gi);
+        self.image_vertices.truncate(iv);
+        self.image_indices.truncate(ii);
+        self.image_runs.truncate(runs);
+        self.path_vertices.truncate(pv);
+        self.path_indices.truncate(pi);
     }
 
     /// `PushOpacity` / `PushFilter`: what is batched belongs under the
@@ -2408,6 +2414,7 @@ impl Renderer {
         self.color_vertices.iter().for_each(|v| add(v.position));
         self.texture_vertices.iter().for_each(|v| add(v.position));
         self.color_glyph_vertices.iter().for_each(|v| add(v.position));
+        self.path_vertices.iter().for_each(|v| add(v.position));
         self.image_vertices.iter().for_each(|v| add(v.position));
         bounds
     }
@@ -2476,8 +2483,6 @@ impl Renderer {
             self.backdrop_scratch[1].1.clone(),
         ];
 
-        let mut slot = frame_slot(&self.frame_encoder, &self.device);
-        let encoder = slot.as_mut().expect("frame encoder");
         // Where the current result is: `None` the source at the region's
         // origin, `Some(i)` scratch `i` at (0, 0).
         let mut current: Option<usize> = None;
@@ -2503,13 +2508,13 @@ impl Renderer {
                     params.radius = ((3.0 * sigma).ceil() as i32).min(w.max(h) as i32 * 2).max(1);
                     // Horizontal into the free scratch, vertical back.
                     let pipes = &self.backdrop_filter_pipelines;
-                    self.backdrop_pass(encoder, &pipes.blur_h_pipeline, &params, input, &scratch[free], w, h);
+                    self.backdrop_pass(&pipes.blur_h_pipeline, &params, input, &scratch[free], w, h);
                     let into = match current {
                         Some(i) => i,
                         None => 1,
                     };
                     params.origin = [0, 0];
-                    self.backdrop_pass(encoder, &pipes.blur_v_pipeline, &params, &scratch[free], &scratch[into], w, h);
+                    self.backdrop_pass(&pipes.blur_v_pipeline, &params, &scratch[free], &scratch[into], w, h);
                     current = Some(into);
                 }
                 FilterStep::ColorMatrix(mx) => {
@@ -2518,13 +2523,11 @@ impl Renderer {
                         params.rows[4][row] = mx[row * 5 + 4];
                     }
                     let pipes = &self.backdrop_filter_pipelines;
-                    self.backdrop_pass(encoder, &pipes.color_matrix_pipeline, &params, input, &scratch[free], w, h);
+                    self.backdrop_pass(&pipes.color_matrix_pipeline, &params, input, &scratch[free], w, h);
                     current = Some(free);
                 }
             }
         }
-        drop(slot);
-        self.recorded();
         let Some(result) = current else {
             return Ok(());
         };
@@ -2545,7 +2548,7 @@ impl Renderer {
         }
         let pieces = self.textured_pieces(rect, tex);
         self.pop_clip();
-        let mut vertices = Vec::with_capacity(pieces.len() * 4);
+        let mut vertices = Vec::with_capacity(pieces.size_hint().1.unwrap_or(0) * 4);
         for (corners, t, coverage) in pieces {
             let color = [coverage; 4];
             let uv = [[t[0], t[1]], [t[2], t[1]], [t[2], t[3]], [t[0], t[3]]];
@@ -2565,7 +2568,6 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     fn backdrop_pass(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
         params: &BackdropParams,
         input: &wgpu::TextureView,
@@ -2596,13 +2598,17 @@ impl Renderer {
                 },
             ],
         });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        let mut slot = frame_slot(&self.frame_encoder, &self.device);
+        let mut pass = slot.as_mut().expect("frame encoder").begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Backdrop Filter Pass"),
             timestamp_writes: None,
         });
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+        drop(pass);
+        drop(slot);
+        self.recorded();
     }
 
     /// Two scratch textures at least `w` x `h`, kept between frames and
@@ -3093,6 +3099,13 @@ impl Renderer {
             let (v0, i0) = (self.color_vertices.len(), self.color_indices.len());
             self.process_command_unclipped(cmd);
             self.clip_pushed_triangles(v0, i0);
+            self.join_paths(v0, i0);
+            return;
+        }
+        if matches!(cmd, DisplayCommand::FillRect { .. } | DisplayCommand::StrokeRect { .. }) {
+            let (v0, i0) = (self.color_vertices.len(), self.color_indices.len());
+            self.process_command_unclipped(cmd);
+            self.join_paths(v0, i0);
             return;
         }
         self.process_command_unclipped(cmd);
@@ -3189,7 +3202,7 @@ impl Renderer {
                 let painted_from_run = run
                     .as_deref()
                     .is_some_and(|run| self.draw_glyph_run(run, *x, *y, *color, *ascent, *undilated));
-                if !painted_from_run {
+                if !painted_from_run && !self.glyph_cache.is_full() {
                     self.draw_text_with_metrics(
                         text,
                         *x,
@@ -3594,6 +3607,8 @@ impl Renderer {
                 }
             }
 
+            DisplayCommand::FillPath { shape, paint } => self.draw_path(shape, paint),
+
             DisplayCommand::StrokePolygon { points, color, width } => {
                 // Draw as closed polyline
                 if !points.is_empty() {
@@ -3642,7 +3657,7 @@ impl Renderer {
             DisplayCommand::PushViewportFixed => {
                 let around = self.window_sticky;
                 if self.scrolled() || around != (0.0, 0.0) {
-                    let (x, y) = self.scroll_offset;
+                    let (x, y) = self.drawn_scroll;
                     self.push_transform([1.0, 0.0, 0.0, 1.0, x - around.0, y - around.1], (0.0, 0.0));
                 }
                 self.window_sticky_outside_fixed = around;
@@ -3658,7 +3673,7 @@ impl Renderer {
 
             // Always a transform, so the pop needs no memory of the shift.
             DisplayCommand::PushWindowSticky(rule) => {
-                let (x, y) = rule.shift(self.scroll_offset, self.window_sticky);
+                let (x, y) = rule.shift(self.drawn_scroll, self.window_sticky);
                 self.window_sticky_outer.push(self.window_sticky);
                 self.window_sticky = (self.window_sticky.0 + x, self.window_sticky.1 + y);
                 self.push_transform([1.0, 0.0, 0.0, 1.0, x, y], (0.0, 0.0));
@@ -4850,6 +4865,7 @@ impl Renderer {
             normalized_stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering (default)
 
         // Helper to apply repeating logic to t value
@@ -4883,7 +4899,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let x_pos = rect.x + i as f32 * strip_width;
                 self.draw_solid_rect_f32(Rect::new(x_pos, rect.y, strip_width + 0.5, rect.height), color);
             }
@@ -4902,7 +4918,7 @@ impl Renderer {
                     (i as f32 + 0.5) / step_count as f32
                 };
                 let t_final = apply_t(t);
-                let color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                let color = color_at(t_final);
                 let y_pos = rect.y + i as f32 * strip_height;
                 self.draw_solid_rect_f32(Rect::new(rect.x, y_pos, rect.width, strip_height + 0.5), color);
             }
@@ -4970,7 +4986,7 @@ impl Renderer {
                     };
                     let t_final = apply_t(t);
 
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply alpha coverage for antialiased edges at rounded corners
                     if has_radius {
@@ -5115,6 +5131,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Adaptive step sizing to prevent GPU buffer overflow for large gradients
@@ -5164,7 +5181,7 @@ impl Renderer {
                     };
 
                     // Get color at this distance
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t_final);
+                    let mut color = color_at(t_final);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5233,6 +5250,7 @@ impl Renderer {
             1.0
         };
 
+        let color_at = Self::color_along(&normalized_stops);
         // CPU path: cell-by-cell rendering
 
         // Function to apply repeating logic to t value
@@ -5295,7 +5313,7 @@ impl Renderer {
                     let t = apply_t(raw_t);
 
                     // Get color at this angle
-                    let mut color = Self::interpolate_color_f32(&normalized_stops, t);
+                    let mut color = color_at(t);
 
                     // Apply border-radius alpha
                     if alpha_coverage < 1.0 {
@@ -5437,6 +5455,17 @@ impl Renderer {
         stops[stops.len() - 1].1
     }
 
+    /// [`Self::interpolate_color_f32`] for many `t`. A gradient in another colour
+    /// space has 32 stops or more for each pair the page wrote: skip to the pair at
+    /// once. Only stops in order allow that; `red 0 10%, blue 0 20%` is not.
+    fn color_along(stops: &[(f32, rustkit_css::ColorF32)]) -> impl Fn(f32) -> rustkit_css::ColorF32 + '_ {
+        let in_order = stops.len() > 8 && stops.windows(2).all(|pair| pair[0].0 <= pair[1].0);
+        move |t| {
+            let first = if in_order { stops.partition_point(|(pos, _)| *pos < t).saturating_sub(1) } else { 0 };
+            Self::interpolate_color_f32(&stops[first..], t)
+        }
+    }
+
     /// Interpolate between color stops using high-precision floating point.
     /// Returns ColorF32 to preserve precision through the pipeline.
     /// This function keeps all color math in f32 and only quantizes at final render.
@@ -5523,7 +5552,7 @@ impl Renderer {
         // CfT-148: "Option 1" at border + 4 on a bare select, at border +
         // padding + 4 on a padded one).
         let text_x = if menu_list {
-            text_x + MENU_LIST_LABEL_INSET
+            text_x + MENU_LIST_LABEL_INSET * self.scale
         } else {
             text_x
         };
@@ -5618,11 +5647,12 @@ impl Renderer {
     /// `padding: 8px 12px`: about 7.5 wide and 4 tall, its centre 8.75px
     /// inside the border box, whatever the author padding or font size.
     fn draw_menu_list_arrow(&mut self, rect: Rect, color: Color) {
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let z = self.scale;
+        let (cx, cy) = menu_list_arrow_centre(rect, z);
         self.process_command(&DisplayCommand::Polyline {
-            points: vec![(cx - 3.75, cy - 2.0), (cx, cy + 2.0), (cx + 3.75, cy - 2.0)],
+            points: vec![(cx - 3.75 * z, cy - 2.0 * z), (cx, cy + 2.0 * z), (cx + 3.75 * z, cy - 2.0 * z)],
             color,
-            width: 1.75,
+            width: 1.75 * z,
         });
     }
 
@@ -5675,7 +5705,7 @@ impl Renderer {
             }
             self.draw_text_with_metrics(
                 label,
-                row.x + LIST_BOX_OPTION_INSET,
+                row.x + LIST_BOX_OPTION_INSET * self.scale,
                 row.y,
                 if is_selected {
                     LIST_BOX_SELECTED_TEXT
@@ -5985,45 +6015,24 @@ impl Renderer {
                 let glyph_w = (entry.tex_coords[2] - entry.tex_coords[0]) * atlas_size;
                 let glyph_h = (entry.tex_coords[3] - entry.tex_coords[1]) * atlas_size;
 
-                let (right, bottom) = (glyph_x + glyph_w, glyph_y + glyph_h);
-                let corner = |x: f32, y: f32| sample(along(x, y));
-
-                let (x0, y0) = self.transform_point(glyph_x, glyph_y);
-                let (x1, y1) = self.transform_point(glyph_x + glyph_w, glyph_y);
-                let (x2, y2) = self.transform_point(glyph_x + glyph_w, glyph_y + glyph_h);
-                let (x3, y3) = self.transform_point(glyph_x, glyph_y + glyph_h);
-
-                let base = self.texture_vertices.len() as u32;
-                self.texture_vertices.extend_from_slice(&[
-                    TextureVertex {
-                        position: [x0, y0],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[1]],
-                        color: corner(glyph_x, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x1, y1],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[1]],
-                        color: corner(right, glyph_y),
-                    },
-                    TextureVertex {
-                        position: [x2, y2],
-                        tex_coords: [entry.tex_coords[2], entry.tex_coords[3]],
-                        color: corner(right, bottom),
-                    },
-                    TextureVertex {
-                        position: [x3, y3],
-                        tex_coords: [entry.tex_coords[0], entry.tex_coords[3]],
-                        color: corner(glyph_x, bottom),
-                    },
-                ]);
-                self.texture_indices.extend_from_slice(&[
-                    base,
-                    base + 1,
-                    base + 2,
-                    base,
-                    base + 2,
-                    base + 3,
-                ]);
+                // Cut like any other text. A piece's colours are the
+                // gradient's at its own corners, found back from its texels.
+                let cell = entry.tex_coords;
+                let glyph = Rect::new(glyph_x, glyph_y, glyph_w, glyph_h);
+                let part = |v: f32, from: f32, to: f32| if to > from { (v - from) / (to - from) } else { 0.0 };
+                for (corners, tex, coverage) in self.textured_pieces(glyph, cell) {
+                    let base = self.texture_vertices.len() as u32;
+                    let texels = [[tex[0], tex[1]], [tex[2], tex[1]], [tex[2], tex[3]], [tex[0], tex[3]]];
+                    for (position, tex_coords) in corners.into_iter().zip(texels) {
+                        let mut color = sample(along(
+                            glyph_x + part(tex_coords[0], cell[0], cell[2]) * glyph_w,
+                            glyph_y + part(tex_coords[1], cell[1], cell[3]) * glyph_h,
+                        ));
+                        color[3] *= coverage;
+                        self.texture_vertices.push(TextureVertex { position, tex_coords, color });
+                    }
+                    self.texture_indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                }
 
                 cursor_x += layout_advance.unwrap_or(entry.advance);
             }
@@ -6047,7 +6056,11 @@ impl Renderer {
             // primary face only when that face is a colour face).
             if !matches!(
                 faces.get(i),
-                Some(rustkit_text::GlyphFace::Fallback { emoji: true }) | Some(rustkit_text::GlyphFace::Primary)
+                Some(
+                    rustkit_text::GlyphFace::Fallback { emoji: true }
+                        | rustkit_text::GlyphFace::Primary
+                        | rustkit_text::GlyphFace::Listed(_)
+                )
             ) {
                 return None;
             }
@@ -6187,9 +6200,13 @@ impl Renderer {
             match self.glyph_cache.get_or_rasterize_run_glyph(
                 &self.queue,
                 &key_for(glyph.glyph_id, *phase),
-                run.font_size,
+                run.shaped_size,
             ) {
                 Some(entry) => entries.push(entry),
+                // Its place stays empty; the run is drawn.
+                None if self.glyph_cache.left_out() => {
+                    entries.push(GlyphEntry { tex_coords: [0.0; 4], offset: [0.0; 2], advance: 0.0 })
+                }
                 None => return false,
             }
         }
@@ -6595,7 +6612,7 @@ impl Renderer {
         let Some((natural, premultiplied)) = self
             .texture_cache
             .get(url)
-            .map(|cached| ((cached.width, cached.height), cached.premultiplied))
+            .map(|cached| ((cached.width as f32 * self.scale, cached.height as f32 * self.scale), cached.premultiplied))
         else {
             // If image not loaded, skip (async loading handled elsewhere)
             return;
@@ -6716,7 +6733,7 @@ impl Renderer {
         tint: [f32; 4],
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
-        let natural = (cached.width as f32, cached.height as f32);
+        let natural = (cached.width as f32 * self.scale, cached.height as f32 * self.scale);
         if repeat == BackgroundRepeat::Space {
             for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
                 self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);
@@ -6821,6 +6838,32 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload a video frame under `url` (RGBA or native macOS BGRA8 with zero CPU swizzle).
+    pub fn update_video_image(
+        &mut self,
+        url: &str,
+        width: u32,
+        height: u32,
+        data: &[u8],
+        bgra: bool,
+    ) -> Result<(), RendererError> {
+        if data.len() != (width as usize) * (height as usize) * 4 {
+            return Err(RendererError::TextureUpload(format!(
+                "Invalid video frame data size: expected {} bytes, got {}",
+                (width as usize) * (height as usize) * 4,
+                data.len()
+            )));
+        }
+        let format = if bgra {
+            wgpu::TextureFormat::Bgra8Unorm
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        self.texture_cache
+            .update_with_format(&self.device, &self.queue, url, width, height, data, format);
+        Ok(())
+    }
+
     /// Upload premultiplied RGBA (a canvas bitmap, STR-7b). Its quads
     /// filter the premultiplied texels, as Chrome composites a canvas, so a
     /// scaled bitmap blends an opaque texel with a transparent neighbour
@@ -6862,6 +6905,12 @@ impl Renderer {
         self.texture_cache.contains(url)
     }
     
+    /// How many textures went so far to make room for others. While it stays the same, an image that was
+    /// uploaded is still there.
+    pub fn evicted_images(&self) -> u64 {
+        self.texture_cache.evicted()
+    }
+
     /// Remove an image from the cache.
     pub fn remove_image(&mut self, url: &str) {
         self.texture_cache.remove(url);
@@ -6872,6 +6921,25 @@ impl Renderer {
     pub fn retain_images(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.texture_cache.retain(&mut keep);
         self.forget_canvases(keep);
+    }
+
+    /// Release per-page GPU scratch surfaces and caches when navigating away or emptying a
+    /// view so VRAM does not remain pinned across documents.
+    pub fn on_navigation(&mut self) {
+        self.layer_slots.clear();
+        self.layer_slots.shrink_to_fit();
+        self.canvas_gpu = None;
+        self.intermediate_texture = None;
+        self.intermediate_size = (0, 0);
+        self.backdrop_scratch.clear();
+        self.backdrop_scratch.shrink_to_fit();
+        self.backdrop_scratch_size = (0, 0);
+        self.clip_mask_cache.clear();
+        self.clip_mask_cache.shrink_to_fit();
+        self.shadow_meshes = shadow_blur::MeshCache::default();
+        for key in self.gradient_cache.clear_all() {
+            self.texture_cache.remove(&key);
+        }
     }
 
 
@@ -6909,11 +6977,10 @@ impl Renderer {
         self.clip_stack.pop();
     }
 
-    /// Get the current clip rectangle (screen space).
     /// A textured quad (glyph, image) cut to the current clip and taken to
     /// screen space: the four corner positions in emit order (top-left,
     /// top-right, bottom-right, bottom-left) and the texture coordinates of
-    /// the surviving part. `None` when nothing survives. One rule for every
+    /// the surviving part. One rule for every
     /// textured site so text, images and tiles are clipped under a transform
     /// exactly as color quads are.
     ///
@@ -6921,39 +6988,9 @@ impl Renderer {
     /// pieces, each with the coverage its vertices' alpha is to be scaled
     /// by; any other quad is one piece with coverage 1. Empty when nothing
     /// survives.
-    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> Vec<([[f32; 2]; 4], [f32; 4], f32)> {
-        let mut pieces = Vec::with_capacity(1);
-        let space = clip_textured_pieces_under(
-            self.current_transform(),
-            self.clip_stack.last(),
-            rect,
-            tex,
-            self.target_rows(),
-            &mut pieces,
-        );
-        pieces
-            .into_iter()
-            .map(|(g, tex, coverage)| {
-                let corners = match space {
-                    QuadSpace::Screen => [
-                        [g.x, g.y],
-                        [g.x + g.width, g.y],
-                        [g.x + g.width, g.y + g.height],
-                        [g.x, g.y + g.height],
-                    ],
-                    QuadSpace::Document => {
-                        let (x0, y0) = self.transform_point(g.x, g.y);
-                        let (x1, y1) = self.transform_point(g.x + g.width, g.y);
-                        let (x2, y2) = self.transform_point(g.x + g.width, g.y + g.height);
-                        let (x3, y3) = self.transform_point(g.x, g.y + g.height);
-                        [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]
-                    }
-                };
-                (corners, tex, coverage)
-            })
-            .collect()
+    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> impl Iterator<Item = ([[f32; 2]; 4], [f32; 4], f32)> {
+        texture_pieces::corners(self.current_transform(), self.clip_stack.last(), rect, tex, self.target_rows())
     }
-
 
     fn batch_lens(&self) -> BatchLens {
         [
@@ -6961,6 +6998,7 @@ impl Renderer {
             self.texture_vertices.len(),
             self.color_glyph_vertices.len(),
             self.image_vertices.len(),
+            self.path_vertices.len(),
         ]
     }
 
@@ -6978,10 +7016,12 @@ impl Renderer {
                 fade_straight(self.texture_vertices.iter_mut().map(|v| &mut v.color), starts[1], alpha);
                 fade_premultiplied(self.color_glyph_vertices.iter_mut().map(|v| &mut v.color), starts[2], alpha);
                 fade_straight(self.image_vertices.iter_mut().map(|v| &mut v.color), starts[3], alpha);
+                fade_straight(self.path_vertices.iter_mut().map(|v| &mut v.color), starts[4], alpha);
             }
             LayerEffect::ColorMatrix(m) => {
                 filter_straight(self.color_vertices.iter_mut().map(|v| &mut v.color), starts[0], &m);
                 filter_straight(self.texture_vertices.iter_mut().map(|v| &mut v.color), starts[1], &m);
+                filter_straight(self.path_vertices.iter_mut().map(|v| &mut v.color), starts[4], &m);
                 let gain = m[18].clamp(0.0, 1.0);
                 fade_premultiplied(self.color_glyph_vertices.iter_mut().map(|v| &mut v.color), starts[2], gain);
                 fade_straight(self.image_vertices.iter_mut().map(|v| &mut v.color), starts[3], gain);
@@ -7229,11 +7269,14 @@ impl Renderer {
 
 
     fn flush_to(&mut self, target: &wgpu::TextureView) -> Result<(), RendererError> {
-        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1)
+        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1), cached once per process.
         // When enabled, clear to magenta to prove pixels are hitting the screen
-        let debug_visual = std::env::var("RUSTKIT_DEBUG_VISUAL")
-            .map(|v| v == "1" || v.to_lowercase() == "true")
-            .unwrap_or(false);
+        static DEBUG_VISUAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let debug_visual = *DEBUG_VISUAL.get_or_init(|| {
+            std::env::var("RUSTKIT_DEBUG_VISUAL")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
 
         let clear_color = if debug_visual {
             // Magenta - very visible, proves rendering works
@@ -7376,9 +7419,9 @@ fn frame_slot<'a>(
     slot
 }
 
-/// How many vertices each of the four batches holds, in the order colour,
-/// glyph, colour glyph, image.
-type BatchLens = [usize; 4];
+/// How many vertices each of the five batches holds, in the order colour,
+/// glyph, colour glyph, image, outline.
+type BatchLens = [usize; 5];
 
 /// One draw of a render pass, kept as data (LAT13): its buffers are made
 /// when the batches are flushed, so a pass can be recorded after the list
@@ -7395,12 +7438,6 @@ struct Draw {
 }
 
 /// Bytes in the frame's draw arena: buffer `chunk`, `range` within it.
-#[derive(Clone)]
-struct ArenaSlice {
-    chunk: usize,
-    range: std::ops::Range<u64>,
-}
-
 /// The variant name of `cmd` (measure mode only: it formats the command).
 fn command_kind(cmd: &DisplayCommand) -> &'static str {
     let s = format!("{cmd:?}");
@@ -7414,49 +7451,6 @@ fn command_kind(cmd: &DisplayCommand) -> &'static str {
     let n: &'static str = Box::leak(name.to_string().into_boxed_str());
     names.push(n);
     n
-}
-
-/// The vertex and index bytes of a frame's draws (LAT13), uploaded in as
-/// few buffers as the device's buffer limit allows instead of a vertex and
-/// an index buffer per draw (four buffers per layer, most of the CPU cost of
-/// a layer once its passes were recorded together). Bytes collect in `open`
-/// until a pass needs them; then they become one buffer and later bytes
-/// start the next. Emptied when the frame is submitted.
-#[derive(Default)]
-struct DrawArena {
-    open: Vec<u8>,
-    buffers: Vec<wgpu::Buffer>,
-}
-
-impl DrawArena {
-    fn push(&mut self, device: &wgpu::Device, bytes: &[u8], cap: u64) -> ArenaSlice {
-        if !self.open.is_empty() && (self.open.len() + bytes.len()) as u64 > cap {
-            self.upload(device);
-        }
-        let start = self.open.len() as u64;
-        self.open.extend_from_slice(bytes);
-        ArenaSlice {
-            chunk: self.buffers.len(),
-            range: start..start + bytes.len() as u64,
-        }
-    }
-
-    fn upload(&mut self, device: &wgpu::Device) {
-        if self.open.is_empty() {
-            return;
-        }
-        self.buffers.push(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Draw Arena Buffer"),
-            contents: &self.open,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
-        }));
-        self.open.clear();
-    }
-
-    fn clear(&mut self) {
-        self.open.clear();
-        self.buffers.clear();
-    }
 }
 
 /// The pipeline a `Draw` goes through.
@@ -7740,7 +7734,7 @@ impl OpacityScopes {
     /// After the batches are emptied: every open scope starts at zero.
     fn rebase(&mut self) {
         for scope in &mut self.scopes {
-            scope.1 = [0; 4];
+            scope.1 = [0; 5];
         }
     }
 }
@@ -8745,62 +8739,9 @@ fn quad_inside_rounded(quad: Rect, rounded: &[(Rect, rustkit_layout::BorderRadiu
     })
 }
 
-/// A textured quad (glyph, image, background tile) drawn under transform `m`
-/// and cut to `clip`, rounded corners included: each surviving piece with its
-/// texture coordinates and coverage, appended to `out`. The return value says
-/// which space the pieces are in.
-///
-/// The rectangular half is `clip_textured_under`. The rounded half is the
-/// decomposition colour quads get (`clip_quad_to_rounded`), with each piece
-/// taking the texels that were under it, so an `<img>` in a rounded
-/// `overflow: hidden` box (an avatar, a card's cover photo) loses its corners
-/// the way the box's background does. A quad clear of every corner comes back
-/// as the one piece it always was.
-///
-/// Under a rotation or skew only the rectangular part applies, as for colour
-/// quads.
-fn clip_textured_pieces_under(
-    m: [f32; 6],
-    clip: Option<&ClipEntry>,
-    rect: Rect,
-    tex: [f32; 4],
-    rows: (f32, f32),
-    out: &mut Vec<(Rect, [f32; 4], f32)>,
-) -> QuadSpace {
-    let Some((quad, tex, space)) = clip_textured_under(m, clip.map(|entry| entry.rect), rect, tex)
-    else {
-        return QuadSpace::Screen;
-    };
-    let rounded = match (space, clip) {
-        (QuadSpace::Screen, Some(entry)) => entry.rounded.as_slice(),
-        _ => &[],
-    };
-    if rounded.is_empty() || quad_inside_rounded(quad, rounded) {
-        out.push((quad, tex, 1.0));
-        return space;
-    }
-
-    let u_per_px = (tex[2] - tex[0]) / quad.width;
-    let v_per_px = (tex[3] - tex[1]) / quad.height;
-    for (piece, coverage) in clip_quad_to_rounded(quad, rounded, rows) {
-        // An antialiased end cell is a whole pixel and can start before the
-        // quad does; a piece only has texels where the quad is.
-        let Some(piece) = piece.intersect(&quad) else {
-            continue;
-        };
-        if piece.width <= 0.0 || piece.height <= 0.0 {
-            continue;
-        }
-        let u0 = tex[0] + (piece.x - quad.x) * u_per_px;
-        let v0 = tex[1] + (piece.y - quad.y) * v_per_px;
-        out.push((
-            piece,
-            [u0, v0, u0 + piece.width * u_per_px, v0 + piece.height * v_per_px],
-            coverage,
-        ));
-    }
-    space
-}
+mod texture_pieces;
+#[cfg(test)]
+use texture_pieces::clip_textured_pieces_under;
 
 /// How much of the pixel centred on `(px, py)` the rounded rect covers: 1
 /// inside, 0 outside, and the fill's own ramp across a corner's curve
@@ -8836,7 +8777,8 @@ fn rounded_rect_coverage(rect: Rect, radius: rustkit_layout::BorderRadius, px: f
 /// every corner box is wholly painted or wholly not, and a cell in one is
 /// painted a pixel at a time, runs of fully covered pixels joined.
 ///
-/// Pure for the same reason as `clip_quad_to_rounded`.
+/// Pure for the same reason as `clip_quad_to_rounded`. Run for each mesh cell of a blurred shadow that meets
+/// the box, each frame: nothing here allocates but the pieces.
 fn rounded_difference_pieces(
     shape: Rect,
     shape_radius: rustkit_layout::BorderRadius,
@@ -8854,46 +8796,53 @@ fn rounded_difference_pieces(
     }
     let shape_radius = shape_radius.fitted(shape.width, shape.height);
     let hole_radius = hole_radius.fitted(hole.width, hole.height);
+    let corner_boxes_of = |rect: Rect, radius: rustkit_layout::BorderRadius| {
+        let corners = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left];
+        (0..4).filter(move |q| !corners[*q].is_zero()).map(move |q| {
+            let (x, y) = corner_box_origin(rect, corners[q], q as u8);
+            Rect::new(x, y, corners[q].h, corners[q].v)
+        })
+    };
+    // Most of them lie in the box, clear of its corners: nothing is left.
+    let within = shape.x >= hole.x && shape.right() <= hole.right() && shape.y >= hole.y && shape.bottom() <= hole.bottom();
+    if within && corner_boxes_of(hole, hole_radius).all(|b| b.intersect(&shape).is_none()) {
+        return Vec::new();
+    }
     let coverage = |x: f32, y: f32| {
         rounded_rect_coverage(shape, shape_radius, x, y)
             * (1.0 - rounded_rect_coverage(hole, hole_radius, x, y))
     };
 
     // The corner boxes of both shapes, and the cuts along both axes.
-    let mut corner_boxes = Vec::new();
-    let mut xs = vec![shape.x, shape.right()];
-    let mut ys = vec![shape.y, shape.bottom()];
-    for (rect, radius) in [(shape, shape_radius), (hole, hole_radius)] {
-        xs.extend([rect.x, rect.right()]);
-        ys.extend([rect.y, rect.bottom()]);
-        for (quadrant, corner) in [
-            radius.top_left,
-            radius.top_right,
-            radius.bottom_right,
-            radius.bottom_left,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if corner.is_zero() {
-                continue;
-            }
-            let (x, y) = corner_box_origin(rect, corner, quadrant as u8);
-            corner_boxes.push(Rect::new(x, y, corner.h, corner.v));
-            xs.extend([x, x + corner.h]);
-            ys.extend([y, y + corner.v]);
-        }
+    let mut boxes = [Rect::new(0.0, 0.0, 0.0, 0.0); 8];
+    let mut count = 0;
+    let mut xs = [0.0; 20];
+    let mut ys = [0.0; 20];
+    xs[..4].copy_from_slice(&[shape.x, shape.right(), hole.x, hole.right()]);
+    ys[..4].copy_from_slice(&[shape.y, shape.bottom(), hole.y, hole.bottom()]);
+    for b in corner_boxes_of(shape, shape_radius).chain(corner_boxes_of(hole, hole_radius)) {
+        (xs[4 + 2 * count], xs[5 + 2 * count]) = (b.x, b.x + b.width);
+        (ys[4 + 2 * count], ys[5 + 2 * count]) = (b.y, b.y + b.height);
+        boxes[count] = b;
+        count += 1;
     }
-    let cuts = |mut values: Vec<f32>, from: f32, to: f32| {
-        for v in values.iter_mut() {
-            *v = v.clamp(from, to);
+    let corner_boxes = &boxes[..count];
+    // Sorted, each once, in `from..=to`: how many there are.
+    let cut = |values: &mut [f32], from: f32, to: f32| {
+        values.iter_mut().for_each(|v| *v = v.clamp(from, to));
+        values.sort_unstable_by(f32::total_cmp);
+        let mut kept = 1;
+        for n in 1..values.len() {
+            if values[n] != values[kept - 1] {
+                values[kept] = values[n];
+                kept += 1;
+            }
         }
-        values.sort_by(|a, b| a.total_cmp(b));
-        values.dedup();
-        values
+        kept
     };
-    let xs = cuts(xs, shape.x, shape.right());
-    let ys = cuts(ys, shape.y, shape.bottom());
+    let columns = cut(&mut xs[..4 + 2 * count], shape.x, shape.right());
+    let rows = cut(&mut ys[..4 + 2 * count], shape.y, shape.bottom());
+    let (xs, ys) = (&xs[..columns], &ys[..rows]);
 
     let mut out: Vec<(Rect, f32)> = Vec::new();
     for band in ys.windows(2) {
@@ -9020,7 +8969,7 @@ mod tests {
         // texture ([0, 0, 1, 1]) into the box squashed it.
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(0.0, 0.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Cover,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -9039,7 +8988,7 @@ mod tests {
     fn a_fill_image_still_paints_the_whole_texture_over_the_box() {
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(5.0, 6.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Fill,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -9511,9 +9460,7 @@ mod tests {
         rect: Rect,
         tex: [f32; 4],
     ) -> Vec<(Rect, [f32; 4], f32)> {
-        let mut out = Vec::new();
-        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW, &mut out);
-        out
+        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW).1.collect()
     }
 
     /// An avatar: an image filling a circular `overflow: hidden` box. Its
@@ -10745,6 +10692,46 @@ mod outer_shadow_tests {
         }
     }
 
+    /// Small pieces of a plane with a rounded box in it, as a blurred shadow's mesh cuts it: at each pixel
+    /// what is painted is what the box leaves, and a cell in the box clear of its corners leaves nothing.
+    #[test]
+    fn each_cell_paints_what_the_box_leaves_of_it() {
+        let corner = |h: f32, v: f32| rustkit_layout::CornerRadius { h, v };
+        let uneven = rustkit_layout::BorderRadius {
+            top_left: corner(14.0, 9.0),
+            top_right: corner(0.0, 0.0),
+            bottom_right: corner(30.0, 22.0),
+            bottom_left: corner(3.0, 17.0),
+        };
+        let (mut inside, mut partial) = (0, 0);
+        for radius in [rustkit_layout::BorderRadius::uniform(8.0), rustkit_layout::BorderRadius::uniform(40.0), uneven] {
+            for (x, y) in [(0.0, 0.0), (0.3, 0.75)] {
+                let rect = Rect::new(x, y, 90.0, 60.0);
+                let fitted = radius.fitted(rect.width, rect.height);
+                for step in [1.0f32, 2.5, 7.0] {
+                    for n in 0..(100.0 / step) as i32 * (70.0 / step) as i32 {
+                        let across = (100.0 / step) as i32;
+                        let cell = Rect::new((n % across) as f32 * step - 5.0, (n / across) as f32 * step - 5.0, step, step);
+                        let pieces = rounded_difference_pieces(cell, SQUARE, rect, radius);
+                        inside += usize::from(pieces.is_empty());
+                        for py in cell.y.floor() as i32..cell.bottom().ceil() as i32 {
+                            for px in cell.x.floor() as i32..cell.right().ceil() as i32 {
+                                let (px, py) = (px as f32 + 0.5, py as f32 + 0.5);
+                                if px < cell.x || px >= cell.right() || py < cell.y || py >= cell.bottom() {
+                                    continue;
+                                }
+                                let (got, want) = (alpha_at(&pieces, px, py), 1.0 - rounded_rect_coverage(rect, fitted, px, py));
+                                assert!((got - want).abs() <= 0.011, "{cell:?} at ({px}, {py}): {got}, not {want}");
+                                partial += usize::from(want > 0.0 && want < 1.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(inside > 10_000 && partial > 1_000, "{inside} empty, {partial} on a curve");
+    }
+
     /// The hole's edge takes the fill's coverage ramp, so the two sum to one
     /// across the box's curve.
     #[test]
@@ -10889,8 +10876,8 @@ fn clip_polygon_to_rect(poly: &[ColorVertex], clip: Rect) -> Vec<ColorVertex> {
 }
 
 /// Centre of a drop-down's arrow in its border box `rect`.
-fn menu_list_arrow_centre(rect: Rect) -> (f32, f32) {
-    (rect.x + rect.width - 8.75, rect.y + rect.height / 2.0)
+fn menu_list_arrow_centre(rect: Rect, zoom: f32) -> (f32, f32) {
+    (rect.x + rect.width - 8.75 * zoom, rect.y + rect.height / 2.0)
 }
 
 /// Row `index` of a list box whose frame encloses `inner`.
@@ -10913,12 +10900,12 @@ mod select_paint_tests {
     #[test]
     fn the_drop_down_arrow_sits_inside_the_right_edge_at_mid_height() {
         let rect = Rect::new(156.1875, 875.0, 137.0, 19.0);
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let (cx, cy) = menu_list_arrow_centre(rect, 1.0);
         assert!((cx - 284.5).abs() <= 0.5, "arrow centre x {cx}");
         assert_eq!(cy, 884.5);
         // The same distance from the right edge on a padded 155x40 select.
         let big = Rect::new(239.45, 167.0, 155.0, 40.0);
-        let (bx, by) = menu_list_arrow_centre(big);
+        let (bx, by) = menu_list_arrow_centre(big, 1.0);
         assert_eq!(big.x + big.width - bx, rect.x + rect.width - cx);
         assert_eq!(by, 187.0);
     }
@@ -11141,6 +11128,49 @@ mod shaped_run_paint_tests {
             for (ch, drawn) in text.chars().zip(from_run) {
                 let drawn = drawn.expect("the run's face is held");
                 assert_eq!(Some(drawn), old.rasterize_char(ch, 0.0), "{ch:?} at {size}px");
+            }
+        }
+    }
+
+    /// On a Retina display a run is drawn at twice the size it was shaped at, still from its own face.
+    /// Nothing else is shaped at these sizes.
+    #[test]
+    fn a_scaled_run_is_drawn_from_the_run_face_with_no_family_lookup() {
+        use crate::scroll_cost_tests::{draw, gpu, renderer};
+        let Some(gpu) = gpu() else {
+            eprintln!("SKIP: no GPU adapter");
+            return;
+        };
+        for (family, italic, size) in [(GEORGIA_LIST, false, 17.3f32), ("-apple-system, sans-serif", true, 14.3)] {
+            let mut style = ComputedStyle::new();
+            style.font_family = family.to_string();
+            style.font_size = Length::Px(size);
+            if italic {
+                style.font_style = rustkit_css::FontStyle::Italic;
+            }
+            let run = rustkit_layout::shape_line_run("Lang", &style, size, 0.0).expect("run");
+            let list = [DisplayCommand::Text {
+                text: "Lang".to_string(),
+                x: 10.0,
+                y: 10.0,
+                color: Color::BLACK,
+                font_size: size,
+                font_family: family.to_string(),
+                font_weight: 400,
+                font_style: italic as u8,
+                advances: None,
+                ascent: None,
+                run: Some(Arc::new(run)),
+                faces: None,
+                undilated: false,
+            }];
+            for scale in [1.0, 2.0, 1.5] {
+                let mut r = renderer(&gpu);
+                r.set_scale(scale);
+                let before = rustkit_text::macos::css_list_resolutions();
+                let px = draw(&gpu, &mut r, &list, (0.0, 0.0));
+                assert_eq!(rustkit_text::macos::css_list_resolutions(), before, "{family} at {scale}x");
+                assert!(px.chunks_exact(4).any(|p| p[0] < 100), "{family} at {scale}x has ink");
             }
         }
     }
@@ -11414,7 +11444,7 @@ mod opacity_scope_tests {
     fn a_scope_fades_what_was_batched_inside_it_only() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![OPAQUE];
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
         close(&mut scopes, &mut batch);
         batch.push(OPAQUE);
@@ -11425,9 +11455,9 @@ mod opacity_scope_tests {
     fn nested_scopes_multiply() {
         let mut scopes = OpacityScopes::default();
         let mut batch = Vec::new();
-        scopes.push(fade(0.5), [0; 4]);
+        scopes.push(fade(0.5), [0; 5]);
         batch.push(OPAQUE);
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
         close(&mut scopes, &mut batch);
         close(&mut scopes, &mut batch);
@@ -11438,15 +11468,15 @@ mod opacity_scope_tests {
     fn a_flush_inside_a_scope_fades_both_halves_once() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![OPAQUE];
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
-        scopes.push(fade(0.5), [batch.len(); 4]);
+        scopes.push(fade(0.5), [batch.len(); 5]);
         batch.push(OPAQUE);
 
         // The flush: settle, a second settle before the draw (a flush that
         // calls another), then the batches are emptied.
         for _ in 0..2 {
-            let lens = [batch.len(); 4];
+            let lens = [batch.len(); 5];
             for (effect, starts) in scopes.settle(lens).into_iter().rev() {
                 apply(&mut batch, effect, starts[0]);
             }
@@ -11476,7 +11506,7 @@ mod opacity_scope_tests {
     fn a_filter_scope_runs_its_matrix_on_what_was_batched_inside_it_only() {
         let mut scopes = OpacityScopes::default();
         let mut batch = vec![RED];
-        scopes.push(LayerEffect::ColorMatrix(INVERT), [batch.len(); 4]);
+        scopes.push(LayerEffect::ColorMatrix(INVERT), [batch.len(); 5]);
         batch.push(RED);
         close(&mut scopes, &mut batch);
         batch.push(RED);
@@ -11492,13 +11522,13 @@ mod opacity_scope_tests {
         ];
         let mut scopes = OpacityScopes::default();
         let mut batch = Vec::new();
-        scopes.push(LayerEffect::ColorMatrix(INVERT), [0; 4]);
-        scopes.push(LayerEffect::ColorMatrix(red_everywhere), [0; 4]);
-        scopes.push(fade(0.5), [0; 4]);
+        scopes.push(LayerEffect::ColorMatrix(INVERT), [0; 5]);
+        scopes.push(LayerEffect::ColorMatrix(red_everywhere), [0; 5]);
+        scopes.push(fade(0.5), [0; 5]);
         batch.push(RED);
         // A flush in the middle: what was drawn is inner first.
         for _ in 0..2 {
-            let lens = [batch.len(); 4];
+            let lens = [batch.len(); 5];
             for (effect, starts) in scopes.settle(lens).into_iter().rev() {
                 apply(&mut batch, effect, starts[0]);
             }

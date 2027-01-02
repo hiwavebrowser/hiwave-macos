@@ -332,6 +332,7 @@ def area_of(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--suite", type=pathlib.Path, default=None, help="test262 suite root (default: third_party/test262)")
     parser.add_argument("--area", default="test", help="directory under the suite to run (default: test)")
     parser.add_argument("--jobs", type=int, default=max(1, min(MAX_JOBS, (os.cpu_count() or 2) // 2)))
     parser.add_argument("--timeout-ms", type=int, default=10000)
@@ -341,6 +342,7 @@ def main():
     )
     parser.add_argument("--private-list", type=pathlib.Path, default=PRIVATE_DEFAULT)
     parser.add_argument("--update", action="store_true", help="rewrite the expectations from this run")
+    parser.add_argument("--report-only", action="store_true", help="print summary and failure breakdown without comparing against Boa expectations")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--no-sync", action="store_true")
     parser.add_argument("--show", type=int, default=40, help="how many differing runs to print")
@@ -348,28 +350,38 @@ def main():
     if args.private_list.resolve().is_relative_to(ROOT.resolve()):
         sys.exit("--private-list must be outside the repository")
 
+    suite = args.suite.resolve() if args.suite else SUITE
     if not args.no_sync:
         subprocess.run([str(ROOT / "scripts" / "test262_sync.sh")], check=True)
+    example = "test262"
     if not args.no_build:
-        subprocess.run(
-            ["cargo", "build", "--release", "-p", "rustkit-js", "--example", "test262"], cwd=ROOT, check=True
-        )
-    binary = target_dir() / "release" / "examples" / "test262"
+        cmd = ["cargo", "build", "--release", "-p", "rustkit-js"]
+        cmd += ["--example", example]
+        subprocess.run(cmd, cwd=ROOT, check=True)
+    binary = target_dir() / "release" / "examples" / example
 
-    files = list_tests(args.area)
+    files = list_tests(args.area, suite)
     if not files:
         sys.exit(f"no tests under {args.area}")
     jobs = jobs_within_budget(args.jobs, args.mem_mb, args.total_mem_mb)
     chunks = [files[i : i + CHUNK] for i in range(0, len(files), CHUNK)]
     results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for done, part in enumerate(pool.map(lambda c: run_chunk(binary, c, args.timeout_ms, args.mem_mb), chunks), 1):
+        for done, part in enumerate(pool.map(lambda c: run_chunk(binary, c, args.timeout_ms, args.mem_mb, suite), chunks), 1):
             results.update(part)
             print(f"\r{done}/{len(chunks)} chunks", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
 
     lines = summary_lines(results, args.area)
     print("\n".join(lines))
+    if args.report_only:
+        by_status = collections.Counter(status for status, _ in results.values())
+        print("\nby status:", dict(by_status.most_common()))
+        reasons = collections.Counter(why[:100] for status, why in results.values() if status != "PASS")
+        print("\ntop failure reasons:")
+        for why, n in reasons.most_common(30):
+            print(f"  {n:6d}  {why}")
+        return
     not_passing = {key: status for key, (status, _why) in results.items() if status != "PASS"}
     whole = args.area == "test"
     if args.update:

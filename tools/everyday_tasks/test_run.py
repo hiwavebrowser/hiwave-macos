@@ -142,7 +142,7 @@ def test_a_replay_with_no_replay_server_never_runs_the_steps():
     import sweep
     server = mock.Mock(proxy=None, **{"miss_count.return_value": 0})
     with tempfile.TemporaryDirectory() as d, mock.patch.object(sweep, "Replay", lambda *a: server), \
-            mock.patch.object(run, "run_hiwave", _touched):
+            mock.patch.object(run, "run_hiwave", _touched), mock.patch.object(run, "wait_for_load", lambda limit: None):
         h = Path(d) / "hars" / "google-suggest"
         h.mkdir(parents=True)
         (h / "rustkit.har.gz").write_bytes(b"")
@@ -156,3 +156,11 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+def test_a_chrome_replay_that_reached_for_the_network_says_so_in_its_row():
+    leak = "stay_offline: the replay reached for the network: UDP to 192.0.2.1:3478"
+    assert run.chrome_why({"pass": None, "error": leak}) == leak
+    assert run.chrome_why({"pass": None, "error": "TimeoutError: page.goto"}) == "error"
+    assert run.chrome_why({"pass": None}) == "check did not run"
+    assert run.chrome_why({"pass": False}) is None

@@ -11,14 +11,8 @@
 //!   animation given the CSS animation's start time runs at the same current time (0 in 15 of 15).
 
 use super::*;
+use crate::animation_test_support::{pump, read, rt};
 use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
 
 fn load_with(config: EngineConfig, routes: Vec<(&'static str, &'static str, String)>) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let server = serve_routes(routes);
@@ -31,29 +25,8 @@ fn load_with(config: EngineConfig, routes: Vec<(&'static str, &'static str, Stri
     (engine, view, server)
 }
 
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
-}
-
 fn run(engine: &mut Engine, view: EngineViewId, script: &str) {
     engine.execute_script(view, script).unwrap();
-}
-
-/// Live turns of `step` ms until `total` ms have passed (the window loop).
-fn pump(engine: &mut Engine, view: EngineViewId, total: u64, step: u64) {
-    let rt = rt();
-    let mut t = 0;
-    while t < total {
-        rt.block_on(engine.pump_live(view, step));
-        t += step;
-    }
 }
 
 /// Live turns of `step` ms until `done` reads true, at most `turns` of them.
@@ -206,13 +179,16 @@ fn in_a_frame_document_a_css_animation_is_on_the_frames_own_timeline() {
 }
 
 fn det_page(extra_css: &str, script: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
+    det_page_with(EngineConfig::default(), extra_css, script)
+}
+
+fn det_page_with(config: EngineConfig, extra_css: &str, script: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let html = format!(
         "<!doctype html><style>body{{margin:0}}#h{{width:20px;height:20px;background:#123;animation:fade 10s linear}}{FADE}{extra_css}</style>\
          <div id=h></div><div id=c></div><script>var h=document.getElementById('h'), cEl=document.getElementById('c');\
          function tl(){{return document.timeline.currentTime}}{script}</script>"
     );
-    let config = EngineConfig { deterministic_page_clock: true, ..EngineConfig::default() };
-    load_with(config, vec![("/", "text/html", html)])
+    load_with(EngineConfig { deterministic_page_clock: true, ..config }, vec![("/", "text/html", html)])
 }
 
 /// The time the hero's opacity was painted for, from the last turn's layout (10 s linear fade).
@@ -301,20 +277,26 @@ fn known_divergence_in_a_task_a_computed_read_is_the_last_turns_value() {
 /// KNOWN DIVERGENCE, row TIMELINE2b (R1 (5)): a transition a timer task starts is listed at once
 /// in Chrome, pending, with a null start time, and stays so through the next frame's callbacks;
 /// it starts at that frame's time (`css_timeline_probe` "trans" and "start": 50 of 50 rows,
-/// `atOnce` [pending, startTime] = [true, null], `next` still pending). Here the task does not
-/// see it at all, nor does the next frame's callback (`getAnimations()` is empty until the turn's
-/// layout makes it); after the turn it is started, not pending, at the turn's time.
+/// `atOnce` [pending, startTime] = [true, null], `next` still pending). Here the task's
+/// read of a style starts it: it is listed at once, but started and not pending, at the task's time.
+///
+/// On the app's timer horizon, in turns longer than a frame: the task and its frame's callback are
+/// then one turn's, with no layout between them however slow the task is (it takes more than a frame
+/// of real time here). Under the default horizon the load ran both, and laid out between them once
+/// 16 ms of real time had passed, so a slow machine read a started transition in the callback.
 #[test]
 fn known_divergence_a_transition_started_in_a_task_is_not_pending() {
-    let (mut engine, view, _server) = det_page(
+    let (mut engine, view, _server) = det_page_with(
+        EngineConfig { timer_horizon_ms: LIVE_TIMER_HORIZON_MS, ..EngineConfig::default() },
         "#c{width:10px;height:10px;opacity:0;transition:opacity 10s linear}#c.go{opacity:1}",
         "window.got = ''; function state() { var t = cEl.getAnimations()[0]; return t ? t.pending + ' ' + (t.startTime === null) : 'none'; }\
          setTimeout(function () { cEl.classList.add('go'); getComputedStyle(cEl).opacity; var atOnce = state();\
+           for (var end = Date.now() + 20; Date.now() < end;) {}\
            requestAnimationFrame(function () { got = atOnce + ',' + state(); }); }, 30);",
     );
-    assert!(pump_until(&mut engine, view, "got !== ''", 20, 20), "the task did not run");
+    assert!(pump_until(&mut engine, view, "got !== ''", 20, 60), "the task did not run");
     pump(&mut engine, view, 20, 20);
     let got = format!("{},{}", read(&mut engine, view, "got"), read(&mut engine, view, "state()"));
     // In the task, in the next frame's callbacks, and after the turn: [pending, startTime null].
-    assert_eq!(got, "none,none,false false", "Chrome: 'true true,true true', then started at the next frame's time");
+    assert_eq!(got, "false false,false false,false false", "Chrome: 'true true,true true', then started at the next frame's time");
 }

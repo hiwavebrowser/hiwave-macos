@@ -46,6 +46,7 @@ rfd = { workspace = true }
 
 # Workspace crates
 hiwave-core = { workspace = true }
+hiwave-crash = { workspace = true }
 hiwave-shell = { workspace = true }
 hiwave-shield = { workspace = true }
 hiwave-vault = { workspace = true }

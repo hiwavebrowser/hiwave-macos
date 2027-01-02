@@ -43,7 +43,7 @@ class LanesYieldToGate(unittest.TestCase):
         self.queue = self.tmp / "state" / "queue"
         (self.queue / "lanes").mkdir(parents=True)
         (self.queue / "done").mkdir()
-        (self.tmp / "state/limits.env").write_text("LANES_START_GAP_S=0\n")   # test_lanes_survive.py has the gap's tests
+        (self.tmp / "state/limits.env").write_text("LANES_START_GAP_S=0\nLANES_BUILDS_MAX=9\nLANES_FULL_SOON_MIN=0\n")   # test_lanes_survive.py has the gap's tests
         env = {k: v for k, v in os.environ.items() if not k.startswith("GATE_")}
         env.update(HOME=str(self.tmp), GATE_STATE_DIR=str(self.tmp / "state"), GATE_LEGACY_QUEUE_LINK="",
                    GATE_LEGACY_LINK_UNTIL="2000-01-01", AFTERMATH_LANES_LOAD="100000",
@@ -92,6 +92,24 @@ class LanesYieldToGate(unittest.TestCase):
         p = self.queue / "lanes" / "lanes.log"
         return p.read_text() if p.exists() else ""
 
+    def test_a_running_full_check_is_named_for_the_ci_runners_and_a_worker_job_is_not(self):
+        share = self.tmp / "share"
+        share.mkdir()
+        self.start()
+        self.assertTrue(self.started(15))
+        self.assertFalse((share / "gate.full").exists())
+        (self.queue / "lanes" / "smk-pr1-0123abcd.cmd").write_text("sleep 8\n")
+        end = time.time() + 30
+        while time.time() < end and not (share / "gate.full").exists():
+            time.sleep(0.2)
+        name, _, pid = (share / "gate.full").read_text().split()
+        self.assertEqual(name, "smk-pr1-0123abcd")
+        os.kill(int(pid), 0)   # what the hook looks for
+        end = time.time() + 30
+        while time.time() < end and (share / "gate.full").exists():
+            time.sleep(0.2)
+        self.assertFalse((share / "gate.full").exists())
+
     def test_no_lane_job_starts_while_the_smokes_window_holds_gate_smoke(self):
         share = self.tmp / "share"
         share.mkdir()
@@ -111,6 +129,87 @@ class LanesYieldToGate(unittest.TestCase):
             f.write("EXIT 0 2026-12-18 11:53:35\n")
         self.serial("done a-gate256 rc=0")
         self.assertTrue(self.started(15), "the lane job did not start after the gate ended")
+
+    def test_no_lane_job_starts_while_a_fixed_tip_run_is_due_and_an_idle_one_holds_nothing(self):
+        """The due run waits behind another serial job; the lanes start nothing until it has run (owner 2026-12-24)."""
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run viz-1")
+        due = self.queue / "a-gate-tip-20261224-1700-day.cmd"
+        due.write_text("true\n")
+        self.start()
+        self.assertFalse(self.started(8), "a lane job started while a tip run was due")
+        self.assertIn("holding: a-gate-tip-20261224-1700-day is due", self.lanes_log())
+        due.rename(self.queue / "a-gate-tip-20261224-1750-idle.cmd")
+        self.assertTrue(self.started(15), "the lane job did not start beside a waiting idle run")
+
+    def test_the_running_checks_shards_start_while_a_tip_run_waits_for_it(self):
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run a-gate-tip-20261224-1700-day")
+        (self.queue / "done" / "a-gate-tip-20261224-1700-day.log").write_text("[2026-12-24 17:00:00] waits for smk-pr1-0123abcd\n")
+        shard = "smoke1-0123abcd-01234567-rustkit-engine-s0"
+        (self.queue / "lanes" / (shard + ".cmd")).write_text("true\n")
+        self.start()
+        deadline = time.time() + 15
+        while time.time() < deadline and not (self.queue / "done" / (shard + ".log")).exists():
+            time.sleep(0.2)
+        self.assertTrue((self.queue / "done" / (shard + ".log")).exists(), self.lanes_log())
+        self.assertFalse(self.started(4), "a worker job started beside a tip run")
+
+    TIP = "a-gate-tip-20261225-1300-day"
+
+    def waiting_tip_run(self, minutes, last="waits for w-1", limits="LANES_BUILDS_MAX=2\n"):
+        """A tip run that began so long ago and still waits for w-1, a build that runs in the lanes; two more builds are queued."""
+        (self.tmp / "state/limits.env").write_text("LANES_START_GAP_S=0\nLANES_FULL_SOON_MIN=0\nDISK_BUILD_MIN_GB=0\n" + limits)
+        lanes = self.queue / "lanes"
+        (lanes / "w-1.cmd").write_text("sleep 60  # cargo\n")
+        self.p = subprocess.Popen(["bash", str(LANES)], env=self.env, cwd=str(self.tmp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.until(lanes / "running/w-1.pid")
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - minutes * 60))
+        (self.queue / "done" / (self.TIP + ".log")).write_text("[%s] START %s\n[%s] %s\n" % (since, self.TIP, since, last))
+        self.serial("runner start pid %d (tty none)" % self.live_runner(), "run " + self.TIP)
+        for i, n in enumerate(("w-2", "w-3")):
+            f = lanes / (n + ".tmp")
+            f.write_text("sleep 3  # cargo\n")
+            os.utime(f, (1000 + i, 1000 + i))
+            os.rename(f, lanes / (n + ".cmd"))
+
+    def until(self, path, within=20):
+        end = time.time() + within
+        while time.time() < end and not path.exists():
+            time.sleep(0.2)
+        return path.exists()
+
+    def test_a_tip_run_that_waited_half_an_hour_lets_one_more_build_in_and_no_second(self):
+        self.waiting_tip_run(31)
+        lanes, done = self.queue / "lanes", self.queue / "done"
+        self.assertTrue(self.until(lanes / "running/w-2.beside"), self.lanes_log())   # tip.py does not wait for it
+        self.assertEqual((lanes / "running/w-2.beside").read_text().strip(), self.TIP)
+        self.assertIn("w-2 starts beside %s, which has waited 30 min" % self.TIP, self.lanes_log())
+        self.assertTrue(self.until(done / "w-2.cmd"), self.lanes_log())
+        self.assertFalse((lanes / "running/w-2.beside").exists())
+        self.assertFalse(self.until(done / "w-3.log", 8), "a second one started: " + self.lanes_log())
+
+    def test_no_build_goes_in_beside_a_tip_run_too_early_or_when_it_no_longer_waits_or_only_one_may_run(self):
+        for case in ({"minutes": 28}, {"minutes": 31, "last": "tip 0123abcde against fedcba987"}, {"minutes": 31, "limits": "LANES_BUILDS_MAX=1\n"}):
+            with self.subTest(case):
+                self.waiting_tip_run(**case)
+                self.assertFalse(self.until(self.queue / "done/w-2.log", 7), self.lanes_log())
+            self.doCleanups()
+            self.tearDown()
+            self.setUp()
+            self.fake = None
+
+    def test_a_named_job_starts_although_as_many_builds_run_as_may(self):
+        self.waiting_tip_run(1)
+        waits = self.queue / "lanes/gate-waits"
+        waits.mkdir()
+        (waits / self.TIP).write_text("w-3\n")
+        self.assertTrue(self.until(self.queue / "done/w-3.log"), self.lanes_log())
+        self.assertFalse((self.queue / "done/w-2.log").exists(), self.lanes_log())
+
+    def test_a_due_tip_run_nobody_can_start_does_not_hold_the_lanes(self):
+        self.serial("runner start pid 999999 (tty none)")
+        (self.queue / "a-gate-tip-20261224-1700-day.cmd").write_text("true\n")
+        self.start()
+        self.assertTrue(self.started(15), "a dead serial runner's queue held the lanes")
 
     def test_the_whole_log_is_read_once_however_many_polls_a_hold_lasts(self):
         # Delta R2 6414930895 on #2056: each poll reads the last 200 lines; the runner's start line, when older,

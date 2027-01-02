@@ -14,27 +14,29 @@
 //! `@font-face` set it was built with (`FrameCommit::web_fonts`, E56) is
 //! installed on the window thread before it is drawn.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rustkit_image::ImageManager;
 use rustkit_js::ViewControl;
+use rustkit_media::page_sound::PageSound;
 use rustkit_viewhost::Bounds;
 use tokio::sync::oneshot;
 use url::Url;
 
 use crate::nav_cancel::NavCanceller;
-use crate::page_protocol::adopt;
+use crate::page_health::{PageFailure, Progress};
+use crate::page_protocol::{adopt, Silence};
 #[cfg(test)]
 use crate::page_protocol::{coalesce, runs_mid_load};
 use crate::devtools_service::{
     ask_console as devtools_ask_console, ask_network as devtools_ask_network, watch as devtools_watch, DevtoolsCount, DevtoolsCounters,
 };
 use crate::inspector::Inspector;
-use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, EngineViewId, PageCmd, PageEvent, PageInput};
+use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, PageCmd, PageEvent, PageInput};
 
 /// `HIWAVE_CONTENT_THREAD=1` (or true/on/yes). Anything else, including an
 /// unset variable, leaves the page on the window thread.
@@ -47,6 +49,15 @@ pub fn content_thread_enabled() -> bool {
         )
     })
 }
+
+/// The least and the most `HIWAVE_CONTENT_STACK_MB` may ask for.
+const CONTENT_STACK_MB: (u64, u64) = (8, 512);
+
+// A script's budget is at most half of the stack, whichever size is asked for.
+const _: () = {
+    let (least, most) = (CONTENT_STACK_MB.0 as usize * 1024 * 1024, CONTENT_STACK_MB.1 as usize * 1024 * 1024);
+    assert!(2 * rustkit_js::native_stack_budget_for(least) <= least && 2 * rustkit_js::native_stack_budget_for(most) <= most);
+};
 
 /// Native stack requested for the content thread.
 ///
@@ -63,7 +74,7 @@ pub fn content_stack_bytes() -> usize {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(64);
-    (mb.clamp(8, 512) as usize).saturating_mul(1024 * 1024)
+    (mb.clamp(CONTENT_STACK_MB.0, CONTENT_STACK_MB.1) as usize).saturating_mul(1024 * 1024)
 }
 
 #[derive(Debug)]
@@ -76,12 +87,9 @@ pub enum ContentThreadError {
 struct Boot {
     control: Arc<ViewControl>,
     canceller: NavCanceller,
-    images: Arc<ImageManager>,
     /// The view's Inspector, for reads the page need not answer.
     inspector: Arc<Inspector>,
     devtools_counters: Arc<DevtoolsCounters>,
-    #[allow(dead_code)]
-    view: EngineViewId,
     thread: std::thread::ThreadId,
 }
 
@@ -91,33 +99,64 @@ struct Boot {
 /// thread: a caller that is the window must not wait out page work.
 pub struct ContentThread {
     cmd: CmdSender,
-    events: Receiver<PageEvent>,
+    events: RefCell<Receiver<PageEvent>>,
     boot_rx: Mutex<Option<Receiver<Result<Boot, String>>>>,
     boot: Mutex<Option<Result<Boot, String>>>,
     nav_seq: Arc<AtomicU64>,
     join: Mutex<Option<JoinHandle<()>>>,
-    exited: Arc<AtomicBool>,
+    /// The running thread's state; a new one after [`Self::restart`].
+    state: RefCell<Arc<ThreadState>>,
+    /// What a replacement thread's engine is built from.
+    builder: EngineBuilder,
     stack_bytes: usize,
     /// CH3.A8: the page's accessibility generation (the endpoint moves it).
     accessibility_generation: Arc<AtomicU64>,
+}
+
+/// What the window reads about the thread without asking it.
+#[derive(Default)]
+struct ThreadState {
+    exited: AtomicBool,
+    /// It ended in a panic.
+    crashed: AtomicBool,
+    progress: Arc<Progress>,
+}
+
+/// One started thread: its ends of the channels.
+struct Started {
+    tx: Sender<PageCmd>,
+    wake: Arc<tokio::sync::Notify>,
+    sound: Arc<PageSound>,
+    events: Receiver<PageEvent>,
+    boot: Receiver<Result<Boot, String>>,
+    join: JoinHandle<()>,
+    state: Arc<ThreadState>,
 }
 
 /// The window's end of the page's command channel. Every command also
 /// wakes the content thread, which otherwise sleeps until its page's next
 /// timer (up to 50 ms) before it looks at the channel again (CH3.A9: the
 /// RustKit chrome's Cmd+T waited out that sleep).
+///
+/// Every clone sends to the thread that runs now: [`ContentThread::restart`]
+/// puts the new thread's channel in.
 #[derive(Clone)]
 struct CmdSender {
-    tx: Sender<PageCmd>,
-    wake: Arc<tokio::sync::Notify>,
+    to: Arc<Mutex<(Sender<PageCmd>, Arc<tokio::sync::Notify>, Arc<PageSound>)>>,
 }
 
 impl CmdSender {
     fn send(&self, cmd: PageCmd) -> Result<(), mpsc::SendError<PageCmd>> {
-        let sent = self.tx.send(cmd);
+        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        match cmd.silence() {
+            Silence::No => {}
+            Silence::IfHeld => to.2.stop_if_held(),
+            Silence::Now => to.2.stop(),
+        }
+        let sent = to.0.send(cmd);
         // A permit is kept when the thread is not waiting yet, so a
         // command sent during a turn still ends the sleep after it.
-        self.wake.notify_one();
+        to.1.notify_one();
         sent
     }
 }
@@ -127,6 +166,7 @@ impl CmdSender {
 pub struct PageAccessibility {
     cmd: CmdSender,
     generation: Arc<AtomicU64>,
+    cached: Mutex<Option<(u64, Option<Arc<rustkit_a11y::AxSnapshot>>)>>,
 }
 
 impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
@@ -134,24 +174,39 @@ impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
         self.generation.load(Ordering::Acquire)
     }
 
-    /// Waits at most `wait` for the answer (`None` past it, or once the
-    /// page is gone): the window thread waits inside the platform's
-    /// question, so the wait is short and bounded, and only taken when
-    /// the window's tree is not of the current generation.
+    /// Returns the cached snapshot in O(1) when its generation is current;
+    /// otherwise waits at most `wait` for the content thread to answer with
+    /// exponential backoff instead of busy-sleeping at a fixed 200 us rate.
     fn build(&self, wait: Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        let gen_now = self.generation.load(Ordering::Acquire);
+        if let Ok(guard) = self.cached.lock() {
+            if let Some((cached_gen, snapshot)) = guard.as_ref() {
+                if *cached_gen == gen_now {
+                    return snapshot.clone();
+                }
+            }
+        }
         let (reply, mut rx) = oneshot::channel();
         self.cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
         let deadline = Instant::now() + wait;
+        let mut step = Duration::from_micros(50);
         loop {
             match rx.try_recv() {
-                Ok(tree) => return tree,
+                Ok(tree) => {
+                    if let Ok(mut guard) = self.cached.lock() {
+                        *guard = Some((gen_now, tree.clone()));
+                    }
+                    return tree;
+                }
                 Err(oneshot::error::TryRecvError::Closed) => return None,
                 Err(oneshot::error::TryRecvError::Empty) => {}
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= deadline {
                 return None;
             }
-            std::thread::sleep(Duration::from_micros(200));
+            std::thread::sleep(step.min(deadline - now));
+            step = (step * 2).min(Duration::from_millis(1));
         }
     }
 }
@@ -166,17 +221,6 @@ impl ContentThread {
         bounds: Bounds,
         stack_bytes: usize,
     ) -> Result<Self, ContentThreadError> {
-        let (cmd_tx, cmd_rx) = mpsc::channel();
-        let cmd_wake = Arc::new(tokio::sync::Notify::new());
-        let cmd_wake_for_thread = Arc::clone(&cmd_wake);
-        let (ev_tx, ev_rx) = mpsc::channel();
-        let (boot_tx, boot_rx) = mpsc::channel();
-        let nav_seq = Arc::new(AtomicU64::new(0));
-        let nav_for_thread = Arc::clone(&nav_seq);
-        let exited = Arc::new(AtomicBool::new(false));
-        let exited_for_thread = Arc::clone(&exited);
-        let accessibility_generation = Arc::new(AtomicU64::new(1));
-        let generation_for_thread = Arc::clone(&accessibility_generation);
         // pthread on Linux accepts a 1-byte request and the thread then
         // aborts the process. Refuse anything under the usual minimum
         // before spawn, and still surface a real spawn error.
@@ -185,6 +229,42 @@ impl ContentThread {
                 "stack of {stack_bytes} bytes is below the 16 KiB minimum"
             )));
         }
+        let nav_seq = Arc::new(AtomicU64::new(0));
+        let accessibility_generation = Arc::new(AtomicU64::new(1));
+        let started = Self::start(&builder, bounds, stack_bytes, &nav_seq, &accessibility_generation)?;
+        Ok(Self {
+            cmd: CmdSender { to: Arc::new(Mutex::new((started.tx, started.wake, started.sound))) },
+            events: RefCell::new(started.events),
+            boot_rx: Mutex::new(Some(started.boot)),
+            boot: Mutex::new(None),
+            nav_seq,
+            join: Mutex::new(Some(started.join)),
+            state: RefCell::new(started.state),
+            builder,
+            stack_bytes,
+            accessibility_generation,
+        })
+    }
+
+    fn start(
+        builder: &EngineBuilder,
+        bounds: Bounds,
+        stack_bytes: usize,
+        nav_seq: &Arc<AtomicU64>,
+        accessibility_generation: &Arc<AtomicU64>,
+    ) -> Result<Started, ContentThreadError> {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let cmd_wake = Arc::new(tokio::sync::Notify::new());
+        let cmd_wake_for_thread = Arc::clone(&cmd_wake);
+        let sound = Arc::<PageSound>::default();
+        let sound_for_thread = Arc::clone(&sound);
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let (boot_tx, boot_rx) = mpsc::channel();
+        let nav_for_thread = Arc::clone(nav_seq);
+        let generation_for_thread = Arc::clone(accessibility_generation);
+        let state = Arc::new(ThreadState::default());
+        let state_for_thread = Arc::clone(&state);
+        let builder = builder.clone();
         #[cfg(test)]
         let idle_wait = crate::page_protocol::IDLE_WAIT.get();
         let join = std::thread::Builder::new()
@@ -194,13 +274,15 @@ impl ContentThread {
                 #[cfg(test)]
                 crate::page_protocol::IDLE_WAIT.set(idle_wait);
                 // Half the stack is the native-recursion budget (JSON, parser, proxy chains).
-                rustkit_js::set_thread_native_stack_budget(Some(stack_bytes / 2));
-                let built = (|| -> Result<(), String> {
+                rustkit_js::set_thread_native_stack_budget(Some(rustkit_js::native_stack_budget_for(stack_bytes)));
+                let progress = Arc::clone(&state_for_thread.progress);
+                progress.moved();
+                let built = || -> Result<(), String> {
                     let mut engine = builder
                         .build_page(nav_for_thread)
                         .map_err(|e| e.to_string())?;
+                    engine.page_sound = sound_for_thread;
                     let view = engine.create_page_view(bounds).map_err(|e| e.to_string())?;
-                    let images = engine.image_manager();
                     let control = engine
                         .view_control(view)
                         .ok_or_else(|| "view has no control".to_string())?;
@@ -213,42 +295,92 @@ impl ContentThread {
                     let mut endpoint = adopt(engine, view, cmd_rx, ev_tx);
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
+                    endpoint.set_progress(Arc::clone(&progress));
                     endpoint.enable_dialogs();
                     endpoint.set_command_wake(cmd_wake_for_thread);
                     endpoint.set_accessibility_generation(generation_for_thread);
                     let _ = boot_tx.send(Ok(Boot {
                         control,
                         canceller,
-                        images,
                         inspector,
                         devtools_counters: endpoint.devtools_counters(),
-                        view,
                         thread: std::thread::current().id(),
                     }));
+                    let (parked, unparked) = (Arc::clone(&progress), Arc::clone(&progress));
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
+                        .on_thread_park(move || parked.idle(true))
+                        .on_thread_unpark(move || unparked.idle(false))
                         .build()
                         .map_err(|e| e.to_string())?;
+                    #[cfg(target_os = "macos")]
+                    {
+                        struct AutoreleaseFuture<F>(F);
+                        impl<F: std::future::Future> std::future::Future for AutoreleaseFuture<F> {
+                            type Output = F::Output;
+                            fn poll(
+                                self: std::pin::Pin<&mut Self>,
+                                cx: &mut std::task::Context<'_>,
+                            ) -> std::task::Poll<Self::Output> {
+                                // SAFETY: structural pinning of the single inner future field.
+                                let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+                                objc::rc::autoreleasepool(|| inner.poll(cx))
+                            }
+                        }
+                        runtime.block_on(AutoreleaseFuture(endpoint.run()));
+                    }
+                    #[cfg(not(target_os = "macos"))]
                     runtime.block_on(endpoint.run());
                     Ok(())
-                })();
-                if let Err(error) = built {
-                    let _ = boot_tx.send(Err(error));
+                };
+                // A panic in page code ends this page, not the browser: the
+                // window sees `crashed` and starts the view's next thread.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(built)) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        let _ = boot_tx.send(Err(error));
+                    }
+                    Err(payload) => {
+                        // Its drop may panic too; the thread must still report.
+                        std::mem::forget(payload);
+                        tracing::error!("The page thread panicked");
+                        state_for_thread.crashed.store(true, Ordering::Release);
+                    }
                 }
-                exited_for_thread.store(true, Ordering::Release);
+                state_for_thread.exited.store(true, Ordering::Release);
+                crate::script_net::poke_live_turn();
             })
             .map_err(|e| ContentThreadError::Spawn(e.to_string()))?;
-        Ok(Self {
-            cmd: CmdSender { tx: cmd_tx, wake: cmd_wake },
-            events: ev_rx,
-            boot_rx: Mutex::new(Some(boot_rx)),
-            boot: Mutex::new(None),
-            nav_seq,
-            join: Mutex::new(Some(join)),
-            exited,
-            stack_bytes,
-            accessibility_generation,
-        })
+        Ok(Started { tx: cmd_tx, wake: cmd_wake, sound, events: ev_rx, boot: boot_rx, join, state })
+    }
+
+    /// Why this page will not answer any more, if so: its thread panicked,
+    /// or has been busy in one piece of work for longer than any script
+    /// budget allows ([`crate::page_health::hang_limit`]).
+    pub fn failure(&self) -> Option<PageFailure> {
+        let state = self.state.borrow();
+        if state.crashed.load(Ordering::Acquire) {
+            return Some(PageFailure::Crashed);
+        }
+        let running = !state.exited.load(Ordering::Acquire);
+        (running && state.progress.stuck_for() >= crate::page_health::hang_limit()).then_some(PageFailure::Hung)
+    }
+
+    /// Give this view a new thread with an empty page, in place of one that
+    /// has failed. A thread cannot be killed: a hung one is told to stop and
+    /// left behind, and ends if it ever comes back. Navigation ids go on, so
+    /// what the old page had queued is stale.
+    pub fn restart(&self, bounds: Bounds) -> Result<(), ContentThreadError> {
+        self.shutdown();
+        let started = Self::start(&self.builder, bounds, self.stack_bytes, &self.nav_seq, &self.accessibility_generation)?;
+        *self.cmd.to.lock().unwrap_or_else(|e| e.into_inner()) = (started.tx, started.wake, started.sound);
+        *self.events.borrow_mut() = started.events;
+        *self.boot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.boot_rx.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.boot);
+        *self.join.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.join);
+        *self.state.borrow_mut() = started.state;
+        self.accessibility_generation.fetch_add(1, Ordering::AcqRel);
+        Ok(())
     }
 
     pub fn stack_bytes(&self) -> usize {
@@ -256,7 +388,7 @@ impl ContentThread {
     }
 
     pub fn exited(&self) -> bool {
-        self.exited.load(Ordering::Acquire)
+        self.state.borrow().exited.load(Ordering::Acquire)
     }
 
     /// The thread the page was constructed on, once that construction has
@@ -265,12 +397,6 @@ impl ContentThread {
         self.boot()
             .and_then(|boot| boot.ok())
             .map(|boot| boot.thread)
-    }
-
-    pub fn images(&self) -> Option<Arc<ImageManager>> {
-        self.boot()
-            .and_then(|boot| boot.ok())
-            .map(|boot| boot.images)
     }
 
     fn boot(&self) -> Option<Result<Boot, String>> {
@@ -286,6 +412,22 @@ impl ContentThread {
         cached.clone()
     }
 
+    /// The navigation whose document the page has now; 0 before the first.
+    pub fn committed_nav(&self) -> u64 {
+        match self.boot() {
+            Some(Ok(boot)) => boot.control.committed_nav(),
+            _ => 0,
+        }
+    }
+
+    /// The newest navigation that did not keep the picture of the page before it.
+    pub fn cleared_nav(&self) -> u64 {
+        match self.boot() {
+            Some(Ok(boot)) => boot.control.cleared_nav(),
+            _ => 0,
+        }
+    }
+
     fn signal_stop(&self) {
         if let Some(Ok(boot)) = self.boot() {
             boot.control.stop_all();
@@ -296,7 +438,7 @@ impl ContentThread {
     /// Allocate the next navigation id, cancel the one before it, and stop
     /// a script that is running now. The command is queued after those
     /// signals. Returns without waiting for the load.
-    pub fn navigate(&self, url: Url) -> u64 {
+    pub fn navigate_by(&self, url: Url, by: crate::LoadBy) -> u64 {
         let nav_id = self.nav_seq.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(Ok(boot)) = self.boot() {
             if nav_id > 1 {
@@ -304,8 +446,14 @@ impl ContentThread {
             }
             boot.control.stop_all();
         }
-        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id });
+        let _ = self.cmd.send(PageCmd::Navigate { url, nav_id, by });
         nav_id
+    }
+
+    /// [`Self::navigate_by`] the user.
+    #[cfg(test)]
+    pub fn navigate(&self, url: Url) -> u64 {
+        self.navigate_by(url, crate::LoadBy::User)
     }
 
     /// Interrupt a running script and cancel the load, then queue Stop.
@@ -324,7 +472,8 @@ impl ContentThread {
 
     pub fn poll(&self) -> Vec<PageEvent> {
         let mut out = Vec::new();
-        while let Ok(event) = self.events.try_recv() {
+        let events = self.events.borrow();
+        while let Ok(event) = events.try_recv() {
             out.push(event);
         }
         out
@@ -337,6 +486,16 @@ impl ContentThread {
             reply,
         });
         rx
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sound(&self) -> Arc<PageSound> {
+        Arc::clone(&self.cmd.to.lock().unwrap().2)
+    }
+
+    /// Mute the page with `script`: silent at once, however busy the page is.
+    pub fn mute(&self, script: &str) {
+        self.enqueue(PageCmd::Mute { script: script.to_string() });
     }
 
     /// The Inspector console's input line: cancelled, not run, if the page
@@ -406,6 +565,10 @@ impl ContentThread {
         });
     }
 
+    pub fn sync_zoom(&self) {
+        let _ = self.cmd.send(PageCmd::SyncZoom);
+    }
+
     pub fn input(&self, input: PageInput) {
         let _ = self.cmd.send(PageCmd::Input(input));
     }
@@ -445,6 +608,7 @@ impl ContentThread {
         PageAccessibility {
             cmd: self.cmd.clone(),
             generation: Arc::clone(&self.accessibility_generation),
+            cached: Mutex::new(None),
         }
     }
 
@@ -565,13 +729,8 @@ mod tests {
     fn the_page_is_built_on_the_content_thread_and_events_stay_ordered() {
         let page = page();
         let caller = std::thread::current().id();
-        let started = Instant::now();
         let mut loaded = page.load_html("<p id=\"t\">hi</p>");
         let mut text = page.eval("document.getElementById('t').textContent");
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "queueing the load and the eval waited on the page"
-        );
         let load = wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply");
         assert!(load.is_ok(), "{load:?}");
         let text = wait_recv(&mut text, Duration::from_secs(10))
@@ -690,6 +849,42 @@ mod tests {
         assert!(seen.contains("function,function,none,true"), "Chart.js, the page script, DOMContentLoaded: {seen}");
     }
 
+    /// No call the window makes waits for the page thread: each returns while the page is held, and only
+    /// this test lets the page go. (Each used to have a 50 ms limit, which a loaded machine can miss.)
+    #[test]
+    fn the_windows_calls_return_while_the_page_is_held() {
+        let page = page();
+        let mut loaded = page.load_html("<p id=\"t\">x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
+        let (held, is_held) = mpsc::channel();
+        let (let_go, release) = mpsc::channel();
+        let gave_up = Arc::new(AtomicBool::new(false));
+        page.enqueue(PageCmd::HoldUntil { held, release, gave_up: gave_up.clone() });
+        is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
+        let waited = |call: &str| {
+            assert!(!gave_up.load(std::sync::atomic::Ordering::SeqCst), "{call} waited for the page");
+        };
+        let _eval = page.eval("1");
+        waited("eval");
+        let _load = page.load_html("<p>y</p>");
+        waited("load_html");
+        let first = page.navigate(Url::parse("data:text/html,1").unwrap());
+        let second = page.navigate(Url::parse("data:text/html,2").unwrap());
+        assert!(second > first);
+        waited("navigate");
+        page.stop();
+        waited("stop");
+        page.shutdown();
+        waited("shutdown");
+        assert!(!page.exited(), "the page ended while it was held");
+        drop(let_go);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !page.exited() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(page.exited(), "the page never ended after shutdown");
+    }
+
     #[test]
     fn stop_during_a_script_returns_and_a_later_eval_runs() {
         let page = page();
@@ -699,12 +894,7 @@ mod tests {
             .is_ok());
         let mut spinning = page.eval("while (true) { document.getElementById('t'); }");
         std::thread::sleep(Duration::from_millis(30));
-        let started = Instant::now();
         page.stop();
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "stop waited for the script"
-        );
         let stopped = wait_recv(&mut spinning, Duration::from_secs(5));
         assert!(stopped.is_some(), "the spin never unwound");
         let mut after = page.eval("1 + 1");
@@ -897,6 +1087,59 @@ mod tests {
         let mut check = page.devtools_eval("String(window.ranLate)", Instant::now() + Duration::from_secs(5));
         let ran = wait_recv(&mut check, Duration::from_secs(5)).expect("no answer").expect("eval");
         assert!(ran.contains("undefined"), "the cancelled eval ran anyway: {ran}");
+    }
+
+    /// The window asks right after it starts a thread, before that thread has run.
+    #[test]
+    fn a_thread_that_has_not_run_yet_has_not_failed() {
+        for _ in 0..5 {
+            let page = page();
+            assert_eq!(page.failure(), None, "just started");
+            page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+            assert_eq!(page.failure(), None, "just restarted");
+        }
+    }
+
+    #[test]
+    fn a_page_that_panics_is_replaced_and_its_view_loads_again() {
+        let page = page();
+        let mut loaded = page.load_html("<p>x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        let old_nav = page.last_nav_id();
+        assert_eq!(page.failure(), None);
+        page.enqueue(PageCmd::Panic);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while page.failure().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(page.failure(), Some(PageFailure::Crashed));
+        page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+        assert_eq!(page.failure(), None);
+        let mut loaded = page.load_html("<title>back</title>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        assert!(page.last_nav_id() > old_nav, "navigation ids go on: the old page's are stale");
+        let mut title = page.eval("document.title + innerWidth");
+        let title = wait_recv(&mut title, Duration::from_secs(5)).expect("an answer").expect("eval");
+        assert!(title.contains("back300"), "{title}");
+    }
+
+    #[test]
+    fn a_page_stuck_in_native_code_is_seen_and_can_be_left_behind() {
+        let page = page();
+        let mut loaded = page.load_html("<p>x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        let stuck = || page.state.borrow().progress.stuck_for();
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(stuck() < Duration::from_millis(500), "an idle page is not stuck: {:?}", stuck());
+        page.enqueue(PageCmd::Block(4_000));
+        std::thread::sleep(Duration::from_millis(1_500));
+        assert!(stuck() >= Duration::from_millis(1_000), "{:?}", stuck());
+        let asked = Instant::now();
+        page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+        let _ = page.load_html("<p>new</p>");
+        let mut answer = page.eval("6 * 7");
+        assert!(wait_recv(&mut answer, Duration::from_secs(10)).expect("an answer").expect("eval").contains("42"));
+        assert!(asked.elapsed() < Duration::from_millis(2_400), "the new page did not wait for the old one");
     }
 
     #[test]
@@ -1127,6 +1370,102 @@ mod tests {
         );
     }
 
+    /// A page at `/` whose timer makes a synchronous request to `/wait`, a page
+    /// at `/next`, and the times `/wait` was asked and its connection closed.
+    /// `/wait` answers after `wait_ms`, or never when the client goes first.
+    fn serve_waiting_page(wait_ms: u64) -> (String, std::sync::Arc<Mutex<Vec<&'static str>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let seen = std::sync::Arc::clone(&seen);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_string();
+                    let body = match path.as_str() {
+                        "/wait" => {
+                            seen.lock().unwrap().push("asked");
+                            let _ = stream.set_read_timeout(Some(Duration::from_millis(wait_ms)));
+                            if matches!(stream.read(&mut buf), Ok(0)) {
+                                seen.lock().unwrap().push("closed");
+                                return;
+                            }
+                            "answer"
+                        }
+                        "/next" => "<title>next</title>",
+                        _ => "<title>first</title><script>window.said='none';setTimeout(function(){\
+                              var x=new XMLHttpRequest();x.open('GET','/wait',false);\
+                              try{x.send();window.said=x.responseText;}catch(e){window.said='caught';}},50);</script>",
+                    };
+                    let _ = stream.write_all(
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                    );
+                });
+            }
+        });
+        (base, log)
+    }
+
+    fn wait_logged(log: &Mutex<Vec<&'static str>>, what: &str, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            if log.lock().unwrap().contains(&what) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_navigation_does_not_wait_for_the_pages_synchronous_request() {
+        let (base, log) = serve_waiting_page(25_000);
+        let page = page();
+        // The load runs the page's timer, so the request holds the load too.
+        page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        let asked = Instant::now();
+        let next = page.navigate(Url::parse(&format!("{base}/next")).unwrap());
+        wait_complete(&page, next);
+        assert!(asked.elapsed() < Duration::from_secs(5), "the next page took {:?}", asked.elapsed());
+        assert!(wait_logged(&log, "closed", Duration::from_secs(5)), "the request was left running");
+    }
+
+    #[test]
+    fn stop_ends_a_synchronous_request_and_the_script_that_made_it() {
+        let (base, log) = serve_waiting_page(25_000);
+        let page = page();
+        // The load runs the page's timer, so the request holds the load too.
+        page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        page.stop();
+        let mut said = page.eval("window.said");
+        let said = wait_recv(&mut said, Duration::from_secs(5)).expect("the page answers after Stop").expect("eval");
+        assert!(said.contains("none"), "the script went on: {said}");
+        assert!(wait_logged(&log, "closed", Duration::from_secs(5)), "the request was left running");
+    }
+
+    /// The wait is not the script's time: an answer that takes longer than the
+    /// budget still arrives.
+    #[test]
+    fn a_synchronous_request_slower_than_the_script_budget_is_answered() {
+        let (base, log) = serve_waiting_page(1_500);
+        let bounds = Bounds { x: 0, y: 0, width: 800, height: 600 };
+        let builder = EngineBuilder::new().script_budget_ms(300).live_script_stop_ms(300).interrupt_scripts_at_budget(true);
+        let page = ContentThread::spawn(builder, bounds).expect("content thread");
+        let first = page.navigate(Url::parse(&format!("{base}/")).unwrap());
+        wait_complete(&page, first);
+        assert!(wait_logged(&log, "asked", Duration::from_secs(10)), "the page never asked");
+        let mut said = page.eval("window.said");
+        let said = wait_recv(&mut said, Duration::from_secs(10)).expect("answer").expect("eval");
+        assert!(said.contains("answer"), "{said}");
+    }
+
     #[test]
     fn a_failed_navigation_names_no_url_but_the_shown_documents() {
         let page = page();
@@ -1150,7 +1489,7 @@ mod tests {
     /// A local server answering every request with `head` and an empty body.
     fn serve_empty(head: &'static str) -> u16 {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming().take(8) {
@@ -1303,6 +1642,79 @@ mod tests {
             text.contains("shown"),
             "Stop must leave the previous document on screen: {text}"
         );
+    }
+
+    #[test]
+    fn stop_a_new_navigation_and_close_each_end_the_document_request() {
+        type End = fn(&ContentThread);
+        let ends: [(&str, End); 3] = [
+            ("stop", |page| page.stop()),
+            ("navigate", |page| drop(page.navigate(Url::parse("data:text/html,next").unwrap()))),
+            ("close", |page| page.shutdown()),
+        ];
+        for (name, end) in ends {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                // Never answers: first the request, then the end of the connection.
+                while std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {
+                    let _ = tell.send("asked");
+                }
+                let _ = tell.send("closed");
+            });
+            let page = page();
+            page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+            assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok("asked"), "{name}");
+            end(&page);
+            let mut last = told.recv_timeout(Duration::from_secs(5));
+            while last == Ok("asked") {
+                last = told.recv_timeout(Duration::from_secs(5));
+            }
+            assert_eq!(last, Ok("closed"), "{name}: the request goes on");
+        }
+    }
+
+    /// The time is simulated: the page's record is made older than the hang limit, again and again while it waits.
+    #[test]
+    fn a_page_that_waits_past_the_hang_limit_for_a_document_is_not_hung_and_stops() {
+        let past = crate::page_health::hang_limit() + Duration::from_secs(10);
+        let (port, release, seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/slow" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (200, "text/html", b"<p id=t>shown</p>".to_vec())
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/slow")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/slow") {
+            assert!(Instant::now() < end, "the document was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..20 {
+            page.state.borrow().progress.age(past);
+            // The page notes that it moves each time it looks for the answer.
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(page.failure(), None);
+        }
+        page.state.borrow().progress.age(past);
+        page.stop();
+        let events = events_for(&page, nav_id, Duration::from_secs(3));
+        assert_eq!(failed_count(&events), 1, "{events:?}");
+        let mut text = page.eval("document.getElementById('t').textContent");
+        assert!(wait_recv(&mut text, Duration::from_secs(5)).expect("an answer").expect("eval").contains("shown"));
+
+        // The same record does mean hung for a page that is busy.
+        page.enqueue(PageCmd::Block(2_000));
+        std::thread::sleep(Duration::from_millis(500));
+        page.state.borrow().progress.age(past);
+        assert_eq!(page.failure(), Some(PageFailure::Hung));
+        release.store(true, Ordering::Release);
     }
 
     #[test]
@@ -1478,12 +1890,7 @@ mod tests {
         let page = page();
         let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
         std::thread::sleep(Duration::from_millis(50));
-        let started = Instant::now();
         let second = page.navigate(Url::parse("data:text/html,<title>second</title>").unwrap());
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "the second navigate waited"
-        );
         assert!(second > first);
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut saw_second = false;
@@ -1552,12 +1959,7 @@ mod tests {
             .is_ok());
         let _spinning = page.eval("while (true) { document.getElementById('t'); }");
         std::thread::sleep(Duration::from_millis(30));
-        let started = Instant::now();
         page.shutdown();
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "shutdown joined the page"
-        );
         let deadline = Instant::now() + Duration::from_secs(5);
         while !page.exited() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -1995,6 +2397,7 @@ mod tests {
         assert!(!runs_mid_load(&PageCmd::Navigate {
             url: Url::parse("https://example.test/").unwrap(),
             nav_id: 1,
+            by: crate::LoadBy::User,
         }));
         assert!(!runs_mid_load(&PageCmd::Close));
         let (stop_reply, _) = oneshot::channel();
@@ -2213,6 +2616,71 @@ mod tests {
         let out = coalesce(vec![step(-10.0, true, false), press, step(-20.0, true, false)]);
         assert_eq!(out.len(), 3, "a step jumped the press");
         assert!(matches!(out[1], PageCmd::Input(PageInput::MouseDown { .. })));
+    }
+
+    /// INPUT-COALESCE (a release session 12-17, reddit then github: 222 moves at ~160 ms and
+    /// 154 scrolls at ~140 ms, input-to-present p50 12.5 s). Real input is a move, a wheel step and
+    /// a live turn in turn, not a run of one kind, and a move or a step only joined an adjacent one,
+    /// so a queue like that merged nothing and every move was its own ~160 ms hover. A move replaces
+    /// an earlier move that only marks, renders, live turns and wheel steps separate it from, and a
+    /// wheel step joins an earlier one past moves and live turns; a press, key or click still stops
+    /// both. The wheel's one-a-frame rule is unchanged: the same eight steps, 8 ms apart, give the
+    /// same five scrolls with a move and a live turn between each as without.
+    /// Run by the engine suite (`cargo test -p rustkit-engine --lib --features headless`).
+    #[test]
+    fn coalesce_merges_moves_and_wheel_steps_across_each_other_and_live_turns() {
+        let mv = |x: f32| PageCmd::Input(PageInput::MouseMove { x, y: 0.0 });
+        let pump = || PageCmd::PumpLive { elapsed_ms: 16, reply: oneshot::channel().0 };
+        let step = |dy: f32, began: bool| {
+            PageCmd::Input(PageInput::ScrollAt { window: None, x: 10.0, y: 1.0, dx: 0.0, dy, gesture: true, began })
+        };
+        let start = Instant::now();
+        let mark = |seq: u64, ms: u64| PageCmd::NoteInput {
+            at: start + Duration::from_millis(ms),
+            seq,
+            kind: crate::InputClass::Wheel,
+        };
+        let mut batch = Vec::new();
+        for i in 0..8u64 {
+            batch.push(mark(i, i * 8));
+            batch.push(step(-10.0, i == 0));
+            batch.push(mv(i as f32));
+            batch.push(pump());
+        }
+        let out = coalesce(batch);
+        let moves: Vec<f32> = out
+            .iter()
+            .filter_map(|c| match c {
+                PageCmd::Input(PageInput::MouseMove { x, .. }) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        let scrolls: Vec<f32> = out
+            .iter()
+            .filter_map(|c| match c {
+                PageCmd::Input(PageInput::ScrollAt { dy, .. }) => Some(*dy),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(moves, vec![7.0], "one move, from the latest position");
+        let pumps = out.iter().filter(|c| matches!(c, PageCmd::PumpLive { .. })).count();
+        assert_eq!(pumps, 1, "one live turn: the timers run once for the queue (a live turn avg 106 ms)");
+        assert_eq!(scrolls, vec![-10.0, -20.0, -20.0, -20.0, -10.0], "the wheel's frame rule is as without moves");
+
+        // A press between two moves still keeps both, past the live turns and wheel steps either side.
+        let press = PageCmd::Input(PageInput::MouseDown { x: 1.0, y: 0.0, clicks: 1, shift: false });
+        let out = coalesce(vec![mv(1.0), pump(), step(-5.0, false), press, pump(), mv(2.0)]);
+        let kinds: Vec<&str> = out
+            .iter()
+            .map(|c| match c {
+                PageCmd::Input(PageInput::MouseMove { .. }) => "move",
+                PageCmd::Input(PageInput::ScrollAt { .. }) => "scroll",
+                PageCmd::Input(PageInput::MouseDown { .. }) => "press",
+                PageCmd::PumpLive { .. } => "pump",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, vec!["move", "pump", "scroll", "press", "pump", "move"], "nothing jumps the press");
     }
 
     /// SCROLL-LAG-2 A3, on the content thread: ten trackpad steps that
@@ -2444,6 +2912,52 @@ mod tests {
         assert_eq!(out.len(), 2, "a Stop dropped the move");
     }
 
+    /// LEAVING-BETWEEN-COMMANDS: a navigation or a close that comes while the page works through a portion
+    /// of commands is seen before the next of them, so the clicks and moves before it are not run on a page
+    /// the user has left. Only one in the same portion was seen: eight pointer steps of 1.8 s each ran
+    /// before a navigation on a heavy page.
+    #[test]
+    fn a_navigation_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(|page| drop(page.load_html("<p>next</p>")));
+    }
+
+    #[test]
+    fn a_close_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(ContentThread::shutdown);
+    }
+
+    /// `leave` comes while the page works on a portion with a click still in it: that click does nothing.
+    fn click_left_behind(leave: impl FnOnce(&ContentThread)) {
+        let page = page();
+        let mut loaded = page.load_html("<body style='margin:0'><a href='https://next.test/' style='display:block;height:100px'>next</a>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
+        let hold = || {
+            let ((held, is_held), (let_go, release)) = (mpsc::channel(), mpsc::channel());
+            page.enqueue(PageCmd::HoldUntil { held, release, gave_up: Arc::default() });
+            (is_held, let_go)
+        };
+        let on = |is_held: mpsc::Receiver<()>| is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
+        let click = || {
+            let (reply, outcome) = oneshot::channel();
+            page.enqueue(PageCmd::Input(PageInput::Click { x: 20.0, y: 20.0, reply }));
+            outcome
+        };
+        // What waits behind the first hold is one portion: a click, the second hold, a click.
+        let (first, go) = hold();
+        on(first);
+        let mut before = click();
+        let (second, go_second) = hold();
+        let mut after = click();
+        drop(go);
+        on(second);
+        leave(&page);
+        drop(go_second);
+        let before = wait_recv(&mut before, Duration::from_secs(60)).expect("an answer");
+        assert!(before.navigate.is_some(), "with nothing to leave for, a click counts");
+        let after = wait_recv(&mut after, Duration::from_secs(60)).expect("an answer");
+        assert!(after.navigate.is_none(), "the click ran on the page being left: {after:?}");
+    }
+
     fn poll_until(page: &ContentThread, budget: Duration, mut done: impl FnMut(&[PageEvent]) -> bool) -> Vec<PageEvent> {
         let deadline = Instant::now() + budget;
         let mut events = Vec::new();
@@ -2481,7 +2995,7 @@ mod tests {
         handler: impl Fn(&str, &AtomicBool) -> (u16, &'static str, Vec<u8>) + Send + Sync + 'static,
     ) -> (u16, Arc<AtomicBool>, Arc<Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
-        use std::net::TcpListener;
+        use crate::test_server::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let release = Arc::new(AtomicBool::new(false));
@@ -2522,6 +3036,259 @@ mod tests {
             }
         });
         (port, release, seen)
+    }
+
+    /// A checkbox in the corner, a link under it and a field, on a page that logs its input.
+    const INPUT_PAGE: &str = "<body style='margin:0'><input type=checkbox id=c style='position:absolute;margin:0;left:0;top:0;width:100px;height:100px'>\
+        <a href='/linked' style='position:absolute;left:0;top:100px;width:100px;height:100px'>link</a>\
+        <input id=i autofocus style='position:absolute;left:0;top:200px;width:100px'>\
+        <script>window.heard=[];['mousedown','mouseup','click','keydown','keyup','wheel','contextmenu']\
+        .forEach(function(t){addEventListener(t,function(){heard.push(t)},true)});i.focus()</script></body>";
+
+    /// The page shown at `/`, and `/next` (with a style sheet or without) asked for and held by the server until the flag is set.
+    fn awaiting_the_next_page(sheet: bool) -> (ContentThread, u64, Arc<AtomicBool>) {
+        let (port, release, seen) = serve(move |path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/next" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/s.css" => (200, "text/css", b"body{color:blue}".to_vec()),
+                "/next" if sheet => (200, "text/html", format!("<link rel=stylesheet href=/s.css>{INPUT_PAGE}").into_bytes()),
+                _ => (200, "text/html", INPUT_PAGE.into()),
+            }
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/next") {
+            assert!(Instant::now() < end, "the next page was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (page, nav_id, release)
+    }
+
+    fn click(page: &ContentThread, x: f32, y: f32) {
+        page.input(PageInput::MouseMove { x, y });
+        page.input(PageInput::MouseDown { x, y, clicks: 1, shift: false });
+        page.input(PageInput::Click { x, y, reply: oneshot::channel().0 });
+    }
+
+    fn type_a(page: &ContentThread) {
+        let key = || "a".to_string();
+        page.input(PageInput::TextKey { key_code: 0x41, key: key(), ctrl: false, shift: false, alt: false, meta: false, reply: oneshot::channel().0 });
+        page.input(PageInput::KeyUp { key_code: 0x41, key: key(), ctrl: false, shift: false, alt: false });
+    }
+
+    /// The page's path, what it heard, whether its box is checked, and its field's text.
+    fn heard(page: &ContentThread) -> String {
+        let mut read = page.eval("[location.pathname, heard.join(' '), c.checked, i.value].join('|')");
+        wait_recv(&mut read, Duration::from_secs(5)).expect("an answer").expect("eval")
+    }
+
+    fn a_new_page_hears_only_the_input_made_on_it(sheet: bool) {
+        let (page, nav_id, release) = awaiting_the_next_page(sheet);
+        type_a(&page);
+        click(&page, 10.0, 10.0);
+        page.input(PageInput::ScrollAt { window: None, x: 10.0, y: 10.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+        page.input(PageInput::SecondaryDown { x: 10.0, y: 10.0 });
+        page.input(PageInput::SecondaryUp { x: 10.0, y: 10.0 });
+        click(&page, 10.0, 110.0);
+        release.store(true, Ordering::Release);
+        let events = poll_until(&page, Duration::from_secs(10), |events| {
+            events.iter().any(|e| matches!(e, PageEvent::LoadState { state: LoadState::Complete, nav_id: n } if *n == nav_id))
+        });
+        let followed = events.iter().any(|e| matches!(e, PageEvent::NavigateRequested { .. }));
+        assert_eq!((heard(&page).as_str(), followed), ("String(\"/next||false|\")", false));
+
+        type_a(&page);
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|keydown keyup mousedown mouseup click|true|a\")");
+    }
+
+    #[test]
+    fn a_new_page_hears_only_the_input_made_on_it_without_a_sheet() {
+        a_new_page_hears_only_the_input_made_on_it(false);
+    }
+
+    #[test]
+    fn a_new_page_hears_only_the_input_made_on_it_with_a_sheet() {
+        a_new_page_hears_only_the_input_made_on_it(true);
+    }
+
+    /// Chrome 148: the new page hears `mouseup` and no `click`.
+    #[test]
+    fn a_button_pressed_on_one_page_and_released_on_the_next_is_no_click() {
+        let (page, nav_id, release) = awaiting_the_next_page(false);
+        page.input(PageInput::MouseDown { x: 10.0, y: 10.0, clicks: 1, shift: false });
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+        page.input(PageInput::Click { x: 10.0, y: 10.0, reply: oneshot::channel().0 });
+        assert_eq!(heard(&page), "String(\"/next|mouseup|false|\")");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
+    }
+
+    /// As above, with the press still queued when the window asks for the next page.
+    #[test]
+    fn a_button_pressed_just_before_a_navigation_and_released_on_the_next_page_is_no_click() {
+        let (port, _release, _seen) = serve(|_, _| (200, "text/html\r\nCache-Control: no-store", INPUT_PAGE.into()));
+        let url = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+        let page = page();
+        let first = page.navigate(url("/"));
+        wait_complete(&page, first);
+        page.enqueue(PageCmd::Block(300));
+        page.input(PageInput::MouseDown { x: 10.0, y: 10.0, clicks: 1, shift: false });
+        let nav_id = page.navigate(url("/next"));
+        wait_complete(&page, nav_id);
+        page.input(PageInput::Click { x: 10.0, y: 10.0, reply: oneshot::channel().0 });
+        assert_eq!(heard(&page), "String(\"/next|mouseup|false|\")");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
+    }
+
+    /// The app loads all five with `navigate_by`; a page's own request comes to the window first.
+    #[test]
+    fn a_page_hears_only_its_own_input_however_it_was_asked_for() {
+        for way in ["address", "reload", "back", "forward", "script"] {
+            let (port, release, seen) = serve(|_, release| {
+                let until = Instant::now() + Duration::from_secs(20);
+                while !release.load(Ordering::Acquire) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                (200, "text/html\r\nCache-Control: no-store", INPUT_PAGE.into())
+            });
+            let url = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+            let asked = || seen.lock().unwrap_or_else(|e| e.into_inner()).len();
+            release.store(true, Ordering::Release);
+            let page = page();
+            let one = page.navigate(url("/one"));
+            wait_complete(&page, one);
+            let two = page.navigate(url("/two"));
+            wait_complete(&page, two);
+            if way == "forward" {
+                let back = page.navigate_by(url("/one"), crate::LoadBy::Repeat(one));
+                wait_complete(&page, back);
+            }
+
+            release.store(false, Ordering::Release);
+            let before = asked();
+            let (nav_id, path) = match way {
+                "address" => (page.navigate(url("/three")), "/three"),
+                "reload" => (page.navigate_by(url("/two"), crate::LoadBy::Repeat(two)), "/two"),
+                "back" => (page.navigate_by(url("/one"), crate::LoadBy::Repeat(one)), "/one"),
+                "forward" => (page.navigate_by(url("/two"), crate::LoadBy::Repeat(two)), "/two"),
+                _ => {
+                    let _ = page.eval("location.href = '/three'; 0");
+                    let events = poll_until(&page, Duration::from_secs(5), |events| {
+                        events.iter().any(|e| matches!(e, PageEvent::NavigateRequested { .. }))
+                    });
+                    let to = events.iter().find_map(|e| match e {
+                        PageEvent::NavigateRequested { url, .. } => Url::parse(url).ok(),
+                        _ => None,
+                    });
+                    (page.navigate_by(to.expect("the page asked to leave"), crate::LoadBy::Page), "/three")
+                }
+            };
+            let end = Instant::now() + Duration::from_secs(5);
+            while asked() == before {
+                assert!(Instant::now() < end, "{way}: the page was never asked for");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            type_a(&page);
+            click(&page, 10.0, 10.0);
+            release.store(true, Ordering::Release);
+            wait_complete(&page, nav_id);
+            assert_eq!(heard(&page), format!("String(\"{path}||false|\")"), "{way}");
+        }
+    }
+
+    /// The click comes with the page's first frame, while a script of the page is still awaited.
+    #[test]
+    fn a_click_made_at_the_first_frame_of_a_page_counts() {
+        let (port, release, _seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/late.js" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/late.js" => (200, "text/javascript", b"window.late = true".to_vec()),
+                _ => (200, "text/html", format!("{INPUT_PAGE}<script src=/late.js></script>").into_bytes()),
+            }
+        });
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let shown = poll_until(&page, Duration::from_secs(10), |events| {
+            events.iter().any(|e| matches!(e, PageEvent::Commit(commit) if commit.document == nav_id))
+        });
+        assert!(!shown.iter().any(|e| matches!(e, PageEvent::LoadState { state: LoadState::Complete, .. })), "still loading");
+        click(&page, 10.0, 10.0);
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+        assert!(heard(&page).contains("|true|"), "{}", heard(&page));
+    }
+
+    /// A linked sheet holds the first layout. A script that then runs past a frame must not let the load answer before that frame is sent.
+    #[test]
+    fn a_command_during_a_stylesheet_load_is_answered_after_the_first_frame() {
+        let (port, _release, seen) = serve(|path, _| match path {
+            "/s.css" => (200, "text/css", b"body{color:blue}".to_vec()),
+            _ => (200, "text/html", format!("<link rel=stylesheet href=/s.css><script>var t=Date.now();while(Date.now()-t<80){{}}</script>{INPUT_PAGE}").into_bytes()),
+        });
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/") {
+            assert!(Instant::now() < end, "the page was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut read = page.eval("location.pathname");
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answer = loop {
+            events.extend(page.poll());
+            if let Ok(answer) = read.try_recv() {
+                events.extend(page.poll());
+                break answer;
+            }
+            assert!(Instant::now() < deadline, "the load did not answer");
+            std::thread::yield_now();
+        };
+        assert!(answer.is_ok(), "{answer:?}");
+        assert!(
+            events.iter().any(|e| matches!(e, PageEvent::Commit(commit) if commit.document == nav_id)),
+            "the load answered before the window was sent the first frame"
+        );
+        wait_complete(&page, nav_id);
+    }
+
+    /// A panel of the app hears what is typed as soon as it is asked for; a web page hears what is typed once it is there.
+    #[test]
+    fn a_view_of_the_app_hears_what_was_typed_while_it_opened() {
+        for (own, want) in [(true, "|keydown keyup|false|a\")"), (false, "||false|\")")] {
+            let page = page();
+            if own {
+                page.set_app_owned(true);
+            }
+            let _ = page.load_html(INPUT_PAGE);
+            type_a(&page);
+            assert!(heard(&page).ends_with(want), "{own}: {}", heard(&page));
+        }
+    }
+
+    /// A navigation that shows no new document leaves the page its input.
+    #[test]
+    fn input_made_during_a_navigation_without_a_document_stays_with_the_page() {
+        let port = serve_empty("HTTP/1.1 204 No Content");
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("data:text/html,{}", INPUT_PAGE.replace('#', "%23"))).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        click(&page, 10.0, 10.0);
+        wait_complete(&page, nav_id);
+        assert!(heard(&page).ends_with("|mousedown mouseup click|true|\")"), "{}", heard(&page));
     }
 
     #[test]
@@ -3031,7 +3798,7 @@ mod tests {
         // aborted task drops its connection, so the server reads EOF within
         // the T7a C4 bound (about 1 s) of the navigation.
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let hang_seen = Arc::new(AtomicBool::new(false));
         let closed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));

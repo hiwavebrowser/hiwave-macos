@@ -198,10 +198,11 @@ pub(crate) fn holds_fixed_or_sticky(b: &LayoutBox) -> bool {
 }
 
 /// The runs under element box `b` that take its colour: text and
-/// anonymous boxes, not other elements' boxes (or what is under them).
+/// anonymous boxes, not other elements' boxes (or what is under them), nor
+/// a pseudo-element with a colour of its own.
 pub(crate) fn for_inherited_runs(b: &mut LayoutBox, node: usize, f: &mut dyn FnMut(&mut LayoutBox)) {
     for child in &mut b.children {
-        if element_box_of_other(child, node) {
+        if element_box_of_other(child, node) || child.style.pseudo_has_own_color {
             continue;
         }
         f(child);
@@ -243,19 +244,37 @@ pub(crate) fn check_frame_over(
 }
 
 /// `getComputedStyle(el, '::before')` reads the frame (CH2.E16): the
-/// pseudo-elements' styles take its values.
+/// pseudo-elements' styles take its values, and so does the record of an element without a box. A pseudo-element that
+/// has its element's colour goes on having it, as its box does (`apply_animation_frame`).
 pub(crate) fn apply_pseudo_frame(lay: &layout_ctx::ViewLayout, changes: &[layout_ctx::FrameChange]) {
+    fn take(style: &mut ComputedStyle, change: &layout_ctx::FrameChange) {
+        for (index, _, is) in &change.props {
+            animations::set_prop_value(style, *index, is);
+        }
+        if let Some((_, settled)) = change.settled {
+            style.animation_settled_opacity = settled;
+        }
+    }
     let mut pseudo_styles = lay.pseudo_styles.borrow_mut();
+    let mut boxless = lay.boxless_styles.borrow_mut();
     for change in changes {
-        let (node, Some(pseudo)) = animations::split_key(change.node) else {
-            continue;
-        };
-        if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
-            for (index, _, is) in &change.props {
-                animations::set_prop_value(style, *index, is);
+        match animations::split_key(change.node) {
+            (node, Some(pseudo)) => {
+                if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)) {
+                    take(style, change);
+                }
             }
-            if let Some((_, settled)) = change.settled {
-                style.animation_settled_opacity = settled;
+            (node, None) => {
+                if let Some(note) = boxless.get_mut(&node) {
+                    take(&mut note.box_.style, change);
+                }
+                let colour = change.props.iter().find(|(index, _, _)| animations::prop_name(*index) == "color");
+                let Some((_, animations::AnimValue::Color(was), animations::AnimValue::Color(is))) = colour else { continue };
+                for pseudo in ["::before", "::after"] {
+                    if let Some(style) = pseudo_styles.get_mut(&(node, pseudo)).filter(|style| !style.pseudo_has_own_color && style.color == *was) {
+                        style.color = *is;
+                    }
+                }
             }
         }
     }
@@ -296,7 +315,7 @@ pub(crate) fn forced_animation_frame(
     document: &Document,
     layout: &Rc<LayoutBox>,
     view: layout_ctx::BuildView,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
 ) -> Result<rustkit_bindings::ForcedGeometry, String> {
     if !lay.animated.borrow().controls.is_empty() {
         return Err("an animation control is pending".into());
@@ -359,6 +378,11 @@ pub(crate) struct ForcedBuildCost {
     pub(crate) passes: u32,
 }
 
+/// Whether [`forced_read_probe`] writes its line.
+pub(crate) fn forced_read_is_logged() -> bool {
+    tracing::enabled!(tracing::Level::INFO)
+}
+
 /// LAT22 probe: one info line for a read that builds the tree, and the
 /// view's count of the reason. Shapes only: the reason, the read and write
 /// kinds, the names of the properties Web Animations' layer holds (those of
@@ -366,13 +390,15 @@ pub(crate) struct ForcedBuildCost {
 /// any other key as `other`), and whether the animated elements and the
 /// element read are inside shadow trees. No text, no URLs, no values.
 ///
-/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`).
+/// FORCED-READ: written after the build, with what it cost (`ForcedBuildCost`) and what was written
+/// before it (`forced_read_log::after`).
 pub(crate) fn forced_read_probe(
     id: EngineViewId,
     lay: &layout_ctx::ViewLayout,
     document: &Document,
     probe: &rustkit_bindings::ForcedReadProbe,
     why: &str,
+    after: &str,
     cost: &ForcedBuildCost,
 ) {
     let in_shadow = |raw: usize| {
@@ -411,6 +437,7 @@ pub(crate) fn forced_read_probe(
     info!(
         ?id,
         why = %why,
+        after = %after,
         read = probe.read,
         cause = probe.cause,
         other_write_pending = probe.other_write_pending,
@@ -441,6 +468,16 @@ pub(crate) fn check_animation_frame(
 ) -> Result<(), String> {
     if let Some(change) = animation_key_of(b).and_then(|key| changes.get(&key)) {
         found.insert(change.node);
+        // `color` has its own check below: it inherits by itself.
+        let mut moved = change.settled.map_or(0, |_| animations::prop_mask("opacity"));
+        for (index, _, _) in &change.props {
+            if animations::prop_name(*index) != "color" {
+                moved |= 1u64 << index;
+            }
+        }
+        if moved != 0 && takes_by_inherit(b, change.node, moved) {
+            return Err("an element under it takes the value with `inherit`".into());
+        }
         for (index, was, is) in &change.props {
             if animations::prop_value(&b.style, *index) != *was {
                 return Err(format!("the box does not show the last `{}`", animations::prop_name(*index)));
@@ -474,6 +511,15 @@ pub(crate) fn check_animation_frame(
         }
     }
     b.children.iter().try_for_each(|child| check_animation_frame(child, changes, found))
+}
+
+/// Whether an element right under element box `b` copied one of the `moved`
+/// properties with `inherit` (`ComputedStyle::explicit_inherits`).
+fn takes_by_inherit(b: &LayoutBox, node: usize, moved: u64) -> bool {
+    b.children.iter().any(|child| {
+        child.style.explicit_inherits & moved != 0
+            || (!element_box_of_other(child, node) && takes_by_inherit(child, node, moved))
+    })
 }
 
 /// The first element under `b` (not under another element) that shows
@@ -519,8 +565,6 @@ pub(crate) fn apply_animation_frame(b: &mut LayoutBox, changes: &HashMap<usize, 
     }
 }
 
-/// Unless `RUSTKIT_RESTYLE_REPAINT=0`: a pointer restyle that changes only
-/// paint keeps the laid-out tree. Read once.
 /// LPF1: the most relayouts the script restyle path sits out after writes that changed more than
 /// paint (LPF3: reached only by misses in a row; a one-off miss sits out none).
 pub(crate) const SCRIPT_RESTYLE_COOLDOWN: u32 = 60;
@@ -841,8 +885,8 @@ pub(crate) struct LaidWith {
     /// The page's focus chain and `:focus-visible` at that build (CH2.E22).
     pub(crate) focus_chain: Vec<usize>,
     pub(crate) focus_visible: bool,
-    /// The view's width and height at that layout.
-    pub(crate) size: (u32, u32),
+    /// The view's width and height at that layout, in CSS px.
+    pub(crate) size: (f32, f32),
 }
 
 /// The focus a build reads (CH2.E22): the control with the keys, and the
@@ -1064,13 +1108,13 @@ pub(crate) fn root_scrollbar_width(root: &LayoutBox) -> f32 {
 /// laid-out size), for the window as scrolled now.
 pub(crate) fn root_scrollbar_bars(
     root: &LayoutBox,
-    viewport: (u32, u32),
+    viewport: (f32, f32),
     scroll: (f32, f32),
     max: (f32, f32),
 ) -> Vec<rustkit_layout::scroll::BarGeometry> {
     let width = root_scrollbar_width(root);
     let shows = max.1 > 0.0 || root.style.overflow_y == rustkit_css::Overflow::Scroll;
-    if width <= 0.0 || !shows || viewport.0 == 0 {
+    if width <= 0.0 || !shows || viewport.0 == 0.0 {
         return Vec::new();
     }
     let port = Rect::new(0.0, 0.0, viewport.0 as f32 - width, viewport.1 as f32);
@@ -1081,7 +1125,7 @@ pub(crate) fn root_scrollbar_bars(
 /// paint the viewport bars last, outside the page's scroll translation.
 pub(crate) fn root_scrollbar_overlay(
     layout: Option<&LayoutBox>,
-    viewport: (u32, u32),
+    viewport: (f32, f32),
     scroll: (f32, f32),
     max: (f32, f32),
 ) -> Option<Arc<[rustkit_layout::DisplayCommand]>> {
@@ -1582,14 +1626,14 @@ pub(crate) fn keeps_what_it_establishes(kept: &ComputedStyle, fresh: &ComputedSt
 /// RESTYLE-CHECK-CLONES: compared in place, box by box; nothing is copied unless a box's style
 /// needs layout, and then only to name the property on the way to a full build.
 pub(crate) fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
-    if !built_alike(kept, fresh) {
+    // The boxes' identities name the classes of the element and of those around it (`body > div.on`),
+    // for the oracle joins; layout reads none of it, and `copy_all_paint` takes the new one.
+    if !built_alike_with(kept, fresh, false) {
         return Some("boxes".to_string());
     }
-    if !script_paint_only(&kept.style, &fresh.style) {
+    // Most boxes of a page keep their style: compared in place, with no copy.
+    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
         return Some(script_restyle_reason(kept, fresh));
-    }
-    if kept.children.len() != fresh.children.len() {
-        return Some("boxes".to_string());
     }
     kept.children
         .iter()
@@ -1658,6 +1702,7 @@ pub(crate) fn script_restyle_reason(kept: &LayoutBox, fresh: &LayoutBox) -> Stri
     note_boxes_cloned(kept);
     let mut shallow = kept.clone();
     shallow.children.clear();
+    masked.identity = shallow.identity.clone();
     restyle_needs_layout(&shallow, &masked).unwrap_or_else(|| "style".to_string())
 }
 
@@ -1672,7 +1717,7 @@ pub(crate) fn copy_all_paint(laid: &mut LayoutBox, fresh: &LayoutBox) {
         }
     }
     laid.style.copy_paint_only(&fresh.style);
-    // The class list in the identity's selector (#1825 R1, `declared_restyle_needs_layout`).
+    // The class list in the identity's selector (#1825 R1, `script_restyle_needs_layout`).
     if laid.identity != fresh.identity {
         laid.identity = fresh.identity.clone();
     }
@@ -1705,6 +1750,7 @@ pub(crate) fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
     if let Some(k) = kept.identity() {
         fresh.renumber(k.element_id);
     }
+    lists::adopt_number(fresh, kept);
     if fresh.children.len() == kept.children.len() {
         for (f, k) in fresh.children.iter_mut().zip(&kept.children) {
             adopt_build_ids(f, k);
@@ -1714,24 +1760,6 @@ pub(crate) fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
 
 pub(crate) fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
     built_alike_with(a, b, true)
-}
-
-/// #1825 R1: [`script_restyle_needs_layout`] for the whole-page paint path of a class written on
-/// the root element or body. The boxes' identities name their classes (`html > body.dark`) for
-/// the oracle joins; layout reads none of it, so only the element and the tag must agree
-/// (`copy_all_paint` takes the new identity).
-pub(crate) fn declared_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
-    if !built_alike_with(kept, fresh, false) {
-        return Some("boxes".to_string());
-    }
-    // Most boxes of a page keep their style: compared in place, with no copy.
-    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
-        return Some(script_restyle_reason(kept, fresh));
-    }
-    kept.children
-        .iter()
-        .zip(&fresh.children)
-        .find_map(|(kept, fresh)| declared_restyle_needs_layout(kept, fresh))
 }
 
 /// [`built_alike`]; with `identity_exact` false the identities' selectors may differ.
@@ -1774,6 +1802,7 @@ pub(crate) fn built_alike_with(a: &LayoutBox, b: &LayoutBox, identity_exact: boo
         // The caret and selection of a focused control are painted, not
         // laid out (CH2.E22): `copy_changed_paint` takes them.
         && a.text_sources == b.text_sources
+        && a.list_marker == b.list_marker
         && rest(a) == rest(b)
 }
 

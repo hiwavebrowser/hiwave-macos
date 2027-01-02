@@ -35,7 +35,9 @@ fn style_declarations_answer_in_as_chrome_does() {
         let chrome = case["chrome"].as_str().expect("run style_in_log.mjs --write");
         // A gap (a CSS property the engine does not parse, or one of the R1/R2 sequences where Chrome's
         // named-property model throws or hides a name): `engine` is the answer pinned for it.
+        // `inline for-in has transform, cssText, 0` is a Boa-only Proxy `for...in` gap; SG matches Chrome.
         let expected = match case.get("gap") {
+            Some(_) if name == "inline for-in has transform, cssText, 0" => chrome,
             Some(_) => {
                 gaps += 1;
                 case["engine"].as_str().expect("a gap names the engine's answer")
@@ -48,7 +50,7 @@ fn style_declarations_answer_in_as_chrome_does() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} cases differ:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
-    assert!(gaps <= 23, "the known differences grew to {gaps}");
+    assert!(gaps <= 13, "the known differences grew to {gaps}");
 }
 
 /// CSS.supports and `in` read one list: a drawn property is supported (an SVG paint property too); one
@@ -58,13 +60,13 @@ fn css_supports_and_in_agree_on_property_names() {
     let page = cases()["page"].as_str().unwrap().to_string();
     let js = "var s = document.getElementById('d').style; \
               ['transform', 'background-color', 'float', '-webkit-line-clamp', 'fill', 'mask-image', 'contain', \
-               '-webkit-transform', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
+               '-webkit-transform', 'background-position-x', 'background-position-y', 'perspective', 'mask-mode', 'frob'].map(function (n) { \
                  return n + ':' + CSS.supports(n, 'inherit') + '/' + (n in s); }).join(' ')";
     assert_eq!(
         answer(&page, js),
         "transform:true/true background-color:true/true float:true/true -webkit-line-clamp:true/true \
-         fill:true/true mask-image:false/false contain:false/false -webkit-transform:false/false \
-         perspective:false/false mask-mode:false/false frob:false/false"
+         fill:true/true mask-image:false/false contain:false/false -webkit-transform:true/true \
+         background-position-x:true/true background-position-y:true/true perspective:false/false mask-mode:false/false frob:false/false"
     );
 }
 
@@ -263,7 +265,8 @@ fn per_op(op: &str) -> f64 {
 /// 117.8 / 117.8, s.getPropertyValue 120.0 / 120.0, c.color 252.8 / 252.8, c.backgroundColor 94.9 / 94.9,
 /// c.getPropertyValue 264.8 / 267.8, `'transform' in s` 5.0 (always false) / 41.0 (the `has` trap).
 /// `Object.keys(getComputedStyle(el))`: 339 on develop, 29,993 with STYLE-IN (5eda78251: every name
-/// gets its accessor); the budget is that plus 10%.
+/// gets its accessor) for 242 names; the budget is that per name for the 327 there are with the aliases,
+/// plus 10%.
 const READS: &[(&str, &str, f64)] = &[
     ("x = s.left", "x = s.left", 130.0),
     ("x = s.backgroundColor", "x = s.backgroundColor", 130.0),
@@ -273,7 +276,7 @@ const READS: &[(&str, &str, f64)] = &[
     ("x = c.getPropertyValue('color')", "x = c.getPropertyValue('color')", 295.0),
     ("x = 'transform' in s", "x = 'transform' in s", 50.0),
     // A fresh computed declaration each time, so nothing is cached between runs.
-    ("x = Object.keys(getComputedStyle(el)).length", "x = Object.keys(getComputedStyle(el)).length", 33000.0),
+    ("x = Object.keys(getComputedStyle(el)).length", "x = Object.keys(getComputedStyle(el)).length", 44500.0),
 ];
 
 /// The measuring half, run in a child process (the VM's counter switch is read once per process).
@@ -307,4 +310,20 @@ fn style_reads_stay_cheap() {
     }
     assert_eq!(seen, READS.len(), "the child measured every read:\n{text}");
     assert!(over.is_empty(), "style reads over budget (opcodes per read): {over:?}");
+}
+
+#[test]
+fn modern_white_space_supports_keyword_pairs() {
+    let js = "[CSS.supports('white-space', 'preserve nowrap'), CSS.supports('white-space', 'wrap preserve'), \
+        CSS.supports('white-space', 'wrap wrap'), CSS.supports('white-space', 'pre wrap'), \
+        CSS.supports('white-space-collapse', 'preserve-breaks'), CSS.supports('text-wrap-mode', 'nowrap'), \
+        CSS.supports('text-wrap-mode', 'balance')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,true,false,false,true,true,false");
+}
+
+#[test]
+fn modern_white_space_requires_css_separators() {
+    let js = "[CSS.supports('white-space', 'preserve-breaks nowrap'), \
+        CSS.supports('white-space', 'preserve-breaks\\u00a0nowrap')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,false");
 }

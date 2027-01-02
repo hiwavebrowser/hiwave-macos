@@ -52,6 +52,7 @@ fn present_work() -> PresentWork {
         culled: 2500,
         indexed_skipped: 2400,
         index_rebuilt: true,
+        scaled: 0,
         rebuilds: 2,
         per_pass: true,
         quads: 800,

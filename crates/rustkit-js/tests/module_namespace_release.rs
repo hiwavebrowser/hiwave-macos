@@ -50,8 +50,8 @@ fn in_realm(rt: &mut JsRuntime, realm: RealmId, script: &str) -> String {
 }
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 /// Import `./m.js` from a classic script in a child realm, answer it with `outcome`, and return the

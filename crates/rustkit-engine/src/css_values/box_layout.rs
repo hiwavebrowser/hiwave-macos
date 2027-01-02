@@ -186,7 +186,8 @@ pub(crate) fn ch_advance_px(style: &ComputedStyle) -> f32 {
 
 /// Parse a shorthand value with 1-4 parts (like margin, padding).
 /// Returns (top, right, bottom, left).
-/// Zero the width of every `none`/`hidden` border side. Runs after the whole
+/// Zero the width of every `none`/`hidden` border side, and snap the others to whole device px as
+/// Chrome computes them (1.5px is 1px; 1px at 110% is 0.909px). Runs after the whole
 /// cascade so declaration order between width and style cannot matter.
 pub(crate) fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     use rustkit_css::{BorderStyle, Length};
@@ -198,7 +199,19 @@ pub(crate) fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     ] {
         if side_style == BorderStyle::None {
             *width = Length::Zero;
+        } else if let Some(px) = border_px(width, &style.font_size) {
+            *width = Length::Px(rustkit_css::device_scale::line_width(px));
         }
+    }
+}
+
+/// A border width in px where the cascade alone can tell.
+fn border_px(width: &rustkit_css::Length, font_size: &rustkit_css::Length) -> Option<f32> {
+    use rustkit_css::Length;
+    match (width, font_size) {
+        (Length::Px(px), _) => Some(*px),
+        (Length::Em(em), Length::Px(font)) => Some(em * font),
+        _ => None,
     }
 }
 
@@ -696,7 +709,7 @@ pub(crate) fn parse_border_shorthand(
     }
     // A token that is neither width, style nor colour makes the whole
     // declaration invalid: it is dropped, not applied as `medium none`.
-    // A colour RustKit cannot resolve yet (`currentcolor`, `oklch()`) is
+    // A colour RustKit cannot resolve yet (`currentcolor`, `light-dark()`) is
     // valid: width and style apply and the colour is left as it was.
     let color = match color_parts.as_slice() {
         [] => None,
@@ -715,16 +728,16 @@ pub(crate) fn is_rgb_or_hsl(token: &str) -> bool {
 }
 
 /// A colour CSS accepts that `parse_color` cannot resolve yet: the
-/// `currentcolor` keyword, a colour function other than `rgb()`/`hsl()`
-/// (`oklch()`, `color()`, `light-dark()`, ...), or an `rgb()`/`hsl()` that
-/// is valid but not read yet (relative colour). A shorthand naming one
+/// `currentcolor` keyword (also inside `color-mix()` or a relative colour),
+/// `light-dark()`, or a function with a channel that is not read yet
+/// (`mod()`). A shorthand naming one
 /// is valid, so it must be kept with the colour left unpainted, not dropped
 /// whole as if the token were junk.
 pub(crate) fn is_unresolved_color(token: &str) -> bool {
     // `rgb()` / `hsl()` are not here: parse_color reads both syntaxes, so
     // one it refuses is invalid and must drop the declaration, unless it
-    // is valid CSS the parser does not read yet (`rgb(from red r g b)`,
-    // `mod()` in a channel): is_unreadable_color_function.
+    // is valid CSS the parser does not read yet (`rgb(from currentcolor
+    // r g b)`, `mod()` in a channel): is_unreadable_color_function.
     const COLOR_FUNCTIONS: [&str; 9] = [
         "hwb(",
         "lab(",
@@ -750,7 +763,8 @@ pub(crate) fn parse_shorthand_4(
     rustkit_css::Length,
     rustkit_css::Length,
 )> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    // Split outside parentheses: `calc(-1 * var(--x))` is one value.
+    let parts = split_top_level_whitespace(value);
 
     match parts.len() {
         1 => {
@@ -878,9 +892,10 @@ pub(crate) fn flow_side(property: &'static str, flow: rustkit_css::LogicalFlow) 
     std::borrow::Cow::Owned(parts.join("-"))
 }
 
-/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow` follows.
+/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow`
+/// follows. `all` sets `writing-mode` too, but not `direction`.
 pub(crate) fn is_flow_property(property: &str) -> bool {
-    matches!(property, "direction" | "writing-mode" | "-webkit-writing-mode")
+    matches!(property, "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
 }
 
 /// One cascaded `direction` / `writing-mode` declaration's part in `style.logical_flow`.
@@ -893,6 +908,9 @@ pub(crate) fn seed_logical_flow(
     property: &str,
     value: Option<&str>,
 ) {
+    if property == "all" && value.is_some_and(|v| crate::css_wide::CssWide::parse(v).is_none()) {
+        return;
+    }
     let from_parent = value.map_or(true, |v| {
         matches!(v.trim().to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert")
     });
@@ -939,19 +957,40 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "font-family"
             | "font-size"
             | "font-style"
+            | "font-stretch"
+            | "font-variation-settings"
+            | "font-optical-sizing"
             | "font-weight"
+            | "font-smooth"
+            | "-webkit-font-smoothing"
             | "line-height"
             | "text-align"
-            | "text-decoration"
+            | "text-rendering"
             | "text-transform"
             | "letter-spacing"
             | "word-spacing"
             | "white-space"
+            | "white-space-collapse"
+            | "text-wrap"
+            | "text-wrap-mode"
+            | "word-break"
+            | "word-wrap"
+            | "overflow-wrap"
+            | "line-break"
             | "visibility"
             | "pointer-events"
             | "cursor"
+            | "scrollbar-color"
+            | "border-spacing"
+            | "border-collapse"
             | "direction"
             | "writing-mode"
+            | "-webkit-writing-mode"
+            | "list-style"
+            | "list-style-type"
+            | "list-style-position"
+            | "list-style-image"
+            | "quotes"
     )
 }
 
@@ -1145,16 +1184,30 @@ pub(crate) fn parse_box_shadow(value: &str) -> Option<rustkit_css::BoxShadow> {
     Some(shadow)
 }
 
-/// Parse an overflow value.
-pub(crate) fn parse_overflow(value: &str) -> rustkit_css::Overflow {
-    match value.trim() {
-        "visible" => rustkit_css::Overflow::Visible,
-        "hidden" => rustkit_css::Overflow::Hidden,
-        "scroll" => rustkit_css::Overflow::Scroll,
-        "auto" => rustkit_css::Overflow::Auto,
-        "clip" => rustkit_css::Overflow::Clip,
-        _ => rustkit_css::Overflow::Visible,
+/// One overflow axis, including the legacy alias for auto.
+pub(crate) fn parse_overflow(value: &str) -> Option<rustkit_css::Overflow> {
+    use rustkit_css::Overflow::*;
+    match value.to_ascii_lowercase().as_str() {
+        "visible" => Some(Visible),
+        "hidden" => Some(Hidden),
+        "scroll" => Some(Scroll),
+        "auto" | "overlay" => Some(Auto),
+        "clip" => Some(Clip),
+        _ => None,
     }
+}
+
+/// CSS Overflow 3 §3. Compute both axes after all longhand overrides.
+pub(crate) fn compute_overflow_axes(style: &mut rustkit_css::ComputedStyle) {
+    use rustkit_css::Overflow::*;
+    let adjust = |axis, other| match (axis, other) {
+        (Visible, Hidden | Scroll | Auto) => Auto,
+        (Clip, Hidden | Scroll | Auto) => Hidden,
+        _ => axis,
+    };
+    let (x, y) = (style.overflow_x, style.overflow_y);
+    style.overflow_x = adjust(x, y);
+    style.overflow_y = adjust(y, x);
 }
 
 /// Parse a CSS time value (e.g., "0.3s", "300ms") into seconds.
@@ -1213,7 +1266,7 @@ pub(crate) fn is_flex_basis_value(token: &str) -> bool {
         lower.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     ) || (lower.ends_with(')')
-        && ["calc(", "min(", "max(", "clamp(", "fit-content("]
+        && ["calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "fit-content("]
             .iter()
             .any(|f| lower.starts_with(f)))
         || parse_length(token).is_some()
@@ -1280,20 +1333,20 @@ pub(crate) fn parse_flex_shorthand(value: &str) -> Option<(f32, f32, rustkit_css
     let mut basis = None;
     let mut basis_after_factor = false;
     for part in parts {
-        match part.parse::<f32>() {
-            Ok(n) if !n.is_finite() || n < 0.0 => return None,
+        match part.parse::<f32>().ok().or_else(|| rustkit_css::parse_calc_number(part).map(|n| n.max(0.0))) {
+            Some(n) if !n.is_finite() || n < 0.0 => return None,
             // A third bare number is a basis only when it is a unitless `0`
             // (`flex: 1 1 0`); `1 2 3` is invalid.
-            Ok(n) if factors.len() == 2 => {
+            Some(n) if factors.len() == 2 => {
                 if n != 0.0 || basis.is_some() {
                     return None;
                 }
                 basis = Some(parse_flex_basis(part));
             }
             // A basis has come between the two factors: `2 10px 3`.
-            Ok(_) if basis_after_factor => return None,
-            Ok(n) => factors.push(n),
-            Err(_) => {
+            Some(_) if basis_after_factor => return None,
+            Some(n) => factors.push(n),
+            None => {
                 if basis.is_some() || part.starts_with('-') || !is_flex_basis_value(part) {
                     return None;
                 }

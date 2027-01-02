@@ -1,7 +1,7 @@
 # SG2: shapes and objects (design)
 
-Status: the shape table is built (`crates/sg-object`, section 2). Sections 3 to 6 are decisions for the slices that
-follow; they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
+Status: the shape table, objects on the heap (`crates/sg-object`) and the interpreter's store on them (`crates/sg-store`)
+are built. What sections 3 to 6 say beyond that are decisions for the slices that follow; they answer the requests in section 7.1 of the interpreter's design note (`SG3-INTERPRETER.md`, which
 comes with the interpreter's own change and is not in the tree yet). Builds on `SG1-VALUES-HEAP.md`.
 
 ## 1. Scope
@@ -12,14 +12,15 @@ forbids unsafe code; everything that touches memory goes through `sg-heap`'s han
 
 ## 2. Keys and the shape table (built)
 
-- `PropertyKey` is 8 bytes, `Copy`, compared by its bits: an interned string, a symbol or an array index. It is not a
-  heap pointer, so a collection never changes it. An index up to 2^32 - 2 is always an element and never appears in a
-  shape; the atom table must hand such a string out as an index key.
+- `PropertyKey` is 8 bytes, `Copy`, compared by its bits: an interned string, a symbol, a private name or an array
+  index. It is not a heap pointer, so a collection never changes it. An index up to 2^32 - 2 is always an element and
+  appears in no shared shape, only in a dictionary; the atom table must hand such a string out as an index key.
 - A shape is: the prototype (`ProtoId`), the class (ordinary, array, function, ...), whether new keys are allowed,
   and the own keys in the order they were added, each with its attributes. A key's place in that order is its slot:
   the first `inline_slots` are in the object, the rest in its overflow array, which grows 4, 8, 16, ...
 - Shapes are interned by how they were made: the same steps from the same root give the same `ShapeId`. A step adds
-  a key, changes a key's attributes, changes the prototype, or forbids new keys. A shape never changes in place.
+  a key, changes a key's attributes, changes the prototype, or forbids new keys. A shared shape never changes in
+  place; a dictionary (section 4) does. A private name is added even where new keys are forbidden.
 - Shapes on one line of additions share one key list (each sees a prefix), so building an object with n keys costs
   O(n) memory, not O(n^2). A branch copies the prefix it needs. Lookup is a scan up to 8 keys and a hash map above.
 - Deleting the newest key steps back to the parent shape. Any other delete, or more than 1,024 keys, makes the object
@@ -42,9 +43,16 @@ when `Added.grows` says the overflow array must be replaced by a longer one.
 ## 4. Dictionary mode
 
 A dictionary object has a shape of its own that no other object shares, and a hash table from key to (slot,
-attributes) beside its slots. Its values still live in numbered slots, so a prototype in dictionary mode can still
-answer a lookup with a slot the caller may cache while the validity cell lives. A dictionary receiver answers
-`Uncacheable` for its own keys.
+attributes) beside its slots. That shape changes in place, so a cache must never remember what it holds. It keeps
+the keys in the order added, gives a removed key's slot to the next new one, and may hold array indices (a sparse
+element, or one whose attributes are not the default). Its values still live in numbered slots, so a prototype in
+dictionary mode can still answer a lookup with a slot the caller may cache while the validity cell lives. A dictionary
+receiver answers `Uncacheable` for every key, its own, inherited or absent: a key added to it or a change of its
+prototype leaves its `ShapeId` as it was, so anything cached about it would go stale.
+
+Open for the store: each dictionary object has its own entry in the shape table, freed only by the sweep after an
+old-space collection. Many short-lived objects that delete a key could grow the table without causing one, so the
+store needs a trigger of its own.
 
 ## 5. Prototypes and validity cells
 
@@ -61,7 +69,16 @@ answer a lookup with a slot the caller may cache while the validity cell lives. 
 - Strings, numbers, booleans, symbols and bigints each have one fixed shape whose prototype is their wrapper prototype.
 - A global is a slot in a table of persistent roots, with a state (missing, mutable, constant). The slot never moves.
 - Elements kinds: packed and holey, each for int32, double and any value, then dictionary. A hole reads as the `hole`
-  value of SG1 section 3 and the caller goes up the prototype chain.
+  value of SG1 section 3 and the caller goes up the prototype chain. Built so far (`sg_object::object`): packed and
+  holey of any value. An index more than 1,024 past the last element, or with attributes that are not an
+  assignment's, is kept in the object's dictionary instead. So is an index from 1,024 on that the array would have
+  to grow for while fewer than one in eight of the indices it would cover were there.
+
+## 6a. Open in the store (`sg-store`), before it is the default
+
+- A string is read where it lies. Text is two bytes a unit, and every addition makes a whole new string.
+- The prototype is an object slot. It moves into the shape, with validity cells, before any inline cache.
+- The shape table is never swept, and atoms are kept for good.
 
 ## 7. Order of work
 

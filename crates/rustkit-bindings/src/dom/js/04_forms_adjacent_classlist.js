@@ -187,6 +187,12 @@
             __rk.imageWritten(el);
         }
     }
+    // A write to a media element's `src` starts a load; that it is removed stops none that has begun.
+    function sourceWritten(el, name, removed) {
+        if (name.length !== 3 || name.toLowerCase() !== 'src') return;
+        var tag = el.tagName;
+        if (tag === 'VIDEO' || tag === 'AUDIO') __rk.mediaSourceWritten(el, removed);
+    }
     Element.prototype.setAttribute = function (name, value) {
         if (arguments.length < 2) {
             throw new TypeError("Failed to execute 'setAttribute' on 'Element': 2 arguments required.");
@@ -197,6 +203,7 @@
         if (c0 === 'o' || c0 === 's' || c0 === 'a' || c0 === 'O' || c0 === 'S' || c0 === 'A') {
             setData(this, 'setAttr', n, String(value), 'setAttribute');
             imageWritten(this, n);
+            sourceWritten(this, n);
         } else {
             putAttr(this, 'setAttr', n, String(value), 'setAttribute');
         }
@@ -206,6 +213,7 @@
         if (c0 === 'o' || c0 === 's' || c0 === 'a' || c0 === 'O' || c0 === 'S' || c0 === 'A') {
             setData(this, 'removeAttr', n, null, 'removeAttribute');
             imageWritten(this, n);
+            sourceWritten(this, n, true);
         } else {
             putAttr(this, 'removeAttr', n, null, 'removeAttribute');
         }
@@ -285,6 +293,7 @@
     var tlStr = String, tlSlice = uncurry(String.prototype.slice), tlCode = uncurry(String.prototype.charCodeAt);
     var tlTest = uncurry(RegExp.prototype.test), tlJoin = uncurry(Array.prototype.join), tlGet = Reflect.get;
     var tlCall = uncurry(Function.prototype.call), tlValues = uncurry(Array.prototype.values);
+    var tlKeys = uncurry(Array.prototype.keys), tlEntries = uncurry(Array.prototype.entries);
     var TL_SPACE = /[\t\n\f\r ]/, TL_INDEX = /^(0|[1-9][0-9]*)$/;
     function tlOf(list) {
         var st = mapGet(tlState, list);
@@ -429,7 +438,10 @@
     };
     // The iterator walks the cached token array itself. Safe only while that array is never
     // mutated after it is stored: every update builds a new array (tlWith/tlWithout/tlParse).
-    DOMTokenList.prototype[Symbol.iterator] = function () { return tlValues(tokens(tlOf(this))); };
+    DOMTokenList.prototype.values = function values() { return tlValues(tokens(tlOf(this))); };
+    DOMTokenList.prototype.keys = function keys() { return tlKeys(tokens(tlOf(this))); };
+    DOMTokenList.prototype.entries = function entries() { return tlEntries(tokens(tlOf(this))); };
+    DOMTokenList.prototype[Symbol.iterator] = DOMTokenList.prototype.values;
     var classLists = new WeakMap();
     getter(Element.prototype, 'classList', function () {
         slotOf(this);

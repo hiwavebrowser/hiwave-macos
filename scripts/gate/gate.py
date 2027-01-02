@@ -263,7 +263,7 @@ def cmd_bank(args, store):
         shutil.copy2(rp, dst / "rulings.toml")
         ctx.note("bank: %d ruling(s) from %s kept as rulings.toml" % (len(ruled), rp))
     for src, name in ((ctx.dir / "bins/parity-capture", "parity-capture"), (ctx.dir / "wpt.json", "wpt.json"),
-                      (ctx.dir / "bins/test262-runner", "test262-runner")):
+                      (ctx.dir / "bins/test262-runner", "test262-runner"), (ctx.dir / "board-head/board.json", "board.json")):
         if src.exists():
             shutil.copy2(src, dst / name)
     if (ctx.dir / "board-work").is_dir():
@@ -274,7 +274,7 @@ def cmd_bank(args, store):
     # A light batch makes no WPT / test262 / board outputs: carry the previous bank's forward (clones), and say so,
     # so the next full batch compares against the last full one.
     prev = store.bank(b.previous)
-    for name in ("wpt.json", "test262-runner", "board-work"):
+    for name in ("wpt.json", "test262-runner", "board-work", "board.json"):
         if not (dst / name).exists() and (prev / name).exists():
             subprocess.run(["cp", "-cR", str(prev / name), str(dst / name)], check=False)
             if not (dst / name).exists():

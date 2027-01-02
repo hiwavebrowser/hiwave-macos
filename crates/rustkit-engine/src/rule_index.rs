@@ -43,7 +43,7 @@ impl layout_ctx::LayoutCtx {
                 ix.main.file(key, g);
             }
             ix.keys.push(keys);
-            let members = SelectorMatcher.list_member_specificity(rule.selector.trim());
+            let members = SelectorMatcher.list_member_specificity(selector_syntax::trim(&rule.selector));
             // `selector_specificity` splits a list with the same
             // `split_top_level_commas` and takes its members' max, so a
             // list's specificity is the max of the members just computed.
@@ -54,14 +54,14 @@ impl layout_ctx::LayoutCtx {
             };
             ix.specificity.push(whole);
             ix.member_specificity.push(members);
-            let prepared = SelectorMatcher.prepared_selector(rule.selector.trim());
-            ix.reads.hover.note(rule.selector.trim(), ":hover", HOVER_MARK);
-            ix.reads.active.note(rule.selector.trim(), ":active", ACTIVE_MARK);
-            ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
-            ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
-            ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
+            let prepared = SelectorMatcher.prepared_selector(selector_syntax::trim(&rule.selector));
+            ix.reads.hover.note(selector_syntax::trim(&rule.selector), ":hover", HOVER_MARK);
+            ix.reads.active.note(selector_syntax::trim(&rule.selector), ":active", ACTIVE_MARK);
+            ix.reads.focus.note(selector_syntax::trim(&rule.selector), ":focus", FOCUS_MARK);
+            ix.reads.focus_within.note(selector_syntax::trim(&rule.selector), ":focus-within", FOCUS_WITHIN_MARK);
+            ix.reads.focus_visible.note(selector_syntax::trim(&rule.selector), ":focus-visible", FOCUS_VISIBLE_MARK);
             ix.reads.invalidation
-                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
+                .note_rule(selector_syntax::trim(&rule.selector), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
             if rule.selector.contains(":defined") {
                 ix.reads.invalidation.defined = true;
             }
@@ -191,6 +191,7 @@ impl layout_ctx::LayoutCtx {
         };
         Some(SheetsFingerprint {
             viewport,
+            scale: rustkit_css::device_scale::key(),
             inline: inline.to_vec(),
             external,
             adopted: adopted.to_vec(),
@@ -267,7 +268,7 @@ impl VarUsesPart {
     /// no URL, owner or position.
     pub(crate) fn key(inputs: &[(Option<&str>, &str)]) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = rustkit_layout::hashers::fingerprint_hasher();
         inputs.hash(&mut h);
         h.finish()
     }
@@ -300,7 +301,7 @@ impl VarUsesPart {
 #[derive(Default)]
 pub(crate) struct VarUsesParts {
     /// Each part with the build that last used it.
-    pub(crate) entries: HashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
+    pub(crate) entries: rustkit_layout::hashers::FxHashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
     pub(crate) inputs: usize,
     pub(crate) build: u64,
     /// The parts the last build merged, in order, and what the merge answered: the same parts
@@ -451,31 +452,28 @@ impl layout_ctx::LayoutCtx {
                     .all(|((selectors, paint), sheet)| same_rules(selectors, paint, sheet))
         };
         let reused = LAST_RULE_INDEX.with(|c| {
-            let mut last = c.borrow_mut();
-            let last = last.as_mut()?;
-            let identical = matches!(
-                (&fingerprint, &last.fingerprint),
-                (Some(now), Some(then)) if now.same_as(then)
-            );
-            if identical {
+            let mut cache = c.borrow_mut();
+            let promote = |cache: &mut Vec<LastRuleIndex>, pos: usize, fp: Option<Option<SheetsFingerprint>>| {
+                let mut hit = cache.remove(pos);
+                if let Some(fp) = fp { hit.fingerprint = fp; }
+                let ix = hit.index.clone();
+                cache.push(hit);
+                ix
+            };
+            if let Some(pos) = cache.iter().rposition(|e| matches!((&fingerprint, &e.fingerprint), (Some(a), Some(b)) if a.same_as(b))) {
                 rule_index_reuse_count(0);
-                return Some(last.index.clone());
+                return Some(promote(&mut cache, pos, None));
             }
-            if !same(&last.selectors, &last.paint) {
-                return None;
-            }
+            let pos = cache.iter().rposition(|e| same(&e.selectors, &e.paint))?;
             // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
             // which follows the declarations, keyframes and container preludes, not the
             // selectors (#1779 R2): the same selectors over other declarations build again.
             let uses = cached_sheets_var_uses(stylesheets);
-            if !Rc::ptr_eq(&uses, &last.index.reads.invalidation.var_uses)
-                && *uses != *last.index.reads.invalidation.var_uses
-            {
+            if !Rc::ptr_eq(&uses, &cache[pos].index.reads.invalidation.var_uses) && *uses != *cache[pos].index.reads.invalidation.var_uses {
                 return None;
             }
             rule_index_reuse_count(1);
-            last.fingerprint = fingerprint.clone();
-            Some(last.index.clone())
+            Some(promote(&mut cache, pos, Some(fingerprint.clone())))
         });
         if let Some(ix) = reused {
             return ix;
@@ -488,12 +486,9 @@ impl layout_ctx::LayoutCtx {
             .collect();
         let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_note).collect()).collect();
         LAST_RULE_INDEX.with(|c| {
-            *c.borrow_mut() = Some(LastRuleIndex {
-                selectors,
-                paint,
-                fingerprint,
-                index: index.clone(),
-            })
+            let mut cache = c.borrow_mut();
+            if cache.len() >= LAST_RULE_INDEX_CAP { cache.remove(0); }
+            cache.push(LastRuleIndex { selectors, paint, fingerprint, index: index.clone() });
         });
         index
     }
@@ -524,16 +519,17 @@ impl Engine {
     /// element: `KeyedElement::of` looks the element's `id` and `class` up
     /// once, instead of once per key of every candidate rule (11% of
     /// wikipedia's cascade went to those repeated attribute lookups).
+    #[inline]
     pub(crate) fn keys_may_match_keyed(keys: &[SubjectKey], element: &KeyedElement) -> bool {
         keys.iter().any(|k| {
-            k.id.as_deref().is_none_or(|id| element.id == Some(id))
-                && k.tag
-                    .as_deref()
-                    .is_none_or(|t| t.eq_ignore_ascii_case(element.tag_name))
+            k.tag
+                .as_deref()
+                .is_none_or(|t| t.eq_ignore_ascii_case(element.tag_name))
+                && k.id.as_deref().is_none_or(|id| element.id == Some(id))
                 && k.class.as_deref().is_none_or(|c| {
                     element
                         .class
-                        .is_some_and(|cl| cl.split_whitespace().any(|x| x == c))
+                        .is_some_and(|cl| cl.split_ascii_whitespace().any(|x| x == c))
                 })
                 && k.attr
                     .as_deref()
@@ -594,7 +590,7 @@ impl layout_ctx::LayoutCtx {
                 css_ident(&r[..end]).into_owned()
             });
             let mut key = SubjectKey {
-                tag: (!tag_part.is_empty()).then(|| tag_part.to_ascii_lowercase()),
+                tag: (!tag_part.is_empty()).then(|| css_ident(tag_part).to_ascii_lowercase()),
                 class,
                 ..Default::default()
             };
@@ -618,7 +614,7 @@ impl layout_ctx::LayoutCtx {
                             // the universal bucket).
                             for member in SelectorMatcher::split_top_level_commas(&arg) {
                                 if SelectorMatcher::selector_has_combinator(member) {
-                                    keys_for(engine, &SelectorMatcher.prepared_selector(member.trim()), out);
+                                    keys_for(engine, &SelectorMatcher.prepared_selector(selector_syntax::trim(member)), out);
                                 } else {
                                     keys_for_compound(engine, member, out);
                                 }
@@ -657,7 +653,7 @@ impl layout_ctx::LayoutCtx {
                 return k.clone();
             }
             let mut v = Vec::new();
-            keys_for(self, &SelectorMatcher.prepared_selector(selector.trim()), &mut v);
+            keys_for(self, &SelectorMatcher.prepared_selector(selector_syntax::trim(selector)), &mut v);
             let v = Rc::new(v);
             let mut cache = cache.borrow_mut();
             // Selectors are page-controlled; keep a runaway page from
@@ -725,16 +721,18 @@ pub(crate) struct RuleIndex {
     /// their base selector (`pseudo_base_selector`).
     pub(crate) before: RuleBuckets,
     pub(crate) after: RuleBuckets,
+    /// What [`scrollbar_rules`] found, once asked for.
+    pub(crate) scrollbar: std::cell::OnceCell<ScrollbarRules>,
 }
 
 /// Global rule indices filed by subject key. Each list is ascending.
 #[derive(Default)]
 pub(crate) struct RuleBuckets {
-    pub(crate) by_id: HashMap<String, Vec<u32>>,
-    pub(crate) by_class: HashMap<String, Vec<u32>>,
+    pub(crate) by_id: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
+    pub(crate) by_class: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
     /// Keyed by the attribute name an attribute-first subject requires.
-    pub(crate) by_attr: HashMap<String, Vec<u32>>,
-    pub(crate) by_tag: HashMap<String, Vec<u32>>,
+    pub(crate) by_attr: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
+    pub(crate) by_tag: rustkit_layout::hashers::SeededMap<String, Vec<u32>>,
     pub(crate) universal: Vec<u32>,
 }
 
@@ -939,7 +937,7 @@ pub(crate) fn pseudo_list_base(
     let mut specs: PseudoMemberSpecificity = Vec::new();
     let mut bare = false;
     for member in SelectorMatcher::split_top_level_commas(selector) {
-        let member = member.trim();
+        let member = selector_syntax::trim(member);
         if !member.ends_with(single_colon) {
             continue;
         }
@@ -968,6 +966,7 @@ impl RuleIndex {
             main: RuleBuckets::default(),
             before: RuleBuckets::default(),
             after: RuleBuckets::default(),
+            scrollbar: Default::default(),
         }
     }
 
@@ -1013,14 +1012,18 @@ impl RuleIndex {
 /// stylesheet slice it is installed for.
 pub(crate) type InstalledRuleIndex = ((usize, usize, usize), Rc<RuleIndex>);
 
+/// Small LRU of recently built `RuleIndex`es so a runner page and its active child
+/// iframe do not thrash a single-slot thread-local cache on alternating layout builds.
+const LAST_RULE_INDEX_CAP: usize = 4;
+
 thread_local! {
     /// The index for the layout build in progress on this thread; set and
     /// cleared by `RuleIndexScope`.
     pub(crate) static RULE_INDEX: std::cell::RefCell<Option<InstalledRuleIndex>> =
         const { std::cell::RefCell::new(None) };
-    /// The last index `shared_rule_index` built on this thread.
-    pub(crate) static LAST_RULE_INDEX: std::cell::RefCell<Option<LastRuleIndex>> =
-        const { std::cell::RefCell::new(None) };
+    /// The last few indexes `shared_rule_index` built on this thread (LRU, newest at back).
+    pub(crate) static LAST_RULE_INDEX: std::cell::RefCell<Vec<LastRuleIndex>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// The per-sheet indexes `rule_index_from_parts` merges.
     pub(crate) static RULE_INDEX_PARTS: std::cell::RefCell<RuleIndexParts> =
         std::cell::RefCell::new(RuleIndexParts::default());
@@ -1136,7 +1139,7 @@ impl RuleIndexPart {
     /// selectors, in order.
     pub(crate) fn key(sheet: &Stylesheet) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = rustkit_layout::hashers::fingerprint_hasher();
         sheet.rules.len().hash(&mut h);
         for rule in &sheet.rules {
             rule.selector.hash(&mut h);
@@ -1155,7 +1158,7 @@ impl RuleIndexPart {
 #[derive(Default)]
 pub(crate) struct RuleIndexParts {
     /// Each part with the build that last used it.
-    pub(crate) entries: HashMap<u64, Vec<(Rc<RuleIndexPart>, u64)>>,
+    pub(crate) entries: rustkit_layout::hashers::FxHashMap<u64, Vec<(Rc<RuleIndexPart>, u64)>>,
     pub(crate) rules: usize,
     pub(crate) build: u64,
 }
@@ -1211,6 +1214,8 @@ pub(crate) struct LastRuleIndex {
 #[derive(Clone)]
 pub(crate) struct SheetsFingerprint {
     pub(crate) viewport: Option<(f32, f32)>,
+    /// Page zoom, which `resolution` queries read.
+    pub(crate) scale: u32,
     pub(crate) inline: Vec<Rc<Stylesheet>>,
     /// `None` when the build has no external sheets.
     pub(crate) external: Option<Rc<Vec<Stylesheet>>>,
@@ -1273,6 +1278,7 @@ pub(crate) struct PreparedSheets {
     /// `None` when one cannot be told (`attr(var(--n))`).
     pub(crate) attr_reads: Rc<Option<Vec<String>>>,
     pub(crate) container_first_letter: bool,
+    pub(crate) scrollbar_rules: ScrollbarRules,
     /// The registered custom properties of these sheets (TRANS-F).
     pub(crate) registry: Option<Arc<rustkit_css::PropertyRegistry>>,
 }
@@ -1280,6 +1286,7 @@ pub(crate) struct PreparedSheets {
 impl SheetsFingerprint {
     pub(crate) fn same_as(&self, other: &SheetsFingerprint) -> bool {
         self.viewport == other.viewport
+            && self.scale == other.scale
             && self.inline.len() == other.inline.len()
             && self.inline.iter().zip(&other.inline).all(|(a, b)| Rc::ptr_eq(a, b))
             && match (&self.external, &other.external) {

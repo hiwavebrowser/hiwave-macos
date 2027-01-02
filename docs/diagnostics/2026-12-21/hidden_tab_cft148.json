@@ -1,0 +1,546 @@
+{
+ "chrome": "Google Chrome for Testing 148.0.7778.216",
+ "hide_s": 15,
+ "silent": {
+  "tone": null,
+  "order": [
+   [
+    5,
+    "focus:field:true"
+   ],
+   [
+    5,
+    "focusin:field:true"
+   ],
+   [
+    4338,
+    "blur:field:true"
+   ],
+   [
+    4338,
+    "focusout:field:true"
+   ],
+   [
+    4338,
+    "blur"
+   ],
+   [
+    4338,
+    "visibilitychange:hidden"
+   ],
+   [
+    19371,
+    "visibilitychange:visible"
+   ],
+   [
+    19371,
+    "focus"
+   ],
+   [
+    19371,
+    "focus:field:true"
+   ],
+   [
+    19371,
+    "focusin:field:true"
+   ]
+  ],
+  "hidden_ms": 15033,
+  "interval": {
+   "shown_before_per_s": [
+    100,
+    100
+   ],
+   "hidden_per_s": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "shown_after_per_s": [
+    101,
+    100
+   ],
+   "first_after_show_ms": 0
+  },
+  "chain": {
+   "shown_before_per_s": [
+    249,
+    249
+   ],
+   "hidden_per_s": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "shown_after_per_s": [
+    248,
+    248
+   ],
+   "first_after_show_ms": 0
+  },
+  "raf": {
+   "shown_before_per_s": [
+    60,
+    60
+   ],
+   "hidden_per_s": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shown_after_per_s": [
+    61,
+    60
+   ],
+   "first_after_show_ms": 0
+  },
+  "mc": {
+   "shown_before_per_s": [
+    276802,
+    263406
+   ],
+   "hidden_per_s": [
+    60703,
+    14478,
+    24,
+    361,
+    7043,
+    36853,
+    8954,
+    5574,
+    83894,
+    118036,
+    76994,
+    339,
+    54706,
+    68330,
+    96592
+   ],
+   "shown_after_per_s": [
+    269864,
+    262743
+   ]
+  },
+  "pm": {
+   "shown_before_per_s": [
+    276802,
+    263407
+   ],
+   "hidden_per_s": [
+    60703,
+    14478,
+    23,
+    361,
+    7043,
+    36853,
+    8954,
+    5574,
+    83895,
+    118036,
+    76993,
+    339,
+    54707,
+    68330,
+    96591
+   ],
+   "shown_after_per_s": [
+    269865,
+    262743
+   ]
+  }
+ },
+ "audible": {
+  "tone": "running",
+  "order": [
+   [
+    5,
+    "focus:field:true"
+   ],
+   [
+    5,
+    "focusin:field:true"
+   ],
+   [
+    4754,
+    "blur:field:true"
+   ],
+   [
+    4754,
+    "focusout:field:true"
+   ],
+   [
+    4755,
+    "blur"
+   ],
+   [
+    4755,
+    "visibilitychange:hidden"
+   ],
+   [
+    19768,
+    "visibilitychange:visible"
+   ],
+   [
+    19768,
+    "focus"
+   ],
+   [
+    19768,
+    "focus:field:true"
+   ],
+   [
+    19768,
+    "focusin:field:true"
+   ]
+  ],
+  "hidden_ms": 15012,
+  "interval": {
+   "shown_before_per_s": [
+    100,
+    100
+   ],
+   "hidden_per_s": [
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100,
+    100
+   ],
+   "shown_after_per_s": [
+    100,
+    100
+   ],
+   "first_after_show_ms": 8
+  },
+  "chain": {
+   "shown_before_per_s": [
+    250,
+    249
+   ],
+   "hidden_per_s": [
+    248,
+    249,
+    248,
+    249,
+    248,
+    249,
+    249,
+    249,
+    249,
+    249,
+    248,
+    249,
+    249,
+    249,
+    249
+   ],
+   "shown_after_per_s": [
+    248,
+    249
+   ],
+   "first_after_show_ms": 3
+  },
+  "raf": {
+   "shown_before_per_s": [
+    60,
+    60
+   ],
+   "hidden_per_s": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shown_after_per_s": [
+    61,
+    60
+   ],
+   "first_after_show_ms": 1
+  },
+  "mc": {
+   "shown_before_per_s": [
+    273299,
+    271447
+   ],
+   "hidden_per_s": [
+    285488,
+    286580,
+    280172,
+    279130,
+    279839,
+    284048,
+    285877,
+    284479,
+    285146,
+    283340,
+    283473,
+    282921,
+    284508,
+    281096,
+    280462
+   ],
+   "shown_after_per_s": [
+    266704,
+    262057
+   ]
+  },
+  "pm": {
+   "shown_before_per_s": [
+    273299,
+    271447
+   ],
+   "hidden_per_s": [
+    285488,
+    286581,
+    280172,
+    279129,
+    279840,
+    284048,
+    285876,
+    284479,
+    285146,
+    283341,
+    283473,
+    282920,
+    284509,
+    281096,
+    280462
+   ],
+   "shown_after_per_s": [
+    266704,
+    262056
+   ]
+  }
+ },
+ "covered": {
+  "tone": null,
+  "order": [
+   [
+    5,
+    "focus:field:true"
+   ],
+   [
+    5,
+    "focusin:field:true"
+   ],
+   [
+    4867,
+    "blur:field:true"
+   ],
+   [
+    4867,
+    "focusout:field:true"
+   ],
+   [
+    4867,
+    "blur"
+   ],
+   [
+    6289,
+    "visibilitychange:hidden"
+   ],
+   [
+    19616,
+    "visibilitychange:visible"
+   ],
+   [
+    19672,
+    "focus"
+   ],
+   [
+    19672,
+    "focus:field:true"
+   ],
+   [
+    19672,
+    "focusin:field:true"
+   ]
+  ],
+  "hidden_ms": 13327,
+  "interval": {
+   "shown_before_per_s": [
+    100,
+    100
+   ],
+   "hidden_per_s": [
+    1,
+    0,
+    2,
+    0,
+    2,
+    1,
+    1,
+    1,
+    1,
+    3,
+    2,
+    2,
+    2
+   ],
+   "shown_after_per_s": [
+    101,
+    100
+   ],
+   "first_after_show_ms": 0
+  },
+  "chain": {
+   "shown_before_per_s": [
+    249,
+    249
+   ],
+   "hidden_per_s": [
+    1,
+    0,
+    2,
+    0,
+    2,
+    1,
+    1,
+    1,
+    1,
+    3,
+    2,
+    1,
+    2
+   ],
+   "shown_after_per_s": [
+    248,
+    249
+   ],
+   "first_after_show_ms": 0
+  },
+  "raf": {
+   "shown_before_per_s": [
+    60,
+    60
+   ],
+   "hidden_per_s": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "shown_after_per_s": [
+    61,
+    60
+   ],
+   "first_after_show_ms": 0
+  },
+  "mc": {
+   "shown_before_per_s": [
+    281638,
+    279722
+   ],
+   "hidden_per_s": [
+    1365,
+    688,
+    282,
+    401,
+    98437,
+    109095,
+    94428,
+    123588,
+    109932,
+    902,
+    3245,
+    43936,
+    101360
+   ],
+   "shown_after_per_s": [
+    278081,
+    253734
+   ]
+  },
+  "pm": {
+   "shown_before_per_s": [
+    281638,
+    279722
+   ],
+   "hidden_per_s": [
+    1364,
+    688,
+    282,
+    402,
+    98437,
+    109095,
+    94427,
+    123589,
+    109932,
+    902,
+    3245,
+    43936,
+    101359
+   ],
+   "shown_after_per_s": [
+    278081,
+    253734
+   ]
+  }
+ }
+}

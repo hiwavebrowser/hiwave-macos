@@ -11,6 +11,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const { chromium } = require(resolve(here, "../parity_oracle/node_modules/playwright-core"));
 
+const { replayLaunch } = await import(resolve(here, "../parity_oracle/stay_offline.mjs"));
+
 const probeSource = readFileSync(resolve(here, "probe.js"), "utf8");
 
 export function maxProfileDepth(profile) {
@@ -495,7 +497,7 @@ async function main() {
     console.error("usage: chrome_trace.mjs --replay http://127.0.0.1:PORT --url https://example.test/ --out trace.json");
     process.exit(2);
   }
-  const browser = await chromium.launch({
+  const offline = replayLaunch({
     executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome-stable",
     headless: true,
     proxy: { server: replay },
@@ -506,6 +508,7 @@ async function main() {
       "--disable-gpu",
     ],
   });
+  const browser = await chromium.launch(offline.launch);
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
   await page.addInitScript({ content: probeSource });
@@ -622,6 +625,7 @@ async function main() {
     }
   }
   await browser.close();
+  offline.finish();
   const trace = {
     browser: "chrome",
     url,

@@ -303,19 +303,18 @@ fn a_spare_taken_after_the_parent_navigated_is_never_used() {
     );
 }
 
-/// Guard: only a frame's document gets open/write/close. A page's own
-/// document keeps what it had before this row, with frames on and off: no
-/// `open`, nothing on Document.prototype (its `write` is the legacy stub,
-/// untouched). Real sites feature-detect these. A first draft put them on
-/// Document.prototype; this test fails against it.
+/// A page's own document has open/write/close on `Document.prototype`, as in
+/// Chrome, and not what a frame's document gets; with frames on and off.
+/// What they do is in document_write_tests.
 #[test]
-fn the_pages_own_document_gains_no_open_or_write() {
+fn the_pages_own_document_has_open_and_write_on_the_prototype() {
     for on in [false, true] {
         let mut page = Page::load(on, "<!doctype html><body></body>");
         assert_eq!(
             page.js("[typeof document.open, typeof document.close, typeof Document.prototype.open, \
-                     typeof Document.prototype.write, typeof Document.prototype.close].join('|')"),
-            r#"String("undefined|undefined|undefined|undefined|undefined")"#,
+                     typeof Document.prototype.write, typeof Document.prototype.close, \
+                     Object.keys(document).includes('write')].join('|')"),
+            r#"String("function|function|function|function|function|false")"#,
             "nested_contexts = {on}"
         );
     }
@@ -386,8 +385,7 @@ fn a_sandboxed_frame_gets_no_frames_of_its_own() {
     assert_eq!(page.js("String(document.querySelector('iframe').contentWindow)"), r#"String("null")"#);
 }
 
-/// The switch (`HIWAVE_FRAME_SPARES=0`, the cost gate's spares-off arm and a
-/// way back): with spares off, a frame inserted by script has no window and
+/// With `EngineConfig::frame_spares` off, a frame inserted by script has no window and
 /// no document inside the insertion (frames on: the getters answer the
 /// attached window's, and there is none yet) and gets them at the next
 /// drain, exactly as before phase 2b.
@@ -566,6 +564,23 @@ fn a_written_scripts_error_is_reported_inside_write() {
     );
 }
 
+/// A written script is the document's own: what its functions throw later is told to the window, and they are in the
+/// stack of a page's function that they call (Chrome 148.0.7778.216, recorded 2026-12-31).
+#[test]
+fn a_written_script_is_the_page_s_code() {
+    let mut page = Page::load(true, WITH_MAGIC);
+    page.js(&format!(
+        "{NESTED_FRAME} top.made = function made() {{ return new Error('m').stack.split('\\n').slice(2, 4).map(function (l) {{ return l.trim(); }}).join(); }}; \
+         md.open(); md.write('<script>window.errs = []; addEventListener(\"error\", function (e) {{ errs.push(e.message + \"/\" + e.error); }}); \
+             addEventListener(\"unhandledrejection\", function (e) {{ errs.push(\"rejected \" + e.reason); }});</script>' + \
+           '<script>function w() {{ return top.made(); }}\\nerrs.push(w()); setTimeout(function () {{ throw new Error(\"late\"); }}, 0); Promise.reject(\"no\");</script>'); \
+         md.close(); 0"
+    ));
+    page.turns("false", 6);
+    assert_eq!(page.js("mw.errs[0]"), r#"String("at w (<anonymous>:1:27),at <anonymous>:2:11")"#);
+    assert_eq!(page.js("mw.errs.slice(1).sort().join('|')"), r#"String("Uncaught Error: late/Error: late|rejected no")"#);
+}
+
 /// Nit 2: markup a written script writes goes in where the parser is, before
 /// the rest of the outer chunk (Chrome: `<i>` then `<b>`).
 #[test]
@@ -599,6 +614,22 @@ fn write_on_a_removed_frames_document_runs_no_script() {
         )),
         r#"String("0")"#
     );
+}
+
+/// Written markup with tags left open is read with counted work: the matcher's polls, one for every few thousand steps
+/// (of the whole process, so the bound leaves room for the tests beside this one).
+#[test]
+fn written_markup_with_open_tags_is_read_with_counted_work() {
+    for tag in ["<", "<!doctype", "<body ", "<script>"] {
+        let mut page = Page::load(true, WITH_MAGIC);
+        let before = rustkit_js::regexp_polls();
+        assert_eq!(
+            page.js(&format!("{NESTED_FRAME} md.open(); md.write('<b id=b></b>' + '{tag}'.repeat(60000 / {})); md.close(); String(md.getElementById('b') !== null)", tag.len())),
+            r#"String("true")"#
+        );
+        let polls = rustkit_js::regexp_polls() - before;
+        assert!(polls < 20_000, "{tag}: {polls}");
+    }
 }
 
 /// Nit 5: a request the engine refuses (its bound of 256 parked requests is

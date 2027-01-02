@@ -44,7 +44,7 @@ pub(crate) fn attach(bindings: &DomBindings, inspector: &Arc<Inspector>, view: u
     bindings.set_console_handler(Box::new(move |level, message, at, stack| {
         crate::console_log::console_message(view, level, message, at);
         if let Some(page) = &page {
-            let at = at.map(|at| (at.path.as_str(), at.line, method_column(level, at.column)));
+            let at = at.map(|at| (at.path.as_str(), at.line, at.column));
             crate::console_file::console(page, level, message, at);
         }
         if !shapes {
@@ -77,18 +77,6 @@ pub(crate) fn attach(bindings: &DomBindings, inspector: &Arc<Inspector>, view: u
     bindings.capture_script_sources(crate::console_log::enabled());
 }
 
-/// Boa places a console call at its `(`; a browser places it at the
-/// method's name (`console.log(` is `log`), which is the name's length
-/// before.
-fn method_column(level: rustkit_js::LogLevel, column: u32) -> u32 {
-    let method_len = match level {
-        rustkit_js::LogLevel::Log => 3,
-        rustkit_js::LogLevel::Info | rustkit_js::LogLevel::Warn => 4,
-        rustkit_js::LogLevel::Error | rustkit_js::LogLevel::Debug => 5,
-    };
-    if column > method_len { column - method_len } else { column }
-}
-
 /// `stacks` with every function name dropped: frames keep their place.
 fn nameless(stacks: &rustkit_js::ConsoleStacks) -> rustkit_js::ConsoleStacks {
     let strip = |frames: &[rustkit_js::ScriptFrame]| {
@@ -109,7 +97,7 @@ fn console_record(
     if !sink.is_active() {
         return;
     }
-    let location = at.and_then(|at| sink.frame_location(&at.path, at.line, method_column(level, at.column)));
+    let location = at.and_then(|at| sink.frame_location(&at.path, at.line, at.column));
     let level = match level {
         rustkit_js::LogLevel::Log => ConsoleLevel::Log,
         rustkit_js::LogLevel::Info => ConsoleLevel::Info,
@@ -118,6 +106,15 @@ fn console_record(
         rustkit_js::LogLevel::Debug => ConsoleLevel::Debug,
     };
     sink.console_with_stacks(level, message, location, stacks);
+}
+
+/// An error of the engine's own on the page's console, where a `console.error` of the page's goes. The page's script is
+/// not asked, so one that replaced `console.error` changes nothing.
+pub(crate) fn console_error(bindings: &DomBindings, inspector: &Inspector, message: &str) {
+    let (view, level) = (inspector.view_id(), rustkit_js::LogLevel::Error);
+    crate::console_log::console_message(view, level, message, None);
+    crate::console_file::console(&crate::console_file::Page::new(view, &bindings.location().href), level, message, None);
+    inspector.console(ConsoleLevel::Error, message, None);
 }
 
 /// Push `record` onto a script log. A page exception in it reaches the
@@ -132,39 +129,25 @@ fn console_record(
 /// bare `while (true) {}` reaches the limit long before the budget, and
 /// until H19 nothing in the log said why it ended.
 pub(crate) fn log_script(log: &mut Vec<ScriptRecord>, inspector: &Inspector, record: ScriptRecord) {
-    match &record.outcome {
-        ScriptOutcome::EngineFailed(failure) => engine_error(inspector, failure, &record.source),
-        ScriptOutcome::Threw(message) if is_loop_limit(message) => {
-            tracing::warn!(
-                source = %record.source,
-                elapsed_ms = record.elapsed_ms,
-                "Script stopped at the loop-iteration limit"
-            );
-            // A forced end: inside a load it is the load's one stop (#1612 R1).
-            crate::note_load_forced_end();
-        }
-        ScriptOutcome::Threw(message) if is_recursion_limit(message) || is_job_cap(message) => crate::note_load_forced_end(),
-        _ => {}
+    if let ScriptOutcome::EngineFailed(failure) = &record.outcome {
+        engine_error(inspector, failure, &record.source);
+    }
+    let limit = match &record.outcome {
+        ScriptOutcome::Threw(message) => rustkit_js::engine_limit(message),
+        _ => None,
+    };
+    if limit == Some(rustkit_js::EngineLimit::Loop) {
+        tracing::warn!(
+            source = %record.source,
+            elapsed_ms = record.elapsed_ms,
+            "Script stopped at the loop-iteration limit"
+        );
+    }
+    // The page did not end it, the engine did: inside a load it is the load's one stop (#1612 R1, #2410).
+    if limit.is_some() {
+        crate::note_load_forced_end();
     }
     log.push(record);
-}
-
-/// The error Boa raises at the loop-iteration limit, as the script log
-/// holds it.
-fn is_loop_limit(message: &str) -> bool {
-    message.contains("RuntimeLimitError: reached the maximum number of iteration loops")
-}
-
-/// The error Boa raises at the host re-entry (recursion) limit, which the
-/// page cannot catch, as the script log holds it.
-fn is_recursion_limit(message: &str) -> bool {
-    message.contains("RuntimeLimitError: reached the maximum number of recursive calls")
-}
-
-/// The error the microtask job cap raises when it ends a drain (`rustkit-js` executor): a forced end
-/// as the limits above are, since the page did not stop the drain, the engine did (#2410 nit 2).
-fn is_job_cap(message: &str) -> bool {
-    message.contains("Job queue iteration limit (") || message.contains("Job queue total job limit (")
 }
 
 /// The engine's own `failure` as a `script_error` with a fixed message.

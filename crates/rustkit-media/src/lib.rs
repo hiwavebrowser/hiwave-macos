@@ -26,6 +26,8 @@
 //!            └── VideoDecoder (TODO)
 //! ```
 
+/// Packets by the buffer, and taking queued sound back.
+pub mod audio_queue;
 /// AAC output under the media clock for MediaSource (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod audio_sync;
@@ -40,6 +42,10 @@ pub mod fmp4;
 pub mod host;
 /// MediaSource's coded-frame state machine (MEDIA-AVF Milestone 2).
 pub mod mse;
+/// Silence from the window's thread while the page's is busy.
+pub mod page_sound;
+/// Which picture of a MediaSource video is shown when, and what to decode for it.
+pub mod pictures;
 /// VideoToolbox decode of MediaSource's coded video frames (MEDIA-AVF Milestone 2, §4.2).
 #[cfg(target_os = "macos")]
 pub mod vt;
@@ -61,6 +67,8 @@ pub mod avf {
         pub fn new() -> Arc<MediaSource> {
             Arc::new(MediaSource)
         }
+        /// Never called back: without a player nothing asks for bytes.
+        pub fn set_on_want(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
         pub fn set_info(&self, _content_type: Option<String>, _total: u64) {}
         pub fn add(&self, _start: u64, _bytes: bytes::Bytes) {}
         pub fn fail(&self) {}
@@ -877,6 +885,7 @@ mod tests {
     #[test]
     fn the_avf_source_has_what_the_engine_calls_on_every_platform() {
         let source = avf::MediaSource::new();
+        source.set_on_want(std::sync::Arc::new(|| {}));
         source.set_info(None, 0);
         source.add(0, bytes::Bytes::new());
         source.evict_to(0);

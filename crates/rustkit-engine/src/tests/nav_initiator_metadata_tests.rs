@@ -27,7 +27,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 const BLOCK: &str = "display:block;width:400px;height:300px;margin:0";
 

@@ -9,54 +9,10 @@
 //! `tools/parity_oracle/css_transitions_log.mjs`.
 
 use super::*;
-use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
-
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
-}
+use crate::animation_test_support::{load, pump, read};
 
 fn run(engine: &mut Engine, view: EngineViewId, script: &str) {
     engine.execute_script(view, script).unwrap();
-}
-
-/// Live turns of `step` ms until `total` ms have passed (the window loop).
-fn pump(engine: &mut Engine, view: EngineViewId, total: u64, step: u64) {
-    let rt = rt();
-    let mut t = 0;
-    while t < total {
-        rt.block_on(engine.pump_live(view, step));
-        t += step;
-    }
 }
 
 fn computed(engine: &mut Engine, view: EngineViewId, prop: &str) -> String {
@@ -537,4 +493,21 @@ fn a_hover_restyle_elsewhere_keeps_the_before_change_values() {
         log(&mut engine, view),
         "run:opacity,start:opacity,end:opacity"
     );
+}
+
+/// `transition: none`, a change, the transition named again: the change jumps, because the style
+/// before the last one has the value already (Chrome 148: opacity 0 at once, no event). The way
+/// a page moves a box without animating it.
+#[test]
+fn a_change_made_while_the_transition_is_off_does_not_run_when_it_is_back() {
+    let (mut engine, view, _server) = load(PAGE);
+    run(&mut engine, view, "h.style.transition='none'");
+    assert_eq!(opacity(&mut engine, view), 0.0);
+    run(&mut engine, view, "h.style.opacity='1'");
+    assert_eq!(opacity(&mut engine, view), 1.0);
+    run(&mut engine, view, "h.style.transition=''");
+    assert_eq!(opacity(&mut engine, view), 1.0, "the change was made without a transition");
+    pump(&mut engine, view, 48, 16);
+    assert_eq!(opacity(&mut engine, view), 1.0);
+    assert_eq!(log(&mut engine, view), "");
 }

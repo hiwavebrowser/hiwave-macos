@@ -241,11 +241,18 @@
             if (s.state !== LOADING && s.state !== DONE) return '';
             return s.bytes ? text(s) : '';
         }
-        if (s.state !== DONE || !s.bytes) return null;
+        if (s.state !== DONE || (!s.bytes && !(s.cache && s.cache.value !== undefined))) return null;
         if (s.cache && s.cache.value !== undefined) return s.cache.value;
         var v;
         if (t === 'json') { try { v = JSON.parse(text(s)); } catch (_) { v = null; } }
-        else if (t === 'arraybuffer') { v = s.bytes.buffer.slice(s.bytes.byteOffset, s.bytes.byteOffset + s.bytes.byteLength); }
+        else if (t === 'arraybuffer') {
+            if (s.bytes.byteOffset === 0 && s.bytes.byteLength === s.bytes.buffer.byteLength) {
+                v = s.bytes.buffer;
+                s.bytes = null;
+            } else {
+                v = s.bytes.buffer.slice(s.bytes.byteOffset, s.bytes.byteOffset + s.bytes.byteLength);
+            }
+        }
         else if (t === 'blob') { v = new g.Blob([s.bytes], { type: s.mime || headerValue(s, 'content-type') || '' }); }
         else { return responseDocument(s); }
         (s.cache = s.cache || {}).value = v;
@@ -293,7 +300,11 @@
         if (s.state !== OPENED || s.sendFlag) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
         }
-        name = String(name); value = String(value).replace(/^[ \t]+|[ \t]+$/g, '');
+        name = String(name); value = String(value);
+        var from = 0, to = value.length;
+        while (from < to && (value[from] === ' ' || value[from] === '\t')) from++;
+        while (to > from && (value[to - 1] === ' ' || value[to - 1] === '\t')) to--;
+        value = value.slice(from, to);
         if (!TOKEN.test(name) || /[\r\n\0]/.test(value)) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + name + "' is not a valid HTTP header field name.", 'SyntaxError');
         }

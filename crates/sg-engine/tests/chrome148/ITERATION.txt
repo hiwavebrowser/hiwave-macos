@@ -1,0 +1,196 @@
+==== sg-case 9a3a78963a6085f8
+1 false 2 false undefined true undefined true value,done
+# ok
+==== sg-case fea7ceb3b34aec7c
+true values 0 keys 0 entries 0
+# ok
+==== sg-case 48a92abd96974bc5
+function true false true
+length constructor at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString
+# ok
+==== sg-case bfd2bc804d23d2e9
+0 1 true
+true 2 0 a 1,b true
+# ok
+==== sg-case 66f3134dd73e39ed
+next Array Iterator [object Array Iterator] function next 0 true [Symbol.iterator] 0
+# ok
+==== sg-case 7ba4888126f2515c
+true 5 1 true
+# ok
+==== sg-case 8325c6aad0979684
+true false true
+Array Iterator false false true
+# ok
+==== sg-case e4dd00e9d2f6de83
+1
+changed 3 4 true
+true undefined
+# ok
+==== sg-case 7651b79e167ed84d
+1||3 3
+3
+0 1
+1 undefined
+2 3
+# ok
+==== sg-case 3e5b30fa13df5a05
+true
+true
+x y true
+true
+# ok
+==== sg-case 5f5c967549f25b61
+1,3 3
+4 5
+6
+# ok
+==== sg-case 02f35bc38c9ffa7b
+1:10 2:10 
+# ok
+==== sg-case cf3e3e78ce7edd6f
+6 0
+a,b
+# ok
+==== sg-case bb21176d3b289790
+2
+7,8,9
+k0,k1 2
+# ok
+==== sg-case 634c869b7cc02b36
+iter next v0 next v1 next
+# ok
+==== sg-case 34b9352b11ac7c7d
+return
+return,return
+boom return,return,return
+return,return,return
+# ok
+==== sg-case 7224ff04d05347b3
+break: from return
+throw: from body
+2
+# ok
+==== sg-case fb428f961c458f81
+true
+true body wins
+# ok
+==== sg-case f861cfd7da65b51e
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+# ok
+==== sg-case da530b44165a264f
+get next done value body done value body
+# ok
+==== sg-case dd3d380b830a8e62
+1,2,3
+ok
+# ok
+==== sg-case 31ac8032f617239a
+3 1
+6 4
+# ok
+==== sg-case 84ba67e34e39043a
+2:1,2 4:0,1,2,3 4:1,2,1,2 0: 1:1
+1,2,9,1,2 0 3 true 0,0,1
+# ok
+==== sg-case 5215fc5d3fb0d89f
+1 2 3
+2 1
+9 -Infinity
+# ok
+==== sg-case 8a2743c97dbe5bec
+1,2 nnn
+4
+true
+true
+true
+# ok
+==== sg-case 530121c89416e6a4
+1 spread iter 2
+300 300 600
+# ok
+==== sg-case 1cd091c78f3a4a6d
+1,2 3 0
+1||0|true 1|2|1|true 1|2,3|2|true 1 2
+# ok
+==== sg-case 867d62967eab2ac1
+called
+# ok
+==== sg-case 36d77fe8e842d048
+true
+# ok
+==== sg-case eed69f8cc35c68d9
+function 7 8 true true true values
+# ok
+==== sg-case 28396befa8935e00
+7,z,a,b later 2 3 seven false get b
+undefined 2 true true true
+# ok
+==== sg-case fde561cabb8bec86
+0,1 8 9 undefined
+# ok
+==== sg-case 640c6ceaaca62319
+true true 1 2
+own false
+# ok
+==== sg-case e4ed38b645a3f490
+v true false false
+# ok
+==== sg-case e2be88a979ad72ef
+stop a,b undefined
+# ok
+==== sg-case 2df613023ede060e
+true true true false
+# ok
+==== sg-case 7a58f8cda60c2863
+1 2
+1 dflt 4,5 true
+1 undefined
+1 2
+1 2 3
+9
+# ok
+==== sg-case faf5acecdd23f175
+1 2
+2 1
+1 2 3,4
+3 5 6
+10 10
+1 2
+# ok
+==== sg-case 6891ab089d44aec5
+0 next,return
+0 undefined next,next
+0,1 next,next,next
+return
+next,next,return
+# ok
+==== sg-case 745c765a7cad3389
+dflt return
+true
+true
+true return,return
+# ok
+==== sg-case 1c97084dc4928f63
+1,2,3,4,2 7,8,9,0,0 0
+3
+true
+1 2
+3 4
+0 a,b
+# ok
+==== sg-case 59b3e3f0444580a7
+1 2
+0,1,2
+0,1,2,2,1
+1 2
+# ok

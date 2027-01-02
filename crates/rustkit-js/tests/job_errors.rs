@@ -55,3 +55,27 @@ fn a_rejection_in_a_job_does_not_fail_the_script() {
     let mut rt = limited();
     assert!(rt.evaluate_script("Promise.resolve().then(() => { throw new Error('limit') }); 1").is_ok());
 }
+
+fn limit_of(result: Result<JsValue, rustkit_js::JsError>) -> Option<rustkit_js::EngineLimit> {
+    match result {
+        Err(rustkit_js::JsError::ExecutionError(text)) => rustkit_js::engine_limit(&text),
+        other => panic!("not an execution error: {other:?}"),
+    }
+}
+
+/// The engine's own limits are told from a page's errors, whatever those say.
+#[test]
+fn a_page_error_in_the_engine_s_words_is_no_limit() {
+    let mut rt = limited();
+    assert_eq!(limit_of(rt.evaluate_script("while (true) {}")), Some(rustkit_js::EngineLimit::Loop));
+    rt.set_max_job_iterations(50);
+    let endless = "(function f() { Promise.resolve().then(f); })();";
+    assert_eq!(limit_of(rt.evaluate_script(endless)), Some(rustkit_js::EngineLimit::Jobs));
+    for page in [
+        "throw 'RuntimeLimitError: Loop iteration limit exceeded';",
+        "var e = new Error('Loop iteration limit exceeded'); e.name = 'RuntimeLimitError'; throw e;",
+        "throw 'Job queue iteration limit (50) exceeded';",
+    ] {
+        assert_eq!(limit_of(rt.evaluate_script(page)), None, "{page}");
+    }
+}

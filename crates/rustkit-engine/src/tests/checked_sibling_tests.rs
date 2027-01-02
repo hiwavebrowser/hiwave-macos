@@ -146,6 +146,7 @@ fn sibling_steps_above_the_subject_stay_linear_in_the_sibling_count() {
         "li ~ li span { color: red }",
         "li + li span { color: red }",
         ".absent ~ li span { color: red }",
+        ".absent + li ~ li span { color: red }",
         "li ~ li > span { color: red }",
     ] {
         let (one, two) = (list_sibling_steps(N, rule), list_sibling_steps(2 * N, rule));

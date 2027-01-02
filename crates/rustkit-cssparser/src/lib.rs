@@ -8,6 +8,9 @@
 
 use thiserror::Error;
 
+mod property_alias;
+pub use property_alias::{alias_value, canonical_property, RENAMED_ALIASES, WEBKIT_ALIASES};
+
 /// Errors that can occur while parsing CSS.
 #[derive(Error, Debug, Clone)]
 pub enum ParseError {
@@ -25,6 +28,8 @@ const BLOCK_MAX_NESTING: u32 = 100;
 
 thread_local! {
     static BLOCK_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The bytes of nested selectors the sheet being parsed has expanded so far ([`MAX_NESTED_SHEET_BYTES`]).
+    static NESTED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// One level of [`parse_stylesheet`]; `None` past [`BLOCK_MAX_NESTING`]. Dropping it leaves the
@@ -37,6 +42,10 @@ impl BlockDepth {
             if d.get() >= BLOCK_MAX_NESTING {
                 None
             } else {
+                if d.get() == 0 {
+                    // A new sheet: its total starts at nothing.
+                    NESTED_BYTES.with(|n| n.set(0));
+                }
                 d.set(d.get() + 1);
                 Some(BlockDepth)
             }
@@ -430,7 +439,8 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
     if prop.starts_with("--") {
         return prop.len() > 2;
     }
-    let prop = prop.to_ascii_lowercase();
+    let value = alias_value(prop, &value).into_owned();
+    let prop = canonical_property(prop).into_owned();
     let ident = prop
         .trim_start_matches('-')
         .chars()
@@ -874,6 +884,15 @@ pub fn parse_stylesheet(css: &str) -> Result<StylesheetAst, ParseError> {
                     _ => continue,
                 }
             } else {
+                // A nested rule that names its parent more than once grows at each level; past the bound for one
+                // selector or for the sheet the rule and what is nested in it are left out, so a small sheet
+                // cannot cost an unbounded one. The length is known before any of the text is built.
+                let len = nested_selector_len(&parent, prelude);
+                let total = NESTED_BYTES.with(|n| n.get()).saturating_add(len);
+                if len > MAX_NESTED_SELECTOR_BYTES || total > MAX_NESTED_SHEET_BYTES {
+                    continue;
+                }
+                NESTED_BYTES.with(|n| n.set(total));
                 let selector = nest_selector(&parent, prelude);
                 (format!("{selector}{{{body}}}"), None, None, None)
             };
@@ -1023,6 +1042,14 @@ fn split_selector_list(list: &str) -> Vec<&str> {
 /// `:is(...)` instead of being expanded (see `nest_selector`).
 const MAX_NESTED_EXPANSION: usize = 64;
 
+/// The longest selector a nested rule may expand to, in bytes. `&` is replaced by the parent's selector text, so
+/// `&&` nested n deep is the parent 2^n times over.
+const MAX_NESTED_SELECTOR_BYTES: usize = 64 * 1024;
+
+/// The most bytes of nested selectors one sheet may expand to: many rules each under
+/// [`MAX_NESTED_SELECTOR_BYTES`] are bounded together.
+const MAX_NESTED_SHEET_BYTES: usize = 4 * 1024 * 1024;
+
 /// The selector a nested style rule matches (CSS Nesting 1 §3): `&` stands
 /// for the parent's selector list, and a nested selector without `&` is
 /// relative to it (`.c` is `& .c`, `> .c` is `& > .c`).
@@ -1049,6 +1076,34 @@ fn nest_selector(parent: &str, nested: &str) -> String {
         .flat_map(|sel| parents.iter().map(move |amp| substitute_nesting(sel, amp)))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// The length in bytes of what [`nest_selector`] would build, without building it; `usize::MAX` when it does not
+/// fit a `usize`.
+fn nested_selector_len(parent: &str, nested: &str) -> usize {
+    let parents = split_selector_list(parent);
+    let nested = split_selector_list(nested);
+    let joined = |lens: &[usize]| {
+        lens.iter().fold(0usize, |sum, l| sum.saturating_add(*l)).saturating_add(2 * lens.len().saturating_sub(1))
+    };
+    let amps: Vec<usize> = if parents.len() * nested.len() <= MAX_NESTED_EXPANSION {
+        parents.iter().map(|p| p.len()).collect()
+    } else {
+        // `:is(` the parents `)`
+        vec![joined(&parents.iter().map(|p| p.len()).collect::<Vec<_>>()).saturating_add(5)]
+    };
+    let mut lens = Vec::with_capacity(nested.len() * amps.len());
+    for sel in &nested {
+        let count = nesting_selectors(sel);
+        for amp in &amps {
+            lens.push(if count == 0 {
+                amp.saturating_add(1).saturating_add(sel.len())
+            } else {
+                (sel.len() - count).saturating_add(count.saturating_mul(*amp))
+            });
+        }
+    }
+    joined(&lens)
 }
 
 /// `sel` with `amp` in place of each `&`, or `amp sel` when it has none.
@@ -1084,6 +1139,12 @@ fn substitute_nesting(sel: &str, amp: &str) -> String {
 
 /// Whether a selector contains `&` outside strings and escapes.
 fn has_nesting_selector(sel: &str) -> bool {
+    nesting_selectors(sel) != 0
+}
+
+/// How many `&` `sel` holds outside strings and escapes: the ones [`substitute_nesting`] replaces.
+fn nesting_selectors(sel: &str) -> usize {
+    let mut count = 0;
     let mut quote = None::<char>;
     let mut chars = sel.chars();
     while let Some(c) = chars.next() {
@@ -1094,11 +1155,11 @@ fn has_nesting_selector(sel: &str) -> bool {
             _ if quote == Some(c) => quote = None,
             _ if quote.is_some() => {}
             '"' | '\'' => quote = Some(c),
-            '&' => return true,
+            '&' => count += 1,
             _ => {}
         }
     }
-    false
+    count
 }
 
 fn flush_decl(
@@ -1121,8 +1182,8 @@ fn flush_decl(
 
     let (value, important) = strip_important(value_raw);
     decls.push(DeclarationAst {
-        property: property.to_string(),
-        value: value.to_string(),
+        property: canonical_property(property).into_owned(),
+        value: alias_value(property, value).into_owned(),
         important,
     });
 
@@ -1286,6 +1347,18 @@ fn strip_important(value: &str) -> (&str, bool) {
 
 #[cfg(test)]
 mod tests {
+    /// The length computed ahead is the length of the text that is then built.
+    #[test]
+    fn nested_selector_len_is_the_length_of_the_nested_selector() {
+        let many = (0..70).map(|i| format!(".p{i}")).collect::<Vec<_>>().join(", ");
+        for parent in [".a", ".a, .b", "a[title=\"&, x\"], .b", many.as_str(), ".é > .b"] {
+            for nested in ["&", "&&", ".c", "> .c, & + &", "&:hover, .d &", "[x='&'] &", "\\& &", "&.é"] {
+                let built = super::nest_selector(parent, nested);
+                assert_eq!(super::nested_selector_len(parent, nested), built.len(), "{parent:?} / {nested:?} -> {built:?}");
+            }
+        }
+    }
+
 
     #[test]
     fn a_data_uri_does_not_end_its_own_declaration() {
@@ -1314,7 +1387,8 @@ mod tests {
         let ast = parse_stylesheet(&css).expect("parse");
         let decls = &ast.rules[0].declarations;
         let names: Vec<&str> = decls.iter().map(|d| d.property.as_str()).collect();
-        assert_eq!(names, ["-webkit-mask-image", "mask", "background-color"]);
+        // The alias is the real property from here on.
+        assert_eq!(names, ["mask-image", "mask", "background-color"]);
         assert_eq!(decls[0].value, format!("url(\"{svg}\")"));
         assert_eq!(decls[1].value, format!("url(\"{svg}\") no-repeat 50% / contain"));
     }

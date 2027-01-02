@@ -298,6 +298,7 @@ pub(super) fn outline_dashes(
 /// Returns `(dash, gap)`, or `None` for a solid side.
 ///
 /// Thick dotted borders are round dots in Chrome; they are square here.
+// Adapted from Blink `platform/graphics/styled_stroke_data.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub(crate) fn border_dash_pattern(
     style: rustkit_css::BorderStyle,
     thickness: f32,

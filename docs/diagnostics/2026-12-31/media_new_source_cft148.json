@@ -1,0 +1,1930 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "a_video_in_a_template": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_made_for_a_template": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_createHTMLDocument": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_in_createHTMLDocument": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_DOMParser": {
+   "there": {
+    "order": [
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "another_source": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "a_load": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "error of none"
+    ],
+    "rs": 0,
+    "ns": 3,
+    "requests": 0
+   },
+   "adopted": {
+    "order": [
+     "emptied of none",
+     "loadstart of none",
+     "loadedmetadata of none",
+     "loadeddata of none",
+     "canplay of none",
+     "canplaythrough of none"
+    ],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   },
+   "in_the_page": {
+    "order": [],
+    "rs": 4,
+    "ns": 1,
+    "requests": 1
+   }
+  },
+  "a_video_of_a_template_moved": {
+   "order": [
+    "emptied of none",
+    "loadstart of none",
+    "loadedmetadata of none",
+    "loadeddata of none",
+    "canplay of none",
+    "canplaythrough of none"
+   ],
+   "rs": 4,
+   "requests": 1
+  },
+  "a_video_of_createHTMLDocument_moved": {
+   "order": [
+    "emptied of none",
+    "loadstart of none",
+    "loadedmetadata of none",
+    "loadeddata of none",
+    "canplay of none",
+    "canplaythrough of none"
+   ],
+   "rs": 4,
+   "requests": 1
+  },
+  "a_video_of_a_template_moved_and_played": {
+   "there": 4,
+   "order": [
+    "emptied of none",
+    "play of first",
+    "loadstart of first",
+    "loadedmetadata of first",
+    "loadeddata of first",
+    "canplay of first",
+    "playing of first",
+    "p plays first",
+    "canplaythrough of first"
+   ],
+   "source": "first",
+   "paused": false
+  },
+  "a_video_of_a_template_played_later": {
+   "there": 4,
+   "order": [
+    "emptied of none",
+    "loadstart of first",
+    "loadedmetadata of first",
+    "loadeddata of first",
+    "canplay of first",
+    "canplaythrough of first",
+    "play of first",
+    "playing of first",
+    "p plays first"
+   ],
+   "source": "first",
+   "paused": false
+  },
+  "a_source_taken_back_then_another": {
+   "at_once": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "order": [
+    "another",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": true
+  },
+  "two_loads_of_nothing": {
+   "at_once": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "order": [
+    "emptied of none",
+    "a source",
+    "loadstart of first",
+    "loadedmetadata of first",
+    "loadeddata of first",
+    "canplay of first",
+    "canplaythrough of first"
+   ],
+   "source": "first",
+   "paused": true
+  },
+  "two_loads_of_nothing_and_a_play": {
+   "at_once": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": false,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": false,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "order": [
+    "emptied of none",
+    "play of none",
+    "a source",
+    "loadstart of first",
+    "loadedmetadata of first",
+    "loadeddata of first",
+    "canplay of first",
+    "playing of first",
+    "p plays first",
+    "canplaythrough of first"
+   ],
+   "source": "first",
+   "paused": false
+  },
+  "another_source_when_it_aborts": {
+   "order": [
+    "abort of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_empties": {
+   "order": [
+    "abort of first",
+    "emptied of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_pauses": {
+   "order": [
+    "pause of first",
+    "another",
+    "abort of first",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "another_source_when_it_empties_after_two": {
+   "order": [
+    "emptied of first",
+    "another",
+    "emptied of first",
+    "play of third",
+    "loadstart of third",
+    "loadedmetadata of third",
+    "loadeddata of third",
+    "canplay of third",
+    "playing of third",
+    "p plays third",
+    "canplaythrough of third"
+   ],
+   "source": "third",
+   "paused": false
+  },
+  "two_sources_before_the_first_is_taken": {
+   "order": [
+    "p: AbortError",
+    "emptied of none",
+    "play of second",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "playing of second",
+    "q plays second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": false
+  },
+  "two_sources_and_a_play_of_the_first": {
+   "order": [
+    "p: AbortError",
+    "emptied of none",
+    "loadstart of second",
+    "loadedmetadata of second",
+    "loadeddata of second",
+    "canplay of second",
+    "canplaythrough of second"
+   ],
+   "source": "second",
+   "paused": true
+  },
+  "a_first_source_outside_the_document": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "seek": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "another_source": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "the_same_source": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 1,
+    "duration": "2",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "again": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "later": {
+    "at": 0,
+    "rs": 4,
+    "ns": 1,
+    "duration": "2",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/color-steps.mp4"
+   }
+  },
+  "a_source_by_attribute": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "set": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "an_empty_source": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "empty": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": 4,
+    "source": "first"
+   }
+  },
+  "the_source_removed": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "remove": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "the_source_removed_and_a_load": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "remove": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "load": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "a_load": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 1,
+    "duration": "2",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "load": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "later": {
+    "at": 0,
+    "rs": 4,
+    "ns": 1,
+    "duration": "2",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/color-steps.mp4"
+   }
+  },
+  "a_file_and_a_source": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 1,
+    "duration": "2",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/color-steps.mp4"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "a_source_while_it_seeks": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 1.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "a_source_while_it_plays": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": false,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "stop": {
+    "at": 1,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": false,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "a_source_at_the_end": {
+   "before": {
+    "at": 3,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": true,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "the_end_of_the_stream": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "end": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 3,
+    "rs": 1,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 3,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": true,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "another_duration": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "longer": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "shorter": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "3.5",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "3.5",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "endless": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 3.5,
+    "rs": 1,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": true,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "a_duration_before_the_data": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "set": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 0,
+    "seekable": 1,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "30",
+    "buffered": 0,
+    "seekable": 1,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   }
+  },
+  "a_source_after_an_error": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": 4,
+    "source": "/none.mp4"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "/none.mp4"
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "the_first_source": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "a_load_of_nothing": {
+   "before": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "load": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   },
+   "later": {
+    "at": 0,
+    "rs": 0,
+    "ns": 0,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": ""
+   }
+  },
+  "a_position_after_the_source": {
+   "before": {
+    "at": 1,
+    "rs": 4,
+    "ns": 2,
+    "duration": "Infinity",
+    "buffered": 1,
+    "seekable": 1,
+    "size": [
+     64,
+     48
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1.5,
+    "error": null,
+    "source": "first"
+   },
+   "another": {
+    "at": 0,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "seek": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 3,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "first"
+   },
+   "later": {
+    "at": 1.5,
+    "rs": 0,
+    "ns": 2,
+    "duration": "NaN",
+    "buffered": 0,
+    "seekable": 0,
+    "size": [
+     0,
+     0
+    ],
+    "paused": true,
+    "ended": false,
+    "seeking": false,
+    "rate": 1,
+    "error": null,
+    "source": "second"
+   }
+  },
+  "start_set_with_the_source": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 1.5,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_when_open": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 1.5,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_with_the_source_and_play": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay",
+    "playing"
+   ],
+   "at": true,
+   "seeking": false,
+   "rs": 4,
+   "paused": false
+  },
+  "start_set_with_another_source": {
+   "order": [
+    "loadstart",
+    "emptied",
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay",
+    "playing"
+   ],
+   "at": true,
+   "seeking": false,
+   "rs": 4,
+   "paused": false
+  },
+  "start_set_before_another_source": {
+   "order": [
+    "loadstart",
+    "emptied",
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 1.5,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_past_the_end": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 3,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_past_the_end_after_the_init": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 3,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_after_the_init_of_an_endless_source": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 0,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "start_set_with_an_endless_source": {
+   "order": [
+    "loadstart",
+    "loadedmetadata",
+    "loadeddata",
+    "canplay"
+   ],
+   "at": 0,
+   "seeking": false,
+   "rs": 4,
+   "paused": true
+  },
+  "play_after_the_source_was_removed": {
+   "order": [
+    "loadstart",
+    "emptied",
+    "loadstart",
+    "loadedmetadata",
+    "seeking",
+    "seeked",
+    "loadeddata",
+    "canplay",
+    "playing"
+   ],
+   "at": true,
+   "seeking": false,
+   "rs": 4,
+   "paused": false
+  }
+ }
+}

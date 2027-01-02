@@ -132,7 +132,7 @@ for t in "${TARGETS[@]}"; do
     CPID=""
     if $COMPARE; then
         prof=$(mktemp -d /tmp/visual-live-chrome.XXXX)
-        "$CHROME" --user-data-dir="$prof" --no-first-run --no-default-browser-check \
+        "$CHROME" --user-data-dir="$prof" --use-mock-keychain --password-store=basic --no-first-run --no-default-browser-check \
             --lang=en-US --force-color-profile=srgb \
             --window-size="$WIDTH,$HEIGHT" --window-position="$((WIDTH + 20)),40" \
             --app="$url" >/dev/null 2>&1 &

@@ -2,12 +2,15 @@
 // its own, on a thread of its own, and starts from nothing: no `window`, no
 // `document`, no storage, none of the page's objects. Only what a worker
 // scope has is defined here. The host supplies `__rk_worker_out`,
-// `__rk_worker_close`, `__rk_worker_error` and `__rk_worker_fetch`.
+// `__rk_worker_close`, `__rk_worker_error` and `__rk_worker_fetch`, and
+// `__rk_worker_page`, which runs a text as a classic script of the worker's
+// own (the worker's code, not the host's).
 (function (g) {
     'use strict';
-    var out = g.__rk_worker_out, closeHost = g.__rk_worker_close, errorHost = g.__rk_worker_error, fetchHost = g.__rk_worker_fetch;
+    var out = g.__rk_worker_out, closeHost = g.__rk_worker_close, errorHost = g.__rk_worker_error, fetchHost = g.__rk_worker_fetch, runPage = g.__rk_worker_page;
+    var nowHost = g.__rk_worker_now;
     // Held here; the worker's own script does not get them.
-    delete g.__rk_worker_out; delete g.__rk_worker_close; delete g.__rk_worker_error; delete g.__rk_worker_fetch;
+    delete g.__rk_worker_out; delete g.__rk_worker_close; delete g.__rk_worker_error; delete g.__rk_worker_fetch; delete g.__rk_worker_page; delete g.__rk_worker_now;
     // The structured clone helper (structured_clone.js, evaluated just before this): held here, not left on
     // the worker's global scope.
     var sc = g.__rk_sc;
@@ -177,16 +180,21 @@
             } else timers.splice(best, 1);
             try {
                 if (typeof timer.cb === 'function') timer.cb.apply(g, timer.args);
-                else (0, eval)(String(timer.cb));
+                else runPage(String(timer.cb));
             } catch (e) { reportError(e); }
         }
     });
     hide('__rk_worker_run', function (source) {
-        try { (0, eval)(source); } catch (e) { reportError(e); }
+        try { runPage(source); } catch (e) { reportError(e); }
     });
 
     hide('self', g);
     hide('name', '');
+    var timeOrigin = Date.now();
+    hide('performance', {
+        timeOrigin: timeOrigin,
+        now: function now() { return typeof nowHost === 'function' ? nowHost() : Date.now() - timeOrigin; }
+    });
     hide('postMessage', function postMessage(message, transfer) {
         if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.");
         if (closing) return;
@@ -205,7 +213,7 @@
                 throw new DOMException("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '" + urls[i] + "' failed to load.", 'NetworkError');
             }
         }
-        for (var j = 0; j < res.length; j++) (0, eval)(res[j].src);
+        for (var j = 0; j < res.length; j++) runPage(res[j].src);
     });
     hide('__rk_worker_setup', function (name, locJson) {
         g.name = String(name);

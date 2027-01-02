@@ -8,7 +8,7 @@
 //! the element has no box); a closed details reads only `<height> <#s top>`,
 //! because Chromium lays out its hidden content. Every line is 20px. Written
 //! by `trench/z/tools/c10/details_gen.py` on the Atlas hub. The disclosure
-//! triangle is not here: the engine draws no list markers yet.
+//! triangle is not here: the page has `list-style: none` (css_lists_tests has it).
 
 use super::*;
 

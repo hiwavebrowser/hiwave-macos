@@ -21,13 +21,17 @@ fn rt() -> tokio::runtime::Runtime {
 }
 
 fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
+    load_with(EngineConfig::default(), page)
+}
+
+fn load_with(config: EngineConfig, page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: VIEW_H as u32 })
         .expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, url);
     (engine, view, server)
 }
 
@@ -245,11 +249,13 @@ fn windowed_feed(delay: u32) -> String {
 /// held the window and the flicks landed late.
 #[test]
 fn windowed_feed_mounted_before_the_flicks_paints() {
-    let (mut engine, view, _server) = load(&windowed_feed(100));
-    assert_eq!(read(&mut engine, view, "__offset"), "100");
-    flick(&mut engine, view);
-    flick(&mut engine, view);
-    assert_feed_painted(&mut engine, view, "windowed feed mounted at the top");
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, _server) = load_with(config, &windowed_feed(100));
+        assert_eq!(read(&mut engine, view, "__offset"), "100");
+        flick(&mut engine, view);
+        flick(&mut engine, view);
+        assert_feed_painted(&mut engine, view, "windowed feed mounted at the top");
+    }
 }
 
 /// The user flicks twice, then the feed mounts (in a live turn, as after

@@ -13,30 +13,7 @@
 //! the same clock.
 
 use super::*;
-use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
+use crate::animation_test_support::{load, rt};
 
 fn frame(engine: &mut Engine, view: EngineViewId) {
     rt().block_on(engine.pump_live(view, 16));
@@ -258,4 +235,35 @@ fn a_positioned_box_that_escapes_a_clip_is_painted() {
         frame(&mut engine, view);
     }
     assert_eq!(lists(&engine, view), lists0 + 3);
+}
+
+/// A child that says `inherit` for what its parent animates moves with it: such
+/// a frame is built, not patched onto the parent's box alone. A child that says
+/// it for something else (`box-sizing`) costs nothing.
+#[test]
+fn a_child_that_inherits_the_animated_property_moves_with_its_parent() {
+    for (from, to, inherit) in [
+        ("opacity:1", "opacity:.2", "opacity:inherit"),
+        ("background-color:red", "background-color:blue", "background:inherit"),
+        ("transform:translateX(9px)", "transform:translateX(90px)", "transform:inherit"),
+        ("border-left-color:red", "border-left-color:blue", "border-left:inherit"),
+    ] {
+        let page = |child: &str| {
+            format!(
+                "<!doctype html><style>body{{margin:0}}@keyframes k{{from{{{from}}}to{{{to}}}}}\
+                 #p{{height:40px;border:3px solid;animation:k 2s linear infinite}} b{{display:block;height:9px;{child}}}</style>\
+                 <div id=p><b></b></div>"
+            )
+        };
+        let (mut engine, view, _server) = load(&page(inherit));
+        for i in 0..3 {
+            frame(&mut engine, view);
+            let shown = list(&engine, view);
+            assert_eq!(shown, list_by_a_full_relayout(&mut engine, view), "{inherit}, frame {i}");
+        }
+        let (mut engine, view, _server) = load(&page("box-sizing:inherit"));
+        let before = (painted_frames(&engine, view), relayouts(&engine, view));
+        frame(&mut engine, view);
+        assert_eq!((painted_frames(&engine, view), relayouts(&engine, view)), (before.0 + 1, before.1), "{from}");
+    }
 }

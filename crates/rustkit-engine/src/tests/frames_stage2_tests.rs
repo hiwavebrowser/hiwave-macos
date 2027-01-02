@@ -40,6 +40,7 @@ impl Page {
             ("/child.html", "text/html", CHILD.to_string()),
             ("/other.html", "text/html", "<!doctype html><title>other-title</title><p id=o>other</p>".to_string()),
             ("/child.js", "text/javascript", "window.externalRan = true;".to_string()),
+            ("/first-hidden.html", "text/html", "<!doctype html><script>window.firstHidden = document.hidden + ':' + document.visibilityState;</script>".to_string()),
             ("/frame_load_child.html", "text/html", "<!doctype html><title>c</title><div id=stage></div>".to_string()),
             ("/noscript.html", "text/html", "<!doctype html><body><noscript><strong>x</strong></noscript><p>c</p></body>".to_string()),
             (
@@ -426,6 +427,46 @@ f.addEventListener('load', function () { loaded = true; });
     assert_eq!(page.js("[String(f.contentWindow), String(f.contentDocument), held.document.title].join()"), r#"String("null,null,child-title")"#);
 }
 
+/// VT2 (R2 on #2128): a page's frames are hidden and shown with it, each document hearing its
+/// own `visibilitychange` after the page's, and a frame made while the page is hidden starts
+/// hidden, its first script too (HTML: a document's visibility is its top-level traversable's).
+#[test]
+fn a_pages_frames_are_hidden_and_shown_with_it() {
+    let page = "<!doctype html><body><iframe id=f src=/child.html></iframe><script>
+window.loaded = false; window.heard = 0; window.order = [];
+var f = document.getElementById('f');
+document.addEventListener('visibilitychange', function () { order.push('page'); });
+f.addEventListener('load', function () {
+  f.contentDocument.addEventListener('visibilitychange', function () { heard++; order.push('frame'); });
+  loaded = true;
+});
+</script></body>";
+    let mut page = Page::load(true, page);
+    page.turns_until("window.loaded", Duration::from_secs(5));
+    assert_eq!(page.js("[f.contentDocument.hidden, heard].join()"), r#"String("false,0")"#);
+    page.engine.set_page_hidden(page.view, true);
+    page.turns_until("false", Duration::from_millis(200));
+    assert_eq!(
+        page.js("[document.hidden, f.contentDocument.hidden, f.contentDocument.visibilityState, heard].join()"),
+        r#"String("true,true,hidden,1")"#
+    );
+    // The page first, then its frames, in tree order (R1 on #2128).
+    assert_eq!(page.js("order.join()"), r#"String("page,frame")"#);
+    page.js("window.gl = false; window.g = document.createElement('iframe'); g.onload = function () { gl = true; }; g.src = '/other.html'; document.body.appendChild(g);");
+    page.turns_until("window.gl", Duration::from_secs(5));
+    assert_eq!(page.js("[gl, g.contentDocument.hidden].join()"), r#"String("true,true")"#, "made while hidden");
+    // Its first script already reads hidden (R1 on #2128: it read visible until the scripts had run).
+    page.js("window.hl = false; window.h = document.createElement('iframe'); h.onload = function () { hl = true; }; h.src = '/first-hidden.html'; document.body.appendChild(h);");
+    page.turns_until("window.hl", Duration::from_secs(5));
+    assert_eq!(page.js("h.contentWindow.firstHidden"), r#"String("true:hidden")"#, "its first script");
+    page.engine.set_page_hidden(page.view, false);
+    page.turns_until("false", Duration::from_millis(200));
+    assert_eq!(
+        page.js("[document.hidden, f.contentDocument.hidden, g.contentDocument.hidden, heard].join()"),
+        r#"String("false,false,false,2")"#
+    );
+}
+
 /// Off (the default), nothing changes: no request for the frame's
 /// document, `contentWindow` null, no `load`.
 #[test]
@@ -560,6 +601,28 @@ window.loaded = false; document.getElementById('f').addEventListener('load', fun
     );
 }
 
+/// A frame's modules that are redirected within its origin run, as `src` and as an import.
+#[test]
+fn a_frames_modules_run_after_a_redirect_in_its_origin() {
+    let page = "<!doctype html><body><iframe id=f src=/mod.html></iframe><script>
+window.loaded = false; document.getElementById('f').addEventListener('load', function () { loaded = true; });
+</script></body>";
+    let child = "<!doctype html><body><script>window.order = [];</script><script type=module src=/redir_main.mjs></script></body>";
+    let server = serve_routes(vec![
+        ("/", "text/html", page.to_string()),
+        ("/mod.html", "text/html", child.to_string()),
+        ("/main.mjs", "text/javascript", "import { dep } from './redir_dep.mjs'; order.push(dep, 'main');".to_string()),
+        ("/dep.mjs", "text/javascript", "order.push('dep'); export const dep = 'dep-value';".to_string()),
+    ]);
+    let mut engine = Engine::new(config(true)).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap())).unwrap();
+    let mut page = Page { engine, view, rt, server };
+    page.turns_until("window.loaded", Duration::from_secs(8));
+    assert_eq!(page.js("document.getElementById('f').contentWindow.order.join()"), r#"String("dep,dep-value,main")"#);
+}
+
 /// A module map is a document's (HTML §8.1.5.5, one per environment
 /// settings object), not the runtime's: a second frame that loads the same
 /// module URLs runs them again in its own window, and a frame's module that
@@ -642,7 +705,7 @@ window.inside = [String(r.querySelector('x-top')), String(r.querySelector('.s'))
 /// `{b}` in a body or a location are this server's and `other`'s origins.
 fn serve_with_redirects(routes: Vec<(&'static str, Result<String, String>)>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(&'static str, Result<String, String>)>>>) {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let routes = std::sync::Arc::new(std::sync::Mutex::new(routes));
     let shared = routes.clone();

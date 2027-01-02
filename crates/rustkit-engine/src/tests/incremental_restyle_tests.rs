@@ -97,11 +97,12 @@ fn every_style_relevant_key_change_restarts_the_recording() {
             document: std::ptr::null(),
             external_sheets: 0,
             viewport: None,
+            scale: 0,
             focus: None,
             page_focus: None,
             hover: None,
             active: None,
-            fonts: 0,
+            fonts: (0, 0),
             containers: 0,
         };
         let mut changed = original.clone();
@@ -130,7 +131,7 @@ fn every_style_relevant_key_change_restarts_the_recording() {
     assert_restarts("page focus", |key| key.page_focus = Some((1, false)));
     assert_restarts("hover", |key| key.hover = Some(1));
     assert_restarts("active", |key| key.active = Some(1));
-    assert_restarts("web fonts", |key| key.fonts = 1);
+    assert_restarts("web fonts", |key| key.fonts = (1, 0));
     // CQ1 (#1070): measured container sizes fingerprint the memo key so a
     // kept cascade is never replayed across different @container answers.
     assert_restarts("containers", |key| key.containers = 1);
@@ -377,11 +378,12 @@ fn replay_skips_the_cascade_and_an_unrecorded_node_still_cascades() {
         document: std::ptr::null(),
         external_sheets: 0,
         viewport: None,
+        scale: 0,
         focus: None,
         page_focus: None,
         hover: None,
         active: None,
-        fonts: 0,
+        fonts: (0, 0),
         containers: 0,
     };
     let recorded_node = rustkit_dom::NodeId::new(7);
@@ -436,11 +438,12 @@ fn a_replay_the_recording_does_not_cover_cascades_without_an_index() {
             document: &d as *const Document,
             external_sheets: 0,
             viewport: None,
+            scale: rustkit_css::device_scale::key(),
             focus: None,
             page_focus: None,
             hover: None,
             active: None,
-            fonts: 0,
+            fonts: (0, 0),
             containers: 0,
         })
         .expect("records");

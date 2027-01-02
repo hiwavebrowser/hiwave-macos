@@ -1,0 +1,61 @@
+==== sg-case 26d5808a637977a7
+function false length,name,revocable true
+2 001 "Proxy" 001 2 "revocable" 101 101
+TypeError: Constructor Proxy requires 'new'
+TypeError: Cannot create proxy with a non-object as target or handler TypeError: Cannot create proxy with a non-object as target or handler TypeError: Cannot create proxy with a non-object as target or handler
+TypeError
+proxy,revoke 111 111 0 "" TypeError
+1 undefined undefined
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError: Cannot perform 'set' on a proxy that has been revoked
+TypeError: Cannot perform 'has' on a proxy that has been revoked
+TypeError: Cannot perform 'deleteProperty' on a proxy that has been revoked
+TypeError: Cannot perform 'ownKeys' on a proxy that has been revoked
+TypeError: Cannot perform 'getPrototypeOf' on a proxy that has been revoked
+TypeError: Cannot perform 'setPrototypeOf' on a proxy that has been revoked
+TypeError: Cannot perform 'isExtensible' on a proxy that has been revoked
+TypeError: Cannot perform 'preventExtensions' on a proxy that has been revoked
+TypeError: Cannot perform 'defineProperty' on a proxy that has been revoked
+TypeError: Cannot perform 'getOwnPropertyDescriptor' on a proxy that has been revoked
+7 object
+TypeError: Cannot perform 'apply' on a proxy that has been revoked TypeError: Cannot perform 'construct' on a proxy that has been revoked function () { [native code] }
+# ok
+==== sg-case 820bea188f88d864
+true true false
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+[1,2,3]
+true
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+[1,2,3]
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+10,20 2
+4 3-1-2 g:push,g:length,s:3,s:length,g:pop,g:length,g:3,s:length,g:join,g:length,g:0,g:1,g:2
+["a","b"]
+# ok
+==== sg-case c74213560def256a
+{"a":99}
+42
+"proto"
+[10,2]
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- index 0 closes the circle
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+# ok
+==== sg-case 4f6ebed7df7a3dd0
+[object Array] [object Object] [object Function]
+[object MyTag]
+TypeError: Cannot perform 'Object.prototype.toString' on a proxy that has been revoked
+function () { [native code] } TypeError: Function.prototype.toString requires that 'this' be a Function
+TypeError: invalid_argument fired:
+undefined efired:g:stack
+undefined efired2:
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+true
+# ok

@@ -225,6 +225,7 @@ jobs:
             echo "::group::cargo test -p $pkg --lib"
             if cargo test -p "$pkg" --lib --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
             echo "::endgroup::"
+            cut=$(python3 scripts/ci/test_programs.py "$log") || rc=1  # a program that ended before its result
             # A suite that compiled, reported nothing and exited 0 is a
             # did-not-run wearing a green check — the exact shape this
             # campaign calls an instrument lie. `test result:` is cargo's
@@ -235,7 +236,7 @@ jobs:
               echo "| \`$pkg --lib\` | (none) | **DID NOT RUN** — no \`test result:\` line, so nothing executed |" >> "$summary"
               status=1
             elif [ "$rc" -ne 0 ]; then
-              echo "| \`$pkg --lib\` | $line | **RED** |" >> "$summary"
+              echo "| \`$pkg --lib\` | $line | **RED**${cut:+: $cut} |" >> "$summary"
               status=1
             else
               echo "| \`$pkg --lib\` | $line | green |" >> "$summary"
@@ -292,6 +293,7 @@ jobs:
               # shellcheck disable=SC2086
               if cargo test --manifest-path "$manifest" --target-dir target/vendored $feat --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
               echo "::endgroup::"
+              cut=$(python3 scripts/ci/test_programs.py "$log") || rc=1  # a program that ended before its result
               # One `test result:` line per test target; none means nothing ran.
               ran=$(grep -cE '^test result:' "$log" || true)
               passed=$(grep -E '^test result:' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{s+=$1} END {print s+0}')
@@ -301,7 +303,7 @@ jobs:
                 echo "| \`$name\` | (none) | **DID NOT RUN** — no \`test result:\` line, so nothing executed |" >> "$summary"
                 status=1
               elif [ "$rc" -ne 0 ]; then
-                echo "| \`$name\` | $line | **RED** |" >> "$summary"
+                echo "| \`$name\` | $line | **RED**${cut:+: $cut} |" >> "$summary"
                 status=1
               else
                 echo "| \`$name\` | $line | green |" >> "$summary"
@@ -357,6 +359,7 @@ jobs:
             echo "::group::cargo test -p $pkg --lib"
             if cargo test -p "$pkg" --lib --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
             echo "::endgroup::"
+            cut=$(python3 scripts/ci/test_programs.py "$log") || rc=1  # a program that ended before its result
             # A suite that compiled, reported nothing and exited 0 is a
             # did-not-run wearing a green check — the exact shape this
             # campaign calls an instrument lie. `test result:` is cargo's
@@ -367,7 +370,7 @@ jobs:
               echo "| \`$pkg --lib\` | (none) | **DID NOT RUN** — no \`test result:\` line, so nothing executed |" >> "$summary"
               status=1
             elif [ "$rc" -ne 0 ]; then
-              echo "| \`$pkg --lib\` | $line | **RED** |" >> "$summary"
+              echo "| \`$pkg --lib\` | $line | **RED**${cut:+: $cut} |" >> "$summary"
               status=1
             else
               echo "| \`$pkg --lib\` | $line | green |" >> "$summary"
@@ -420,13 +423,14 @@ jobs:
             echo "::group::cargo test -p $pkg"
             if cargo test -p "$pkg" --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
             echo "::endgroup::"
+            cut=$(python3 scripts/ci/test_programs.py "$log") || rc=1  # a program that ended before its result
             ran=$(grep -cE '^test result:' "$log" || true)
             line=$(grep -E '^test result:' "$log" | head -1 || true)
             if [ "$ran" -eq 0 ]; then
               echo "| \`$pkg\` | (none) | **DID NOT RUN** — no \`test result:\` line, so nothing executed |" >> "$summary"
               status=1
             elif [ "$rc" -ne 0 ]; then
-              echo "| \`$pkg\` | $line | **RED** |" >> "$summary"
+              echo "| \`$pkg\` | $line | **RED**${cut:+: $cut} |" >> "$summary"
               status=1
             else
               echo "| \`$pkg\` | $line | green |" >> "$summary"
@@ -476,6 +480,7 @@ jobs:
             echo "::group::cargo test -p $pkg"
             if cargo test -p "$pkg" --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
             echo "::endgroup::"
+            cut=$(python3 scripts/ci/test_programs.py "$log") || rc=1  # a program that ended before its result
             ran=$(grep -cE '^test result:' "$log" || true)
             fail_line=$(grep -E '^test result: FAILED' "$log" | head -1 || true)
             pass_line=$(grep -E '^test result: ok' "$log" | head -1 || true)
@@ -484,7 +489,7 @@ jobs:
               status=1
             elif [ "$rc" -ne 0 ]; then
               line="${fail_line:-$pass_line}"
-              echo "| \`$pkg\` | $line | **RED** |" >> "$summary"
+              echo "| \`$pkg\` | $line | **RED**${cut:+: $cut} |" >> "$summary"
               status=1
             else
               echo "| \`$pkg\` | $pass_line | green |" >> "$summary"

@@ -25,22 +25,6 @@ addEventListener('message', function (e) { if (e.data === 'both') postMessage('l
 postMessage('ready');
 ";
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 pub(super) fn bound() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(
@@ -72,7 +56,7 @@ pub(super) fn serve(b: &DomBindings, source: &str) {
                 status: 200,
                 status_text: "OK".into(),
                 headers: vec![("content-type".into(), "text/javascript".into())],
-                body_b64: b64(source.as_bytes()),
+                body: source.as_bytes().to_vec(),
                 kind: "basic".into(),
                 redirected: false,
             },
@@ -274,6 +258,18 @@ fn w2_file(path: &str) -> Option<&'static str> {
              function g() { d++; return d < 1000 ? [0].map(g)[0] : d; }
              try { g(); postMessage(String(d)); } catch (e) { postMessage(String(d)); }"
         }
+        "/own.js" => {
+            "function f(a, b) { return g(); }
+             function g() { return (g.caller === f) + ' ' + g.caller.arguments.length + ' ' + g.arguments.length; }
+             postMessage('main ' + f(1, 2));
+             importScripts('/own_more.js');
+             setTimeout(\"postMessage('timer ' + f(1, 2))\", 0);"
+        }
+        "/own_more.js" => {
+            "function h(a) { return k(); }
+             function k() { return (k.caller === h) + ' ' + k.caller.arguments.length; }
+             postMessage('imported ' + h(1));"
+        }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
         _ => return None,
     })
@@ -306,7 +302,7 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
                     status,
                     status_text: "".into(),
                     headers: vec![("content-type".into(), content_type.into())],
-                    body_b64: b64(body.as_bytes()),
+                    body: body.as_bytes().to_vec(),
                     kind: "basic".into(),
                     redirected: false,
                 },
@@ -319,6 +315,15 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
     let got: serde_json::Value = serde_json::from_str(&ev(&b, "JSON.stringify(log)")).unwrap();
     let _ = key;
     got
+}
+
+/// A worker's script, a script it imports and a string timer are the worker's own code: its sloppy functions
+/// answer `caller` and `arguments` for each other (`true 2 0` for the pair was measured in a page of CfT
+/// 148.0.7778.216, not in a worker).
+#[test]
+fn a_workers_functions_answer_caller_and_arguments_for_each_other() {
+    let got = observe("own", "/own.js", None);
+    assert_eq!(got, serde_json::json!([["m", "main true 2 0"], ["m", "imported true 1"], ["m", "timer true 2 0"]]));
 }
 
 fn chrome(key: &str) -> serde_json::Value {
@@ -882,4 +887,92 @@ fn deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort() {
     let tail = &text[text.len().saturating_sub(600)..];
     assert!(out.status.success(), "the child test process died ({:?}): {tail}", out.status);
     assert!(text.contains("1 passed"), "the child did not run the scenario: {tail}");
+}
+
+#[test]
+fn worker_inherits_webassembly_flag_and_stays_disabled_by_default() {
+    // Default (flag off): WebAssembly is absent in dedicated workers.
+    let b_off = bound();
+    b_off
+        .evaluate("var got = null, w = new Worker('http://a.test/wasm_off.js'); w.onmessage = function (e) { got = e.data; };")
+        .unwrap();
+    serve(&b_off, "postMessage(typeof WebAssembly); self.close();");
+    assert!(pump_until(&b_off, "got !== null"), "no answer from default worker");
+    assert_eq!(ev(&b_off, "String(got)"), "undefined");
+
+    // Enabled on the page: dedicated workers receive WebAssembly and can instantiate a module returning 42.
+    let b_on = bound();
+    if b_on.enable_webassembly().is_ok() {
+        b_on.evaluate(
+            "var got = null, w = new Worker('http://a.test/wasm_on.js'); w.onmessage = function (e) { got = e.data; };",
+        )
+        .unwrap();
+        serve(
+            &b_on,
+            "var bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]); \
+             var mod = new WebAssembly.Module(bytes); \
+             var inst = new WebAssembly.Instance(mod); \
+             postMessage(typeof WebAssembly + ':' + inst.exports.f()); \
+             self.close();",
+        );
+        assert!(pump_until(&b_on, "got !== null"), "no answer from wasm-enabled worker");
+        assert_eq!(ev(&b_on, "String(got)"), "object:42");
+    }
+}
+
+#[test]
+fn worker_exposes_media_player_globals_and_transfers_binary_buffers() {
+    let b = bound();
+    b.evaluate(
+        "var got = null, w = new Worker('http://a.test/media_worker.js'); \
+         w.onmessage = function (e) { got = e.data; };",
+    )
+    .unwrap();
+    serve(
+        &b,
+        "self.onmessage = function (e) { \
+           var u = new Uint8Array(e.data.buf); \
+           var ok = u.length === 262144; \
+           for (var i = 0; i < u.length && ok; i += 257) { if (u[i] !== (i & 255)) ok = false; } \
+           var t0 = performance.now(); \
+           var enc = new TextEncoder().encode('hi'); \
+           var dec = new TextDecoder().decode(enc); \
+           var b64 = atob(btoa('abc')); \
+           var parsed = new URL('https://example.test/seg.m4s?a=1'); \
+           var blob = new Blob([enc], { type: 'video/mp4' }); \
+           var t1 = performance.now(); \
+           var leaked = Object.getOwnPropertyNames(self).filter(function (n) { return n.indexOf('__') === 0; }).join(','); \
+           var out = new Uint8Array(4096); \
+           for (var j = 0; j < out.length; j++) out[j] = (j * 7) & 255; \
+           postMessage({ \
+             ok: ok, \
+             perf: typeof performance.now === 'function' && typeof performance.timeOrigin === 'number' && t0 >= 0 && t1 >= t0, \
+             console: typeof console === 'object' && typeof console.log === 'function', \
+             text: dec === 'hi' && b64 === 'abc', \
+             url: parsed.pathname + parsed.searchParams.get('a'), \
+             blob: blob.size === 2 && blob.type === 'video/mp4', \
+             leaked: leaked, \
+             reply: out \
+           }, [out.buffer]); \
+           self.close(); \
+         }; \
+         postMessage('ready');",
+    );
+    assert!(pump_until(&b, "got === 'ready'"), "worker did not start");
+    b.evaluate(
+        "got = null; \
+         var payload = new Uint8Array(262144); \
+         for (var i = 0; i < payload.length; i++) payload[i] = i & 255; \
+         w.postMessage({ buf: payload.buffer }, [payload.buffer]);",
+    )
+    .unwrap();
+    assert!(pump_until(&b, "got !== null"), "no binary reply from worker");
+    assert_eq!(
+        ev(
+            &b,
+            "JSON.stringify([got.ok, got.perf, got.console, got.text, got.url, got.blob, got.leaked, \
+             got.reply instanceof Uint8Array && got.reply.length === 4096 && got.reply[13] === ((13 * 7) & 255)])"
+        ),
+        "[true,true,true,true,\"/seg.m4s1\",true,\"\",true]"
+    );
 }

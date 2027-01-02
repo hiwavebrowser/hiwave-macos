@@ -2,15 +2,83 @@ use crate::{
     button_box_sides, measure_text_advanced, BoxType, FormControlType, LayoutBox, Position,
     TextMetrics,
 };
-use rustkit_css::{BorderStyle, ComputedStyle, Float, Length};
+use rustkit_css::{device_scale as device, BorderStyle, ComputedStyle, Float, Length};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct NormalLineHeightNums(u32, u16, u8, u32);
+
+#[derive(PartialEq, Eq)]
+struct NormalLineHeightKey {
+    family: String,
+    nums: NormalLineHeightNums,
+}
+
+trait NormalLineHeightKeyLike {
+    fn parts(&self) -> (&str, NormalLineHeightNums);
+}
+
+impl NormalLineHeightKeyLike for NormalLineHeightKey {
+    fn parts(&self) -> (&str, NormalLineHeightNums) {
+        (&self.family, self.nums)
+    }
+}
+
+impl NormalLineHeightKeyLike for (&str, NormalLineHeightNums) {
+    fn parts(&self) -> (&str, NormalLineHeightNums) {
+        *self
+    }
+}
+
+impl std::hash::Hash for NormalLineHeightKey {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h);
+    }
+}
+
+impl std::hash::Hash for dyn NormalLineHeightKeyLike + '_ {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h);
+    }
+}
+
+impl PartialEq for dyn NormalLineHeightKeyLike + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn NormalLineHeightKeyLike + '_ {}
+
+impl<'a> std::borrow::Borrow<dyn NormalLineHeightKeyLike + 'a> for Box<NormalLineHeightKey> {
+    fn borrow(&self) -> &(dyn NormalLineHeightKeyLike + 'a) {
+        &**self
+    }
+}
+
+struct NormalLineHeightCache {
+    generation: u64,
+    last: Option<(String, NormalLineHeightNums, f32)>,
+    map: crate::hashers::SeededMap<Box<NormalLineHeightKey>, f32>,
+}
+
+impl NormalLineHeightCache {
+    fn new() -> Self {
+        Self {
+            generation: 0,
+            last: None,
+            map: crate::hashers::SeededMap::default(),
+        }
+    }
+}
 
 thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
     /// HASHER-SWAP: keyed by a font family string, so seeded.
-    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<
-        crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
-    > = std::cell::RefCell::new(crate::hashers::SeededMap::default());
+    /// With the web-font generation it was filled at: a family name is another font once its
+    /// `@font-face` arrives, or in another document.
+    static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<NormalLineHeightCache> =
+        std::cell::RefCell::new(NormalLineHeightCache::new());
 }
 
 /// The font's own `line-height: normal`, in px, matching Blink's model:
@@ -44,18 +112,46 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
     if font_size <= 0.0 {
         return 0.0;
     }
-    let key = (
-        style.font_family.clone(),
+    let nums = NormalLineHeightNums(
         font_size.to_bits(),
         style.font_weight.0,
         style.font_style as u8,
+        device::key(),
     );
-    if let Some(px) = NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow().get(&key).copied()) {
+    let generation = rustkit_text::webfonts::generation();
+    let probe = (style.font_family.as_str(), nums);
+    let known = NORMAL_LINE_HEIGHT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.generation != generation {
+            c.generation = generation;
+            c.last = None;
+            c.map.clear();
+            return None;
+        }
+        if let Some((ref fam, last_nums, px)) = c.last {
+            if last_nums == nums && fam == &style.font_family {
+                return Some(px);
+            }
+        }
+        let px = c.map.get(&probe as &dyn NormalLineHeightKeyLike).copied()?;
+        match c.last.as_mut() {
+            Some((fam, last_nums, last_px)) => {
+                fam.clone_from(&style.font_family);
+                *last_nums = nums;
+                *last_px = px;
+            }
+            None => c.last = Some((style.font_family.clone(), nums, px)),
+        }
+        Some(px)
+    });
+    if let Some(px) = known {
         return px;
     }
 
+    // U+0020 picks the run's own face (the first available font, CSS Fonts 4 §5.4), and that face
+    // always draws it: another character may be another family's, or be missing from this one.
     let m = measure_text_advanced(
-        "x",
+        " ",
         &style.font_family,
         font_size,
         style.font_weight,
@@ -67,7 +163,19 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
         font_size * rustkit_css::NORMAL_LINE_HEIGHT_FALLBACK_RATIO
     };
 
-    NORMAL_LINE_HEIGHT_CACHE.with(|c| c.borrow_mut().insert(key, px));
+    NORMAL_LINE_HEIGHT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.generation == generation {
+            c.map.insert(
+                Box::new(NormalLineHeightKey {
+                    family: style.font_family.clone(),
+                    nums,
+                }),
+                px,
+            );
+            c.last = Some((style.font_family.clone(), nums, px));
+        }
+    });
     px
 }
 
@@ -76,7 +184,7 @@ pub fn normal_line_height(style: &ComputedStyle, font_size: f32) -> f32 {
 /// all three; Arial at 16px is 14.48 + 3.39 + 0.52 = 18 in Chrome, and
 /// 17.52 when the gap rides unrounded).
 pub(crate) fn used_font_line_height(m: &TextMetrics) -> f32 {
-    m.ascent.round() + m.descent.round() + m.leading.round()
+    device::round(m.ascent) + device::round(m.descent) + device::round(m.leading)
 }
 
 
@@ -152,8 +260,8 @@ pub fn run_line_height(style: &ComputedStyle, font_size: f32, metrics: &TextMetr
 /// The leading is SIGNED (see `half_leading`): a `line-height: 1` heading with
 /// a taller content area seats its baseline above where a zero floor put it.
 pub(crate) fn blink_baseline_offset(line_height: f32, ascent: f32, descent: f32) -> f32 {
-    let (ascent, descent) = (ascent.round(), descent.round());
-    half_leading(line_height, ascent, descent).floor() + ascent
+    let (ascent, descent) = (device::round(ascent), device::round(descent));
+    device::floor(half_leading(line_height, ascent, descent)) + ascent
 }
 
 /// Half-leading of a line: half of `line-height` minus the content area
@@ -267,7 +375,7 @@ impl LayoutBox {
         }
         // An inline-block with in-flow line boxes sits on its LAST line's
         // baseline (inline_block_baseline_y); one with none, or with an
-        // overflow other than visible, on its bottom margin edge. The
+        // overflow other than visible or clip, on its bottom margin edge. The
         // overflow clause is CSS2 §10.8.1's and applies to inline-block
         // ONLY: an inline-flex/grid scroll container keeps its content
         // baseline (Blink ShouldIgnoreOverflowPropertyForInlineBlockBaseline
@@ -276,9 +384,7 @@ impl LayoutBox {
         if self.children.is_empty() {
             return true;
         }
-        let clipped = self.style.overflow_x != rustkit_css::Overflow::Visible
-            || self.style.overflow_y != rustkit_css::Overflow::Visible;
-        (clipped && self.style.display == rustkit_css::Display::InlineBlock)
+        (self.is_scroll_container_style() && self.style.display == rustkit_css::Display::InlineBlock)
             || self.inline_block_baseline_y().is_none()
     }
 
@@ -291,7 +397,7 @@ impl LayoutBox {
     /// current geometry — read BEFORE the box is shifted.
     pub(crate) fn inline_block_baseline_y(&self) -> Option<f32> {
         match self.last_line_baseline() {
-            LineBaseline::At(y) => Some(y),
+            LineBaseline::At(y) => Some(y + self.content_drop()),
             LineBaseline::Stop | LineBaseline::None => None,
         }
     }
@@ -400,7 +506,7 @@ impl LayoutBox {
                         continue;
                     }
                     match c.last_line_baseline() {
-                        LineBaseline::At(b) => return LineBaseline::At(b),
+                        LineBaseline::At(b) => return LineBaseline::At(b + c.content_drop()),
                         LineBaseline::Stop if !flex && !grid => return LineBaseline::Stop,
                         LineBaseline::Stop | LineBaseline::None => {}
                     }
@@ -446,7 +552,8 @@ impl LayoutBox {
                     && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
             })
             .collect();
-        items.sort_by_key(|c| c.style.order);
+        let webkit_box = self.style.is_webkit_flexbox();
+        items.sort_by_key(|c| if webkit_box { c.style.webkit_box_ordinal as i64 } else { c.style.order as i64 });
         let row = self.style.flex_direction.is_row();
         let main_reversed = self.style.flex_direction.is_reverse();
         let span = |c: &LayoutBox| {
@@ -543,7 +650,7 @@ impl LayoutBox {
                 let [top, _, bottom, _] = self.drop_down_edges(font_size);
                 let height = self.dimensions.content.height;
                 let content = (height - top - bottom).max(0.0);
-                let baseline = (top + (content - (ascent + descent)) / 2.0 + ascent).floor();
+                let baseline = device::floor(top + (content - (ascent + descent)) / 2.0 + ascent);
                 return (height - baseline).max(0.0) + self.dimensions.margin.bottom;
             }
         }
@@ -635,9 +742,9 @@ impl LayoutBox {
         // area puts the rect above its slot (CSS2 §10.8.1), and the align
         // pass reads the slot as rect - half-leading, so the shift must be
         // applied for a negative value too or the line's baseline moves.
-        let (ascent, descent) = (ascent.round(), descent.round());
+        let (ascent, descent) = (device::round(ascent), device::round(descent));
         let content = ascent + descent;
-        let half_leading = half_leading(line_height, ascent, descent).floor();
+        let half_leading = device::floor(half_leading(line_height, ascent, descent));
         (content, half_leading)
     }
 
@@ -692,7 +799,7 @@ impl LayoutBox {
         };
         let (ascent, descent) = Self::content_area_extents(s);
         let line_h = resolve_line_height(s, fs);
-        let above = ascent + ((line_h - (ascent + descent)) / 2.0).floor();
+        let above = ascent + device::floor((line_h - (ascent + descent)) / 2.0);
         (above, (line_h - above).max(0.0))
     }
 
@@ -706,9 +813,9 @@ impl LayoutBox {
         };
         let m = measure_text_advanced("x", &s.font_family, fs, s.font_weight, s.font_style);
         if m.ascent > 0.0 {
-            (m.ascent.round(), m.descent.round())
+            (device::round(m.ascent), device::round(m.descent))
         } else {
-            ((fs * 0.8).round(), (fs * 0.2).round())
+            (device::round(fs * 0.8), device::round(fs * 0.2))
         }
     }
 
@@ -837,7 +944,7 @@ impl LayoutBox {
             // inner baseline is a stack of line boxes plus a text ascent
             // whose fraction belongs BELOW it (a wrapped 2 x 18px label reads
             // 31.54 here; Blink's is 18 + 13 = 31).
-            (self.inline_block_baseline_y()? - top + 0.01).floor()
+            device::floor(self.inline_block_baseline_y()? - top + 0.01)
         } else {
             return None;
         };

@@ -1325,6 +1325,25 @@ fn a_click_on_a_fragment_link_scrolls_to_its_target_and_loads_nothing() {
     assert_eq!(outcome.navigate.as_deref(), Some("https://example.com/page?q=1"));
 }
 
+/// A `javascript:` link's script is the page's code: its sloppy functions answer `caller` and `arguments` for
+/// each other (`true 2 0` in a page of CfT 148.0.7778.216).
+#[test]
+#[cfg(all(target_os = "macos", feature = "headless"))]
+fn a_javascript_links_functions_answer_caller_and_arguments_for_each_other() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
+    let page = concat!(
+        r#"<html><body style="margin:0"><a style="display:block;height:40px" href="javascript:"#,
+        "function f(a, b) { return g(); } ",
+        "function g() { return (g.caller === f) + ' ' + g.caller.arguments.length + ' ' + g.arguments.length; } ",
+        r#"window.own = f(1, 2);">own</a></body></html>"#,
+    );
+    engine.load_html(id, page).expect("load_html");
+    let outcome = click_row(&mut engine, id, 0);
+    assert_eq!(outcome.navigate, None);
+    assert_eq!(js(&mut engine, id, "String(window.own)"), js_string("true 2 0"));
+}
+
 #[test]
 #[cfg(all(target_os = "macos", feature = "headless"))]
 fn a_click_on_a_javascript_link_runs_its_script() {

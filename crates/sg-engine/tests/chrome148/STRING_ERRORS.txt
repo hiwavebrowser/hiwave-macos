@@ -1,0 +1,219 @@
+==== sg-case 912916ab82d42ec5
+TypeError: String.prototype.at called on null or undefined
+TypeError: String.prototype.at called on null or undefined
+TypeError: String.prototype.charAt called on null or undefined
+TypeError: String.prototype.charAt called on null or undefined
+TypeError: String.prototype.charCodeAt called on null or undefined
+TypeError: String.prototype.charCodeAt called on null or undefined
+TypeError: String.prototype.codePointAt called on null or undefined
+TypeError: String.prototype.codePointAt called on null or undefined
+TypeError: String.prototype.concat called on null or undefined
+TypeError: String.prototype.concat called on null or undefined
+TypeError: String.prototype.endsWith called on null or undefined
+TypeError: String.prototype.endsWith called on null or undefined
+TypeError: String.prototype.includes called on null or undefined
+TypeError: String.prototype.includes called on null or undefined
+TypeError: String.prototype.indexOf called on null or undefined
+TypeError: String.prototype.indexOf called on null or undefined
+TypeError: String.prototype.lastIndexOf called on null or undefined
+TypeError: String.prototype.lastIndexOf called on null or undefined
+TypeError: String.prototype.match called on null or undefined
+TypeError: String.prototype.match called on null or undefined
+TypeError: String.prototype.matchAll called on null or undefined
+TypeError: String.prototype.matchAll called on null or undefined
+TypeError: String.prototype.padEnd called on null or undefined
+TypeError: String.prototype.padEnd called on null or undefined
+TypeError: String.prototype.padStart called on null or undefined
+TypeError: String.prototype.padStart called on null or undefined
+TypeError: String.prototype.repeat called on null or undefined
+TypeError: String.prototype.repeat called on null or undefined
+TypeError: String.prototype.replace called on null or undefined
+TypeError: String.prototype.replace called on null or undefined
+TypeError: String.prototype.replaceAll called on null or undefined
+TypeError: String.prototype.replaceAll called on null or undefined
+TypeError: String.prototype.search called on null or undefined
+TypeError: String.prototype.search called on null or undefined
+TypeError: String.prototype.slice called on null or undefined
+TypeError: String.prototype.slice called on null or undefined
+TypeError: String.prototype.split called on null or undefined
+TypeError: String.prototype.split called on null or undefined
+TypeError: String.prototype.substr called on null or undefined
+TypeError: String.prototype.substr called on null or undefined
+TypeError: String.prototype.substring called on null or undefined
+TypeError: String.prototype.substring called on null or undefined
+TypeError: String.prototype.startsWith called on null or undefined
+TypeError: String.prototype.startsWith called on null or undefined
+TypeError: String.prototype.toString requires that 'this' be a String
+TypeError: String.prototype.toString requires that 'this' be a String
+TypeError: String.prototype.trim called on null or undefined
+TypeError: String.prototype.trim called on null or undefined
+TypeError: String.prototype.trimLeft called on null or undefined
+TypeError: String.prototype.trimLeft called on null or undefined
+TypeError: String.prototype.trimLeft called on null or undefined
+TypeError: String.prototype.trimLeft called on null or undefined
+TypeError: String.prototype.trimRight called on null or undefined
+TypeError: String.prototype.trimRight called on null or undefined
+TypeError: String.prototype.trimRight called on null or undefined
+TypeError: String.prototype.trimRight called on null or undefined
+TypeError: String.prototype.valueOf requires that 'this' be a String
+TypeError: String.prototype.valueOf requires that 'this' be a String
+# ok
+==== sg-case 1669cc1f90286df7
+TypeError: String.prototype.toString requires that 'this' be a String
+TypeError: String.prototype.valueOf requires that 'this' be a String
+RangeError: Invalid count value: -1
+RangeError: Invalid count value: Infinity
+RangeError: Invalid count value: -1.5
+RangeError: Invalid count value: -7
+RangeError: Invalid count value: -Infinity
+RangeError: Invalid string length
+RangeError: Invalid string length
+RangeError: Invalid string length
+RangeError: Invalid string length
+TypeError: First argument to String.prototype.includes must not be a regular expression
+TypeError: First argument to String.prototype.startsWith must not be a regular expression
+TypeError: First argument to String.prototype.endsWith must not be a regular expression
+TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+TypeError: String.prototype.matchAll called with a non-global RegExp argument
+TypeError: String.prototype.replaceAll called on null or undefined
+TypeError: The .flags property of the argument to String.prototype.matchAll cannot be null or undefined
+# ok
+==== sg-case 8241cde4274deeef
+RangeError: Invalid code point -1
+RangeError: Invalid code point 1.5
+RangeError: Invalid code point 1114112
+RangeError: Invalid code point NaN
+RangeError: Invalid code point Infinity
+RangeError: Invalid code point NaN
+RangeError: Invalid code point NaN
+RangeError: Invalid code point -1
+RangeError: Invalid code point NaN
+RangeError: Invalid code point NaN
+RangeError: Invalid code point -0.5
+RangeError: Invalid code point 1e+21
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+# ok
+==== sg-case eb0540254522cb97
+RangeError: Invalid count value: [object Array]
+RangeError: Invalid count value: #<Object>
+RangeError: Invalid count value:  -1 
+RangeError: Invalid count value: -1e+21
+TypeError: number 5 is not a function
+TypeError: number 5 is not a function
+TypeError: number 5 is not a function
+TypeError: number 0 is not a function
+TypeError: number 0 is not a function
+TypeError: number 0 is not a function
+TypeError: number 1.5 is not a function
+TypeError: number 1.5 is not a function
+TypeError: number 1.5 is not a function
+TypeError: string "f" is not a function
+TypeError: string "f" is not a function
+TypeError: string "f" is not a function
+TypeError: string "" is not a function
+TypeError: string "" is not a function
+TypeError: string "" is not a function
+TypeError: boolean true is not a function
+TypeError: boolean true is not a function
+TypeError: boolean true is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: symbol is not a function
+TypeError: symbol is not a function
+TypeError: symbol is not a function
+TypeError: '5' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: '5' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: '1.5' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: '1.5' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: 'f' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: 'f' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: '' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: '' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: 'false' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: 'false' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: '[object Array]' returned for property 'Symbol(Symbol.match)' of object '#<Object>' is not a function
+TypeError: '[object Array]' returned for property 'Symbol(Symbol.search)' of object '#<Object>' is not a function
+TypeError: '5' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+# ok
+==== sg-case 50f9db5644bf49f3
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" is not a function
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" is not a function
+TypeError: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy<...>" is not a function
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy<...>" is not a function
+TypeError: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy<...>" is not a function
+TypeError: string "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy<...>" is not a function
+TypeError: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日é日<...>" is not a function
+# ok
+==== sg-case 73bd328e69f8e39a
+TypeError: String.prototype.anchor called on null or undefined
+TypeError: String.prototype.anchor called on null or undefined
+TypeError: String.prototype.big called on null or undefined
+TypeError: String.prototype.big called on null or undefined
+TypeError: String.prototype.blink called on null or undefined
+TypeError: String.prototype.blink called on null or undefined
+TypeError: String.prototype.bold called on null or undefined
+TypeError: String.prototype.bold called on null or undefined
+TypeError: String.prototype.fontcolor called on null or undefined
+TypeError: String.prototype.fontcolor called on null or undefined
+TypeError: String.prototype.fontsize called on null or undefined
+TypeError: String.prototype.fontsize called on null or undefined
+TypeError: String.prototype.fixed called on null or undefined
+TypeError: String.prototype.fixed called on null or undefined
+TypeError: String.prototype.isWellFormed called on null or undefined
+TypeError: String.prototype.isWellFormed called on null or undefined
+TypeError: String.prototype.italics called on null or undefined
+TypeError: String.prototype.italics called on null or undefined
+TypeError: String.prototype.link called on null or undefined
+TypeError: String.prototype.link called on null or undefined
+TypeError: String.prototype.localeCompare called on null or undefined
+TypeError: String.prototype.localeCompare called on null or undefined
+TypeError: String.prototype.normalize called on null or undefined
+TypeError: String.prototype.normalize called on null or undefined
+TypeError: String.prototype.small called on null or undefined
+TypeError: String.prototype.small called on null or undefined
+TypeError: String.prototype.strike called on null or undefined
+TypeError: String.prototype.strike called on null or undefined
+TypeError: String.prototype.sub called on null or undefined
+TypeError: String.prototype.sub called on null or undefined
+TypeError: String.prototype.sup called on null or undefined
+TypeError: String.prototype.sup called on null or undefined
+TypeError: String.prototype.toWellFormed called on null or undefined
+TypeError: String.prototype.toWellFormed called on null or undefined
+TypeError: String.prototype.toLocaleLowerCase called on null or undefined
+TypeError: String.prototype.toLocaleLowerCase called on null or undefined
+TypeError: String.prototype.toLocaleUpperCase called on null or undefined
+TypeError: String.prototype.toLocaleUpperCase called on null or undefined
+TypeError: String.prototype.toLowerCase called on null or undefined
+TypeError: String.prototype.toLowerCase called on null or undefined
+TypeError: String.prototype.toUpperCase called on null or undefined
+TypeError: String.prototype.toUpperCase called on null or undefined
+# ok
+==== sg-case 7b595fcd04015ad9
+TypeError: Method String Iterator.prototype.next called on incompatible receiver undefined
+TypeError: Method String Iterator.prototype.next called on incompatible receiver null
+TypeError: Method String Iterator.prototype.next called on incompatible receiver 5
+TypeError: Method String Iterator.prototype.next called on incompatible receiver x
+TypeError: Method String Iterator.prototype.next called on incompatible receiver true
+TypeError: Method String Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError: Method String Iterator.prototype.next called on incompatible receiver [object Array]
+TypeError: String.prototype[Symbol.iterator] called on null or undefined
+RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.
+RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.
+# ok

@@ -88,6 +88,7 @@ fn walked_and_forced(extra: &str, script: &str) -> (u64, u64, usize) {
         body.push_str(&format!("<div class=r>{i}</div>"));
     }
     set_retained_styles_for_test(Some(RetainedStyles::Boxes));
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Off));
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
     engine.load_html(view, &body).expect("load_html");
@@ -98,6 +99,7 @@ fn walked_and_forced(extra: &str, script: &str) -> (u64, u64, usize) {
     let walked = forced_layout_elements().wrapping_sub(walked);
     let forced = engine.relayout_stats(view).unwrap().forced_layouts - forced;
     let spliced = splices_for_test().0 - spliced;
+    forced_reuse::set_mode_for_test(None);
     set_retained_styles_for_test(None);
     (walked, forced, spliced)
 }

@@ -78,6 +78,7 @@ impl Engine {
         for (key_code, key) in keys {
             self.handle_key_up(id, key_code, &key, false, false, false);
         }
+        self.release_dead_keys(id);
         self.unmark_text(id);
         self.settle_pointer_restyle(id);
     }
@@ -94,6 +95,10 @@ impl Engine {
     pub(crate) fn note_key_released(&mut self, id: EngineViewId, key_code: u32, _key: &str) {
         if let Some(view) = self.views.get_mut(&id) {
             view.keys_held.retain(|(code, _)| *code != key_code);
+            // Option let go before the letter: a dead key's release comes as the letter's, with no virtual key.
+            if key_code == 0 {
+                view.dead_keys_held.clear();
+            }
         }
     }
 
@@ -134,5 +139,65 @@ impl Engine {
             inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
         }
         inspector_glue::drain_reports(bindings, &view.inspector, &mut view.doc.script_log, &source, 0);
+    }
+}
+
+impl Engine {
+    /// VIEW-PER-TAB VT2: view `id`'s tab was hidden (behind another tab, or its window minimised)
+    /// or shown. `document.visibilityState` follows and the document hears `visibilitychange`, in
+    /// a live turn as `resize` is. Told once per change.
+    pub fn set_page_hidden(&mut self, id: EngineViewId, hidden: bool) {
+        self.set_document_hidden(id, hidden);
+        // Then its frames, in tree order as HTML updates a traversable's documents, each its own
+        // `document.hidden`. Only the current document's: a left page's frames wait for
+        // `drive_frames` to clear them (`frames_nav`, as in `script_tree`).
+        let frames: Vec<EngineViewId> = self
+            .views
+            .get(&id)
+            .filter(|v| v.frames_nav == v.nav_id)
+            .map(|v| v.frames.values().map(|f| f.view).collect())
+            .unwrap_or_default();
+        for frame in frames {
+            self.set_page_hidden(frame, hidden);
+        }
+    }
+
+    fn set_document_hidden(&mut self, id: EngineViewId, hidden: bool) {
+        let config = &self.config;
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.page_hidden == hidden {
+            return;
+        }
+        view.page_hidden = hidden;
+        if view.control.stops_all() {
+            return;
+        }
+        let Some(bindings) = view.doc.bindings.as_ref() else {
+            return;
+        };
+        let source = "event:visibilitychange".to_string();
+        let _turn = rustkit_js::DiagTurn::enter("live");
+        let armed = arm_live_turn(config, bindings);
+        let fired = bindings.set_page_hidden(hidden, true).map(|_| ());
+        let stopped = end_live_turn(config, armed, bindings, &source);
+        let fired = if stopped.is_some() { Ok(()) } else { fired };
+        view.doc.script_log.extend(stopped);
+        if let Err(e) = fired {
+            let record = ScriptRecord {
+                source: source.clone(),
+                bytes: 0,
+                elapsed_ms: 0,
+                outcome: ScriptOutcome::Threw(e.to_string()),
+            };
+            inspector_glue::log_script(&mut view.doc.script_log, &view.inspector, record);
+        }
+        inspector_glue::drain_reports(bindings, &view.inspector, &mut view.doc.script_log, &source, 0);
+    }
+
+    /// Whether view `id`'s tab is hidden ([`Self::set_page_hidden`]).
+    pub fn page_hidden(&self, id: EngineViewId) -> bool {
+        self.views.get(&id).is_some_and(|v| v.page_hidden)
     }
 }

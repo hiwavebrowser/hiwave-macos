@@ -130,6 +130,7 @@ impl ScrollIndex {
                 | Cmd::FillQuads { .. }
                 | Cmd::FillPolygon { .. }
                 | Cmd::GradientPolygon { .. }
+                | Cmd::FillPath { .. }
                 | Cmd::FillRect { .. }
                 | Cmd::RoundedRect { .. }
                 | Cmd::Border { .. }

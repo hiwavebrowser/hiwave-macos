@@ -4,7 +4,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 fn load(script: &str) -> (Engine, EngineViewId) {
     load_with(EngineConfig::default(), script)
@@ -146,7 +146,7 @@ fn a_step_with_its_own_record_that_also_reported_errors_counts_its_time_once() {
     // interruption off the listener's endless loop ends at the loop limit,
     // which reaches that step as its own error.
     let (mut engine, view) = load_as(
-        EngineConfig { script_loop_iteration_limit: 200_000, post_load_requests_live: true, ..EngineConfig::default() },
+        EngineConfig { script_loop_iteration_limit: 5_000_000, post_load_requests_live: true, ..EngineConfig::default() },
         &format!("var s = document.createElement('script'); s.src = '/held.js'; document.head.appendChild(s); \
                   window.addEventListener('load', function () {{ \
                   reportError(new Error('reported first')); reportError(new Error('reported second')); for (;;) {{}} }});"),

@@ -21,7 +21,7 @@
 //! the embedder's own script passes, cut to an identifier (anything else
 //! is `?`). No page content is kept.
 
-#![cfg_attr(not(feature = "boa"), allow(dead_code))]
+#![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -77,6 +77,117 @@ thread_local! {
 /// Keeps this thread's host call totals and rows from now on (`on`), or stops.
 pub fn set_host_call_timing(on: bool) {
     TIMING.with(|t| t.set(on));
+}
+
+/// What the bridge into host functions cost this thread so far, apart from the functions themselves: the time
+/// between the engine's call of a registered host function and the function's entry, and from its return to the
+/// engine having the result. A row's [`HostCallRow::ms`] begins at the function's entry and so has none of this;
+/// without these figures it is counted as script time. Kept while [`set_host_call_timing`] is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HostBridgeTotals {
+    /// Host function calls that went through the bridge while timing was on.
+    pub calls: u64,
+    /// Finding the function a call is for.
+    pub lookup_ms: f64,
+    /// Making the function's arguments from the engine's values.
+    pub args_ms: f64,
+    /// Making the engine's value from what the function returned.
+    pub result_ms: f64,
+    /// A call whose stages were not marked (a kind of host function the bridge does not split): all of its
+    /// time outside the look-up, the function's own included.
+    pub unsplit_ms: f64,
+}
+
+impl HostBridgeTotals {
+    /// What was added since `before`, an earlier reading on the same thread.
+    pub fn since(&self, before: &Self) -> Self {
+        Self {
+            calls: self.calls - before.calls,
+            lookup_ms: self.lookup_ms - before.lookup_ms,
+            args_ms: self.args_ms - before.args_ms,
+            result_ms: self.result_ms - before.result_ms,
+            unsplit_ms: self.unsplit_ms - before.unsplit_ms,
+        }
+    }
+
+    /// The bridge's own time: everything but the unsplit calls.
+    pub fn ms(&self) -> f64 {
+        self.lookup_ms + self.args_ms + self.result_ms
+    }
+}
+
+thread_local! {
+    static BRIDGE: Cell<HostBridgeTotals> = const { Cell::new(HostBridgeTotals { calls: 0, lookup_ms: 0.0, args_ms: 0.0, result_ms: 0.0, unsplit_ms: 0.0 }) };
+}
+
+/// This thread's [`HostBridgeTotals`].
+pub fn host_bridge_totals() -> HostBridgeTotals {
+    BRIDGE.with(|b| b.get())
+}
+
+/// One passage through the bridge, timed by stage when timing is on: made at the bridge's entry, told when the
+/// function is found, when its arguments are made and when it has returned, and added to the thread's totals
+/// when dropped. With timing off it reads one flag and no clock.
+pub(crate) struct BridgeCall {
+    /// The bridge's entry, and the last stage's end.
+    open: Option<(Instant, Instant)>,
+    stages: [f64; 3],
+    marked: u8,
+}
+
+/// Opens a passage through the bridge; its clock starts now.
+pub(crate) fn bridge_enter() -> BridgeCall {
+    let open = TIMING.with(|t| t.get()).then(|| {
+        let now = Instant::now();
+        (now, now)
+    });
+    BridgeCall { open, stages: [0.0; 3], marked: 0 }
+}
+
+impl BridgeCall {
+    fn mark(&mut self, stage: usize) {
+        if let Some((_, last)) = &mut self.open {
+            let now = Instant::now();
+            self.stages[stage] = (now - *last).as_secs_f64() * 1000.0;
+            *last = now;
+            self.marked |= 1 << stage;
+        }
+    }
+
+    /// The function this call is for is found.
+    pub(crate) fn found(&mut self) {
+        self.mark(0);
+    }
+
+    /// The function's arguments are made; it runs next.
+    pub(crate) fn converted(&mut self) {
+        self.mark(1);
+    }
+
+    /// The function has returned; its result is made next. The time since [`BridgeCall::converted`] is the
+    /// function's own and is in its row, not here.
+    pub(crate) fn returned(&mut self) {
+        self.mark(2);
+    }
+}
+
+impl Drop for BridgeCall {
+    fn drop(&mut self) {
+        let Some((_, last)) = self.open else { return };
+        let rest = last.elapsed().as_secs_f64() * 1000.0;
+        BRIDGE.with(|b| {
+            let mut v = b.get();
+            v.calls += 1;
+            v.lookup_ms += self.stages[0];
+            if self.marked & 0b110 == 0b110 {
+                v.args_ms += self.stages[1];
+                v.result_ms += rest;
+            } else {
+                v.unsplit_ms += self.stages[1] + self.stages[2] + rest;
+            }
+            b.set(v);
+        });
+    }
 }
 
 /// This thread's [`HostCallTotals`].
@@ -266,42 +377,6 @@ mod tests {
 
     fn row<'a>(rows: &'a [HostCallRow], name: &str, op: &str) -> Option<&'a HostCallRow> {
         rows.iter().find(|r| r.name == name && r.op == op)
-    }
-
-    /// Script's calls into host functions count per function and, for a
-    /// dispatcher, per operation; with timing off nothing is kept.
-    #[cfg(feature = "boa")]
-    #[test]
-    fn host_calls_from_script_count_per_function_and_operation_only_while_timing_is_on() {
-        use crate::{JsRuntime, JsValue};
-        let mut runtime = JsRuntime::new().unwrap();
-        runtime.register_host_function_by_op("__hc_op", 2, 0, Box::new(|_| JsValue::Undefined)).unwrap();
-        runtime.register_host_function("__hc_plain", 0, Box::new(|_| JsValue::Number(1.0))).unwrap();
-        let script = "for (var i = 0; i < 3; i++) __hc_op('arc', i); __hc_op('fill'); __hc_op('two words'); \
-                      __hc_op(7); __hc_plain(); __hc_plain();";
-        // Off (the default): nothing kept, and no operation key computed.
-        let (rows, totals, keys) = (host_call_rows(), host_call_totals(), OP_KEYS.with(|n| n.get()));
-        runtime.evaluate_script(script).unwrap();
-        assert_eq!(host_call_totals(), totals);
-        assert!(host_call_rows_since(&rows).is_empty());
-        assert_eq!(OP_KEYS.with(|n| n.get()), keys, "an operation key was computed with timing off");
-        set_host_call_timing(true);
-        let (rows, totals) = (host_call_rows(), host_call_totals());
-        runtime.evaluate_script(script).unwrap();
-        let d = host_call_totals().since(&totals);
-        let rows = host_call_rows_since(&rows);
-        set_host_call_timing(false);
-        assert_eq!(d.calls, 8, "{rows:?}");
-        assert!(d.ms >= 0.0);
-        let calls = |name, op| row(&rows, name, op).map(|r| r.calls);
-        assert_eq!(calls("__hc_op", "arc"), Some(3));
-        assert_eq!(calls("__hc_op", "fill"), Some(1));
-        assert_eq!(calls("__hc_op", "?"), Some(1), "an operation that is no identifier");
-        assert_eq!(calls("__hc_op", ""), Some(1), "no operation string");
-        assert_eq!(calls("__hc_plain", ""), Some(2));
-        assert_eq!(rows.len(), 5, "{rows:?}");
-        let sum: f64 = rows.iter().map(|r| r.ms).sum();
-        assert!((sum - d.ms).abs() < 1e-9, "rows {sum} vs total {}", d.ms);
     }
 
     /// A host call inside another is its own row's time, not also its

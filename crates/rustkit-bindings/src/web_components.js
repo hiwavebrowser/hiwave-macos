@@ -25,7 +25,6 @@
     var state = typeof WeakMap === 'function' ? new WeakMap() : new Map();
     var stack = [];                 // upgrade/construct in progress
     var anyFormAssociated = false;  // some definition is form-associated
-    var selector = '';              // joined defined names, for subtree scans
     // The natives already wrapped: kept here, not as a property of the function.
     var WRAPPED = new WeakSet();
     var shadowHost = g.__rkShadowInternals || null;  // tells the DOM a name is defined
@@ -45,7 +44,7 @@
     var RESERVED = ['annotation-xml', 'color-profile', 'font-face', 'font-face-src', 'font-face-uri',
                     'font-face-format', 'font-face-name', 'missing-glyph'];
     function validName(name) {
-        return /^[a-z][-._0-9a-z·À-ÖØ-öø-ͽͿ-῿‌‍‿⁀⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�]*-[-._0-9a-z·À-ÖØ-öø-ͽͿ-῿‌‍‿⁀⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�]*$/.test(name) &&
+        return /^[a-z][-._0-9a-z·À-ÖØ-öø-ͽͿ-῿‌‍‿⁀⁰-↏Ⰰ-⿯、-퟿豈-﷏ﷰ-�]*$/.test(name) && name.indexOf('-') > 0 &&
             RESERVED.indexOf(name) < 0;
     }
 
@@ -98,26 +97,37 @@
         enqueueConnected(el, st);
     }
 
-    // Everything in `root` (and root itself) whose name is defined.
+    // Everything in `root` (and root itself) whose name is defined, in tree order.
+    // Uses the native Rust defined-set walk (`shadowHost.nodes('defined', root)`) to avoid
+    // reparsing a comma-separated CSS selector of hundreds of custom element names on every DOM write.
     function candidates(root) {
-        if (!selector || !root) return [];
-        var out = [];
-        try {
-            if (root.nodeType === 1 && root.matches(selector)) out.push(root);
-            if (typeof root.querySelectorAll === 'function') {
-                var found = root.querySelectorAll(selector);
-                for (var i = 0; i < found.length; i++) out.push(found[i]);
+        if (!names.length || !root) return [];
+        var nt = root.nodeType;
+        if (nt === 3 || nt === 8) return [];
+        if (shadowHost) {
+            try { return shadowHost.nodes('defined', root); } catch (e) {}
+        }
+        var out = [], walk = [root];
+        while (walk.length) {
+            var n = walk.pop();
+            if (n.nodeType === 1 && byName[String(n.localName).toLowerCase()]) out.push(n);
+            for (var c = n.lastChild; c; c = c.previousSibling) {
+                if (c.nodeType === 1) walk.push(c);
             }
-        } catch (e) { report(e); }
+        }
         return out;
     }
     function definitionOf(el) {
         if (el.nodeType !== 1) return null;
         return byName[String(el.localName).toLowerCase()] || null;
     }
-    // After an insertion: upgrade what can be, and connect what is now connected.
-    function reconcile(root) {
+    // After an insertion (or explicit `customElements.upgrade(root)` when `forceUpgrade` is true):
+    // upgrade what can be, and connect what is now connected. Disconnected insertions do not upgrade
+    // custom elements (HTML §4.13.4).
+    function reconcile(root, forceUpgrade) {
+        if (!forceUpgrade && root && root.nodeType !== 11 && !root.isConnected) return;
         candidates(root).forEach(function (el) {
+            if (!forceUpgrade && !el.isConnected) return;
             var def = definitionOf(el);
             if (!def) return;
             var st = stateOf(el);
@@ -128,6 +138,7 @@
     }
     // Before a removal: the connected custom elements that may leave the document.
     function connectedCustom(root) {
+        if (!root || (root.nodeType !== 11 && !root.isConnected)) return [];
         return candidates(root).filter(function (el) {
             var st = stateOf(el);
             return st && !st.failed && st.connected;
@@ -253,8 +264,9 @@
             HOOKS.attrs = attrHook;
             HOOKS.createdElement = createdElement;
             HOOKS.appending = appending;
+            // Written into the document while it is parsed (js/10_document_write.js).
+            HOOKS.parsed = function (n) { if (names.length) reconcile(n, false); };
         }
-        selector = names.join(',');
         if (shadowHost) shadowHost.call('define', document, name);
         // Every connected element of that name that already exists upgrades,
         // shadow trees included.
@@ -284,7 +296,7 @@
         return new Promise(function (resolve) { (pending[name] || (pending[name] = [])).push(resolve); });
     };
     CustomElementRegistry.prototype.upgrade = function (root) {
-        reconcile(root);
+        reconcile(root, true);
     };
     Object.defineProperty(CustomElementRegistry.prototype, Symbol.toStringTag, { value: 'CustomElementRegistry', configurable: true });
     var registry = Object.create(CustomElementRegistry.prototype);
@@ -310,9 +322,17 @@
     // Keep appendChild and createElement on the original methods. Calls
     // saved before the first define also pick up these hooks afterwards.
     function appending(node) {
-        var inserted = nodesIn([node]), moving = [];
-        inserted.forEach(function (n) { moving = moving.concat(connectedCustom(n)); });
-        return function () { finishInsertion(moving, inserted); };
+        if (!node || typeof node !== 'object') return null;
+        var nt = node.nodeType;
+        if (nt === 3 || nt === 8) return null;
+        var inserted = nt === 11 ? nodesIn([node]) : [node];
+        if (!inserted.length) return null;
+        var moving = null;
+        for (var i = 0; i < inserted.length; i++) {
+            var c = connectedCustom(inserted[i]);
+            if (c.length) moving = moving ? moving.concat(c) : c;
+        }
+        return function () { finishInsertion(moving || [], inserted); };
     }
     function finishInsertion(moving, inserted) {
         moving.forEach(function (el) {
@@ -321,7 +341,10 @@
             st.connected = false;
             if (st.def.disconnected) call(st.def.disconnected, el, []);
         });
-        inserted.forEach(reconcile);
+        for (var i = 0; i < inserted.length; i++) {
+            var n = inserted[i];
+            if (n && n.isConnected) reconcile(n, false);
+        }
     }
     // Insertions: reconcile what was inserted. `which` names the argument
     // positions that are nodes (all, or the first).
@@ -331,19 +354,26 @@
             if (typeof native !== 'function' || WRAPPED.has(native)) return;
             var wrapped = function () {
                 if (!names.length) return native.apply(this, arguments);
+                if (firstOnly && name === 'insertBefore') {
+                    var a0 = arguments[0];
+                    if (a0 && (a0.nodeType === 3 || a0.nodeType === 8)) return native.apply(this, arguments);
+                }
                 var inserted = nodesIn(firstOnly ? [arguments[0]] : arguments);
                 // A node that is already connected and is inserted again is a
                 // move: disconnected, then connected at its new place.
-                var moving = [];
-                inserted.forEach(function (n) { moving = moving.concat(connectedCustom(n)); });
+                var moving = null;
+                for (var i = 0; i < inserted.length; i++) {
+                    var c = connectedCustom(inserted[i]);
+                    if (c.length) moving = moving ? moving.concat(c) : c;
+                }
                 // A replacement also removes: collect what leaves first.
                 var leaving = [];
                 if (name === 'replaceChild' && arguments[1]) leaving = connectedCustom(arguments[1]);
                 if (name === 'replaceWith') leaving = connectedCustom(this);
                 if (name === 'replaceChildren') { var self = this; leaving = connectedCustom(this).filter(function (el) { return el !== self; }); }
                 var result = native.apply(this, arguments);
-                afterRemoval(leaving);
-                finishInsertion(moving, inserted);
+                if (leaving.length) afterRemoval(leaving);
+                finishInsertion(moving || [], inserted);
                 return result;
             };
             WRAPPED.add(wrapped);
@@ -359,9 +389,11 @@
             if (typeof native !== 'function' || WRAPPED.has(native)) return;
             var wrapped = function () {
                 if (!names.length) return native.apply(this, arguments);
-                var leaving = connectedCustom(victim(this, arguments));
+                var v = victim(this, arguments);
+                if (!v || v.nodeType === 3 || v.nodeType === 8) return native.apply(this, arguments);
+                var leaving = connectedCustom(v);
                 var result = native.apply(this, arguments);
-                afterRemoval(leaving);
+                if (leaving.length) afterRemoval(leaving);
                 return result;
             };
             WRAPPED.add(wrapped);
@@ -378,10 +410,14 @@
         var set = d.set;
         var wrapped = function (v) {
             if (!names.length) return set.call(this, v);
-            var leaving = connectedCustom(this).filter(function (el) { return el !== this; }, this);
+            var fc = this.firstChild;
+            var hasElementChild = fc && (fc.nodeType === 1 || fc.nextSibling !== null);
+            var leaving = hasElementChild && this.isConnected
+                ? connectedCustom(this).filter(function (el) { return el !== this; }, this)
+                : [];
             var result = set.call(this, v);
-            afterRemoval(leaving);
-            if (prop === 'innerHTML') reconcile(this);
+            if (leaving.length) afterRemoval(leaving);
+            if (prop === 'innerHTML' && this.localName !== 'template') reconcile(this, true);
             return result;
         };
         WRAPPED.add(wrapped);
@@ -397,7 +433,7 @@
             var result = native.apply(this, arguments);
             if (names.length) {
                 var w = String(where).toLowerCase();
-                reconcile(w === 'beforebegin' || w === 'afterend' ? this.parentNode : this);
+                reconcile(w === 'beforebegin' || w === 'afterend' ? this.parentNode : this, true);
             }
             return result;
         };
@@ -667,9 +703,9 @@
     // What a form's own code (web_forms.js constraint validation, web_blob.js FormData) asks of its form-associated
     // custom elements.
     function associatedWith(form) {
-        if (!anyFormAssociated || !selector) return [];
+        if (!anyFormAssociated || !names.length) return [];
         var out = [];
-        Array.prototype.forEach.call(document.querySelectorAll(selector), function (el) {
+        candidates(document).forEach(function (el) {
             var st = stateOf(el);
             if (st && !st.failed && st.def.formAssociated && formOwner(el) === form) out.push(el);
         });

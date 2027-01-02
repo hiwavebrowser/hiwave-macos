@@ -11,6 +11,7 @@
 (function (g) {
     var document = g.document;
     if (!document || !g.Node || !g.Document) return;
+    var domHooks = typeof __rk === 'object' && __rk ? __rk.domHooks : null;
 
     var SHOW = {
         SHOW_ALL: 0xFFFFFFFF, SHOW_ELEMENT: 0x1, SHOW_ATTRIBUTE: 0x2, SHOW_TEXT: 0x4, SHOW_CDATA_SECTION: 0x8,
@@ -25,7 +26,7 @@
         Object.defineProperty(NodeFilter, 'FILTER_ACCEPT', { value: FILTER_ACCEPT, enumerable: true });
         Object.defineProperty(NodeFilter, 'FILTER_REJECT', { value: FILTER_REJECT, enumerable: true });
         Object.defineProperty(NodeFilter, 'FILTER_SKIP', { value: FILTER_SKIP, enumerable: true });
-        Object.defineProperty(NodeFilter, Symbol.toStringTag, { value: 'NodeFilter' });
+        Object.defineProperty(NodeFilter, Symbol.toStringTag, { value: 'NodeFilter', configurable: true });
         Object.defineProperty(g, 'NodeFilter', { value: NodeFilter, writable: true, configurable: true, enumerable: false });
     }
 
@@ -125,6 +126,13 @@
     mt(TW, 'previousSibling', function previousSibling() { twInit(this); return twSibling(this, false); });
     mt(TW, 'nextNode', function nextNode() {
         twInit(this);
+        if (this.filter === null && !this._active && domHooks && domHooks.twNext) {
+            var hit = domHooks.twNext(this.root, this.currentNode, this.whatToShow);
+            if (hit !== undefined) {
+                if (hit !== null) this.currentNode = hit;
+                return hit;
+            }
+        }
         var node = this.currentNode, result = FILTER_ACCEPT;
         for (;;) {
             while (result !== FILTER_REJECT && node.firstChild !== null) {

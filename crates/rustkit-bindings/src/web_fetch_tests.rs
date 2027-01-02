@@ -24,19 +24,6 @@ fn ev(b: &DomBindings, script: &str) -> String {
     }
 }
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
 fn respond(b: &DomBindings, id: u64, status: u16, kind: &str, headers: &[(&str, &str)], body: &[u8]) {
     b.deliver_net_response(
         id,
@@ -45,7 +32,7 @@ fn respond(b: &DomBindings, id: u64, status: u16, kind: &str, headers: &[(&str, 
             status,
             status_text: "OK".into(),
             headers: headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
-            body_b64: b64(body),
+            body: body.to_vec(),
             kind: kind.into(),
             redirected: false,
         },
@@ -212,6 +199,9 @@ fn clone_gives_two_independent_bodies_and_refuses_a_used_one() {
     assert_eq!(ev(&b, "log.join()"), "r:twice,c:twice");
     assert_eq!(thrown(&b, "r.clone();"), "TypeError:TypeError");
     assert_eq!(ev(&b, "var q = new Request('/q', { method: 'POST', body: 'b' }); var qc = q.clone(); [qc.method, qc.url, q.bodyUsed, qc.bodyUsed].join()"), "POST,http://site.test/q,false,false");
+    // A request made from a clone has its own bytes too.
+    b.evaluate("new Request(qc).arrayBuffer().then(function (a) { new Uint8Array(a)[0] = 120; return q.text(); }).then(function (t) { log = [t]; });").unwrap();
+    assert_eq!(ev(&b, "log.join()"), "b");
 }
 
 #[test]

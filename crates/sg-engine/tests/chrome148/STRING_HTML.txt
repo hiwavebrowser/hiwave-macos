@@ -1,0 +1,76 @@
+==== sg-case a0946e9b16e4aa7a
+'<a name="undefined">text</a>' '<a name="x"></a>' '<a name="x"><"&</a>' '<a name="1">12</a>'
+'<a name="v">t</a>'
+'<a name="&quot;">t</a>'
+'<a name="a&quot;b&quot;c">t</a>'
+'<a name="'<&>">t</a>'
+'<a name="&quot;">t</a>'
+'<a name="undefined">t</a>'
+'<a name="null">t</a>'
+'<a name="5">t</a>'
+'<a name="">t</a>'
+'<a name="<233><26085>">t</a>'
+'<a name="<55357>">t</a>'
+'<a name="1,2">t</a>'
+1 TypeError TypeError TypeError
+'<big>text</big>' '<big></big>' '<big><"&</big>' '<big>12</big>'
+0 TypeError '<big>a</big>' TypeError
+'<blink>text</blink>' '<blink></blink>' '<blink><"&</blink>' '<blink>12</blink>'
+0 TypeError '<blink>a</blink>' TypeError
+'<b>text</b>' '<b></b>' '<b><"&</b>' '<b>12</b>'
+0 TypeError '<b>a</b>' TypeError
+'<tt>text</tt>' '<tt></tt>' '<tt><"&</tt>' '<tt>12</tt>'
+0 TypeError '<tt>a</tt>' TypeError
+'<font color="undefined">text</font>' '<font color="x"></font>' '<font color="x"><"&</font>' '<font color="1">12</font>'
+'<font color="v">t</font>'
+'<font color="&quot;">t</font>'
+'<font color="a&quot;b&quot;c">t</font>'
+'<font color="'<&>">t</font>'
+'<font color="&quot;">t</font>'
+'<font color="undefined">t</font>'
+'<font color="null">t</font>'
+'<font color="5">t</font>'
+'<font color="">t</font>'
+'<font color="<233><26085>">t</font>'
+'<font color="<55357>">t</font>'
+'<font color="1,2">t</font>'
+1 TypeError TypeError TypeError
+'<font size="undefined">text</font>' '<font size="x"></font>' '<font size="x"><"&</font>' '<font size="1">12</font>'
+'<font size="v">t</font>'
+'<font size="&quot;">t</font>'
+'<font size="a&quot;b&quot;c">t</font>'
+'<font size="'<&>">t</font>'
+'<font size="&quot;">t</font>'
+'<font size="undefined">t</font>'
+'<font size="null">t</font>'
+'<font size="5">t</font>'
+'<font size="">t</font>'
+'<font size="<233><26085>">t</font>'
+'<font size="<55357>">t</font>'
+'<font size="1,2">t</font>'
+1 TypeError TypeError TypeError
+'<i>text</i>' '<i></i>' '<i><"&</i>' '<i>12</i>'
+0 TypeError '<i>a</i>' TypeError
+'<a href="undefined">text</a>' '<a href="x"></a>' '<a href="x"><"&</a>' '<a href="1">12</a>'
+'<a href="v">t</a>'
+'<a href="&quot;">t</a>'
+'<a href="a&quot;b&quot;c">t</a>'
+'<a href="'<&>">t</a>'
+'<a href="&quot;">t</a>'
+'<a href="undefined">t</a>'
+'<a href="null">t</a>'
+'<a href="5">t</a>'
+'<a href="">t</a>'
+'<a href="<233><26085>">t</a>'
+'<a href="<55357>">t</a>'
+'<a href="1,2">t</a>'
+1 TypeError TypeError TypeError
+'<small>text</small>' '<small></small>' '<small><"&</small>' '<small>12</small>'
+0 TypeError '<small>a</small>' TypeError
+'<strike>text</strike>' '<strike></strike>' '<strike><"&</strike>' '<strike>12</strike>'
+0 TypeError '<strike>a</strike>' TypeError
+'<sub>text</sub>' '<sub></sub>' '<sub><"&</sub>' '<sub>12</sub>'
+0 TypeError '<sub>a</sub>' TypeError
+'<sup>text</sup>' '<sup></sup>' '<sup><"&</sup>' '<sup>12</sup>'
+0 TypeError '<sup>a</sup>' TypeError
+# ok

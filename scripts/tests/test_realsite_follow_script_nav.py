@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE))
 import realsite_board  # noqa: E402
 from test_realsite_app_budget import score  # noqa: E402
 
-APP_SOURCE = REPO / "crates" / "hiwave-app" / "src" / "webview_rustkit.rs"
+APP_SOURCE = REPO / "crates" / "rustkit-engine" / "src" / "script_budget.rs"
 
 
 class FollowScriptNav(unittest.TestCase):
@@ -49,7 +49,7 @@ class FollowScriptNav(unittest.TestCase):
 
     def test_the_app_follows_script_navigation(self):
         # Why the board follows: the app's content engine does. If the app stops, the board must too.
-        self.assertIn(".follows_script_navigation(true)", APP_SOURCE.read_text())
+        self.assertIn("follows_script_navigation: true", APP_SOURCE.read_text())
 
 
 if __name__ == "__main__":

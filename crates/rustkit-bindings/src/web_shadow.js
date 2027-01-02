@@ -65,7 +65,7 @@
     __rk.shadowHost = hostOf;
 
     // ---- the tree
-    function rootNode(n) { while (n !== g && n.parentNode) n = n.parentNode; return n; }
+    function rootNode(n) { return n === g ? n : HOOKS.rootOf(n); }
     // `a` is a shadow-including inclusive ancestor of `b`.
     function includes(a, b) {
         for (var n = b; n;) {

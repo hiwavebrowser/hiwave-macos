@@ -1,0 +1,5200 @@
+==== sg-case be8a8ba5619a21f8
+0 some 0 true
+['b'] 1 0
+1 reduce 0 'b'
+['b'] 1 0
+2 splice 0 []
+['b', [[undefined], -, 1], -1, -0] 4 0,1,2,3
+3 sort 0 itself
+['b', [[undefined], -, 1], -1, -0] 4 0,1,2,3
+4 shift 0 'b'
+[[[undefined], -, 1], -1, -0] 3 0,1,2
+5 sort 0 itself
+[[[undefined], -, 1], -1, -0] 3 0,1,2
+6 toSpliced 0 [[[undefined], -, 1], -1, -0, [[undefined], -, 1], 'a', true]
+[[[undefined], -, 1], -1, -0] 3 0,1,2
+7 findIndex 0 -1
+[[[undefined], -, 1], -1, -0] 3 0,1,2
+8 sort 0 itself
+[[[undefined], -, 1], -1, -0] 3 0,1,2
+9 splice 0 []
+[[[undefined], -, 1], -1, -0, NaN, true, 7] 6 0,1,2,3,4,5
+10 flat 0 [[undefined], 1, -1, -0, NaN, true, 7]
+[[[undefined], -, 1], -1, -0, NaN, true, 7] 6 0,1,2,3,4,5
+11 at 0 -1
+[[[undefined], -, 1], -1, -0, NaN, true, 7] 6 0,1,2,3,4,5
+12 concat 0 [[[undefined], -, 1], -1, -0, NaN, true, 7, 3, 0, 'b', -1]
+[[[undefined], -, 1], -1, -0, NaN, true, 7] 6 0,1,2,3,4,5
+13 findLast 0 undefined
+[] 0 
+14 toSorted 0 []
+[] 0 
+15 toSorted 0 []
+[] 0 
+16 reduce 0 18
+[18, 5, 17, 3, 15] 5 0,1,2,3,4
+17 from 0 [false, false, false, false, false]
+[18, 5, 17, 3, 15] 5 0,1,2,3,4
+18 lastIndexOf 4 -1
+[18, 5, 17, 3, 15] 5 0,1,2,3,4
+19 from 6 [18, 'late', 17, 3, 15]
+[18, 'late', 17, 3, 15] 5 0,1,2,3,4
+20 map 0 ['a', 7, 'got', '10']
+['a', 7, 'got', '10'] 4 0,1,2,3
+21 join 0 ',,,,,1'
+[-, -, -, -, -, 1] 6 5
+22 fill 6 itself
+[null, 'a', [[null], -, 1], '10'] 4 0,1,2,3
+23 reverse 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[null, 'a', [[null], -, 1], '10'] 4 0,1,2,3
+24 indexOf 0 -1
+[null, 'a', [[null], -, 1], '10'] 4 0,1,2,3
+# ok
+==== sg-case df337fe76bfe98d5
+0 fill 0 itself
+['10'] 1 0
+1 splice 0 []
+['10', '', 2, 'b'] 4 0,1,2,3
+2 reduce 0 false
+['10', '', 2, 'b'] 4 0,1,2,3
+3 filter 0 ['10', '', 2, 'b']
+['10', '', 2, 'b'] 4 0,1,2,3
+4 find 0 '10'
+['10', '', 2, 'b'] 4 0,1,2,3
+5 some 3 true
+['10', '', 2, 'b'] 4 0,1,2,3
+6 find 0 '10'
+['10', '', 2, 'b'] 4 0,1,2,3
+7 splice 3 ['10', '', 2]
+[[[undefined], -, 1], 2, 'b'] 3 0,1,2
+8 sort 0 itself
+[[[undefined], -, 1], 2, 'b'] 3 0,1,2
+9 push 0 4
+[[[undefined], -, 1], 2, 'b', -1] 4 0,1,2,3
+10 shift 0 [[undefined], -, 1]
+[2, 'b', -1] 3 0,1,2
+11 from 1 [2, 'b']
+[2] 1 0
+12 push 0 2
+[2, null] 2 0,1
+13 with 0 [2, true]
+[2, null] 2 0,1
+14 reverse 0 itself
+[null, 2] 2 0,1
+15 findLastIndex 0 0
+[null, 2] 2 0,1
+16 reduce 0 'start'
+[null, 2] 2 0,1
+17 unshift 0 2
+[null, 2] 2 0,1
+18 toSpliced 0 [null, 2, -1]
+[null, 2] 2 0,1
+19 splice 0 []
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got'] 11 0,1,2,3,4,5,6,7,8,9,10
+20 concat 4 ['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got', 'a', 'a', 3]
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got'] 11 0,1,2,3,4,5,6,7,8,9,10
+21 every 2 true
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got', 'pushed'] 12 0,1,2,3,4,5,6,7,8,9,10,11
+22 includes 0 false
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got', 'pushed'] 12 0,1,2,3,4,5,6,7,8,9,10,11
+23 forEach 0 undefined
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got', 'pushed'] 12 0,1,2,3,4,5,6,7,8,9,10,11
+24 toReversed 0 ['pushed', 'got', NaN, 'b', 'got', [7, 'a'], 1, 1, 'b', 3, NaN, 'b']
+['b', NaN, 3, 'b', 1, 1, [7, 'a'], 'got', 'b', NaN, 'got', 'pushed'] 12 0,1,2,3,4,5,6,7,8,9,10,11
+# ok
+==== sg-case cdd962f913cb1aba
+0 flat 4 ['10']
+['10', -] 2 0
+1 flat 6 ['10']
+['10', -] 2 0
+2 some 6 true
+['10', -] 2 0
+3 includes 0 false
+['10', -] 2 0
+4 copyWithin 0 itself
+['10', '10'] 2 0,1
+5 findIndex 0 2
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+6 at 0 0
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+7 reduceRight 0 false
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+8 flat 0 [undefined, NaN, 1, 0, 2, -0]
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+9 copyWithin 0 itself
+[undefined, NaN, 1, 0, 2, NaN] 6 0,1,2,3,4,5
+10 copyWithin 2 itself
+[undefined, NaN, 1, 0, 2, NaN] 6 0,1,2,3,4,5
+11 fill 0 itself
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+12 indexOf 1 -1
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+13 from 0 [[undefined, 0], [NaN, 1], [1, 2], [0, 3], [2, 4], [-0, 5]]
+[undefined, NaN, 1, 0, 2, -0] 6 0,1,2,3,4,5
+14 slice 0 [1, 100]
+[1.5, 1, 100] 3 0,1,2
+15 at 2 1.5
+[1.5, 1, 100] 3 0,1,2
+16 findLastIndex 6 2
+[1.5, 'late', 100] 3 0,1,2
+17 fill 0 TypeError: Cannot set property 1 of [object Array] which has only a getter
+[1.5, 'late', 100] 3 0,1,2
+18 findIndex 0 0
+[1.5, 'late', 100] 3 0,1,2
+19 with 0 RangeError: Invalid index : -9
+[1.5, 'late', 100] 3 0,1,2
+20 splice 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[1.5, 'late', 100] 3 0,1,2
+21 every 0 true
+[1.5, 'late', 100] 3 0,1,2
+22 find 0 1.5
+[1.5, 'late', 100] 3 0,1,2
+23 map 3 [false, false, false]
+[1.5, -, 100] 3 0,2
+24 splice 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[1.5, 1.5, -, 100] 4 0,1,3
+# ok
+==== sg-case 8ee9d9029c5422bf
+0 sort 0 itself
+[2, NaN, true] 3 0,1,2
+1 unshift 0 3
+[2, NaN, true] 3 0,1,2
+2 forEach 0 undefined
+{0: null, 1: [1.5, 2], 2: 1.5, 4: 1, 5: 'b', length: 6} 6 0,1,2,4,5,length
+3 concat 1 [{0: null, 1: [1.5, 2], 2: 1.5, 4: 1, 5: 'b', length: 6}, undefined, '10', 1.5]
+{0: null, 1: [1.5, 2], 2: 1.5, 4: 1, 5: 'b', length: 6} 6 0,1,2,4,5,length
+4 join 0 '-1.5,2-1.5--1-b'
+{0: null, 1: [1.5, 2], 2: 1.5, 4: 1, 5: 'b', length: 6} 6 0,1,2,4,5,length
+5 shift 0 null
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 5} 5 0,1,3,4,length
+6 copyWithin 4 itself
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 5} 5 0,1,3,4,length
+7 splice 0 []
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 5} 5 0,1,3,4,length
+8 filter 0 [[1.5, 2], 1.5, 1, 'b']
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 5} 5 0,1,3,4,length
+9 filter 1 [[1.5, 2], 1.5, 1, 'b']
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 1} 1 0,1,3,4,length
+10 reverse 0 itself
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 1} 1 0,1,3,4,length
+11 fill 1 itself
+{0: [1.5, 2], 1: 1.5, 3: 1, 4: 'b', length: 1} 1 0,1,3,4,length
+12 join 0 '1-0--3-100-b'
+{0: 1, 1: -0, 3: 3, 4: 100, 5: 'b', length: 6} 6 0,1,3,4,5,length
+13 includes 2 false
+{0: 1, 1: -0, 3: 3, 4: 100, 5: 'b', length: 6} 6 0,1,3,4,5,length
+14 toReversed 0 []
+{length: 0} 0 length
+15 findLastIndex 0 -1
+{length: 0} 0 length
+16 lastIndexOf 1 -1
+{length: 0} 0 length
+17 unshift 0 2
+{0: 3, 1: null, length: 2} 2 0,1,length
+18 toReversed 0 [null, 3]
+{0: 3, 1: null, length: 2} 2 0,1,length
+19 every 0 true
+[undefined, 3, [[true], -, 1]] 3 0,1,2
+20 pop 0 undefined
+[-1] 1 0
+21 lastIndexOf 0 -1
+[-1] 1 0
+22 reduceRight 0 false
+[-1] 1 0
+23 sort 0 itself
+[-1] 1 0
+24 copyWithin 0 itself
+[-1] 1 0
+# ok
+==== sg-case 278f3367792cddf4
+0 reduceRight 0 false
+{0: 3, 1: NaN, 2: [true, 0], 3: undefined, length: 4} 4 0,1,2,3,length
+1 fill 0 itself
+{0: 3, 1: NaN, 2: [true, 0], 3: undefined, length: 4} 4 0,1,2,3,length
+2 reverse 0 itself
+{0: undefined, 1: [true, 0], 2: NaN, 3: 3, length: 4} 4 0,1,2,3,length
+3 pop 0 3
+{0: undefined, 1: [true, 0], 2: NaN, length: 3} 3 0,1,2,length
+4 indexOf 0 -1
+{0: undefined, 1: [true, 0], 2: NaN, length: 3} 3 0,1,2,length
+5 reduce 4 TypeError: Reduce of empty array with no initial value
+[] 0 
+6 toSorted 0 []
+[] 0 
+7 copyWithin 0 itself
+[] 0 
+8 toReversed 0 []
+[] 0 
+9 push 4 1
+[1.5] 1 0
+10 findLast 0 undefined
+[1.5] 1 0
+11 at 0 undefined
+[1.5] 1 0
+12 pop 0 1.5
+[] 0 
+13 fill 0 itself
+[] 0 
+14 with 2 RangeError: Invalid index : 2
+[] 0 
+15 toSorted 0 []
+[] 0 
+16 toSpliced 0 [undefined, -0]
+[] 0 
+17 findIndex 0 -1
+[] 0 
+18 some 0 false
+[] 0 
+19 toSpliced 0 [1.5, [[undefined], -, 1]]
+[] 0 
+20 fill 2 itself
+[] 0 
+21 filter 0 []
+[] 0 
+22 lastIndexOf 4 -1
+[] 0 
+23 unshift 0 0
+[] 0 
+24 from 0 [false, false, false]
+[11, 14, 12] 3 0,1,2
+# ok
+==== sg-case 2aa2cdff1df4d441
+0 findLast 0 true
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+1 concat 0 [0, '10', true, [[2], -, 1], '', true, 100, 1, true, 2]
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+2 flatMap 0 [0, '10', true, [2], 1, '', true]
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+3 concat 3 [0, '10', true, [[2], -, 1], '', true, 'a', -1, [NaN], -, 1]
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+4 toSorted 6 ['', 0, '10', [[2], -, 1], true, true]
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+5 copyWithin 0 itself
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+6 flatMap 5 [0, 0, '10', 1, true, 2, [[2], 'inherited', 1], 3, '', 4, true, 5]
+[0, '10', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+7 findLastIndex 6 5
+[0, 'late', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+8 forEach 0 undefined
+[0, 'late', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+9 with 0 [0, 'late', true, 'b', '', true]
+[0, 'late', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+10 every 0 false
+[0, 'late', true, [[2], -, 1], '', true] 6 0,1,2,3,4,5
+11 reverse 4 TypeError: Cannot set property 1 of [object Array] which has only a getter
+[true, 'late', true, [[2], -, 1], '', 0] 6 0,1,2,3,4,5
+12 toSpliced 0 [3]
+[true, 'late', true, [[2], -, 1], '', 0] 6 0,1,2,3,4,5
+13 copyWithin 0 itself
+[true, 'late', true, [[2], -, 1], '', ''] 6 0,1,2,3,4,5
+14 findIndex 0 0
+[true, 'late', true, [[2], -, 1], '', ''] 6 0,1,2,3,4,5
+15 push 0 7
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+16 concat 0 [-, -, -, -, [-0, null], -0, 2, [NaN, 'b'], null]
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+17 concat 0 [-, -, -, -, [-0, null], -0, 2, -1, NaN, '10', '10', '10']
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+18 lastIndexOf 0 -1
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+19 findIndex 0 4
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+20 toSpliced 0 ['10', -0, 2]
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+21 with 0 [2, undefined, undefined, undefined, [-0, null], -0, 2]
+[-, -, -, -, [-0, null], -0, 2] 7 4,5,6
+22 copyWithin 0 itself
+[-, -, -, -, [-0, null], -, 2] 7 4,6
+23 join 0 ',,,,0,,,2'
+[-, -, -, -, [-0, null], -, 2] 7 4,6
+24 splice 4 [1.5, -1]
+['b', 2, 3, 'got', ['10', true]] 5 0,1,2,3,4
+# ok
+==== sg-case 7a7fa8b353d5f516
+0 forEach 0 undefined
+[10] 1 0
+1 toSorted 0 []
+[] 0 
+2 sort 0 itself
+[] 0 
+3 reverse 5 itself
+[] 0 
+4 reduceRight 0 TypeError: Reduce of empty array with no initial value
+[] 0 
+5 reduce 0 TypeError: Reduce of empty array with no initial value
+[] 0 
+6 splice 0 []
+[] 0 
+7 indexOf 0 -1
+[-, -, -, -, null] 5 4
+8 fill 0 itself
+[-, -, -, -, null] 5 4
+9 shift 0 undefined
+[-, -, -, null] 4 3
+10 every 0 true
+[null, undefined, NaN, [['a'], -, 1], [[-1], -, 1], -1, 'b', 'got'] 8 0,1,2,3,4,5,6,7
+11 filter 6 [null, undefined, NaN, [['a'], -, 1], [[-1], -, 1], -1, 'b', 'got']
+[null, 'late', NaN, [['a'], -, 1], [[-1], -, 1], -1, 'b', 'got'] 8 0,1,2,3,4,5,6,7
+12 every 1 false
+[null] 1 0
+13 unshift 4 5
+[0, 3, 14, 10, 19] 5 0,1,2,3,4
+14 toReversed 6 [19, 10, 14, 3, 0]
+[0, 3, 14, 10, 19] 5 0,1,2,3,4
+15 copyWithin 0 itself
+[0, 3, 14, 10, 19] 5 0,1,2,3,4
+16 at 0 14
+[0, 3, 14, 10, 19] 5 0,1,2,3,4
+17 slice 0 []
+[-0, null, 7, 3, 7] 5 0,1,2,3,4
+18 at 0 undefined
+[-0, null, 7, 3, 7] 5 0,1,2,3,4
+19 splice 6 TypeError: Cannot assign to read only property '2' of object '[object Array]'
+[-0, null, 7, 7, 3, 7] 6 0,1,2,3,4,5
+20 reduceRight 5 false
+{0: NaN, 1: undefined, length: 2} 2 0,1,length
+21 splice 0 [NaN, undefined]
+{0: '10', 1: 'a', length: 2} 2 0,1,length
+22 findLast 0 'a'
+{0: '10', 1: 'a', length: 2} 2 0,1,length
+23 join 0 '10-a'
+{0: '10', 1: 'a', length: 2} 2 0,1,length
+24 copyWithin 0 itself
+[[-1, NaN], [-1, NaN], -] 3 0,1
+# ok
+==== sg-case 6593b71a9d5473cb
+0 slice 0 []
+[] 0 
+1 flatMap 0 []
+[] 0 
+2 lastIndexOf 0 -1
+[] 0 
+3 splice 0 []
+['a', true, undefined] 3 0,1,2
+4 push 2 6
+['a', true, undefined, [['a'], -, 1], NaN, 1] 6 0,1,2,3,4,5
+5 splice 0 []
+[-, null, 7, 1, -, -, -, -, -, 1.5] 10 1,2,3,9
+6 some 0 true
+[-, null, 7, 1, -, -, -, -, -, 1.5] 10 1,2,3,9
+7 slice 0 []
+[-, null, 7, 1, -, -, -, -, -, 1.5] 10 1,2,3,9
+8 reverse 0 itself
+[1.5, -, -, -, -, -, 1, 7, null, -] 10 0,6,7,8
+9 fill 0 itself
+[1.5, -, -, -, -, -, 1, 7, null, NaN] 10 0,6,7,8,9
+10 every 4 false
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN] 10 0,2,6,7,8,9
+11 every 2 false
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+12 with 0 [1.5, undefined, 'written', undefined, undefined, NaN, 1, 7, null, NaN, 'pushed']
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+13 lastIndexOf 1 -1
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+14 findLast 0 'pushed'
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+15 lastIndexOf 0 -1
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+16 reduce 0 [[[[[..., 1], 7], null], NaN], 'pushed']
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+17 join 0 '1.5--written----1-7--NaN-pushed'
+[1.5, -, 'written', -, -, -, 1, 7, null, NaN, 'pushed'] 11 0,2,6,7,8,9,10
+18 unshift 0 TypeError: Cannot assign to read only property '3' of object '[object Array]'
+[undefined, 3, '', -1, '', -1] 6 0,1,2,3,4,5
+19 find 0 undefined
+[undefined, 3, '', -1, '', -1] 6 0,1,2,3,4,5
+20 concat 0 [undefined, 3, '', -1, '', -1, true, null]
+[undefined, 3, '', -1, '', -1] 6 0,1,2,3,4,5
+21 splice 0 [undefined, 3, '']
+[7, 0, true, -1, '', -1] 6 0,1,2,3,4,5
+22 find 6 undefined
+[7, 'late', true, -1, '', -1] 6 0,1,2,3,4,5
+23 forEach 0 undefined
+[7, 'late', true, -1, '', -1] 6 0,1,2,3,4,5
+24 push 0 8
+[7, 'late', true, -1, '', -1, 7, 2] 8 0,1,2,3,4,5,6,7
+# ok
+==== sg-case 020848ee4cabfee0
+0 indexOf 0 -1
+{0: undefined, length: 1} 1 0,length
+1 shift 0 undefined
+{length: 0} 0 length
+2 some 5 false
+{length: 0} 0 length
+3 every 0 false
+[[[100], -, 1], '', 1] 3 0,1,2
+4 every 0 false
+[-0, 'got', 100, undefined] 4 0,1,2,3
+5 some 0 false
+[-0, 'got', 100, undefined] 4 0,1,2,3
+6 push 0 4
+[-0, 'got', 100, undefined] 4 0,1,2,3
+7 filter 0 [-0, 100]
+[-0, 'got', 100, undefined] 4 0,1,2,3
+8 findLastIndex 0 2
+[-0, 'got', 100, undefined] 4 0,1,2,3
+9 pop 0 undefined
+[-0, 'got', 100] 3 0,1,2
+10 findLastIndex 0 -1
+[-0, 'got', 100] 3 0,1,2
+11 toReversed 0 [100, 'got', -0]
+[-0, 'got', 100] 3 0,1,2
+12 findLast 0 100
+[-0, 'got', 100] 3 0,1,2
+13 lastIndexOf 2 -1
+[-0, 'got', 100] 3 0,1,2
+14 with 0 [-0, 'got', 1.5]
+[-0, 'got', 100] 3 0,1,2
+15 push 0 6
+[-0, 'got', 100, true, 2, [1.5, true]] 6 0,1,2,3,4,5
+16 map 0 [[-0, 0], ['got', 1], [100, 2], [true, 3], [2, 4], [[1.5, true], 5]]
+[-0, 'got', 100, true, 2, [1.5, true]] 6 0,1,2,3,4,5
+17 flatMap 0 [false, false, false, false, false, false]
+[-0, 'got', 100, true, 2, [1.5, true]] 6 0,1,2,3,4,5
+18 lastIndexOf 0 -1
+[-0, 'got', 100, true, 2, [1.5, true]] 6 0,1,2,3,4,5
+19 toSpliced 0 [100, '10', -0, 'got', 100, true, 2, [1.5, true]]
+[-0, 'got', 100, true, 2, [1.5, true]] 6 0,1,2,3,4,5
+20 fill 2 itself
+[-0, 'got', 100, [[0], -, 1], [[0], -, 1], [[0], -, 1]] 6 0,1,2,3,4,5
+21 toSpliced 0 [[[2], -, 1], undefined, undefined, 0, [NaN, 3], [3, 0]]
+[[[2], -, 1], -, -] 3 0
+22 indexOf 0 -1
+[3, [3, null], '', 'got'] 4 0,1,2,3
+23 findLastIndex 0 2
+[3, [3, null], '', 'got'] 4 0,1,2,3
+24 splice 0 [[3, null], '', 'got']
+[3] 1 0
+# ok
+==== sg-case ef7d36d7b88cd282
+0 from 0 [true, [[NaN], -, 1]]
+[true, [[NaN], -, 1]] 2 0,1
+1 splice 0 [[[NaN], -, 1]]
+[true, [[undefined], -, 1], 1] 3 0,1,2
+2 toReversed 0 [1, '10']
+['10', 1] 2 0,1
+3 includes 4 false
+['10', 1] 2 0,1
+4 map 0 [false, false]
+['10', 1] 2 0,1
+5 with 0 RangeError: Invalid index : 5
+[1, '10', NaN, undefined] 4 0,1,2,3
+6 push 0 4
+[1, '10', NaN, undefined] 4 0,1,2,3
+7 includes 2 false
+[1, '10', NaN, undefined] 4 0,1,2,3
+8 flat 0 [1, '10', NaN, undefined]
+[1, '10', NaN, undefined] 4 0,1,2,3
+9 toReversed 0 [8]
+[8] 1 0
+10 toSorted 0 [8]
+[8] 1 0
+11 from 0 [false]
+[8] 1 0
+12 forEach 0 undefined
+[8] 1 0
+13 lastIndexOf 0 -1
+[8] 1 0
+14 splice 2 [8]
+[] 0 
+15 join 0 ''
+[] 0 
+16 flat 0 []
+[] 0 
+17 pop 0 undefined
+[] 0 
+18 from 0 [undefined, 0]
+[-, 0] 2 1
+19 findLast 0 undefined
+[-, 0] 2 1
+20 shift 0 undefined
+[0] 1 0
+21 forEach 0 undefined
+[0] 1 0
+22 pop 3 0
+[] 0 
+23 copyWithin 0 itself
+[] 0 
+24 reduce 3 'start'
+[] 0 
+# ok
+==== sg-case fbe25f758bc16afd
+0 from 0 [7, '', null]
+{0: 7, 1: '', 2: null, length: 3} 3 0,1,2,length
+1 with 4 [7, 2, null]
+{0: 7, 1: '', 2: null, length: 3} 3 0,1,2,length
+2 flatMap 0 [7, 0, '', 1, null, 2]
+{0: 7, 1: '', 2: null, length: 3} 3 0,1,2,length
+3 reduceRight 5 false
+{0: 7, 1: '', 2: null, length: 3} 3 0,1,2,length
+4 map 0 [7, '', null]
+{0: 7, 1: '', 2: null, length: 3} 3 0,1,2,length
+5 pop 0 null
+{0: 7, 1: '', length: 2} 2 0,1,length
+6 findLast 0 7
+{0: 7, 1: '', length: 2} 2 0,1,length
+7 every 0 false
+{0: 7, 1: '', length: 2} 2 0,1,length
+8 push 0 3
+{0: 7, 1: '', 2: ['a', -0], length: 3} 3 0,1,2,length
+9 includes 5 false
+[2, 7, 5, 5, 2] 5 0,1,2,3,4
+10 lastIndexOf 0 -1
+[2, 7, 5, 5, 2] 5 0,1,2,3,4
+11 map 3 [2, -, 5, 5, 2]
+[2, -, 5, 5, 2] 5 0,2,3,4
+12 slice 1 [-]
+[2, -, 5, 5, 2] 5 0,2,3,4
+13 forEach 0 undefined
+[2, -, 5, 5, 2] 5 0,2,3,4
+14 concat 0 [2, -, 5, 5, 2, [[-0], -, 1], [[3], -, 1], true]
+[2, -, 5, 5, 2] 5 0,2,3,4
+15 forEach 0 undefined
+[2, -, 5, 5, 2] 5 0,2,3,4
+16 with 0 [2, undefined, 5, 'b', 2]
+[2, -, 5, 5, 2] 5 0,2,3,4
+17 flatMap 0 [true, true, false, true]
+[2, -, 5, 5, 2] 5 0,2,3,4
+18 reduce 0 'start'
+[2, -, 5, 5, 2] 5 0,2,3,4
+19 splice 6 []
+['10', -0, 1, 2, -, 5, 5, 2] 8 0,1,2,3,5,6,7
+20 slice 0 [-0, 1, 2, -, 5, 5, 2]
+['10', -0, 1, 2, -, 5, 5, 2] 8 0,1,2,3,5,6,7
+21 findLast 0 5
+['10', -0, 1, 2, -, 5, 5, 2] 8 0,1,2,3,5,6,7
+22 flat 1 ['10', -0, 1, 2, 5, 5, 2]
+['10', -0, 1, 2, -, 5, 5, 2] 8 0,1,2,3,5,6,7
+23 slice 0 [-0, 1, 2, -]
+['10', -0, 1, 2, -, 5, 5, 2] 8 0,1,2,3,5,6,7
+24 shift 0 '10'
+[-0, 1, 2, -, 5, 5, 2] 7 0,1,2,4,5,6
+# ok
+==== sg-case c498ba1c3f47a380
+0 findLastIndex 0 4
+[1.5, 3, 100, [['10'], -, 1], 'a'] 5 0,1,2,3,4
+1 slice 0 []
+[1.5, 3, 100, [['10'], -, 1], 'a'] 5 0,1,2,3,4
+2 push 0 5
+[undefined, 'got', [[7], -, 1], [['10'], -, 1], '10'] 5 0,1,2,3,4
+3 filter 0 [undefined, 'got', [[7], -, 1], [['10'], -, 1], '10']
+[undefined, 'got', [[7], -, 1], [['10'], -, 1], '10'] 5 0,1,2,3,4
+4 splice 0 []
+[undefined, 'got', [[7], -, 1], [['10'], -, 1], '10', 1.5, -0, 0] 8 0,1,2,3,4,5,6,7
+5 reduce 2 'start'
+[undefined, 'got', [[7], -, 1], [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+6 reduce 4 undefined
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+7 findLast 0 'pushed'
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+8 flat 0 [undefined, 'got', 'written', ['10'], 1, '10', 1.5, -0, 0, 'pushed']
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+9 push 0 9
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+10 copyWithin 0 itself
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+11 concat 0 [undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed', 1.5, 'a']
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+12 toReversed 1 ['pushed', 0, -0, 1.5, '10', [['10'], -, 1], 'written', 'got', undefined]
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+13 copyWithin 0 itself
+[undefined, 'got', 'written', [['10'], -, 1], '10', 1.5, -0, 0, 'pushed'] 9 0,1,2,3,4,5,6,7,8
+14 sort 0 itself
+['written', 'got', 'got', [['10'], -, 1], '10', 1.5, -0, 0, undefined] 9 0,1,2,3,4,5,6,7,8
+15 reverse 0 itself
+[undefined, 'got', -0, 1.5, '10', [['10'], -, 1], 'got', 'got', 'written'] 9 0,1,2,3,4,5,6,7,8
+16 sort 0 itself
+[-0, 'got', '10', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 9 0,1,2,3,4,5,6,7,8
+17 findIndex 0 0
+[-0, 'got', '10', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 9 0,1,2,3,4,5,6,7,8
+18 forEach 0 undefined
+[-0, 'got', '10', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 9 0,1,2,3,4,5,6,7,8
+19 findLast 0 undefined
+[-0, 'got', '10', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 9 0,1,2,3,4,5,6,7,8
+20 every 0 false
+[-0, 'got', '10', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 9 0,1,2,3,4,5,6,7,8
+21 shift 0 -0
+['got', 'got', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 8 0,1,2,3,4,5,6,7
+22 findIndex 0 -1
+['got', 'got', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined] 8 0,1,2,3,4,5,6,7
+23 push 0 9
+['got', 'got', [['10'], -, 1], 'got', 'got', 'got', 'written', undefined, NaN] 9 0,1,2,3,4,5,6,7,8
+24 copyWithin 0 itself
+[1, true, 'a', 100, 1] 5 0,1,2,3,4
+# ok
+==== sg-case 2723930c5dacaa6b
+0 at 0 -1
+[['a', -0], -1, 'a', 'got', 1, [7, true], 1.5] 7 0,1,2,3,4,5,6
+1 fill 0 itself
+[['a', -0], 1, 1, 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+2 toSorted 0 [['a', -0], 1, 1, 'got', 1, 1, 1]
+[['a', -0], 1, 1, 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+3 find 4 undefined
+[['a', -0], 1, 'written', 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+4 with 1 [['a', -0], 100, 'written', 'got', 1, 1, 1]
+[['a', -0], 1, 'written', 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+5 push 0 7
+[['a', -0], 1, 'written', 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+6 with 0 [['a', -0], -0, 'written', 'got', 1, 1, 1]
+[['a', -0], 1, 'written', 'got', 1, 1, 1] 7 0,1,2,3,4,5,6
+7 fill 2 itself
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+8 findIndex 4 0
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+9 findIndex 0 -1
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+10 sort 0 itself
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+11 flatMap 0 [true, false, true, false, true, false, true]
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+12 from 0 [[1.5, 0], [1.5, 1], [1.5, 2], ['got', 3], [1.5, 4], [1.5, 5], [1.5, 6]]
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+13 filter 0 []
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+14 join 5 '1.5,1.5,1.5,got,1.5,1.5,1.5'
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+15 findIndex 2 0
+[1.5, 1.5, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+16 splice 0 [1.5, 1.5]
+[100, 0, 1.5, 'got', 1.5, 1.5, 1.5] 7 0,1,2,3,4,5,6
+17 unshift 0 8
+[null, 100, 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+18 reduceRight 0 [[[[[..., 'got'], 'got'], 0], 100], null]
+[null, 100, 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+19 reduceRight 6 1.5
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+20 from 0 [null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5]
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+21 lastIndexOf 0 -1
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+22 includes 0 false
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+23 every 0 false
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+24 includes 1 false
+[null, 'late', 0, 'got', 'got', 1.5, 1.5, 1.5] 8 0,1,2,3,4,5,6,7
+# ok
+==== sg-case 7ebddb554d1b62de
+0 slice 3 []
+{length: 0} 0 length
+1 pop 0 undefined
+[-, -, -, [['10'], -, 1], -] 5 3
+2 toReversed 0 [undefined, [['10'], -, 1], undefined, undefined, undefined]
+[-, -, -, [['10'], -, 1], -] 5 3
+3 with 0 RangeError: Invalid index : 9
+[-, -, -, [['10'], -, 1], -] 5 3
+4 flatMap 0 [['10'], 1]
+[-, -, -, [['10'], -, 1], -] 5 3
+5 sort 0 itself
+[[['10'], -, 1], -, -, -, -] 5 0
+6 push 0 4
+[3, [[100], -, 1], -0, 'got'] 4 0,1,2,3
+7 unshift 0 7
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got'] 7 0,1,2,3,4,5,6
+8 toSpliced 0 [[2, 3], 7, 'b', '10', NaN, 'got', [[100], -, 1], -0, 'got']
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got'] 7 0,1,2,3,4,5,6
+9 findIndex 1 0
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got'] 7 0,1,2,3,4,5,6
+10 push 0 9
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1] 9 0,1,2,3,4,5,6,7,8
+11 every 0 true
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1] 9 0,1,2,3,4,5,6,7,8
+12 find 2 undefined
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+13 toSpliced 0 [[2, 3], '10', NaN, 'got', [[100], -, 1]]
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+14 push 0 10
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+15 findLast 5 -1
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+16 reduceRight 0 false
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+17 join 0 '2,3,10,NaN,got,100,,1,0,got,-1,-1,pushed'
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+18 reduce 0 [[[[[..., -0], 'got'], -1], -1], 'pushed']
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+19 reduceRight 0 [[[[[..., ...], 'got'], NaN], '10'], [2, 3]]
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+20 sort 0 itself
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+21 findIndex 0 0
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed'] 10 0,1,2,3,4,5,6,7,8,9
+22 push 0 11
+[[2, 3], '10', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed', undefined] 11 0,1,2,3,4,5,6,7,8,9,10
+23 splice 0 []
+[[2, 3], 0, 3, 'got', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed', undefined] 13 0,1,2,3,4,5,6,7,8,9,10,11,12
+24 from 0 [false, false, false, false, false, false, false, false, false, false, false, false, false]
+[[2, 3], 0, 3, 'got', NaN, 'got', [[100], -, 1], -0, 'got', -1, -1, 'pushed', undefined] 13 0,1,2,3,4,5,6,7,8,9,10,11,12
+# ok
+==== sg-case c51888417f167589
+0 findLast 3 undefined
+[-, -, -, '10', -] 5 3
+1 splice 0 ['10', -]
+[-, -, -, [[''], -, 1]] 4 3
+2 with 0 ['', undefined, undefined, [[''], -, 1]]
+[-, -, -, [[''], -, 1]] 4 3
+3 findIndex 0 3
+[-, -, -, [[''], -, 1]] 4 3
+4 at 0 undefined
+[true, -, -, -, -, -] 6 0
+5 reduce 1 true
+[true, -, -, -, -, -] 6 0
+6 includes 0 false
+['', undefined, 'b', true, 2, 3] 6 0,1,2,3,4,5
+7 findLastIndex 0 4
+['', undefined, 'b', true, 2, 3] 6 0,1,2,3,4,5
+8 filter 0 []
+['', undefined, 'b', true, 2, 3] 6 0,1,2,3,4,5
+9 pop 1 TypeError: Cannot delete property '5' of [object Array]
+['', undefined, 'b', true, 2, 3] 6 0,1,2,3,4,5
+10 pop 0 TypeError: Cannot delete property '5' of [object Array]
+['', undefined, 'b', true, 2, 3] 6 0,1,2,3,4,5
+11 slice 0 []
+[2, ['b', 'a'], 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+12 toReversed 0 [2, 1, undefined, 'b', 'got', 1.5, ['b', 'a'], 2]
+[2, ['b', 'a'], 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+13 toSorted 6 [2, ['b', 'a'], 1, 1.5, 'b', 'got', 2, undefined]
+[2, 'late', 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+14 some 0 true
+[2, 'late', 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+15 find 0 2
+[2, 'late', 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+16 forEach 0 undefined
+[2, 'late', 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+17 at 0 undefined
+[2, 'late', 1.5, 'got', 'b', undefined, 1, 2] 8 0,1,2,3,4,5,6,7
+18 pop 0 'b'
+[0, null, -, [[7], -, 1], NaN, [[-1], -, 1]] 6 0,1,3,4,5
+19 some 3 false
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1]] 6 0,3,4,5
+20 push 6 8
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1], '10', NaN] 8 0,3,4,5,6,7
+21 from 0 [true, false, true, false, true, false, true, false]
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1], '10', NaN] 8 0,3,4,5,6,7
+22 at 0 undefined
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1], '10', NaN] 8 0,3,4,5,6,7
+23 findLastIndex 0 6
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1], '10', NaN] 8 0,3,4,5,6,7
+24 at 3 [[-1], -, 1]
+[0, -, -, [[7], -, 1], NaN, [[-1], -, 1], '10', NaN] 8 0,3,4,5,6,7
+# ok
+==== sg-case 6e5f14019a03521c
+0 copyWithin 5 itself
+[[[1], -, 1]] 1 0
+1 sort 0 itself
+[[[1], -, 1]] 1 0
+2 filter 0 []
+[[[1], -, 1]] 1 0
+3 unshift 0 4
+[100, '10', 2, [[1], -, 1]] 4 0,1,2,3
+4 forEach 0 undefined
+[100, '10', 2, [[1], -, 1]] 4 0,1,2,3
+5 sort 0 itself
+[2, [[1], -, 1], '10', 100] 4 0,1,2,3
+6 findLast 0 '10'
+[2, [[1], -, 1], '10', 100] 4 0,1,2,3
+7 fill 0 itself
+[2, 2, 2, 2] 4 0,1,2,3
+8 forEach 0 undefined
+[11, 14, 18] 3 0,1,2
+9 indexOf 3 -1
+[11, 14, 18] 3 0,1,2
+10 forEach 0 undefined
+[11, 14, 18] 3 0,1,2
+11 pop 0 'a'
+[[[''], -, 1]] 1 0
+12 splice 0 [[[''], -, 1]]
+[undefined, null] 2 0,1
+13 flat 0 [undefined, null]
+[undefined, null] 2 0,1
+14 shift 0 undefined
+[null] 1 0
+15 push 0 3
+[null, 3, 100] 3 0,1,2
+16 lastIndexOf 0 -1
+[-, 2] 2 1
+17 splice 0 []
+[0, 1.5, 100, -, -, -, -, -, -] 9 0,1,2
+18 findLastIndex 1 8
+[0, 1.5, 100, -, -, -, -, -, -] 9 0,1,2
+19 reduce 0 [[['start', 0], 1.5], 100]
+[0, 1.5, 100, -, -, -, -, -, -] 9 0,1,2
+20 findIndex 0 0
+[0, 1.5, 100, -, -, -, -, -, -] 9 0,1,2
+21 findIndex 0 -1
+['b', 3, [7, ''], true] 4 0,1,2,3
+22 at 0 3
+['b', 3, [7, ''], true] 4 0,1,2,3
+23 fill 0 TypeError: Cannot assign to read only property '2' of object '[object Array]'
+['b', 3, [7, ''], true] 4 0,1,2,3
+24 findLastIndex 4 -1
+['b', 3, [7, ''], true] 4 0,1,2,3
+# ok
+==== sg-case 9b9c4bd5dd027aa7
+0 from 0 [1, 'got', 1.5, -1]
+[1, 'got', 1.5, -1] 4 0,1,2,3
+1 at 0 'got'
+[1, 'got', 1.5, -1] 4 0,1,2,3
+2 concat 0 [1, 'got', 1.5, -1, undefined, 0]
+[1, 'got', 1.5, -1] 4 0,1,2,3
+3 join 0 ''
+[] 0 
+4 from 3 []
+[] 0 
+5 filter 6 []
+[] 0 
+6 flatMap 0 [false, false, false, false, false, false, false, false]
+['got', 2, null, null, true, 0, undefined, 1] 8 0,1,2,3,4,5,6,7
+7 filter 0 ['got', 2, null, null, true, 0, undefined, 1]
+['got', 2, null, null, true, 0, undefined, 1] 8 0,1,2,3,4,5,6,7
+8 findLastIndex 2 -1
+['a', [undefined, 2], 'pushed'] 3 0,1,2
+9 fill 0 itself
+['a', '10', '10'] 3 0,1,2
+10 findIndex 0 0
+['a', '10', '10'] 3 0,1,2
+11 findLast 0 undefined
+[] 0 
+12 flat 0 ['got']
+['got'] 1 0
+13 push 0 4
+['got', true, 'a', 2] 4 0,1,2,3
+14 shift 4 'got'
+['got', 'a', 2] 3 0,1,2
+15 findIndex 0 0
+['got', 'a', 2] 3 0,1,2
+16 reduce 0 true
+['got', 'a', 2] 3 0,1,2
+17 lastIndexOf 0 2
+['got', 'a', 2] 3 0,1,2
+18 sort 0 itself
+['got', 'a', 'got'] 3 0,1,2
+19 indexOf 0 -1
+['got', 'a', 'got'] 3 0,1,2
+20 reduceRight 0 'start'
+['10', undefined] 2 0,1
+21 concat 3 ['10', undefined, 'b', NaN]
+['10', undefined] 2 0,1
+22 with 0 RangeError: Invalid index : -9
+['10', undefined] 2 0,1
+23 splice 5 []
+['10', undefined, 'a', 'b'] 4 0,1,2,3
+24 reduce 0 false
+['10', undefined, 'a', 'b'] 4 0,1,2,3
+# ok
+==== sg-case 8cbf4315ef0199da
+0 splice 0 []
+[12, 7, 7, 18, 3] 5 0,1,2,3,4
+1 findIndex 0 0
+[12, 7, 7, 18, 3] 5 0,1,2,3,4
+2 pop 0 3
+[12, 7, 7, 18] 4 0,1,2,3
+3 reduce 0 true
+[12, 7, 7, 18] 4 0,1,2,3
+4 from 4 [true, false, true, false]
+[12, 7, 'written', 18] 4 0,1,2,3
+5 filter 5 []
+[12, 7, 'written', 18] 4 0,1,2,3
+6 join 0 '6,14,14,8,9'
+[6, 14, 14, 8, 9] 5 0,1,2,3,4
+7 lastIndexOf 0 -1
+[6, 14, 14, 8, 9] 5 0,1,2,3,4
+8 some 0 true
+['got'] 1 0
+9 toSorted 0 ['got']
+['got'] 1 0
+10 push 0 1
+['got'] 1 0
+11 every 0 true
+['got'] 1 0
+12 findIndex 3 0
+['got'] 1 0
+13 from 0 ['got']
+['got'] 1 0
+14 flat 0 ['got']
+['got'] 1 0
+15 flat 0 [null, 7]
+[null, 7] 2 0,1
+16 at 0 7
+[null, 7] 2 0,1
+17 find 5 undefined
+[null, 7] 2 0,1
+18 with 0 [null, '']
+[null, 7] 2 0,1
+19 pop 4 2
+[3, 'got', 1, NaN, -0, '10'] 6 0,1,2,3,4,5
+20 toSpliced 0 [-1, 'a', '10', undefined, ['b', 1], [[3], -, 1], 7]
+['10', undefined, '10', -, ['b', 1], [[3], -, 1], 7] 7 0,1,2,4,5,6
+21 unshift 2 9
+[-1, NaN, '10', undefined, '10', -, ['b', 1], [[3], -, 1], 7] 9 0,1,2,3,4,6,7,8
+22 with 0 RangeError: Invalid index : 9
+[-1, NaN, '10', undefined, '10', -, ['b', 1], [[3], -, 1], 7] 9 0,1,2,3,4,6,7,8
+23 map 0 [-1, NaN, '10', undefined, '10', -, ['b', 1], [[3], -, 1], 7]
+[-1, NaN, '10', undefined, '10', -, ['b', 1], [[3], -, 1], 7] 9 0,1,2,3,4,6,7,8
+24 reverse 0 itself
+[7, [[3], -, 1], ['b', 1], -, '10', undefined, '10', NaN, -1] 9 0,1,2,4,5,6,7,8
+# ok
+==== sg-case 9f1a754079795f75
+0 fill 1 itself
+[[3, 100], [undefined, 3], null, -1, '', 'got'] 6 0,1,2,3,4,5
+1 flat 0 [3, 100, undefined, 3, null, -1, '', 'got']
+[[3, 100], [undefined, 3], null, -1, '', 'got'] 6 0,1,2,3,4,5
+2 findLastIndex 0 4
+[[3, 100], [undefined, 3], null, -1, '', 'got'] 6 0,1,2,3,4,5
+3 splice 0 ['got']
+[[3, 100], [undefined, 3], null, -1, '', 'got'] 6 0,1,2,3,4,5
+4 every 0 true
+[[3, 100], [undefined, 3], null, -1, '', 'got'] 6 0,1,2,3,4,5
+5 find 2 [3, 100]
+[[3, 100], [undefined, 3], null, -1, '', 'got', 'pushed'] 7 0,1,2,3,4,5,6
+6 lastIndexOf 0 -1
+[[3, 100], [undefined, 3], null, -1, '', 'got', 'pushed'] 7 0,1,2,3,4,5,6
+7 find 5 [3, 100]
+[[3, 100], [undefined, 3], null, -1, '', 'got', 'pushed'] 7 0,1,2,3,4,5,6
+8 toSpliced 2 [[3, 100], 7, -1, -1, [undefined, 3], null, -1, '', 'got', 'pushed']
+[[3, 100], [undefined, 3], null, -1, '', 'got', 'pushed'] 7 0,1,2,3,4,5,6
+9 includes 0 false
+[3, 0, NaN, -0, [['a'], -, 1]] 5 0,1,2,3,4
+10 some 0 true
+[3, 0, NaN, -0, [['a'], -, 1]] 5 0,1,2,3,4
+11 reverse 0 itself
+[[['a'], -, 1], -0, NaN, 0, 3] 5 0,1,2,3,4
+12 fill 0 itself
+[undefined, undefined, undefined, undefined, undefined] 5 0,1,2,3,4
+13 toSorted 0 [undefined, undefined, undefined, undefined, undefined]
+[undefined, undefined, undefined, undefined, undefined] 5 0,1,2,3,4
+14 fill 4 itself
+[undefined, 1, 1, 1, 1] 5 0,1,2,3,4
+15 toReversed 0 ['a', [[-1], -, 1], true, 0, ['10', 100], [0, 'a'], 'got']
+['got', [0, 'a'], ['10', 100], 0, true, [[-1], -, 1], 'a'] 7 0,1,2,3,4,5,6
+16 toSpliced 0 [[[NaN], -, 1], 100, ['10', 100], 0, true, [[-1], -, 1], 'a']
+['got', [0, 'a'], ['10', 100], 0, true, [[-1], -, 1], 'a'] 7 0,1,2,3,4,5,6
+17 splice 0 ['got', [0, 'a'], ['10', 100]]
+['got', 0, true, [[-1], -, 1], 'a'] 5 0,1,2,3,4
+18 filter 4 ['got', 'written', [[-1], -, 1], 'a']
+['got', 0, 'written', [[-1], -, 1], 'a'] 5 0,1,2,3,4
+19 at 0 undefined
+['got', 0, 'written', [[-1], -, 1], 'a'] 5 0,1,2,3,4
+20 findIndex 0 0
+['got', 0, 'written', [[-1], -, 1], 'a'] 5 0,1,2,3,4
+21 indexOf 0 -1
+['got', 0, 'written', [[-1], -, 1], 'a'] 5 0,1,2,3,4
+22 indexOf 0 4
+[2, -1, 1, 2, -0, 2] 6 0,1,2,3,4,5
+23 findLastIndex 0 4
+[2, -1, 1, 2, -0, 2] 6 0,1,2,3,4,5
+24 toSpliced 0 [2, -1, -0, -1, 1, 2, -0, 2]
+[2, -1, 1, 2, -0, 2] 6 0,1,2,3,4,5
+# ok
+==== sg-case c6055fb8842da8c5
+0 at 2 12
+[12, 19, 6, 2, 7, 13] 6 0,1,2,3,4,5
+1 unshift 4 8
+[['a', true], true, 12, 19, 6, 2, 7, 13] 8 0,1,2,3,4,5,6,7
+2 some 0 true
+[['a', true], true, 12, 19, 6, 2, 7, 13] 8 0,1,2,3,4,5,6,7
+3 reverse 5 itself
+[13, 7, 2, 6, 19, 12, true, ['a', true]] 8 0,1,2,3,4,5,6,7
+4 reduce 0 13
+[13, 7, 2, 6, 19, 12, true, ['a', true]] 8 0,1,2,3,4,5,6,7
+5 findIndex 0 -1
+[13, 7, 2, 6, 19, 12, true, ['a', true]] 8 0,1,2,3,4,5,6,7
+6 with 0 RangeError: Invalid index : -9
+[13, 7, 2, 6, 19, 12, true, ['a', true]] 8 0,1,2,3,4,5,6,7
+7 flat 0 [1, 15, 5, 19, 16, 3, 18]
+[1, 15, 5, 19, 16, 3, 18] 7 0,1,2,3,4,5,6
+8 join 0 '1,15,5,19,16,3,18'
+[1, 15, 5, 19, 16, 3, 18] 7 0,1,2,3,4,5,6
+9 sort 0 itself
+[1, 15, 16, 18, 19, 3, 5] 7 0,1,2,3,4,5,6
+10 reverse 0 itself
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+11 reduceRight 0 [[[[[..., 16], 18], 19], 3], 5]
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+12 flatMap 0 [false, false, false, false, false, false, false]
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+13 at 0 18
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+14 some 0 true
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+15 findIndex 0 0
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+16 includes 0 false
+[5, 3, 19, 18, 16, 15, 1] 7 0,1,2,3,4,5,6
+17 push 0 8
+[5, 3, 19, 18, 16, 15, 1, 100] 8 0,1,2,3,4,5,6,7
+18 copyWithin 0 itself
+[5, 3, 19, 18, 16, 15, 3, 19] 8 0,1,2,3,4,5,6,7
+19 toReversed 6 [null, [[7], -, 1], NaN, 2, '10']
+['10', 2, NaN, [[7], -, 1], null] 5 0,1,2,3,4
+20 shift 0 '10'
+[2, NaN, [[7], -, 1], null] 4 0,1,2,3
+21 includes 0 false
+[2, NaN, [[7], -, 1], null] 4 0,1,2,3
+22 some 6 true
+[2, NaN, [[7], -, 1], null] 4 0,1,2,3
+23 some 0 false
+[2, NaN, [[7], -, 1], null] 4 0,1,2,3
+24 lastIndexOf 0 -1
+[2, NaN, [[7], -, 1], null] 4 0,1,2,3
+# ok
+==== sg-case dcee4b5a8d8d706a
+0 filter 0 [-1, 1.5, [[-0], -, 1], 'b', true, 3]
+[-1, 1.5, [[-0], -, 1], 'b', true, null, 3] 7 0,1,2,3,4,5,6
+1 splice 0 [1.5, [[-0], -, 1], 'b', true, null, 3]
+[-1, NaN, [[3], -, 1]] 3 0,1,2
+2 reduceRight 0 false
+[-1, NaN, [[3], -, 1]] 3 0,1,2
+3 splice 0 []
+[-, -, -, -, 1.5, -] 6 4
+4 flat 0 []
+[] 0 
+5 some 0 false
+[] 0 
+6 some 0 false
+[] 0 
+7 fill 6 itself
+[] 0 
+8 sort 0 itself
+[] 0 
+9 find 5 undefined
+[] 0 
+10 push 0 1
+[true] 1 0
+11 findLast 0 undefined
+[-, -1] 2 1
+12 concat 0 [-, -1, -1]
+[-, -1] 2 1
+13 filter 0 [-1]
+[-, -1] 2 1
+14 filter 3 [-1]
+[-, -1] 2 1
+15 lastIndexOf 0 -1
+[-, -1] 2 1
+16 reduce 6 -1
+[-, -1] 2 1
+17 flatMap 0 [false]
+[-, -1] 2 1
+18 findLast 0 undefined
+[-, -1] 2 1
+19 reduce 0 -1
+[-, -1] 2 1
+20 splice 0 []
+[-, -1] 2 1
+21 includes 0 false
+[-, -1] 2 1
+22 toReversed 0 [-1, undefined]
+[-, -1] 2 1
+23 lastIndexOf 0 -1
+[-, -1] 2 1
+24 push 0 4
+[-, -1, 0, ''] 4 1,2,3
+# ok
+==== sg-case 13e077632f334053
+0 reduceRight 0 'start'
+[] 0 
+1 every 0 true
+[] 0 
+2 includes 0 false
+[] 0 
+3 some 0 false
+[] 0 
+4 every 0 true
+[[0, '10'], -] 2 0
+5 copyWithin 0 itself
+[[0, '10'], -] 2 0
+6 at 0 [0, '10']
+[[0, '10'], -] 2 0
+7 toSorted 0 [[0, '10'], undefined]
+[[0, '10'], -] 2 0
+8 filter 0 [2, undefined, null, ['10', 2]]
+[2, -, undefined, null, ['10', 2]] 5 0,2,3,4
+9 with 0 RangeError: Invalid index : 5
+[2, -, undefined, null, ['10', 2]] 5 0,2,3,4
+10 reduceRight 0 [[[['10', 2], null], undefined], 2]
+[2, -, undefined, null, ['10', 2]] 5 0,2,3,4
+11 map 6 [true, -, true, false, true]
+[2, 'late', undefined, null, ['10', 2]] 5 0,2,3,4
+12 push 0 5
+[2, 'late', undefined, null, ['10', 2]] 5 0,2,3,4
+13 every 0 false
+[2, 'late', undefined, null, ['10', 2]] 5 0,2,3,4
+14 findLast 0 ['10', 2]
+[2, 'late', undefined, null, ['10', 2]] 5 0,2,3,4
+15 findLast 3 ['10', 2]
+[2, -, undefined, null, ['10', 2]] 5 0,2,3,4
+16 copyWithin 0 itself
+{4: -0, 5: 'a', length: 6} 6 4,5,length
+17 flat 0 [15, 12, 9]
+[15, 12, 9] 3 0,1,2
+18 unshift 0 3
+['got', 'got', 7] 3 0,1,2
+19 findIndex 0 0
+['got', 'got', 7] 3 0,1,2
+20 shift 0 [-0, '']
+{0: null, 1: -1, 2: 100, 3: -0, length: 4} 4 0,1,2,3,length
+21 flat 0 [null, -1, 100, -0]
+{0: null, 1: -1, 2: 100, 3: -0, length: 4} 4 0,1,2,3,length
+22 toSorted 4 [[[1.5], -, 1], 3, NaN, [['a'], -, 1]]
+[NaN, [[1.5], -, 1], [['a'], -, 1], 3] 4 0,1,2,3
+23 map 0 [true, false, true, false]
+[NaN, [[1.5], -, 1], [['a'], -, 1], 3] 4 0,1,2,3
+24 copyWithin 3 itself
+[NaN, [[1.5], -, 1], [['a'], -, 1], 3] 4 0,1,2,3
+# ok
+==== sg-case cd9f7406db5c77a8
+0 splice 0 ['']
+[-0] 1 0
+1 some 0 false
+[-0] 1 0
+2 reduceRight 0 false
+[-0] 1 0
+3 push 0 4
+[-0, '', 1, '10'] 4 0,1,2,3
+4 flat 2 [-0, '', 1, '10']
+[-0, '', 1, '10'] 4 0,1,2,3
+5 toSorted 2 ['10', 1, -0, '']
+[-0, '', 1, '10', 'pushed'] 5 0,1,2,3,4
+6 fill 0 itself
+[-0, '', 1, '10', 'pushed'] 5 0,1,2,3,4
+7 join 0 '0,,1,10,pushed'
+[-0, '', 1, '10', 'pushed'] 5 0,1,2,3,4
+8 every 0 false
+[-0, '', 1, '10', 'pushed'] 5 0,1,2,3,4
+9 filter 0 []
+[-0, '', 1, '10', 'pushed'] 5 0,1,2,3,4
+10 copyWithin 0 itself
+[-0, '', 1, '10', -0] 5 0,1,2,3,4
+11 findIndex 0 0
+[-0, '', 1, '10', -0] 5 0,1,2,3,4
+12 copyWithin 0 itself
+[-0, '', 1, '10', -0] 5 0,1,2,3,4
+13 reverse 6 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[-0, '', 1, '10', -0] 5 0,1,2,3,4
+14 copyWithin 0 itself
+['got'] 1 0
+15 flat 0 ['got']
+['got'] 1 0
+16 push 3 4
+['got', '10', '', NaN] 4 0,1,2,3
+17 reverse 0 itself
+['got', '', '10', 'got'] 4 0,1,2,3
+18 slice 0 []
+['got', '', '10', 'got'] 4 0,1,2,3
+19 flatMap 0 [true, false, true, false]
+['got', '', '10', 'got'] 4 0,1,2,3
+20 reverse 0 itself
+['got', '10', '', 'got'] 4 0,1,2,3
+21 flat 0 ['got', '10', '', 'got']
+['got', '10', '', 'got'] 4 0,1,2,3
+22 reduce 0 false
+['got', '10', '', 'got'] 4 0,1,2,3
+23 lastIndexOf 0 -1
+['got', '10', '', 'got'] 4 0,1,2,3
+24 shift 0 'got'
+['got', '', 'got'] 3 0,1,2
+# ok
+==== sg-case 141e29a51b44c231
+0 includes 0 false
+[5, 17, 15] 3 0,1,2
+1 some 4 true
+[5, 17, 'written'] 3 0,1,2
+2 toSpliced 0 [5, 17, 'written']
+[5, 17, 'written'] 3 0,1,2
+3 sort 0 itself
+['got', 0, '10', 'got'] 4 0,1,2,3
+4 toSpliced 6 [100, 7, [[7], -, 1], 'got', 0, '10', 'got']
+['got', 0, '10', 'got'] 4 0,1,2,3
+5 unshift 0 7
+['got', true, 3, 'got', 0, '10', 'got'] 7 0,1,2,3,4,5,6
+6 from 1 ['got']
+['got'] 1 0
+7 sort 0 itself
+['got'] 1 0
+8 push 0 1
+['got'] 1 0
+9 flatMap 0 [false]
+['got'] 1 0
+10 push 0 7
+[1, 1, -1, 0, 2, 0, [1, 1.5]] 7 0,1,2,3,4,5,6
+11 findLast 0 undefined
+[1, 1, -1, 0, 2, 0, [1, 1.5]] 7 0,1,2,3,4,5,6
+12 toSorted 0 [-1, 0, 0, 1, 1, 2, [1, 1.5]]
+[1, 1, -1, 0, 2, 0, [1, 1.5]] 7 0,1,2,3,4,5,6
+13 splice 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[1, 1, -1, -1, 0, 2, 0, [1, 1.5]] 8 0,1,2,3,4,5,6,7
+14 find 0 undefined
+[3, '10', -0, -1, 7, ['b', 100], 100] 7 0,1,2,3,4,5,6
+15 reduce 0 'start'
+[] 0 
+16 sort 0 itself
+[] 0 
+17 reduceRight 0 TypeError: Reduce of empty array with no initial value
+[] 0 
+18 join 0 '10-100--7--100-'
+{0: '10', 1: 100, 2: null, 3: 7, 5: 100, length: 7} 7 0,1,2,3,5,length
+19 reduce 0 false
+{0: '10', 1: 100, 2: null, 3: 7, 5: 100, length: 7} 7 0,1,2,3,5,length
+20 flat 0 ['10', 100, null, 7, 100]
+{0: '10', 1: 100, 2: null, 3: 7, 5: 100, length: 7} 7 0,1,2,3,5,length
+21 slice 0 []
+{0: '10', 1: 100, 2: null, 3: 7, 5: 100, length: 7} 7 0,1,2,3,5,length
+22 concat 5 [NaN, 7, ['a', null], 1.5, [0, 'b'], -0, 1, 'b']
+[NaN, 7, ['a', null], 1.5, [0, 'b'], -0, 1] 7 0,1,2,3,4,5,6
+23 copyWithin 0 itself
+[NaN, 7, ['a', null], 1.5, [0, 'b'], -0, 1] 7 0,1,2,3,4,5,6
+24 concat 1 [NaN, 7, ['a', null], 1.5, [0, 'b'], -0, 1, -0, undefined]
+[NaN, 7, ['a', null], 1.5, [0, 'b'], -0, 1] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case 8611153fe7bdc906
+0 slice 0 ['b', [[NaN], -, 1]]
+[100, 'b', [[NaN], -, 1], -0] 4 0,1,2,3
+1 every 0 true
+[100, 'b', [[NaN], -, 1], -0] 4 0,1,2,3
+2 reduce 0 false
+[1.5, 'b', undefined, 100, [['10'], -, 1]] 5 0,1,2,3,4
+3 includes 0 false
+[1.5, 'b', undefined, 100, [['10'], -, 1]] 5 0,1,2,3,4
+4 fill 0 itself
+[1.5, 0, 0, 0, 0] 5 0,1,2,3,4
+5 reverse 0 itself
+[0, 0, 0, 0, 1.5] 5 0,1,2,3,4
+6 copyWithin 0 itself
+[-1, NaN, 2, 100, NaN] 5 0,1,2,3,4
+7 copyWithin 0 itself
+[-1, NaN, 2, 100, NaN] 5 0,1,2,3,4
+8 map 0 [[-1, 0], [NaN, 1], [2, 2], [100, 3], [NaN, 4]]
+[-1, NaN, 2, 100, NaN] 5 0,1,2,3,4
+9 push 0 8
+[-1, NaN, 2, 100, NaN, undefined, 0, -1] 8 0,1,2,3,4,5,6,7
+10 every 0 false
+[-1, NaN, 2, 100, NaN, undefined, 0, -1] 8 0,1,2,3,4,5,6,7
+11 from 1 [-1, NaN]
+[-1] 1 0
+12 copyWithin 3 itself
+[-1] 1 0
+13 flatMap 0 [-1, 0]
+[-1] 1 0
+14 with 0 RangeError: Invalid index : #<Object>
+[-1] 1 0
+15 push 0 10
+[0, 10, 11, 14, 9, 18, 19, [[-0], -, 1], true, 1] 10 0,1,2,3,4,5,6,7,8,9
+16 reverse 0 itself
+{0: 1, length: 1} 1 0,length
+17 pop 0 1
+{length: 0} 0 length
+18 sort 2 itself
+{length: 0} 0 length
+19 forEach 0 undefined
+{length: 0} 0 length
+20 flat 1 []
+{length: 0} 0 length
+21 findLast 0 undefined
+{length: 0} 0 length
+22 splice 0 []
+{length: 0} 0 length
+23 reduceRight 0 true
+[-0, 'b', [0, null], NaN, '10', 0, null] 7 0,1,2,3,4,5,6
+24 sort 0 itself
+[-0, 0, [0, null], '10', NaN, 'b', null] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case c70d902e84cf59af
+0 flatMap 0 [true, 'a', '10', [NaN], 1]
+[-, true, 'a', '10', [[NaN], -, 1]] 5 1,2,3,4
+1 concat 0 ['', 3, 3, null, 1, 1, -0, 100]
+['', 3, 3, null, 1, 1] 6 0,1,2,3,4,5
+2 reduceRight 0 true
+['', 3, 3, null, 1, 1] 6 0,1,2,3,4,5
+3 sort 3 itself
+['', 1, 1, 3, 3, null] 6 0,1,2,3,4,5
+4 at 0 ''
+['', 1, 1, 3, 3, null] 6 0,1,2,3,4,5
+5 findIndex 0 0
+[11, 9] 2 0,1
+6 with 1 [11, 1]
+[11] 1 0
+7 findLastIndex 0 -1
+[11] 1 0
+8 unshift 0 2
+[100, 11] 2 0,1
+9 shift 5 100
+[11] 1 0
+10 findIndex 5 0
+[11] 1 0
+11 flat 0 [11]
+[11] 1 0
+12 fill 0 itself
+[-1] 1 0
+13 sort 0 itself
+[-1] 1 0
+14 join 0 '-1'
+[-1] 1 0
+15 flat 0 [-1]
+[-1] 1 0
+16 toSorted 0 [-1]
+[-1] 1 0
+17 flat 0 [-1]
+[-1] 1 0
+18 slice 1 [7]
+[7] 1 0
+19 lastIndexOf 4 -1
+[7] 1 0
+20 find 0 undefined
+[7] 1 0
+21 toReversed 0 [7]
+[7] 1 0
+22 splice 0 []
+[7, ['a', 7]] 2 0,1
+23 flat 0 [7, 'a', 7]
+[7, ['a', 7]] 2 0,1
+24 shift 0 7
+[['a', 7]] 1 0
+# ok
+==== sg-case 5d1628847018b2a4
+0 includes 0 false
+[3, -0, 100, -1, 100, '10', -1] 7 0,1,2,3,4,5,6
+1 at 0 1.5
+[-0, 3, -1, 1.5, [NaN, undefined], 'got', [100, 1.5], null] 8 0,1,2,3,4,5,6,7
+2 find 0 3
+[-0, 3, -1, 1.5, [NaN, undefined], 'got', [100, 1.5], null] 8 0,1,2,3,4,5,6,7
+3 unshift 0 9
+[true, -0, 3, -1, 1.5, 'got', 'got', [100, 1.5], null] 9 0,1,2,3,4,5,6,7,8
+4 reverse 0 itself
+[null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true] 9 0,1,2,3,4,5,6,7,8
+5 findLast 0 undefined
+[null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true] 9 0,1,2,3,4,5,6,7,8
+6 filter 0 [null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true]
+[null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true] 9 0,1,2,3,4,5,6,7,8
+7 reduceRight 0 true
+[null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true] 9 0,1,2,3,4,5,6,7,8
+8 flat 0 [null, 100, 1.5, 'got', 'got', 1.5, 'got', 3, -0, true]
+[null, [100, 1.5], 'got', 'got', 1.5, 'got', 3, -0, true] 9 0,1,2,3,4,5,6,7,8
+9 toSpliced 0 [[-1, -1], ['b', 'b']]
+[[-1, -1]] 1 0
+10 pop 1 [-1, -1]
+[] 0 
+11 reduceRight 0 false
+[3, 1.5, undefined] 3 0,1,2
+12 with 5 [3, undefined, undefined]
+[3, 1.5, undefined] 3 0,1,2
+13 splice 0 []
+[3, 'a', [1, 100], 1.5, undefined] 5 0,1,2,3,4
+14 splice 0 []
+[true, 3, 'a', [1, 100], 1.5, undefined] 6 0,1,2,3,4,5
+15 pop 0 undefined
+[true, 3, 'a', [1, 100], 1.5] 5 0,1,2,3,4
+16 indexOf 0 -1
+[true, 3, 'a', [1, 100], 1.5] 5 0,1,2,3,4
+17 fill 0 itself
+[true, 100, 100, 100, 100] 5 0,1,2,3,4
+18 splice 0 []
+[true, -0, 100, 100, 100, 100] 6 0,1,2,3,4,5
+19 push 1 9
+[true, -0, 100, 100, 100, 100, 'a', -1, [[NaN], -, 1]] 9 0,1,2,3,4,5,6,7,8
+20 toSpliced 0 [undefined]
+[undefined] 1 0
+21 shift 0 undefined
+[] 0 
+22 toReversed 0 []
+[] 0 
+23 findIndex 3 -1
+[] 0 
+24 slice 0 []
+[] 0 
+# ok
+==== sg-case 281407d16d26ce0d
+0 at 0 0
+['10', 1, 1, 0, '', [[-1], -, 1], -] 7 0,1,2,3,4,5
+1 findLast 0 undefined
+['10', 1, 1, 0, '', [[-1], -, 1], -] 7 0,1,2,3,4,5
+2 forEach 0 undefined
+['10', 1, 1, 0, '', [[-1], -, 1], -] 7 0,1,2,3,4,5
+3 toReversed 0 [undefined, [[-1], -, 1], '', 0, 1, 1, '10']
+['10', 1, 1, 0, '', [[-1], -, 1], -] 7 0,1,2,3,4,5
+4 filter 0 [2, -1, undefined]
+{0: 2, 1: '10', 2: -1, 3: 0, 4: undefined, length: 5} 5 0,1,2,3,4,length
+5 reduceRight 4 'start'
+{0: 2, 1: '10', 2: 'written', 3: 0, 4: undefined, length: 5} 5 0,1,2,3,4,length
+6 findLastIndex 0 4
+{0: 2, 1: '10', 2: 'written', 3: 0, 4: undefined, length: 5} 5 0,1,2,3,4,length
+7 push 6 8
+{0: 2, 1: '10', 2: 'written', 3: 0, 4: undefined, 5: -1, 6: '', 7: 0, length: 8} 8 0,1,2,3,4,5,6,7,length
+8 push 0 4
+['got', [-0, null], undefined, true] 4 0,1,2,3
+9 sort 6 itself
+['got', 'got', true, undefined] 4 0,1,2,3
+10 indexOf 0 -1
+['got', 'got', true, undefined] 4 0,1,2,3
+11 with 0 ['got', 'b', true, undefined]
+['got', 'got', true, undefined] 4 0,1,2,3
+12 push 0 7
+['got', 'got', true, undefined, NaN, 'b', ''] 7 0,1,2,3,4,5,6
+13 fill 0 itself
+['b', 'b', 'b', 'b', 'b'] 5 0,1,2,3,4
+14 reduce 0 'start'
+['b', 'b', 'b', 'b', 'b'] 5 0,1,2,3,4
+15 toSorted 0 ['b', 'b', 'b', 'b', 'b']
+['b', 'b', 'b', 'b', 'b'] 5 0,1,2,3,4
+16 forEach 5 undefined
+[14, 10, 16, 12, 15] 5 0,1,2,3,4
+17 filter 4 [14, 10, 'written', 12, 15]
+[14, 10, 'written', 12, 15] 5 0,1,2,3,4
+18 every 0 false
+[14, 10, 'written', 12, 15] 5 0,1,2,3,4
+19 reduce 0 false
+['a', [[''], -, 1], 2, [-1, 'b']] 4 0,1,2,3
+20 findLast 0 ''
+[[[-1], -, 1], 'a', 0, ''] 4 0,1,2,3
+21 flatMap 0 [[[-1], -, 1], 0, 'a', 1, 0, 2, '', 3]
+[[[-1], -, 1], 'a', 0, ''] 4 0,1,2,3
+22 flatMap 0 [false, false, false, false]
+[[[-1], -, 1], 'a', 0, ''] 4 0,1,2,3
+23 filter 0 [[[-1], -, 1], 'a']
+[[[-1], -, 1], 'a', 0, ''] 4 0,1,2,3
+24 splice 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[[[-1], -, 1], 'a', 'a', 0, ''] 5 0,1,2,3,4
+# ok
+==== sg-case 18389d24a7aa0912
+0 flat 0 ['b']
+['b'] 1 0
+1 flat 0 ['got', 7, 0]
+['got', 7, 0] 3 0,1,2
+2 some 0 true
+['got', 7, 0] 3 0,1,2
+3 findLast 0 0
+['got', 7, 0] 3 0,1,2
+4 from 0 [false, false, false]
+['got', 7, 0] 3 0,1,2
+5 reduce 0 'start'
+{0: 2, 1: 'a', 2: -1, length: 4} 4 0,1,2,length
+6 splice 0 []
+{0: 2, 1: 'a', 2: -1, 4: 2, 5: -1, length: 6} 6 0,1,2,4,5,length
+7 forEach 0 undefined
+{0: 2, 1: 'a', 2: -1, 4: 2, 5: -1, length: 6} 6 0,1,2,4,5,length
+8 concat 1 [{0: 2, 1: 'a', 2: -1, 4: 2, 5: -1, length: 6}, NaN, [-0, 3], [[null], -, 1], 100]
+{0: 2, 1: 'a', 2: -1, 4: 2, 5: -1, length: 6} 6 0,1,2,4,5,length
+9 push 3 6
+{0: 2, 1: 'a', 2: -1, 4: 2, 5: -1, length: 6} 6 0,1,2,4,5,length
+10 every 4 true
+{0: 2, 1: 'a', 2: 'written', 4: 2, 5: -1, length: 6} 6 0,1,2,4,5,length
+11 reduceRight 0 false
+['b', 2, [0, 1.5], NaN] 4 0,1,2,3
+12 push 2 7
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0] 7 0,1,2,3,4,5,6
+13 indexOf 4 -1
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0] 7 0,1,2,3,4,5,6
+14 sort 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0] 7 0,1,2,3,4,5,6
+15 findLastIndex 2 -1
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+16 map 0 [['b', 0], [2, 1], [[0, 1.5], 2], [NaN, 3], [1.5, 4], [1, 5], [0, 6], ['pushed', 7]]
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+17 findIndex 0 0
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+18 findIndex 0 -1
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+19 toSorted 0 ['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed']
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+20 join 0 'b-2-0,1.5-NaN-1.5-1-0-pushed'
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed'] 8 0,1,2,3,4,5,6,7
+21 findLastIndex 2 -1
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed', 'pushed'] 9 0,1,2,3,4,5,6,7,8
+22 lastIndexOf 0 4
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed', 'pushed'] 9 0,1,2,3,4,5,6,7,8
+23 with 0 ['b', 2, [0, 1.5], 2, 1.5, 1, 0, 'pushed', 'pushed']
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed', 'pushed'] 9 0,1,2,3,4,5,6,7,8
+24 filter 0 ['b', [0, 1.5], 1.5, 0, 'pushed']
+['b', 2, [0, 1.5], NaN, 1.5, 1, 0, 'pushed', 'pushed'] 9 0,1,2,3,4,5,6,7,8
+# ok
+==== sg-case 5b76fac68f01d5b8
+0 pop 4 NaN
+[-] 1 
+1 flat 6 []
+[-] 1 
+2 includes 0 false
+[-] 1 
+3 sort 0 itself
+[-] 1 
+4 includes 0 false
+[-] 1 
+5 forEach 0 undefined
+[-] 1 
+6 findLast 0 3
+[-, 1, [[1], -, 1], -0, [[0], -, 1], 3] 6 1,2,3,4,5
+7 slice 0 []
+[-, 1, [[1], -, 1], -0, [[0], -, 1], 3] 6 1,2,3,4,5
+8 findLast 0 3
+[-, 1, [[1], -, 1], -0, [[0], -, 1], 3] 6 1,2,3,4,5
+9 reduce 0 false
+[[-1, 7], 7, null, NaN, -1] 5 0,1,2,3,4
+10 find 0 [-1, 7]
+[[-1, 7], 7, null, NaN, -1] 5 0,1,2,3,4
+11 toReversed 0 [-1, NaN, null, 7, [-1, 7]]
+[[-1, 7], 7, null, NaN, -1] 5 0,1,2,3,4
+12 fill 0 itself
+[[-1, 7], 7, null, NaN, -1] 5 0,1,2,3,4
+13 flatMap 0 [[-1, 7], 0, 7, 1, null, 2, NaN, 3, -1, 4]
+[[-1, 7], 7, null, NaN, -1] 5 0,1,2,3,4
+14 flat 0 [3, [['10'], -, 1]]
+[3, [['10'], -, 1]] 2 0,1
+15 findLastIndex 0 4
+['', '', 0, 1, NaN, undefined] 6 0,1,2,3,4,5
+16 toReversed 0 [undefined, NaN, 1, 0, '', '']
+['', '', 0, 1, NaN, undefined] 6 0,1,2,3,4,5
+17 map 0 [true, false, true, false, true, false]
+['', '', 0, 1, NaN, undefined] 6 0,1,2,3,4,5
+18 splice 1 [undefined]
+['', '', 0, 1, NaN, 1.5, 'b', -0] 8 0,1,2,3,4,5,6,7
+19 lastIndexOf 0 -1
+['', '', 0, 1, NaN, 1.5, 'b', -0] 8 0,1,2,3,4,5,6,7
+20 reduce 0 [[[[[..., 1], NaN], 1.5], 'b'], -0]
+['', '', 0, 1, NaN, 1.5, 'b', -0] 8 0,1,2,3,4,5,6,7
+21 some 3 false
+['', -, 0, 1, NaN, 1.5, 'b', -0] 8 0,2,3,4,5,6,7
+22 splice 0 []
+['', -, 0, 1, NaN, 1.5, 'b', null, ['a', '10'], 'b', -0] 11 0,2,3,4,5,6,7,8,9,10
+23 join 0 ',,0,1,NaN,1.5,b,,a,10,b,0'
+['', -, 0, 1, NaN, 1.5, 'b', null, ['a', '10'], 'b', -0] 11 0,2,3,4,5,6,7,8,9,10
+24 with 2 [undefined, undefined, 0, 1, NaN, 1.5, 'b', null, ['a', '10'], 'b', -0]
+['', -, 0, 1, NaN, 1.5, 'b', null, ['a', '10'], 'b', -0] 11 0,2,3,4,5,6,7,8,9,10
+# ok
+==== sg-case 506626c8128c7763
+0 push 0 TypeError: Cannot add property 3, object is not extensible
+[2, [100, 'a'], undefined] 3 0,1,2
+1 find 0 undefined
+[2, [100, 'a'], undefined] 3 0,1,2
+2 join 0 '2-100,a-'
+[2, [100, 'a'], undefined] 3 0,1,2
+3 map 0 [true, false, true]
+[2, [100, 'a'], undefined] 3 0,1,2
+4 flatMap 0 [true, false, true, false]
+['got', 100, 0, 1.5] 4 0,1,2,3
+5 includes 3 true
+['got', 100, 0, 1.5] 4 0,1,2,3
+6 flatMap 0 [false, false, false, false]
+['got', 100, 0, 1.5] 4 0,1,2,3
+7 lastIndexOf 0 -1
+['got', 100, 0, 1.5] 4 0,1,2,3
+8 push 0 5
+['got', 100, 0, 1.5, 1.5] 5 0,1,2,3,4
+9 reverse 5 itself
+['got', 1.5, 0, 100, 'got'] 5 0,1,2,3,4
+10 find 0 undefined
+[true, null, undefined, -] 4 0,1,2
+11 splice 0 []
+[true, null, undefined, -, 0, null] 6 0,1,2,4,5
+12 findIndex 0 0
+[true] 1 0
+13 join 1 'true'
+[true] 1 0
+14 copyWithin 0 itself
+[true] 1 0
+15 push 0 3
+[true, 3, true] 3 0,1,2
+16 flat 0 [true, 3, true]
+[true, 3, true] 3 0,1,2
+17 pop 5 true
+[true, 3] 2 0,1
+18 includes 0 false
+[true, 3] 2 0,1
+19 join 4 ',,1.5,100,a,a,,1'
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 5} 5 1,2,3,4,length
+20 find 0 undefined
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 5} 5 1,2,3,4,length
+21 with 1 RangeError: Invalid index : -9
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 5} 5 1,2,3,4,length
+22 forEach 0 undefined
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 5} 5 1,2,3,4,length
+23 flatMap 1 [null, 1.5, 100, 'a', ['a'], 1]
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 1} 1 1,2,3,4,length
+24 includes 0 false
+{1: [null, 1.5], 2: 100, 3: 'a', 4: [['a'], -, 1], length: 1} 1 1,2,3,4,length
+# ok
+==== sg-case 6ac5d21a4132ce7a
+0 reverse 0 itself
+['', -, -, -] 4 0
+1 from 0 [['', 0], [undefined, 1], [undefined, 2], [undefined, 3]]
+['', -, -, -] 4 0
+2 indexOf 0 -1
+['', -, -, -] 4 0
+3 at 0 ''
+['', -, -, -] 4 0
+4 splice 0 []
+['', -, -, -] 4 0
+5 findIndex 0 0
+['', -, -, -] 4 0
+6 slice 0 ['', -, -]
+['', -, -, -] 4 0
+7 reduce 6 ''
+['', -, -, -] 4 0
+8 from 0 ['', undefined, undefined, undefined]
+['', -, -, -] 4 0
+9 fill 0 itself
+[-1, -1, -1, -1] 4 0,1,2,3
+10 slice 0 []
+[-1, -1, -1, -1] 4 0,1,2,3
+11 join 3 '-1--1--1--1'
+[-1, -1, -1, -1] 4 0,1,2,3
+12 map 5 [false, false, false, false]
+[-1, -1, -1, -1] 4 0,1,2,3
+13 copyWithin 0 itself
+[-1, -1, -1, -1] 4 0,1,2,3
+14 reduceRight 0 'start'
+[-1, -1, -1, -1] 4 0,1,2,3
+15 includes 0 false
+[-1, -1, -1, -1] 4 0,1,2,3
+16 from 0 [true, false, true, false]
+[-1, -1, -1, -1] 4 0,1,2,3
+17 push 0 3
+[1, 12, 12] 3 0,1,2
+18 shift 0 1
+[12, 12] 2 0,1
+19 unshift 0 4
+['a', '', 12, 12] 4 0,1,2,3
+20 some 0 true
+[10, 14, 0, 12, 9, 5] 6 0,1,2,3,4,5
+21 reduceRight 0 [[[[[..., 9], 12], 0], 14], 10]
+[10, 14, 0, 12, 9, 5] 6 0,1,2,3,4,5
+22 reduceRight 0 'start'
+[4, 13, 2, 15, 5] 5 0,1,2,3,4
+23 splice 5 []
+[4, 13, 2, 3, -0, [[7], -, 1], 15, 5] 8 0,1,2,3,4,5,6,7
+24 reverse 0 itself
+[5, 15, [[7], -, 1], -0, 3, 2, 13, 4] 8 0,1,2,3,4,5,6,7
+# ok
+==== sg-case 7c1fef0899664c95
+0 copyWithin 0 itself
+[['a', undefined], 0, [undefined, -0], '10', undefined] 5 0,1,2,3,4
+1 forEach 2 undefined
+[1, 'pushed'] 2 0,1
+2 pop 0 'pushed'
+[1] 1 0
+3 copyWithin 0 itself
+[1] 1 0
+4 splice 0 [-]
+[2, 2] 2 0,1
+5 unshift 0 5
+[3, -1, 100, 2, 2] 5 0,1,2,3,4
+6 at 0 undefined
+[3, -1, 100, 2, 2] 5 0,1,2,3,4
+7 findLastIndex 0 0
+[1.5, null] 2 0,1
+8 with 0 [1.5, ['', 'b']]
+[1.5, null] 2 0,1
+9 some 0 true
+[1.5, null] 2 0,1
+10 toSorted 0 [1.5, null]
+[1.5, null] 2 0,1
+11 filter 0 []
+[1.5, null] 2 0,1
+12 findIndex 0 0
+[undefined, [[-0], -, 1], -1, 1, 'got', 2, -0, -0] 8 0,1,2,3,4,5,6,7
+13 forEach 2 undefined
+[-0] 1 0
+14 every 0 true
+[-0] 1 0
+15 every 0 false
+[-, ''] 2 1
+16 every 0 false
+[-, ''] 2 1
+17 concat 0 [-, '', 0, 'a', 'a', 'b']
+[-, ''] 2 1
+18 every 0 true
+{0: null, 1: 7, 2: 100, 3: true, 4: 'b', length: 5} 5 0,1,2,3,4,length
+19 copyWithin 0 itself
+[100, 1, [[null], -, 1], 1.5] 4 0,1,2,3
+20 lastIndexOf 1 -1
+[100, 1, [[null], -, 1], 1.5] 4 0,1,2,3
+21 some 0 false
+[100, 1, [[null], -, 1], 1.5] 4 0,1,2,3
+22 shift 0 100
+[1, [[null], -, 1], 1.5] 3 0,1,2
+23 findLast 0 undefined
+[1, [[null], -, 1], 1.5] 3 0,1,2
+24 concat 0 [true, 0, 100, [[1], -, 1], NaN, -1, 7, 100, 0, [3], -, 1]
+[true, 0, 100, [[1], -, 1], NaN, -1, 7] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case c47ba288a69491b4
+0 lastIndexOf 0 -1
+[-, -, [[''], -, 1], -, -, -, -] 7 2
+1 copyWithin 0 itself
+[-] 1 
+2 every 0 true
+[-] 1 
+3 includes 0 false
+[-] 1 
+4 copyWithin 0 itself
+[-] 1 
+5 toReversed 0 [undefined]
+[-] 1 
+6 forEach 0 undefined
+[-] 1 
+7 findLastIndex 0 -1
+[-] 1 
+8 findLastIndex 4 0
+[-] 1 
+9 forEach 0 undefined
+[-] 1 
+10 findIndex 0 -1
+[-] 1 
+11 toReversed 5 [undefined]
+[-] 1 
+12 at 0 undefined
+[-] 1 
+13 toReversed 0 [undefined]
+[-] 1 
+14 push 0 1
+[-] 1 
+15 push 0 2
+[-, '10'] 2 1
+16 copyWithin 0 itself
+[-, '10'] 2 1
+17 filter 0 ['10']
+[-, '10'] 2 1
+18 fill 0 itself
+[-, '10'] 2 1
+19 concat 0 [-, '10', ['b', null], undefined, 'b', [NaN], -, 1]
+[-, '10'] 2 1
+20 reduce 0 false
+[-, '10'] 2 1
+21 every 0 true
+[-, '10'] 2 1
+22 findLastIndex 0 1
+[-, '10'] 2 1
+23 map 0 [-, ['10', 1]]
+[-, '10'] 2 1
+24 splice 0 [-, '10']
+[] 0 
+# ok
+==== sg-case 2bd64823c9bbd67f
+0 push 6 3
+['10', 'got', ''] 3 0,1,2
+1 push 5 9
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3] 9 0,1,2,3,4,5,6,7,8
+2 reduceRight 0 false
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3] 9 0,1,2,3,4,5,6,7,8
+3 with 0 [100, [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3]
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3] 9 0,1,2,3,4,5,6,7,8
+4 push 0 11
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+5 forEach 0 undefined
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+6 flat 4 [3, 1, NaN, 1, NaN, 2, 2, 1, 'b', 3, 7, 3, -0, null]
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+7 forEach 0 undefined
+[[[3], -, 1], [[NaN], -, 1], NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+8 copyWithin 0 itself
+[[[3], -, 1], null, NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+9 concat 0 [[[3], -, 1], null, NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null, [[-0], -, 1], 7, -0]
+[[[3], -, 1], null, NaN, [2, 2], 1, 'b', 3, 7, 3, -0, null] 11 0,1,2,3,4,5,6,7,8,9,10
+10 pop 0 null
+[[[3], -, 1], null, NaN, [2, 2], 1, 'b', 3, 7, 3, -0] 10 0,1,2,3,4,5,6,7,8,9
+11 pop 0 'a'
+[-] 1 
+12 sort 0 itself
+[-] 1 
+13 with 1 RangeError: Invalid index : 9
+[1, 'got', [[1.5], -, 1], null, [null, 7], '10', 'b', 1] 8 0,1,2,3,4,5,6,7
+14 sort 6 itself
+[7] 1 0
+15 slice 0 []
+[7] 1 0
+16 lastIndexOf 0 -1
+[7] 1 0
+17 copyWithin 0 itself
+[7] 1 0
+18 at 0 undefined
+[7] 1 0
+19 flatMap 0 [false, false, false, false, false, false, false]
+['b', 'b', [0, 1.5], 1.5, 3, 1, ''] 7 0,1,2,3,4,5,6
+20 concat 0 ['b', 'b', [0, 1.5], 1.5, 3, 1, '', [[null], -, 1], NaN]
+['b', 'b', [0, 1.5], 1.5, 3, 1, ''] 7 0,1,2,3,4,5,6
+21 push 0 9
+['b', 'b', [0, 1.5], 1.5, 3, 1, '', true, undefined] 9 0,1,2,3,4,5,6,7,8
+22 copyWithin 0 itself
+['b', 'b', [0, 1.5], 1.5, 3, 1, '', true, undefined] 9 0,1,2,3,4,5,6,7,8
+23 lastIndexOf 0 -1
+['b', 'b', [0, 1.5], 1.5, 3, 1, '', true, undefined] 9 0,1,2,3,4,5,6,7,8
+24 findIndex 0 0
+['b', 'b', [0, 1.5], 1.5, 3, 1, '', true, undefined] 9 0,1,2,3,4,5,6,7,8
+# ok
+==== sg-case 176c17d4813da8d6
+0 sort 0 itself
+[[[0], -, 1]] 1 0
+1 findLast 0 1.5
+[1.5] 1 0
+2 at 0 undefined
+[1.5] 1 0
+3 every 0 true
+[1.5] 1 0
+4 findIndex 0 0
+[1.5] 1 0
+5 map 0 [[1.5, 0]]
+[1.5] 1 0
+6 pop 0 1.5
+[] 0 
+7 flatMap 0 [100, '', '10', 'b', 'b']
+[100, '', ['10', 'b'], 'b'] 4 0,1,2,3
+8 reduce 0 [[[['start', 100], ''], ['10', 'b']], 'b']
+[100, '', ['10', 'b'], 'b'] 4 0,1,2,3
+9 copyWithin 5 itself
+[100, '', ['10', 'b'], 'b'] 4 0,1,2,3
+10 includes 0 false
+[100, '', ['10', 'b'], 'b'] 4 0,1,2,3
+11 sort 0 TypeError: Cannot assign to read only property '2' of object '[object Array]'
+[100, 'b', ['10', 'b'], 'b'] 4 0,1,2,3
+12 some 0 true
+[100, 'b', ['10', 'b'], 'b'] 4 0,1,2,3
+13 at 2 ['10', 'b']
+[100, 'b', ['10', 'b'], 'b'] 4 0,1,2,3
+14 reduceRight 0 'start'
+[] 0 
+15 some 0 false
+[] 0 
+16 forEach 0 undefined
+[] 0 
+17 filter 0 [3, 'got']
+[3, '', 'got'] 3 0,1,2
+18 every 0 false
+[3, '', 'got'] 3 0,1,2
+19 unshift 1 3
+[3, '', 'got'] 3 0,1,2
+20 indexOf 3 -1
+[] 0 
+21 find 0 undefined
+[] 0 
+22 lastIndexOf 0 -1
+[] 0 
+23 filter 0 []
+[] 0 
+24 find 0 undefined
+[] 0 
+# ok
+==== sg-case c78f3d204b5c8801
+0 every 2 false
+['b', [1, 3], 'pushed'] 3 0,1,2
+1 reduce 3 'b'
+['b', -, 'pushed'] 3 0,2
+2 lastIndexOf 0 -1
+['b', -, 'pushed'] 3 0,2
+3 unshift 0 5
+['', 'b', 'b', -, 'pushed'] 5 0,1,2,4
+4 slice 0 []
+['', 'b', 'b', -, 'pushed'] 5 0,1,2,4
+5 pop 0 'pushed'
+['', 'b', 'b', -] 4 0,1,2
+6 from 1 ['', 'b', 'b']
+[''] 1 0
+7 find 0 ''
+[''] 1 0
+8 with 4 ['a']
+[''] 1 0
+9 findLast 0 undefined
+[''] 1 0
+10 findIndex 0 0
+[''] 1 0
+11 reduce 0 'start'
+[''] 1 0
+12 findLastIndex 0 0
+[''] 1 0
+13 map 5 [['', 0]]
+[''] 1 0
+14 push 6 4
+['', 0, 100, 7] 4 0,1,2,3
+15 findLastIndex 0 3
+['', 0, 100, 7] 4 0,1,2,3
+16 reduceRight 0 [[[7, 100], 0], '']
+['', 0, 100, 7] 4 0,1,2,3
+17 toSpliced 0 ['', 0, 100, 7, null, null, -0]
+['', 0, 100, 7] 4 0,1,2,3
+18 toReversed 0 [7, 100, 0, '']
+['', 0, 100, 7] 4 0,1,2,3
+19 splice 0 [0, 100, 7]
+[''] 1 0
+20 flatMap 0 [true]
+[''] 1 0
+21 join 5 ''
+[''] 1 0
+22 flatMap 4 ['']
+[''] 1 0
+23 join 0 '10--10-2-true-7,0-'
+['10', undefined, '10', 2, true, [7, 0], undefined] 7 0,1,2,3,4,5,6
+24 copyWithin 0 itself
+['10', undefined, '10', 2, true, [7, 0], '10'] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case 9ef4b80f7a13b2a0
+0 splice 0 [-, 7]
+[-, 100, true, 'b'] 4 1,2,3
+1 splice 0 []
+[-, 100, true, 'b'] 4 1,2,3
+2 unshift 0 5
+[NaN, -, 100, true, 'b'] 5 0,2,3,4
+3 every 4 false
+[NaN, -, 100, true, 'b'] 5 0,2,3,4
+4 find 0 1.5
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+5 findIndex 0 0
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+6 flatMap 0 [1.5, 0, 'a', 1, 0, 2, 1.5, 4]
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+7 flatMap 0 [true, false, true, true]
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+8 find 0 undefined
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+9 flat 4 [1.5, 'a', 0, 1.5]
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, length: 5} 5 0,1,2,4,length
+10 push 0 6
+{0: 1.5, 1: 'a', 2: 0, 4: 1.5, 5: 3, length: 6} 6 0,1,2,4,5,length
+11 reverse 0 itself
+{0: 3, 1: 1.5, 3: 0, 4: 'a', 5: 1.5, length: 6} 6 0,1,3,4,5,length
+12 reduceRight 0 false
+{0: 3, 1: 1.5, 3: 0, 4: 'a', 5: 1.5, length: 6} 6 0,1,3,4,5,length
+13 slice 0 []
+{0: 3, 1: 1.5, 3: 0, 4: 'a', 5: 1.5, length: 6} 6 0,1,3,4,5,length
+14 unshift 0 7
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, length: 7} 7 0,2,3,4,5,length
+15 splice 0 []
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+16 reduceRight 0 'start'
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+17 concat 0 [{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8}, [['a'], -, 1], '', [['b'], -, 1], '10']
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+18 findLastIndex 0 6
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+19 from 0 [false, false, false, false, false, false, false, false]
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+20 reduceRight 0 [[[[[..., -0], [1.5, 'a']], 1], [[null], -, 1]], 0]
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+21 splice 0 []
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+22 flatMap 0 [false, false, false, false, false, false]
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+23 findLastIndex 3 7
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+24 filter 0 []
+{0: 0, 2: [[null], -, 1], 3: 1, 4: [1.5, 'a'], 5: -0, 7: [[''], -, 1], length: 8} 8 0,2,3,4,5,7,length
+# ok
+==== sg-case 0280263bcabc278b
+0 flatMap 0 ['', 0, 1, 1, -1, 2, true, 3]
+['', 1, -1, true] 4 0,1,2,3
+1 toSpliced 0 ['', 1, -1, true, 3]
+['', 1, -1, true] 4 0,1,2,3
+2 map 2 [['', 0], [1, 1], [-1, 2], [true, 3]]
+['', 1, -1, true, 'pushed'] 5 0,1,2,3,4
+3 lastIndexOf 0 -1
+['', 1, -1, true, 'pushed'] 5 0,1,2,3,4
+4 push 0 7
+[[[100], -, 1], 'b', 1.5, '', 0, 1, 0] 7 0,1,2,3,4,5,6
+5 includes 0 false
+[[[100], -, 1], 'b', 1.5, '', 0, 1, 0] 7 0,1,2,3,4,5,6
+6 flat 6 [[[100], -, 1], 'b', 1.5, '', 0, 1, 0]
+[[[100], -, 1], 'b', 1.5, '', 0, 1, 0] 7 0,1,2,3,4,5,6
+7 fill 0 TypeError: Cannot assign to read only property '2' of object '[object Array]'
+[NaN, NaN, 1.5, '', 0, 1, 0] 7 0,1,2,3,4,5,6
+8 toSorted 0 [NaN, NaN, '', 0, 0, 1, 1.5]
+[NaN, NaN, 1.5, '', 0, 1, 0] 7 0,1,2,3,4,5,6
+9 push 0 10
+[NaN, NaN, 1.5, '', 0, 1, 0, true, 1, 1] 10 0,1,2,3,4,5,6,7,8,9
+10 join 0 'NaN-NaN-1.5--0-1-0-true-1-1'
+[NaN, NaN, 1.5, '', 0, 1, 0, true, 1, 1] 10 0,1,2,3,4,5,6,7,8,9
+11 push 0 0
+[] 0 
+12 filter 4 []
+[] 0 
+13 toReversed 0 []
+[] 0 
+14 lastIndexOf 0 -1
+[] 0 
+15 shift 0 undefined
+[] 0 
+16 findLast 0 undefined
+[] 0 
+17 every 0 true
+[] 0 
+18 findIndex 0 -1
+[] 0 
+19 toReversed 0 []
+[] 0 
+20 slice 0 [null, 'got']
+[null, 'got'] 2 0,1
+21 copyWithin 0 itself
+[null, 'got'] 2 0,1
+22 findIndex 0 0
+[null, 'got'] 2 0,1
+23 reverse 0 itself
+[8, 3] 2 0,1
+24 push 0 4
+[8, 3, '10', 'b'] 4 0,1,2,3
+# ok
+==== sg-case b09e857f9b0cbce3
+0 splice 0 ['b', [[-0], -, 1], '10', [-1, NaN], '']
+{0: 100, 1: [0, 0], 2: true, 3: 1.5, length: 4} 4 0,1,2,3,length
+1 slice 0 [1.5]
+{0: 100, 1: [0, 0], 2: true, 3: 1.5, length: 4} 4 0,1,2,3,length
+2 reduce 0 [[[['start', 100], [0, 0]], true], 1.5]
+{0: 100, 1: [0, 0], 2: true, 3: 1.5, length: 4} 4 0,1,2,3,length
+3 includes 0 false
+{0: 100, 1: [0, 0], 2: true, 3: 1.5, length: 4} 4 0,1,2,3,length
+4 flatMap 5 [false, false, false, false]
+{0: 100, 1: [0, 0], 2: true, 3: 1.5, length: 4} 4 0,1,2,3,length
+5 toSpliced 0 []
+[] 0 
+6 findLastIndex 0 -1
+[] 0 
+7 reduce 0 'start'
+[] 0 
+8 reverse 0 itself
+[] 0 
+9 indexOf 3 -1
+[] 0 
+10 includes 6 false
+[] 0 
+11 map 4 []
+[] 0 
+12 lastIndexOf 0 -1
+[] 0 
+13 findLast 0 undefined
+[] 0 
+14 find 3 undefined
+[NaN, -, -1, 7] 4 0,2,3
+15 forEach 0 undefined
+[NaN, -, -1, 7] 4 0,2,3
+16 map 5 [true, false, true, false]
+[NaN, -, -1, 7] 4 0,2,3
+17 lastIndexOf 6 -1
+['', -, -] 3 0
+18 reverse 6 itself
+[-, -, ''] 3 2
+19 indexOf 0 -1
+[-, -, ''] 3 2
+20 lastIndexOf 0 -1
+[-, -, ''] 3 2
+21 find 0 undefined
+[-, -, ''] 3 2
+22 some 0 false
+[] 0 
+23 join 0 ''
+[] 0 
+24 find 0 undefined
+[] 0 
+# ok
+==== sg-case bbaf597e17821b38
+0 findLast 0 undefined
+[-, -, [0, 7], -, -, -, -] 7 2
+1 toSpliced 3 [undefined, undefined, [0, 7], undefined, undefined, 0, 100, undefined]
+[-, -, [0, 7], -, -, -, -] 7 2
+2 unshift 0 10
+[7, -0, ['10', 1.5], -, -, [0, 7], -, -, -, -] 10 0,1,2,5
+3 at 0 ['10', 1.5]
+[7, -0, ['10', 1.5], -, -, [0, 7], -, -, -, -] 10 0,1,2,5
+4 forEach 0 undefined
+[7, -0, ['10', 1.5], -, -, [0, 7], -, -, -, -] 10 0,1,2,5
+5 slice 0 [7, -0, ['10', 1.5], -, -]
+[7, -0, ['10', 1.5], -, -, [0, 7], -, -, -, -] 10 0,1,2,5
+6 shift 0 2
+[3, [[-1], -, 1], '10'] 3 0,1,2
+7 from 0 [true, false, true]
+[3, [[-1], -, 1], '10'] 3 0,1,2
+8 forEach 0 undefined
+[3, [[-1], -, 1], '10'] 3 0,1,2
+9 splice 0 TypeError: Cannot add property 3, object is not extensible
+[3, [[-1], -, 1], '10'] 3 0,1,2
+10 push 0 TypeError: Cannot add property 3, object is not extensible
+[3, [[-1], -, 1], '10'] 3 0,1,2
+11 slice 0 []
+[3, [[-1], -, 1], '10'] 3 0,1,2
+12 pop 0 '10'
+[3, [[-1], -, 1]] 2 0,1
+13 forEach 0 undefined
+[-, 0, -0, 0, true, -1, 'a'] 7 1,2,3,4,5,6
+14 findLast 0 undefined
+[-, 0, -0, 0, true, -1, 'a'] 7 1,2,3,4,5,6
+15 flatMap 0 [false, false, false, false, false, false]
+[-, 0, -0, 0, true, -1, 'a'] 7 1,2,3,4,5,6
+16 toSpliced 0 [undefined, 0, -0, 0, true, -1, 'a']
+[-, 0, -0, 0, true, -1, 'a'] 7 1,2,3,4,5,6
+17 join 0 '1-true-1.5-NaN-a-true-7'
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+18 fill 0 itself
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+19 concat 0 [1, true, 1.5, NaN, 'a', true, 7, [['a'], -, 1], 'a']
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+20 lastIndexOf 0 -1
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+21 filter 0 [1, true, 1.5, NaN, 'a', true, 7]
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+22 forEach 0 undefined
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+23 push 0 TypeError: Cannot add property 7, object is not extensible
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+24 every 0 false
+[1, true, 1.5, NaN, 'a', true, 7] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case dc584dc021e69215
+0 reduceRight 3 'start'
+{length: 0} 0 length
+1 flat 5 []
+{length: 0} 0 length
+2 at 0 undefined
+{length: 0} 0 length
+3 findLast 3 undefined
+{length: 0} 0 length
+4 splice 0 []
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+5 slice 0 [-1]
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+6 findLastIndex 0 -1
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+7 flat 0 [[undefined, 3], -1, [-1, 'b']]
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+8 copyWithin 0 itself
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+9 findLastIndex 0 2
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+10 forEach 0 undefined
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+11 toSorted 3 [[undefined, 3], -1, [-1, 'b']]
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+12 push 0 3
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+13 push 0 3
+{0: [undefined, 3], 1: -1, 2: [-1, 'b'], length: 3} 3 0,1,2,length
+14 reduceRight 0 [[[['start', true], -1], null], 3]
+[3, null, -1, true] 4 0,1,2,3
+15 forEach 1 undefined
+[3] 1 0
+16 at 0 3
+[3] 1 0
+17 filter 0 [3]
+[3] 1 0
+18 map 0 [false]
+[3] 1 0
+19 shift 0 3
+[] 0 
+20 splice 0 []
+[] 0 
+21 fill 0 itself
+[] 0 
+22 reverse 4 itself
+[] 0 
+23 push 6 1
+[100] 1 0
+24 toReversed 0 [14, 18, 5, 3, 17, 17]
+[17, 17, 3, 5, 18, 14] 6 0,1,2,3,4,5
+# ok
+==== sg-case cafe30d1c9b313fa
+0 toSorted 5 [undefined]
+[undefined] 1 0
+1 copyWithin 0 itself
+[undefined] 1 0
+2 toSorted 4 [undefined]
+[undefined] 1 0
+3 shift 2 undefined
+[] 0 
+4 map 0 []
+[] 0 
+5 copyWithin 0 itself
+[] 0 
+6 findLast 0 undefined
+[undefined] 1 0
+7 every 3 true
+[undefined] 1 0
+8 reduceRight 4 false
+[undefined] 1 0
+9 forEach 0 undefined
+[] 0 
+10 map 0 []
+[] 0 
+11 copyWithin 0 itself
+[] 0 
+12 push 5 0
+[] 0 
+13 sort 0 itself
+[] 0 
+14 every 0 true
+[] 0 
+15 from 0 []
+[] 0 
+16 copyWithin 0 itself
+[] 0 
+17 forEach 0 undefined
+[] 0 
+18 unshift 0 0
+[] 0 
+19 from 0 []
+[] 0 
+20 includes 3 false
+[] 0 
+21 some 0 false
+[] 0 
+22 lastIndexOf 0 -1
+[] 0 
+23 findLast 0 undefined
+[] 0 
+24 forEach 0 undefined
+[] 0 
+# ok
+==== sg-case 8c0ea6db523c1bff
+0 join 0 '10-3'
+{0: '10', 1: 3, length: 2} 2 0,1,length
+1 flatMap 1 [true, false]
+{0: '10', 1: 3, length: 1} 1 0,1,length
+2 flatMap 0 ['10', '', 1, 0, 3, 'got']
+['10', '', 1, 0, 3, 'got'] 6 0,1,2,3,4,5
+3 copyWithin 0 itself
+['10', '', 1, 0, 3, 'got'] 6 0,1,2,3,4,5
+4 findIndex 6 0
+['10', '', 1, 0, 3, 'got'] 6 0,1,2,3,4,5
+5 lastIndexOf 0 -1
+['10', '', 1, 0, 3, 'got'] 6 0,1,2,3,4,5
+6 indexOf 0 -1
+[] 0 
+7 slice 0 []
+[] 0 
+8 push 0 6
+[-, -, '', true, 2, 100] 6 2,3,4,5
+9 concat 0 [-, -, '', true, 2, 100, 2, 7, undefined]
+[-, -, '', true, 2, 100] 6 2,3,4,5
+10 indexOf 0 -1
+[-, -, '', true, 2, 100] 6 2,3,4,5
+11 concat 0 [-, -, '', true, 2, 100, 0, NaN, 1]
+[-, -, '', true, 2, 100] 6 2,3,4,5
+12 reduce 0 [[['', true], 2], 100]
+[-, -, '', true, 2, 100] 6 2,3,4,5
+13 splice 0 []
+[-, -, '', true, 2, 3, true, 0, 100] 9 2,3,4,5,6,7,8
+14 flat 0 ['', true, 2, 3, true, 0, 100]
+[-, -, '', true, 2, 3, true, 0, 100] 9 2,3,4,5,6,7,8
+15 sort 0 itself
+['', 100] 2 0,1
+16 findLastIndex 0 1
+['', 100] 2 0,1
+17 splice 0 []
+['', 100] 2 0,1
+18 flatMap 0 [false, false]
+['', 100] 2 0,1
+19 reverse 0 itself
+[100, ''] 2 0,1
+20 fill 2 itself
+[100, ''] 2 0,1
+21 push 1 2
+[100, ''] 2 0,1
+22 push 0 3
+[100, '', 'b'] 3 0,1,2
+23 map 6 [true, false, true]
+[100, 'late', 'b'] 3 0,1,2
+24 unshift 0 TypeError: Cannot set property 1 of [object Array] which has only a getter
+[-1, 'late', 'b', 100, 'late', 'b'] 6 0,1,2,3,4,5
+# ok
+==== sg-case 24b401402f14d734
+0 toReversed 0 [100, 'a', '', 100]
+[100, '', 'a', 100] 4 0,1,2,3
+1 fill 4 itself
+[100, '', 'b', 'b'] 4 0,1,2,3
+2 flatMap 0 [16, 5, 12]
+[16, 5, 12] 3 0,1,2
+3 shift 0 16
+[5, 12] 2 0,1
+4 join 0 '5-12'
+[5, 12] 2 0,1
+5 some 0 true
+[5, 12] 2 0,1
+6 unshift 0 2
+[5, 12] 2 0,1
+7 shift 0 5
+[12] 1 0
+8 reduce 0 12
+[12] 1 0
+9 splice 0 []
+[1, NaN, 12] 3 0,1,2
+10 push 0 5
+[1, NaN, 12, [[3], -, 1], 'b'] 5 0,1,2,3,4
+11 flatMap 0 [false, false, false, false, false]
+[1, NaN, 12, [[3], -, 1], 'b'] 5 0,1,2,3,4
+12 find 0 1
+[1, NaN, 12, [[3], -, 1], 'b'] 5 0,1,2,3,4
+13 copyWithin 0 itself
+[1, NaN, 12, [[3], -, 1], 'b'] 5 0,1,2,3,4
+14 pop 0 'b'
+[1, NaN, 12, [[3], -, 1]] 4 0,1,2,3
+15 splice 0 [[[3], -, 1]]
+[1, NaN, 12] 3 0,1,2
+16 with 0 [1, NaN, 0]
+[1, NaN, 12] 3 0,1,2
+17 push 0 5
+[1, NaN, 12, '', null] 5 0,1,2,3,4
+18 findLast 0 12
+[1, NaN, 12, '', null] 5 0,1,2,3,4
+19 flat 0 [1, NaN, 12, '', null]
+[1, NaN, 12, '', null] 5 0,1,2,3,4
+20 find 3 undefined
+[1, -, 12, '', null] 5 0,2,3,4
+21 findLast 0 12
+[1, -, 12, '', null] 5 0,2,3,4
+22 toSorted 0 [1, '10', 'got']
+['10', 1, 'got'] 3 0,1,2
+23 sort 0 itself
+[1, '10', 'got'] 3 0,1,2
+24 reduceRight 0 false
+[1, '10', 'got'] 3 0,1,2
+# ok
+==== sg-case 27c79bd7d3dccd81
+0 unshift 0 7
+{0: [[0], -, 1], 1: null, 2: 3, 4: 100, 5: 'a', length: 7} 7 0,1,2,4,5,length
+1 fill 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, [[null], -, 1], 7] 3 0,1,2
+2 flat 0 [0, [[null], -, 1], 7]
+[0, [[null], -, 1], 7] 3 0,1,2
+3 splice 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+4 indexOf 2 -1
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+5 with 0 [0, [[null], -, 1], 7, 0, 7]
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+6 forEach 0 undefined
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+7 indexOf 0 -1
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+8 findLastIndex 0 4
+[0, [[null], -, 1], 7, [[null], -, 1], 7] 5 0,1,2,3,4
+9 splice 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, [[null], -, 1], 7, 7, -] 5 0,1,2,3
+10 indexOf 0 -1
+[0, [[null], -, 1], 7, 7, -] 5 0,1,2,3
+11 flatMap 6 [0, 0, 'late', 1, 7, 2, 7, 3]
+[0, 'late', 7, 7, -] 5 0,1,2,3
+12 forEach 0 undefined
+[0, 'late', 7, 7, -] 5 0,1,2,3
+13 splice 0 [7]
+[0, 'late', 1.5, undefined, 7, -] 6 0,1,2,3,4
+14 at 0 'late'
+[0, 'late', 1.5, undefined, 7, -] 6 0,1,2,3,4
+15 reduce 0 false
+[0, 'late', 1.5, undefined, 7, -] 6 0,1,2,3,4
+16 indexOf 0 -1
+[0, 'late', 1.5, undefined, 7, -] 6 0,1,2,3,4
+17 indexOf 0 -1
+[-, -, -, -, 1] 5 4
+18 toSpliced 0 [undefined, undefined, undefined, [undefined, 'a'], [-1, undefined], '', undefined, 1]
+[-, -, -, -, 1] 5 4
+19 splice 0 []
+[-, -, -, -, 1] 5 4
+20 flatMap 6 [false]
+[-, -, -, -, 1] 5 4
+21 with 0 [undefined, 1, undefined, undefined, 1]
+[-, -, -, -, 1] 5 4
+22 push 0 9
+[true, 7, [[null], -, 1], 'got', 2, '', '', NaN, -1] 9 0,1,2,3,4,5,6,7,8
+23 toSorted 0 [15, 5]
+[15, 5] 2 0,1
+24 shift 0 2
+[100, 'b', 'b', 2, 100] 5 0,1,2,3,4
+# ok
+==== sg-case 77a4768c09bdee56
+0 flatMap 0 [true, false, true, false, true, false]
+['b', 0, 1, [[1], -, 1], 1.5, '10'] 6 0,1,2,3,4,5
+1 every 0 false
+['b', 0, 1, [[1], -, 1], 1.5, '10'] 6 0,1,2,3,4,5
+2 splice 5 [1, [[1], -, 1], 1.5, '10']
+['b', 0, NaN] 3 0,1,2
+3 at 3 'b'
+['b', 0, NaN] 3 0,1,2
+4 flat 0 ['b', 0, NaN]
+['b', 0, NaN] 3 0,1,2
+5 from 0 ['b', 0, NaN]
+['b', 0, NaN] 3 0,1,2
+6 splice 5 []
+['b', 0, [[100], -, 1], true, NaN] 5 0,1,2,3,4
+7 indexOf 0 -1
+['b', 0, [[100], -, 1], true, NaN] 5 0,1,2,3,4
+8 forEach 0 undefined
+['b', 0, [[100], -, 1], true, NaN] 5 0,1,2,3,4
+9 pop 0 [[3], -, 1]
+[] 0 
+10 toReversed 6 [5]
+[5] 1 0
+11 flat 0 [0, 'a', 7]
+[0, ['a', 7]] 2 0,1
+12 toSpliced 0 [0, ['a', 7]]
+[0, ['a', 7]] 2 0,1
+13 push 0 2
+[0, ['a', 7]] 2 0,1
+14 map 0 [false, false]
+[0, ['a', 7]] 2 0,1
+15 map 0 [0, ['a', 7]]
+[0, ['a', 7]] 2 0,1
+16 unshift 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+[0, ['a', 7], ['a', 7]] 3 0,1,2
+17 with 0 RangeError: Invalid index : 9
+[0, ['a', 7], ['a', 7]] 3 0,1,2
+18 reverse 0 itself
+[['a', 7], ['a', 7], 0] 3 0,1,2
+19 copyWithin 0 itself
+[-1, -1, 100, undefined, 7, 3, 1] 7 0,1,2,3,4,5,6
+20 at 0 undefined
+[-1, -1, 100, undefined, 7, 3, 1] 7 0,1,2,3,4,5,6
+21 reduceRight 6 'start'
+[-1, 'late', 100, undefined, 7, 3, 1] 7 0,1,2,3,4,5,6
+22 toSorted 0 [-1, 1, 100, 3, 7, 'late', undefined]
+[-1, 'late', 100, undefined, 7, 3, 1] 7 0,1,2,3,4,5,6
+23 map 0 [-1, 'late', 100, undefined, 7, 3, 1]
+[-1, 'late', 100, undefined, 7, 3, 1] 7 0,1,2,3,4,5,6
+24 pop 0 1
+[-1, 'late', 100, undefined, 7, 3] 6 0,1,2,3,4,5
+# ok
+==== sg-case 62b884f3533c6d0b
+0 sort 0 itself
+['10', 3, 'got', ['a', 'b'], 'got', -1, [[''], -, 1], undefined] 8 0,1,2,3,4,5,6,7
+1 reduceRight 0 [[[[[..., 'got'], ['a', 'b']], 'got'], 3], '10']
+['10', 3, 'got', ['a', 'b'], 'got', -1, [[''], -, 1], undefined] 8 0,1,2,3,4,5,6,7
+2 some 0 true
+['10', 3, 'got', ['a', 'b'], 'got', -1, [[''], -, 1], undefined] 8 0,1,2,3,4,5,6,7
+3 find 0 2
+[2] 1 0
+4 forEach 0 undefined
+[2] 1 0
+5 copyWithin 0 itself
+[2] 1 0
+6 reduceRight 6 'start'
+[2] 1 0
+7 fill 0 itself
+[2] 1 0
+8 push 0 4
+[2, [[7], -, 1], 'b', 0] 4 0,1,2,3
+9 toSorted 0 [2, [[7], -, 1], 'b', 0]
+[2, [[7], -, 1], 'b', 0] 4 0,1,2,3
+10 toSorted 4 [0, 2, [[7], -, 1], 'b']
+[2, [[7], -, 1], 'b', 0] 4 0,1,2,3
+11 splice 2 [2, [[7], -, 1]]
+['b', 0] 2 0,1
+12 map 0 [['b', 0], [0, 1]]
+['b', 0] 2 0,1
+13 toSpliced 0 ['b', 0]
+['b', 0] 2 0,1
+14 at 0 1.5
+['b', NaN, 'a', undefined, 1.5, [[undefined], -, 1]] 6 0,1,2,3,4,5
+15 filter 0 ['b', 'a', 1.5, [[undefined], -, 1]]
+['b', NaN, 'a', undefined, 1.5, [[undefined], -, 1]] 6 0,1,2,3,4,5
+16 at 1 undefined
+['b', NaN, 'a', undefined, 1.5, [[undefined], -, 1]] 6 0,1,2,3,4,5
+17 pop 0 [[undefined], -, 1]
+['b', NaN, 'a', undefined, 1.5] 5 0,1,2,3,4
+18 splice 0 []
+['b', NaN, 'a', undefined, 'a', 1.5] 6 0,1,2,3,4,5
+19 filter 0 ['b', NaN, 'a', undefined, 'a', 1.5]
+['b', NaN, 'a', undefined, 'a', 1.5] 6 0,1,2,3,4,5
+20 findLast 5 undefined
+['b', NaN, 'a', undefined, 'a', 1.5] 6 0,1,2,3,4,5
+21 push 0 8
+['b', NaN, 'a', undefined, 'a', 1.5, undefined, 1] 8 0,1,2,3,4,5,6,7
+22 from 0 [false, false, false, false, false, false]
+[[['b'], -, 1], 0, 3, '10', -1, 100] 6 0,1,2,3,4,5
+23 toReversed 0 [100, -1, '10', 3, 0, [['b'], -, 1]]
+[[['b'], -, 1], 0, 3, '10', -1, 100] 6 0,1,2,3,4,5
+24 sort 0 itself
+[-1, 0, '10', 100, 3, [['b'], -, 1]] 6 0,1,2,3,4,5
+# ok
+==== sg-case ff2d16c70293f820
+0 forEach 0 undefined
+[] 0 
+1 splice 0 []
+[] 0 
+2 map 0 []
+[] 0 
+3 join 0 ''
+[] 0 
+4 slice 0 []
+[[NaN, -1], '', [[1], -, 1], 100, 'a', -0, 100] 7 0,1,2,3,4,5,6
+5 with 0 [null, '', [[1], -, 1], 100, 'a', -0, 100]
+[[NaN, -1], '', [[1], -, 1], 100, 'a', -0, 100] 7 0,1,2,3,4,5,6
+6 fill 0 itself
+[[NaN, -1], '', [[1], -, 1], 100, 'a', -0, [true, -0]] 7 0,1,2,3,4,5,6
+7 shift 0 [NaN, -1]
+['', [[1], -, 1], 100, 'a', -0, [true, -0]] 6 0,1,2,3,4,5
+8 join 0 ',1,,1,100,a,0,true,0'
+['', [[1], -, 1], 100, 'a', -0, [true, -0]] 6 0,1,2,3,4,5
+9 toReversed 2 [[true, -0], -0, 'a', 100, [[1], -, 1], '']
+['', [[1], -, 1], 100, 'a', -0, [true, -0]] 6 0,1,2,3,4,5
+10 fill 6 itself
+['', 0, 0, 0, 0, 0] 6 0,1,2,3,4,5
+11 reduceRight 0 false
+[undefined, 'got', 0] 3 0,1,2
+12 concat 0 [undefined, 'got', 0, null, '10']
+[undefined, 'got', 0] 3 0,1,2
+13 every 0 false
+[undefined, 'got', 0] 3 0,1,2
+14 reduce 0 [[[[[..., 7], [undefined, 'b']], true], 'got'], [undefined, -0]]
+[null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+15 flat 0 [null, 7, 1.5, 7, undefined, 'b', true, 'got', undefined, -0]
+[null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+16 concat 0 [null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0], '10', 3, true]
+[null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+17 concat 0 [null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0], NaN]
+[null, 7, 1.5, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+18 splice 0 [null, 7, 1.5]
+[undefined, 3, -1, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+19 includes 0 false
+[undefined, 3, -1, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+20 slice 0 [true]
+[undefined, 3, -1, 7, [undefined, 'b'], true, 'got', [undefined, -0]] 8 0,1,2,3,4,5,6,7
+21 splice 4 [undefined, 3, -1, 7, [undefined, 'b']]
+[true, 'got', [undefined, -0]] 3 0,1,2
+22 indexOf 0 -1
+[true, 'got', [undefined, -0]] 3 0,1,2
+23 map 0 [true, false, true, false, true]
+[[7, ''], '', 3, 100, null] 5 0,1,2,3,4
+24 indexOf 0 -1
+[2, NaN, 1.5, NaN] 4 0,1,2,3
+# ok
+==== sg-case 0da0760436e393e6
+0 join 0 'true-1.5-7--1-a-1.5'
+[true, 1.5, 7, -1, 'a', 1.5] 6 0,1,2,3,4,5
+1 flat 0 [true, 1.5, 7, -1, 'a', 1.5]
+[true, 1.5, 7, -1, 'a', 1.5] 6 0,1,2,3,4,5
+2 reverse 0 itself
+[0] 1 0
+3 lastIndexOf 0 -1
+[0] 1 0
+4 concat 0 [0, 2]
+[0] 1 0
+5 forEach 6 undefined
+[0] 1 0
+6 with 0 [undefined]
+[0] 1 0
+7 splice 0 []
+[['', undefined], 100, 0] 3 0,1,2
+8 toReversed 4 [0, 100, ['', undefined]]
+[['', undefined], 100, 0] 3 0,1,2
+9 at 0 ['', undefined]
+[['', undefined], 100, 0] 3 0,1,2
+10 splice 0 []
+[['', undefined], 0, 'b', ['10', 0], 100, 0] 6 0,1,2,3,4,5
+11 slice 4 []
+[['', undefined], 0, 'b', ['10', 0], 100, 0] 6 0,1,2,3,4,5
+12 slice 0 []
+[['', undefined], 0, 'b', ['10', 0], 100, 0] 6 0,1,2,3,4,5
+13 find 0 9
+[9, 12, 10, 15, 5] 5 0,1,2,3,4
+14 sort 0 itself
+[5, 9, 10, 12, 15] 5 0,1,2,3,4
+15 indexOf 5 -1
+[5, 9, 10, 12, 15] 5 0,1,2,3,4
+16 filter 0 [0, '10', [[100], -, 1]]
+[0, '10', [[100], -, 1], -] 4 0,1,2
+17 splice 4 []
+[0, '10', [[100], -, 1], -] 4 0,1,2
+18 forEach 4 undefined
+[0, '10', 'written', -] 4 0,1,2
+19 map 0 [[0, 0], ['10', 1], ['written', 2], -]
+[0, '10', 'written', -] 4 0,1,2
+20 reduceRight 0 ['a', -1]
+[-1, 'a'] 2 0,1
+21 toReversed 0 [-1, null, undefined, 'a', NaN, NaN]
+[NaN, NaN, 'a', undefined, null, -1] 6 0,1,2,3,4,5
+22 find 0 'a'
+[NaN, NaN, 'a', undefined, null, -1] 6 0,1,2,3,4,5
+23 findIndex 5 0
+[-, -, -, 3] 4 3
+24 findIndex 0 3
+[-, -, -, 3] 4 3
+# ok
+==== sg-case 8cc492ccd6779a11
+0 splice 0 [true, '']
+[[-0, -1], 7] 2 0,1
+1 findIndex 1 0
+[[-0, -1], 7] 2 0,1
+2 findLast 1 5
+[18, 17, 6, 0, 19, 5] 6 0,1,2,3,4,5
+3 join 0 '18,17,6,0,19,5'
+[18, 17, 6, 0, 19, 5] 6 0,1,2,3,4,5
+4 splice 3 []
+[18, 17, 6, 0, 19, NaN, 5] 7 0,1,2,3,4,5,6
+5 unshift 0 5
+[0, true, 1, 100, -] 5 0,1,2,3
+6 pop 0 undefined
+[0, true, 1, 100] 4 0,1,2,3
+7 unshift 0 4
+[0, true, 1, 100] 4 0,1,2,3
+8 filter 0 []
+[0, true, 1, 100] 4 0,1,2,3
+9 findIndex 0 0
+['got', [true, -0], 100, -1, null, 'b'] 6 0,1,2,3,4,5
+10 flatMap 0 [false, false, false, false, false, false]
+['got', [true, -0], 100, -1, null, 'b'] 6 0,1,2,3,4,5
+11 findLast 0 null
+['got', [true, -0], 100, -1, null, 'b'] 6 0,1,2,3,4,5
+12 at 0 [true, -0]
+['got', [true, -0], 100, -1, null, 'b'] 6 0,1,2,3,4,5
+13 splice 0 [null, 'b']
+['got', [true, -0], 100, -1, 100, -0] 6 0,1,2,3,4,5
+14 toReversed 0 [-0, 100, -1, 100, [true, -0], 'got']
+['got', [true, -0], 100, -1, 100, -0] 6 0,1,2,3,4,5
+15 push 0 7
+['got', [true, -0], 100, -1, 100, -0, ['10', '10']] 7 0,1,2,3,4,5,6
+16 findLast 0 ['10', '10']
+['got', [true, -0], 100, -1, 100, -0, ['10', '10']] 7 0,1,2,3,4,5,6
+17 push 1 10
+['got', [true, -0], 100, -1, 100, -0, ['10', '10'], 0, -0, 'b'] 10 0,1,2,3,4,5,6,7,8,9
+18 shift 1 1.5
+{length: 1} 1 length
+19 some 1 false
+{length: 1} 1 length
+20 splice 0 []
+{length: 1} 1 length
+21 toSpliced 3 [100, null, 'a', undefined]
+{length: 1} 1 length
+22 includes 0 false
+{length: 1} 1 length
+23 toSpliced 0 [undefined, 1, [1, undefined]]
+{length: 1} 1 length
+24 every 0 true
+{length: 1} 1 length
+# ok
+==== sg-case e0490d73d8ac0b04
+0 flat 0 [null, 'got', [0], 1, 3, 'a']
+[null, 'got', [[0], -, 1], 3, 'a'] 5 0,1,2,3,4
+1 splice 0 []
+[null, 'got', [[0], -, 1], 3, 'a', 'a', null, 'a'] 8 0,1,2,3,4,5,6,7
+2 every 0 false
+[null, 'got', [[0], -, 1], 3, 'a', 'a', null, 'a'] 8 0,1,2,3,4,5,6,7
+3 pop 0 'a'
+[null, 'got', [[0], -, 1], 3, 'a', 'a', null] 7 0,1,2,3,4,5,6
+4 reduceRight 5 [[[[[..., -0], 1.5], -0], undefined], 100]
+[100, undefined, -0, 1.5, -0, 'b'] 6 0,1,2,3,4,5
+5 find 0 undefined
+[100, undefined, -0, 1.5, -0, 'b'] 6 0,1,2,3,4,5
+6 toReversed 0 ['b', -0, 1.5, -0, undefined, 100]
+[100, undefined, -0, 1.5, -0, 'b'] 6 0,1,2,3,4,5
+7 slice 4 []
+['b', [null, 'b']] 2 0,1
+8 flatMap 1 ['b', null, 'b']
+['b'] 1 0
+9 flatMap 0 [true]
+['b'] 1 0
+10 with 2 RangeError: Invalid index : #<Object>
+['b', 'pushed'] 2 0,1
+11 join 2 'b,pushed'
+['b', 'pushed'] 2 0,1
+12 toReversed 0 ['pushed', 'b']
+['b', 'pushed'] 2 0,1
+13 toSorted 4 ['pushed', 'b']
+['b', 'pushed', 'written'] 3 0,1,2
+14 at 0 undefined
+['b', 'pushed', 'written'] 3 0,1,2
+15 slice 0 []
+['b', 'pushed', 'written'] 3 0,1,2
+16 push 0 TypeError: Cannot add property 1, object is not extensible
+[0] 1 0
+17 every 0 true
+[0] 1 0
+18 findLast 0 undefined
+[10, 19, 13, 14, 3, 17, 9] 7 0,1,2,3,4,5,6
+19 indexOf 4 -1
+[null, [NaN, null], 7, [true, 0], 'a', 1, 'a'] 7 0,1,2,3,4,5,6
+20 toReversed 0 ['a', 1, 'a', [true, 0], 7, [NaN, null], null]
+[null, [NaN, null], 7, [true, 0], 'a', 1, 'a'] 7 0,1,2,3,4,5,6
+21 pop 0 'a'
+[null, [NaN, null], 7, [true, 0], 'a', 1] 6 0,1,2,3,4,5
+22 map 0 [false, false, false, false, false, false]
+[null, [NaN, null], 7, [true, 0], 'a', 1] 6 0,1,2,3,4,5
+23 join 0 ',NaN,,7,true,0,a,1'
+[null, [NaN, null], 7, [true, 0], 'a', 1] 6 0,1,2,3,4,5
+24 concat 0 [null, [NaN, null], 7, [true, 0], 'a', 1, 3, 0]
+[null, [NaN, null], 7, [true, 0], 'a', 1] 6 0,1,2,3,4,5
+# ok
+==== sg-case 4be95bb6a040220f
+0 includes 0 false
+[4, 4, 2, 6, 15] 5 0,1,2,3,4
+1 reduceRight 0 -1
+[-, -, -1, -] 4 2
+2 flat 0 [-1]
+[-, -, -1, -] 4 2
+3 findIndex 1 0
+{0: '', 1: true, 2: 'b', 3: [7, '10'], 4: null, 5: 'b', 6: -1, length: 7} 7 0,1,2,3,4,5,6,length
+4 includes 0 false
+{0: '', 1: true, 2: 'b', 3: [7, '10'], 4: null, 5: 'b', 6: -1, length: 7} 7 0,1,2,3,4,5,6,length
+5 concat 0 [2, true, '10', '10', 100, -, 3]
+[2, true, '10', '10', 100, -] 6 0,1,2,3,4
+6 flat 0 [2, true, '10', '10', 100]
+[2, true, '10', '10', 100, -] 6 0,1,2,3,4
+7 indexOf 0 -1
+[2, true, '10', '10', 100, -] 6 0,1,2,3,4
+8 reduceRight 0 'start'
+[2, true, '10', '10', 100, -] 6 0,1,2,3,4
+9 slice 0 [true, '10', '10', 100]
+[2, true, '10', '10', 100, -] 6 0,1,2,3,4
+10 shift 0 2
+[true, '10', '10', 100, -] 5 0,1,2,3
+11 flat 5 [true, '10', '10', 100]
+[true, '10', '10', 100, -] 5 0,1,2,3
+12 filter 5 [true, '10']
+[true, '10', '10', 100, -] 5 0,1,2,3
+13 toSpliced 0 [7, ['b', -0], 1.5, -0, 1, true, -1, 7]
+[7, ['b', -0], 1.5, -1, 7] 5 0,1,2,3,4
+14 slice 1 []
+[7, ['b', -0], 1.5, -1, 7] 5 0,1,2,3,4
+15 find 0 undefined
+[100, -, -, -] 4 0
+16 indexOf 0 -1
+[100, -, -, -] 4 0
+17 concat 0 [100, -, -, -, 0, NaN, 'a', null]
+[100, -, -, -] 4 0
+18 copyWithin 0 itself
+[100, -, -, -] 4 0
+19 sort 0 itself
+[100, -, -, -] 4 0
+20 splice 0 []
+[-, -, -0] 3 2
+21 toSpliced 3 ['10']
+['10'] 1 0
+22 from 0 [true, false, true, false, true, false, true]
+[-1, 'b', '', [['10'], -, 1], 1, 7, -0] 7 0,1,2,3,4,5,6
+23 copyWithin 2 itself
+[-1, 'b', '', [['10'], -, 1], 1, 7, -0] 7 0,1,2,3,4,5,6
+24 includes 0 false
+[1, 3, 1, 3, [[7], -, 1]] 5 0,1,2,3,4
+# ok
+==== sg-case 5f1f9b0dc3dba7ca
+0 push 2 7
+[null, 'a', 7, 1, 'b', 7, 0] 7 0,1,2,3,4,5,6
+1 includes 0 false
+[null, 'a', 7, 1, 'b', 7, 0] 7 0,1,2,3,4,5,6
+2 indexOf 0 -1
+[null, 'a', 7, 1, 'b', 7, 0] 7 0,1,2,3,4,5,6
+3 lastIndexOf 0 -1
+{1: null, 2: [1, undefined], 3: [[3], -, 1], 4: true, 5: 3, 6: -0, length: 7} 7 1,2,3,4,5,6,length
+4 map 0 [-, false, false, false, false, false, false]
+{1: null, 2: [1, undefined], 3: [[3], -, 1], 4: true, 5: 3, 6: -0, length: 7} 7 1,2,3,4,5,6,length
+5 findLast 0 undefined
+{1: null, 2: [1, undefined], 3: [[3], -, 1], 4: true, 5: 3, 6: -0, length: 7} 7 1,2,3,4,5,6,length
+6 toSorted 0 [null, [1, undefined], [[3], -, 1], true, 3, -0, undefined]
+{1: null, 2: [1, undefined], 3: [[3], -, 1], 4: true, 5: 3, 6: -0, length: 7} 7 1,2,3,4,5,6,length
+7 shift 0 undefined
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, length: 6} 6 0,1,2,3,4,5,length
+8 push 0 6
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, length: 6} 6 0,1,2,3,4,5,length
+9 reduceRight 2 'start'
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', length: 7} 7 0,1,2,3,4,5,6,length
+10 some 0 true
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', length: 7} 7 0,1,2,3,4,5,6,length
+11 splice 0 []
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, length: 8} 8 0,1,2,3,4,5,6,7,length
+12 filter 0 [null, [[3], -, 1], 3, 'pushed']
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, length: 8} 8 0,1,2,3,4,5,6,7,length
+13 copyWithin 0 itself
+{0: null, 1: [1, undefined], 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, length: 8} 8 0,1,2,3,4,5,6,7,length
+14 some 6 true
+{0: null, 1: 'late', 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, length: 8} 8 0,1,2,3,4,5,6,7,length
+15 with 0 [null, 2, [[3], -, 1], true, 3, -0, 'pushed', 7]
+{0: null, 1: 'late', 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, length: 8} 8 0,1,2,3,4,5,6,7,length
+16 findLastIndex 2 -1
+{0: null, 1: 'late', 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, 8: 'pushed', length: 9} 9 0,1,2,3,4,5,6,7,8,length
+17 join 6 '-late-3,,1-true-3-0-pushed-7-pushed'
+{0: null, 1: 'late', 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, 8: 'pushed', length: 9} 9 0,1,2,3,4,5,6,7,8,length
+18 indexOf 0 0
+{0: null, 1: 'late', 2: [[3], -, 1], 3: true, 4: 3, 5: -0, 6: 'pushed', 7: 7, 8: 'pushed', length: 9} 9 0,1,2,3,4,5,6,7,8,length
+19 push 0 1
+[7] 1 0
+20 findLast 0 undefined
+[NaN, 3, 1] 3 0,1,2
+21 join 0 'NaN,3,1'
+[NaN, 3, 1] 3 0,1,2
+22 unshift 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[NaN, 3, NaN, 3, 1] 5 0,1,2,3,4
+23 find 0 undefined
+[NaN, 3, NaN, 3, 1] 5 0,1,2,3,4
+24 lastIndexOf 0 -1
+[NaN, 3, NaN, 3, 1] 5 0,1,2,3,4
+# ok
+==== sg-case 9713d9f3cac4fba5
+0 forEach 0 undefined
+[4, 3, 3, 12, 1, 0, 17] 7 0,1,2,3,4,5,6
+1 push 0 7
+[4, 3, 3, 12, 1, 0, 17] 7 0,1,2,3,4,5,6
+2 reduce 0 4
+[4, 3, 3, 12, 1, 0, 17] 7 0,1,2,3,4,5,6
+3 findIndex 0 -1
+[4, 3, 3, 12, 1, 0, 17] 7 0,1,2,3,4,5,6
+4 lastIndexOf 1 -1
+[4, 3, 3, 12, 1, 0, 17] 7 0,1,2,3,4,5,6
+5 map 2 [4, 3, 3, 12, 1, 0, 17]
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+6 some 5 true
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+7 at 0 'pushed'
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+8 toSpliced 0 [0, 4, 3, 3, 12, 1, 0, 17, 'pushed']
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+9 some 0 false
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+10 copyWithin 0 itself
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+11 forEach 0 undefined
+[4, 3, 3, 12, 1, 0, 17, 'pushed'] 8 0,1,2,3,4,5,6,7
+12 pop 0 8
+[15, 10] 2 0,1
+13 some 0 true
+[15, 10] 2 0,1
+14 findLast 0 15
+[15, 10] 2 0,1
+15 pop 0 10
+[15] 1 0
+16 flatMap 0 [false]
+[15] 1 0
+17 push 0 4
+[15, '10', -1, true] 4 0,1,2,3
+18 toSpliced 5 [15, '10', -1, true]
+[15, '10', -1, true] 4 0,1,2,3
+19 push 0 7
+[15, '10', -1, true, '', -0, 7] 7 0,1,2,3,4,5,6
+20 concat 0 [15, '10', -1, true, '', -0, 7, [NaN, 100], 'b']
+[15, '10', -1, true, '', -0, 7] 7 0,1,2,3,4,5,6
+21 toReversed 0 [-1, 'got', [[3], -, 1], [true, 2], true, true]
+[true, true, [true, 2], [[3], -, 1], 'got', -1] 6 0,1,2,3,4,5
+22 slice 5 []
+[19, 14, 16, 3, 12] 5 0,1,2,3,4
+23 slice 5 [19, 14, 16, 3]
+[19, 14, 16, 3, 12] 5 0,1,2,3,4
+24 splice 0 []
+['got', [1.5, 1], '', 2, 'b', 100, '10', '', NaN] 9 0,1,2,3,4,5,6,7,8
+# ok
+==== sg-case f0c1726fb0d16888
+0 reduceRight 0 'start'
+[] 0 
+1 pop 0 undefined
+[] 0 
+2 pop 3 undefined
+[] 0 
+3 at 0 undefined
+[] 0 
+4 flatMap 0 []
+[] 0 
+5 copyWithin 0 itself
+[] 0 
+6 includes 0 false
+[] 0 
+7 toSpliced 0 [true, -1, 2]
+[] 0 
+8 findLast 0 [-1, NaN]
+{0: 2, 1: 'a', 3: [-1, NaN], 4: '', length: 5} 5 0,1,3,4,length
+9 at 0 'a'
+{0: 2, 1: 'a', 3: [-1, NaN], 4: '', length: 5} 5 0,1,3,4,length
+10 unshift 0 2
+[1.5, ''] 2 0,1
+11 findLast 0 ''
+[1.5, ''] 2 0,1
+12 forEach 0 undefined
+[1.5, ''] 2 0,1
+13 push 5 4
+[1.5, '', null, ''] 4 0,1,2,3
+14 fill 4 itself
+[-0, -0, -0, -0] 4 0,1,2,3
+15 some 0 true
+[-0, -0, -0, -0] 4 0,1,2,3
+16 map 6 [true, false, true, false]
+[-0, 'late', -0, -0] 4 0,1,2,3
+17 flat 0 [-0, 'late', -0, -0]
+[-0, 'late', -0, -0] 4 0,1,2,3
+18 indexOf 0 -1
+['10', '', 0] 3 0,1,2
+19 copyWithin 0 itself
+['10', '', 0] 3 0,1,2
+20 splice 0 TypeError: Cannot assign to read only property '1' of object '[object Array]'
+['10', '', 0, -, '', 0] 6 0,1,2,4,5
+21 splice 0 []
+['10', '', 0, -, '', 100, [1, null], 0] 8 0,1,2,4,5,6,7
+22 reduce 1 'start'
+['10'] 1 0
+23 join 0 '10'
+['10'] 1 0
+24 flatMap 2 ['10', 0]
+['10'] 1 0
+# ok
+==== sg-case 9708c2eb49319ab3
+0 map 0 [[4, 0], [15, 1]]
+[4, 15] 2 0,1
+1 from 6 [[4, 0], [15, 1]]
+[4, 'late'] 2 0,1
+2 splice 0 []
+[1, 1, true] 3 0,1,2
+3 includes 0 false
+[0, '10', -0] 3 0,1,2
+4 indexOf 6 -1
+[0, '10', -0] 3 0,1,2
+5 lastIndexOf 0 2
+[0, '10', -0] 3 0,1,2
+6 toSorted 1 [0, -0, '10']
+[0, '10', -0] 3 0,1,2
+7 filter 0 [0, '10', -0]
+[0, '10', -0] 3 0,1,2
+8 copyWithin 5 itself
+[0, '10', -0] 3 0,1,2
+9 slice 0 ['10', '10', 'b', NaN]
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+10 some 0 true
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+11 at 0 NaN
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+12 findLastIndex 0 4
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+13 some 0 true
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+14 toSpliced 0 ['10', [['10'], -, 1], 2, 100, NaN, NaN]
+['10', '10', 'b', NaN, NaN] 5 0,1,2,3,4
+15 reduce 0 [7, [[2], -, 1]]
+[-, 7, [[2], -, 1]] 3 1,2
+16 shift 0 undefined
+[7, [[2], -, 1]] 2 0,1
+17 every 0 false
+[7, [[2], -, 1]] 2 0,1
+18 some 6 true
+['10', NaN] 2 0,1
+19 every 0 false
+['10', NaN] 2 0,1
+20 slice 4 []
+['10', NaN] 2 0,1
+21 findLastIndex 0 2
+[3, 7, 0, 8] 4 0,1,2,3
+22 flat 0 [3, 7, 0, 8]
+[3, 7, 0, 8] 4 0,1,2,3
+23 with 4 [3, '10', 0, 8]
+[3, 7, 0, 8] 4 0,1,2,3
+24 pop 0 8
+[3, 7, 0] 3 0,1,2
+# ok
+==== sg-case 511eb34d21f64a4e
+0 flatMap 0 [true, false, true]
+[1, 0, ['10', 1]] 3 0,1,2
+1 unshift 0 3
+[1, 0, ['10', 1]] 3 0,1,2
+2 flatMap 0 [true, false, true]
+[1, 0, ['10', 1]] 3 0,1,2
+3 toSorted 0 ['a', true, 'got', 1.5, [['b'], -, 1], 0]
+['a', true, 'got', 1.5, [['b'], -, 1], 0] 6 0,1,2,3,4,5
+4 indexOf 0 -1
+['a', true, 'got', 1.5, [['b'], -, 1], 0] 6 0,1,2,3,4,5
+5 splice 1 []
+['a', '', 'got', 'got', 1.5, [['b'], -, 1], 0] 7 0,1,2,3,4,5,6
+6 push 0 9
+['a', '', 'got', 'got', 1.5, [['b'], -, 1], 0, 0, null] 9 0,1,2,3,4,5,6,7,8
+7 indexOf 3 -1
+['a', '', 'got', 'got', 1.5, [['b'], -, 1], 0, 0, null] 9 0,1,2,3,4,5,6,7,8
+8 pop 0 null
+['a', '', 'got', 'got', 1.5, [['b'], -, 1], 0, 0] 8 0,1,2,3,4,5,6,7
+9 at 0 -0
+[-0, -] 2 0
+10 slice 0 [-0]
+[-0, -] 2 0
+11 reduceRight 0 -0
+[-0, -] 2 0
+12 splice 3 [-]
+[-0, -1, -0] 3 0,1,2
+13 at 0 -1
+[-0, -1, -0] 3 0,1,2
+14 filter 0 [-1]
+[-0, -1, -0] 3 0,1,2
+15 toReversed 0 [-0, -1, -0]
+[-0, -1, -0] 3 0,1,2
+16 flat 0 [-0, -1, -0]
+[-0, -1, -0] 3 0,1,2
+17 splice 0 [10]
+[15] 1 0
+18 at 0 undefined
+[15] 1 0
+19 unshift 0 4
+[undefined, '10', 3, 1] 4 0,1,2,3
+20 find 4 undefined
+[undefined, '10', 3, 1] 4 0,1,2,3
+21 concat 0 [undefined, '10', 3, 1, true, '10', 3]
+[undefined, '10', 3, 1] 4 0,1,2,3
+22 shift 0 undefined
+['10', 3, 1] 3 0,1,2
+23 toSorted 4 [1, '10', 3]
+['10', 3, 1] 3 0,1,2
+24 indexOf 0 -1
+['10', 3, 1] 3 0,1,2
+# ok
+==== sg-case 9cbf9e1d2aa19d39
+0 reduceRight 0 false
+[17, 14, 12, 17] 4 0,1,2,3
+1 splice 0 []
+[17, 14, 12, 17, 'a'] 5 0,1,2,3,4
+2 toSpliced 0 [17, 14, 12, 2, 17, 'a']
+[17, 14, 12, 17, 'a'] 5 0,1,2,3,4
+3 copyWithin 6 itself
+[17, 14, 12, 17, 'a'] 5 0,1,2,3,4
+4 some 0 false
+{length: 0} 0 length
+5 findLast 0 undefined
+{length: 0} 0 length
+6 push 0 3
+{0: 100, 1: [[2], -, 1], 2: 2, length: 3} 3 0,1,2,length
+7 toReversed 0 [2, [[2], -, 1], 100]
+{0: 100, 1: [[2], -, 1], 2: 2, length: 3} 3 0,1,2,length
+8 find 0 undefined
+{0: 100, 1: [[2], -, 1], 2: 2, length: 3} 3 0,1,2,length
+9 at 0 [[2], -, 1]
+{0: 100, 1: [[2], -, 1], 2: 2, length: 3} 3 0,1,2,length
+10 splice 0 []
+[2, null, 3] 3 0,1,2
+11 concat 0 [2, null, 3, 7, NaN]
+[2, null, 3] 3 0,1,2
+12 unshift 0 5
+[undefined, 100, 2, null, 3] 5 0,1,2,3,4
+13 join 0 '-100-2--3'
+[undefined, 100, 2, null, 3] 5 0,1,2,3,4
+14 flat 5 [undefined, 100, 2, null, 3]
+[undefined, 100, 2, null, 3] 5 0,1,2,3,4
+15 push 0 6
+[undefined, 100, 2, null, 3, NaN] 6 0,1,2,3,4,5
+16 findLastIndex 0 -1
+[undefined, 100, 2, null, 3, NaN] 6 0,1,2,3,4,5
+17 flat 0 [undefined, 100, 2, null, 3, NaN]
+[undefined, 100, 2, null, 3, NaN] 6 0,1,2,3,4,5
+18 toReversed 0 [NaN, 3, null, 2, 100, undefined]
+[undefined, 100, 2, null, 3, NaN] 6 0,1,2,3,4,5
+19 flat 3 [undefined, 100, 2, null, 3, NaN]
+[undefined, 100, 2, null, 3, NaN] 6 0,1,2,3,4,5
+20 push 0 8
+[undefined, 100, 2, null, 3, NaN, 3, true] 8 0,1,2,3,4,5,6,7
+21 lastIndexOf 0 -1
+[undefined, 100, 2, null, 3, NaN, 3, true] 8 0,1,2,3,4,5,6,7
+22 unshift 3 5
+[1, 'got', -1, 'a', 'got'] 5 0,1,2,3,4
+23 flatMap 0 [true, false, true, false, true]
+[1, 'got', -1, 'a', 'got'] 5 0,1,2,3,4
+24 at 0 'got'
+[1, 'got', -1, 'a', 'got'] 5 0,1,2,3,4
+# ok
+==== sg-case 52f00f0132bbd399
+0 reduce 0 false
+{0: 'b', length: 1} 1 0,length
+1 find 0 'b'
+{0: 'b', length: 1} 1 0,length
+2 flat 0 ['b']
+{0: 'b', length: 1} 1 0,length
+3 flat 0 ['b']
+{0: 'b', length: 1} 1 0,length
+4 findLastIndex 0 -1
+[null, -1, 1.5, -, '10'] 5 0,1,2,4
+5 push 6 6
+[null, -1, 1.5, -, '10', [0, -1]] 6 0,1,2,4,5
+6 some 0 true
+[null, -1, 1.5, -, '10', [0, -1]] 6 0,1,2,4,5
+7 includes 0 false
+[null, -1, 1.5, -, '10', [0, -1]] 6 0,1,2,4,5
+8 push 0 1
+['b'] 1 0
+9 map 0 [-, -, [[undefined, null], 2], -, -, -]
+[-, -, [undefined, null], -, -, -] 6 2
+10 forEach 0 undefined
+[-, -, [undefined, null], -, -, -] 6 2
+11 forEach 0 undefined
+[-, -, [undefined, null], -, -, -] 6 2
+12 includes 0 false
+[-, -, [undefined, null], -, -, -] 6 2
+13 indexOf 0 -1
+[-, -, [undefined, null], -, -, -] 6 2
+14 push 0 8
+[-, -, [undefined, null], -, -, -, 'b', 3] 8 2,6,7
+15 findLast 0 'b'
+[-, -, [undefined, null], -, -, -, 'b', 3] 8 2,6,7
+16 pop 6 3
+[-, -, [undefined, null], -, -, -, 'b'] 7 2,6
+17 copyWithin 1 itself
+[-, -, -, [undefined, null], -, -, -] 7 3
+18 from 6 [true]
+[[NaN, 7]] 1 0
+19 toSorted 0 [[[NaN], -, 1], NaN, undefined]
+[[[NaN], -, 1], -, NaN] 3 0,2
+20 toReversed 0 [NaN, undefined, [[NaN], -, 1]]
+[[[NaN], -, 1], -, NaN] 3 0,2
+21 concat 0 [-0, 100, 100, undefined]
+[] 0 
+22 push 2 2
+['', 100] 2 0,1
+23 unshift 0 4
+[undefined, '', '', 100] 4 0,1,2,3
+24 toSpliced 0 [undefined, '', '', 100]
+[undefined, '', '', 100] 4 0,1,2,3
+# ok
+==== sg-case 6856868ca0de31ae
+0 concat 0 [true, [1, '10'], -, 100, NaN, 1, [[2], -, 1], [[true], -, 1], [-1, true], undefined]
+[true, [1, '10'], -, 100, NaN, 1] 6 0,1,3,4,5
+1 indexOf 0 -1
+[true, [1, '10'], -, 100, NaN, 1] 6 0,1,3,4,5
+2 findIndex 0 -1
+[true, [1, '10'], -, 100, NaN, 1] 6 0,1,3,4,5
+3 sort 0 itself
+[true, [1, '10'], 100, NaN, 1, -] 6 0,1,2,3,4
+4 every 0 true
+[true, [1, '10'], 100, NaN, 1, -] 6 0,1,2,3,4
+5 fill 0 itself
+[true, [1, '10'], 100, NaN, 1, -] 6 0,1,2,3,4
+6 findLast 0 undefined
+[true, [1, '10'], 100, NaN, 1, -] 6 0,1,2,3,4
+7 reverse 0 itself
+[-, 1, NaN, 100, [1, '10'], true] 6 1,2,3,4,5
+8 pop 0 true
+[-, 1, NaN, 100, [1, '10']] 5 1,2,3,4
+9 concat 0 [-, 1, NaN, 100, [1, '10'], [true, NaN], [[2], -, 1], '10', -0]
+[-, 1, NaN, 100, [1, '10']] 5 1,2,3,4
+10 includes 0 false
+[-, 1, NaN, 100, [1, '10']] 5 1,2,3,4
+11 push 0 9
+['', -, -, -, -, -, -1, NaN, ''] 9 0,6,7,8
+12 push 0 9
+['', -, -, -, -, -, -1, NaN, ''] 9 0,6,7,8
+13 toReversed 0 ['', NaN, -1, undefined, undefined, undefined, undefined, undefined, '']
+['', -, -, -, -, -, -1, NaN, ''] 9 0,6,7,8
+14 push 0 9
+['', -, -, -, -, -, -1, NaN, ''] 9 0,6,7,8
+15 reverse 0 itself
+['', NaN, -1, -, -, -, -, -, ''] 9 0,1,2,8
+16 toSorted 0 ['', NaN, -1, '', undefined, undefined, undefined, undefined, undefined]
+['', NaN, -1, -, -, -, -, -, ''] 9 0,1,2,8
+17 forEach 0 undefined
+['', NaN, -1, -, -, -, -, -, ''] 9 0,1,2,8
+18 findLastIndex 1 -1
+[''] 1 0
+19 findLastIndex 0 -1
+[''] 1 0
+20 findLastIndex 0 -1
+[''] 1 0
+21 findIndex 0 0
+[''] 1 0
+22 at 0 undefined
+[''] 1 0
+23 findIndex 0 0
+[-, -0, '10', 1.5] 4 1,2,3
+24 pop 0 1.5
+[-, -0, '10'] 3 1,2
+# ok
+==== sg-case 289a52958fef0e77
+0 with 0 RangeError: Invalid index : #<Object>
+[] 0 
+1 join 6 ''
+[] 0 
+2 toSorted 3 [17, 2]
+[2, 17] 2 0,1
+3 reduceRight 0 17
+[2, 17] 2 0,1
+4 forEach 0 undefined
+[2, 17] 2 0,1
+5 map 0 [false, false]
+[2, 17] 2 0,1
+6 forEach 0 undefined
+[2, 17] 2 0,1
+7 indexOf 0 -1
+[2, 17] 2 0,1
+8 toReversed 0 [17, 2]
+[2, 17] 2 0,1
+9 some 0 true
+[2, 17] 2 0,1
+10 with 0 [2, [-1, -0]]
+[2, 17] 2 0,1
+11 lastIndexOf 0 -1
+[2, 17] 2 0,1
+12 filter 0 [2]
+[2, 17] 2 0,1
+13 flat 0 [2, 17]
+[2, 17] 2 0,1
+14 findIndex 2 0
+[2, 17, 'pushed'] 3 0,1,2
+15 toSpliced 0 [3, 2, 17, 'pushed']
+[2, 17, 'pushed'] 3 0,1,2
+16 map 0 [2, 17, 'pushed']
+[2, 17, 'pushed'] 3 0,1,2
+17 from 0 [[2, 0], [17, 1], ['pushed', 2]]
+[2, 17, 'pushed'] 3 0,1,2
+18 pop 0 'pushed'
+[2, 17] 2 0,1
+19 reduce 0 false
+[2, 17] 2 0,1
+20 every 0 true
+[2, 17] 2 0,1
+21 forEach 0 undefined
+[2, 17] 2 0,1
+22 lastIndexOf 0 -1
+[2, 17] 2 0,1
+23 find 0 2
+[2, 17] 2 0,1
+24 forEach 0 undefined
+[2, 17] 2 0,1
+# ok
+==== sg-case fb74edee8f17392c
+0 join 0 ''
+[-] 1 
+1 toSpliced 3 [NaN, undefined]
+[-] 1 
+2 toReversed 0 [undefined]
+[-] 1 
+3 findLastIndex 0 3
+[-, -, -, ''] 4 3
+4 includes 4 false
+[-, -, -, ''] 4 3
+5 concat 2 [-, -, -, '', 100, 0, 7]
+[-, -, -, ''] 4 3
+6 at 0 undefined
+[-, -, -, ''] 4 3
+7 toSorted 0 ['', undefined, undefined, undefined]
+[-, -, -, ''] 4 3
+8 shift 6 'b'
+[-1, -0, -1, 'b', 1.5, '10'] 6 0,1,2,3,4,5
+9 toSorted 0 [-1, -1, -0, 'b', 1.5, '10']
+[-1, -0, -1, 'b', 1.5, '10'] 6 0,1,2,3,4,5
+10 toSorted 0 [-1, -0, -1, 'b', 1.5, '10']
+[-1, -0, -1, 'b', 1.5, '10'] 6 0,1,2,3,4,5
+11 every 0 false
+[-1, -0, -1, 'b', 1.5, '10'] 6 0,1,2,3,4,5
+12 fill 1 itself
+{0: -1, 1: 100, length: 2} 2 0,1,length
+13 splice 4 []
+{0: null, 1: -1, 2: 100, length: 3} 3 0,1,2,length
+14 find 0 undefined
+{0: null, 1: -1, 2: 100, length: 3} 3 0,1,2,length
+15 map 0 [true, false, true]
+{0: null, 1: -1, 2: 100, length: 3} 3 0,1,2,length
+16 push 2 4
+{0: null, 1: -1, 2: 100, 3: true, length: 4} 4 0,1,2,3,length
+17 flat 0 [null, -1, 100, true]
+{0: null, 1: -1, 2: 100, 3: true, length: 4} 4 0,1,2,3,length
+18 forEach 0 undefined
+{0: null, 1: -1, 2: 100, 3: true, length: 4} 4 0,1,2,3,length
+19 every 0 true
+{0: null, 1: -1, 2: 100, 3: true, length: 4} 4 0,1,2,3,length
+20 reverse 5 itself
+{0: true, 1: 100, 2: -1, 3: null, length: 4} 4 0,1,2,3,length
+21 from 0 [[true, 0], [100, 1], [-1, 2], [null, 3]]
+{0: true, 1: 100, 2: -1, 3: null, length: 4} 4 0,1,2,3,length
+22 reduceRight 0 'start'
+{0: true, 1: 100, 2: -1, 3: null, length: 4} 4 0,1,2,3,length
+23 findLast 0 undefined
+{0: true, 1: 100, 2: -1, 3: null, length: 4} 4 0,1,2,3,length
+24 shift 0 true
+{0: 100, 1: -1, 2: null, length: 3} 3 0,1,2,length
+# ok
+==== sg-case 64215979c2f6144d
+0 toReversed 0 []
+[] 0 
+1 every 0 true
+[] 0 
+2 filter 0 []
+[] 0 
+3 toSpliced 0 [3, [['10'], -, 1]]
+[] 0 
+4 join 0 ''
+[] 0 
+5 toSorted 0 []
+[] 0 
+6 push 0 TypeError: Cannot add property 0, object is not extensible
+[] 0 
+7 reduce 5 'start'
+[] 0 
+8 filter 6 []
+[] 0 
+9 some 2 false
+[] 0 
+10 flat 0 []
+[] 0 
+11 splice 0 TypeError: Cannot add property 0, object is not extensible
+[] 0 
+12 reverse 0 itself
+[] 0 
+13 toSpliced 4 [1, [-0, 1], '']
+[] 0 
+14 findLast 0 undefined
+[] 0 
+15 slice 0 []
+[null, 3, [['a'], -, 1], 3, [[3], -, 1]] 5 0,1,2,3,4
+16 lastIndexOf 0 -1
+[null, 3, [['a'], -, 1], 3, [[3], -, 1]] 5 0,1,2,3,4
+17 lastIndexOf 0 -1
+[null, 3, [['a'], -, 1], 3, [[3], -, 1]] 5 0,1,2,3,4
+18 push 0 5
+[null, 3, [['a'], -, 1], 3, [[3], -, 1]] 5 0,1,2,3,4
+19 find 0 null
+[null, 3, [['a'], -, 1], 3, [[3], -, 1]] 5 0,1,2,3,4
+20 push 0 3
+[-, 1.5, [[undefined], -, 1]] 3 1,2
+21 join 0 'got-1-100'
+['got', 1, 100] 3 0,1,2
+22 sort 3 itself
+['got', 1, 100] 3 0,1,2
+23 at 0 undefined
+[] 0 
+24 sort 0 itself
+[] 0 
+# ok
+==== sg-case 5445eeccfd794f52
+0 reverse 3 itself
+[null, -, NaN] 3 0,2
+1 pop 0 NaN
+[null, -] 2 0
+2 some 0 true
+[8, 5, 17, 2, 8, 1, 13] 7 0,1,2,3,4,5,6
+3 flatMap 0 [8, 0, 5, 1, 17, 2, 2, 3, 8, 4, 1, 5, 13, 6]
+[8, 5, 17, 2, 8, 1, 13] 7 0,1,2,3,4,5,6
+4 reduceRight 0 [[[[[..., 8], 2], 17], 5], 8]
+[8, 5, 17, 2, 8, 1, 13] 7 0,1,2,3,4,5,6
+5 splice 0 []
+[8, 5, 17, 2, 8, 1, 13] 7 0,1,2,3,4,5,6
+6 some 0 true
+[8, 5, 17, 2, 8, 1, 13] 7 0,1,2,3,4,5,6
+7 push 0 9
+[8, 5, 17, 2, 8, 1, 13, 2, 100] 9 0,1,2,3,4,5,6,7,8
+8 sort 0 itself
+[1, 2, 2, 5, 8, 8, 13, 17, 100] 9 0,1,2,3,4,5,6,7,8
+9 forEach 0 undefined
+[1, 2, 2, 5, 8, 8, 13, 17, 100] 9 0,1,2,3,4,5,6,7,8
+10 slice 0 [1.5]
+{0: 1.5, length: 1} 1 0,length
+11 concat 0 [{0: 1.5, length: 1}, 0, 0, '', 3]
+{0: 1.5, length: 1} 1 0,length
+12 find 6 1.5
+{0: 1.5, length: 1} 1 0,length
+13 splice 0 []
+{0: undefined, 1: true, 2: 1.5, length: 3} 3 0,1,2,length
+14 toSpliced 0 [undefined, true, 3, 1.5]
+{0: undefined, 1: true, 2: 1.5, length: 3} 3 0,1,2,length
+15 forEach 0 undefined
+{0: undefined, 1: true, 2: 1.5, length: 3} 3 0,1,2,length
+16 sort 0 itself
+{0: true, 1: 1.5, 2: undefined, length: 3} 3 0,1,2,length
+17 map 0 [[true, 0], [1.5, 1], [undefined, 2]]
+{0: true, 1: 1.5, 2: undefined, length: 3} 3 0,1,2,length
+18 join 0 'true-1.5-'
+{0: true, 1: 1.5, 2: undefined, length: 3} 3 0,1,2,length
+19 indexOf 0 -1
+{0: true, 1: 1.5, 2: undefined, length: 3} 3 0,1,2,length
+20 flatMap 0 [false, false, false, false, false]
+[['a', 100], -0, true, ['', 2], true] 5 0,1,2,3,4
+21 with 0 RangeError: Invalid index : 9
+[['a', 100], -0, true, ['', 2], true] 5 0,1,2,3,4
+22 forEach 0 undefined
+[['a', 100], -0, true, ['', 2], true] 5 0,1,2,3,4
+23 toReversed 2 [true, ['', 2], true, -0, ['a', 100]]
+[['a', 100], -0, true, ['', 2], true] 5 0,1,2,3,4
+24 lastIndexOf 4 -1
+[['a', 100], -0, true, ['', 2], true] 5 0,1,2,3,4
+# ok
+==== sg-case 84fd2685190b76fb
+0 toSpliced 6 [7, -0, [['a'], -, 1], 1.5, true, null]
+[7, -0, true, null] 4 0,1,2,3
+1 reduceRight 0 false
+[1.5, [7, 100], '10'] 3 0,1,2
+2 at 6 undefined
+[1.5, [7, 100], '10'] 3 0,1,2
+3 copyWithin 0 itself
+[1.5, [7, 100], '10'] 3 0,1,2
+4 copyWithin 0 itself
+[1.5, [7, 100], '10'] 3 0,1,2
+5 flat 0 [1.5, 7, 100, '10']
+[1.5, [7, 100], '10'] 3 0,1,2
+6 lastIndexOf 0 -1
+[1.5, [7, 100], '10'] 3 0,1,2
+7 reverse 0 itself
+['10', [7, 100], 1.5] 3 0,1,2
+8 pop 0 1.5
+['10', [7, 100]] 2 0,1
+9 slice 0 [[7, 100]]
+['10', [7, 100]] 2 0,1
+10 toReversed 0 [[7, 100], '10']
+['10', [7, 100]] 2 0,1
+11 unshift 0 1
+{0: undefined, length: 1} 1 0,length
+12 findIndex 0 0
+{0: 'a', 1: NaN, 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,1,2,3,4,5,length
+13 every 3 true
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+14 some 0 true
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+15 indexOf 0 -1
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+16 concat 0 [{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7}, 100, '', '', undefined]
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+17 toReversed 0 [undefined, 'b', 100, 2, 7, undefined, 'a']
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+18 at 0 undefined
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+19 toReversed 0 [undefined, 'b', 100, 2, 7, undefined, 'a']
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+20 forEach 5 undefined
+{0: 'a', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+21 copyWithin 6 itself
+{0: 'b', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+22 includes 0 true
+{0: 'b', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+23 every 0 true
+{0: 'b', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+24 filter 0 []
+{0: 'b', 2: 7, 3: 2, 4: 100, 5: 'b', length: 7} 7 0,2,3,4,5,length
+# ok
+==== sg-case 4c5102f81b84d090
+0 findIndex 0 -1
+[-, undefined, 7, 1, '10'] 5 1,2,3,4
+1 push 3 5
+[-, undefined, 7, 1, '10'] 5 1,2,3,4
+2 push 0 TypeError: Cannot add property 7, object is not extensible
+['a', [['a'], -, 1], 100, 2, [true, 'b'], NaN, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+3 sort 2 itself
+[[[1.5], -, 1], 100, 2, NaN, 'a', [['a'], -, 1], [true, 'b']] 7 0,1,2,3,4,5,6
+4 concat 0 [[[1.5], -, 1], 100, 2, NaN, 'a', [['a'], -, 1], [true, 'b'], -0]
+[[[1.5], -, 1], 100, 2, NaN, 'a', [['a'], -, 1], [true, 'b']] 7 0,1,2,3,4,5,6
+5 reverse 0 itself
+[[true, 'b'], [['a'], -, 1], 'a', NaN, 2, 100, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+6 reduce 0 [[[[[..., 'a'], NaN], 2], 100], [[1.5], -, 1]]
+[[true, 'b'], [['a'], -, 1], 'a', NaN, 2, 100, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+7 join 0 'true,b-a,,1-a-NaN-2-100-1.5,,1'
+[[true, 'b'], [['a'], -, 1], 'a', NaN, 2, 100, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+8 push 0 TypeError: Cannot add property 7, object is not extensible
+[[true, 'b'], [['a'], -, 1], 'a', NaN, 2, 100, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+9 every 0 false
+[[true, 'b'], [['a'], -, 1], 'a', NaN, 2, 100, [[1.5], -, 1]] 7 0,1,2,3,4,5,6
+10 findLast 0 true
+[undefined, -0, 1.5, [[100], -, 1], 2, 1, true] 7 0,1,2,3,4,5,6
+11 slice 1 [undefined, -0, 1.5, [[100], -, 1], 2]
+[undefined, -0, 1.5, [[100], -, 1], 2, 1, true] 7 0,1,2,3,4,5,6
+12 every 0 false
+[undefined, -0, 1.5, [[100], -, 1], 2, 1, true] 7 0,1,2,3,4,5,6
+13 with 0 [undefined, 1.5, 1.5, [[100], -, 1], 2, 1, true]
+[undefined, -0, 1.5, [[100], -, 1], 2, 1, true] 7 0,1,2,3,4,5,6
+14 find 0 undefined
+[undefined, -0, 1.5, [[100], -, 1], 2, 1, true] 7 0,1,2,3,4,5,6
+15 pop 0 true
+[undefined, -0, 1.5, [[100], -, 1], 2, 1] 6 0,1,2,3,4,5
+16 slice 0 [-0, 1.5, [[100], -, 1], 2]
+[undefined, -0, 1.5, [[100], -, 1], 2, 1] 6 0,1,2,3,4,5
+17 pop 4 1
+[undefined, -0, 1.5, [[100], -, 1], 2] 5 0,1,2,3,4
+18 toSorted 3 [-0, 1.5, [[100], -, 1], 2, undefined]
+[undefined, -0, 1.5, [[100], -, 1], 2] 5 0,1,2,3,4
+19 reduce 0 [[[[['start', undefined], -0], 1.5], [[100], -, 1]], 2]
+[undefined, -0, 1.5, [[100], -, 1], 2] 5 0,1,2,3,4
+20 some 0 true
+{0: [7, NaN], 1: true, 2: '10', 3: -0, length: 4} 4 0,1,2,3,length
+21 flat 0 [[7, NaN], true, '10', -0]
+{0: [7, NaN], 1: true, 2: '10', 3: -0, length: 4} 4 0,1,2,3,length
+22 indexOf 0 -1
+{0: [7, NaN], 1: true, 2: '10', 3: -0, length: 4} 4 0,1,2,3,length
+23 map 5 []
+[] 0 
+24 flat 6 []
+[] 0 
+# ok
+==== sg-case 502b7b4d71140871
+0 reduceRight 6 [[[[[..., 3], NaN], -1], 'late'], 'a']
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+1 at 0 'late'
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+2 indexOf 0 -1
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+3 at 3 ['a', 7]
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+4 includes 0 false
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+5 copyWithin 0 itself
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+6 reduce 0 false
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+7 flatMap 0 [true, false, true, false, true, false, true]
+['a', 'late', -1, NaN, 3, ['a', 7], [[undefined], -, 1]] 7 0,1,2,3,4,5,6
+8 pop 0 [[undefined], -, 1]
+['a', 'late', -1, NaN, 3, ['a', 7]] 6 0,1,2,3,4,5
+9 pop 0 ['a', 7]
+['a', 'late', -1, NaN, 3] 5 0,1,2,3,4
+10 map 5 [['a', 0], ['late', 1], [-1, 2], [NaN, 3], [3, 4]]
+['a', 'late', -1, NaN, 3] 5 0,1,2,3,4
+11 fill 0 itself
+['a', 'late', -1, -0, -0] 5 0,1,2,3,4
+12 toSpliced 0 ['a', 'late', -1]
+['a', 'late', -1, -0, -0] 5 0,1,2,3,4
+13 some 0 false
+['a', 'late', -1, -0, -0] 5 0,1,2,3,4
+14 toSorted 0 ['a', 'late', -1, -0, -0]
+['a', 'late', -1, -0, -0] 5 0,1,2,3,4
+15 pop 0 -0
+['a', 'late', -1, -0] 4 0,1,2,3
+16 with 0 RangeError: Invalid index : -9
+['a', 'late', -1, -0] 4 0,1,2,3
+17 reverse 5 TypeError: Cannot set property 1 of [object Array] which has only a getter
+[-0, 'late', -1, 'a'] 4 0,1,2,3
+18 reduceRight 0 true
+[-0, 'late', -1, 'a'] 4 0,1,2,3
+19 findLastIndex 0 3
+[-0, 'late', -1, 'a'] 4 0,1,2,3
+20 flat 0 [-0, 'late', -1, 'a']
+[-0, 'late', -1, 'a'] 4 0,1,2,3
+21 splice 0 TypeError: Cannot add property 4, object is not extensible
+[-0, 'late', -1, 'a'] 4 0,1,2,3
+22 toSorted 0 [7, 'a', [[2], -, 1]]
+[7, [[2], -, 1], 'a'] 3 0,1,2
+23 slice 0 [[[2], -, 1], 'a']
+[7, [[2], -, 1], 'a'] 3 0,1,2
+24 toReversed 0 ['a', [[2], -, 1], 7]
+[7, [[2], -, 1], 'a'] 3 0,1,2
+# ok
+==== sg-case c21e66e83d8d0f46
+0 fill 0 itself
+[2] 1 0
+1 lastIndexOf 0 -1
+[2] 1 0
+2 some 6 true
+[2] 1 0
+3 push 0 1
+[2] 1 0
+4 find 0 2
+[2] 1 0
+5 filter 0 [2]
+[2] 1 0
+6 fill 4 itself
+[2, -, 'written'] 3 0,2
+7 filter 0 [2, 'written']
+[2, -, 'written'] 3 0,2
+8 pop 0 true
+[] 0 
+9 splice 4 []
+[undefined] 1 0
+10 with 0 RangeError: Invalid index : 5
+[undefined] 1 0
+11 toReversed 0 [undefined]
+[undefined] 1 0
+12 findLastIndex 0 -1
+[undefined] 1 0
+13 findLast 0 undefined
+[undefined] 1 0
+14 find 0 undefined
+[undefined] 1 0
+15 concat 6 [undefined, [null, 'a'], 0]
+[undefined] 1 0
+16 reduce 0 false
+[-, -, [3, null]] 3 2
+17 findLast 0 [3, null]
+[-, -, [3, null]] 3 2
+18 includes 0 false
+[null, 1.5, true, 1, 'b', [-1, 'b'], 1.5] 7 0,1,2,3,4,5,6
+19 unshift 6 7
+[null, 1.5, true, 1, 'b', [-1, 'b'], 1.5] 7 0,1,2,3,4,5,6
+20 splice 1 [1, 'b', [-1, 'b'], 1.5]
+[null, 1.5, true] 3 0,1,2
+21 flat 0 [null, 1.5, true]
+[null, 1.5, true] 3 0,1,2
+22 filter 0 [1.5, true]
+[null, 1.5, true] 3 0,1,2
+23 findIndex 6 1
+[null, 'late', true] 3 0,1,2
+24 findIndex 2 -1
+[null, 'late', true, 'pushed'] 4 0,1,2,3
+# ok
+==== sg-case 8872f4ae4203ccfc
+0 forEach 0 undefined
+[[[''], -, 1]] 1 0
+1 map 0 [false, false]
+[0, 'got'] 2 0,1
+2 indexOf 0 -1
+[0, 'got'] 2 0,1
+3 flat 0 [3, 1.5, NaN, true, null, NaN, 1]
+[3, 1.5, NaN, true, null, [[NaN], -, 1]] 6 0,1,2,3,4,5
+4 toSorted 4 [100, [0, 1], 'b']
+{0: 100, 1: 'b', 2: 'written', length: 3} 3 0,1,2,length
+5 with 5 [16, 2, 12, 15, 12]
+[16, 4, 12, 15, 12] 5 0,1,2,3,4
+6 flat 0 [16, 4, 12, 15, 12]
+[16, 4, 12, 15, 12] 5 0,1,2,3,4
+7 push 0 7
+[16, 4, 12, 15, 12, -0, -1] 7 0,1,2,3,4,5,6
+8 toSpliced 0 [7, -1, 3]
+[7, -1, 3] 3 0,1,2
+9 map 3 [-1]
+[-1] 1 0
+10 forEach 0 undefined
+[-1] 1 0
+11 find 0 -1
+[-1] 1 0
+12 toSorted 0 [-1]
+[-1] 1 0
+13 sort 0 itself
+[-1] 1 0
+14 reduce 0 ['start', -1]
+[-1] 1 0
+15 flatMap 0 [-1, 0]
+[-1] 1 0
+16 copyWithin 3 itself
+[-, -, -, -, -, [2, 1], -] 7 5
+17 join 0 '7,17'
+[7, 17] 2 0,1
+18 push 2 2
+[7, 17] 2 0,1
+19 reverse 0 itself
+[-, -, -, -, -, -, null] 7 6
+20 splice 0 [-, -, -, -, -]
+[-, null] 2 1
+21 push 0 8
+[1, true, '10', [[0], -, 1], 7, NaN, true, [null, 1.5]] 8 0,1,2,3,4,5,6,7
+22 from 0 [true, false, true, false, true, false, true, false]
+[1, true, '10', [[0], -, 1], 7, NaN, true, [null, 1.5]] 8 0,1,2,3,4,5,6,7
+23 every 0 false
+[1, true, '10', [[0], -, 1], 7, NaN, true, [null, 1.5]] 8 0,1,2,3,4,5,6,7
+24 sort 0 itself
+[1, true, [[0], -, 1], true, 7, [null, 1.5], '10', NaN] 8 0,1,2,3,4,5,6,7
+# ok
+==== sg-case 07c3b0b013e09387
+0 includes 0 false
+[] 0 
+1 unshift 0 TypeError: Cannot add property 0, object is not extensible
+[] 0 
+2 push 0 TypeError: Cannot add property 0, object is not extensible
+[] 0 
+3 at 0 undefined
+[] 0 
+4 splice 0 TypeError: Cannot add property 0, object is not extensible
+[] 0 
+5 findIndex 0 -1
+[] 0 
+6 lastIndexOf 0 -1
+[] 0 
+7 reduce 0 [[[[['a', 100], 7], [1, 1]], 1], [3, 2]]
+['a', 100, 7, [1, 1], 1, [3, 2]] 6 0,1,2,3,4,5
+8 toReversed 0 [[3, 2], 1, [1, 1], 7, 100, 'a']
+['a', 100, 7, [1, 1], 1, [3, 2]] 6 0,1,2,3,4,5
+9 lastIndexOf 0 4
+['a', 100, 7, [1, 1], 1, [3, 2]] 6 0,1,2,3,4,5
+10 findIndex 0 -1
+['a', -1, 3, -0] 4 0,1,2,3
+11 shift 0 7
+[] 0 
+12 shift 0 undefined
+[] 0 
+13 concat 0 [1, 2]
+[] 0 
+14 pop 1 undefined
+[] 0 
+15 filter 0 []
+[] 0 
+16 push 0 5
+[true, 'got', 1, true, 'b'] 5 0,1,2,3,4
+17 shift 0 true
+['got', 'got', true, 'b'] 4 0,1,2,3
+18 shift 0 'got'
+['got', 'got', 'b'] 3 0,1,2
+19 some 0 true
+['b', [['10'], -, 1], 3] 3 0,1,2
+20 at 0 [['10'], -, 1]
+['b', [['10'], -, 1], 3] 3 0,1,2
+21 sort 3 itself
+[NaN, null, [[1.5], -, 1], ['a', 7], 'b', 1.5, -] 7 0,1,2,3,4,5
+22 some 0 true
+[NaN, null, [[1.5], -, 1], ['a', 7], 'b', 1.5, -] 7 0,1,2,3,4,5
+23 map 0 [[NaN, 0], [null, 1], [[[1.5], -, 1], 2], [['a', 7], 3], ['b', 4], [1.5, 5], -]
+[NaN, null, [[1.5], -, 1], ['a', 7], 'b', 1.5, -] 7 0,1,2,3,4,5
+24 slice 0 []
+[NaN, null, [[1.5], -, 1], ['a', 7], 'b', 1.5, -] 7 0,1,2,3,4,5
+# ok
+==== sg-case f62e0d4c54838fbe
+0 pop 5 1.5
+[null, 'b'] 2 0,1
+1 findLastIndex 0 0
+[['', 1.5]] 1 0
+2 find 0 -0
+[-0, 0, NaN, 3, null] 5 0,1,2,3,4
+3 findLast 0 [3, 'b']
+[[3, 'b']] 1 0
+4 forEach 0 undefined
+[[3, 'b']] 1 0
+5 forEach 0 undefined
+[[3, 'b']] 1 0
+6 toReversed 0 [[3, 'b']]
+[[3, 'b']] 1 0
+7 some 0 true
+[[3, 'b']] 1 0
+8 splice 0 []
+[[3, 'b'], -1, NaN, 7] 4 0,1,2,3
+9 concat 2 [[3, 'b'], -1, NaN, 7, null, -1, '']
+[[3, 'b'], -1, NaN, 7] 4 0,1,2,3
+10 indexOf 1 -1
+[[3, 'b'], -1, NaN, 7] 4 0,1,2,3
+11 some 5 true
+{0: 'b', 2: 'b', 3: 3, length: 4} 4 0,2,3,length
+12 toSorted 0 [3, 'b', 'b', undefined]
+{0: 'b', 2: 'b', 3: 3, length: 4} 4 0,2,3,length
+13 some 0 true
+{0: 'b', 2: 'b', 3: 3, length: 4} 4 0,2,3,length
+14 filter 0 []
+{0: 'b', 2: 'b', 3: 3, length: 4} 4 0,2,3,length
+15 sort 1 itself
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+16 with 0 [3, null, 'b', undefined]
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+17 lastIndexOf 0 -1
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+18 sort 0 itself
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+19 includes 0 false
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+20 every 0 true
+{0: 3, 1: 'b', 2: 'b', length: 4} 4 0,1,2,length
+21 every 0 true
+[1, 1.5, 2, 'got', undefined, 1, 1, null] 8 0,1,2,3,4,5,6,7
+22 shift 0 1
+[1.5, 2, 'got', 'got', 1, 1, null] 7 0,1,2,3,4,5,6
+23 findIndex 0 0
+[1.5, 2, 'got', 'got', 1, 1, null] 7 0,1,2,3,4,5,6
+24 toReversed 0 [null, 1, 1, 'got', 'got', 2, 1.5]
+[1.5, 2, 'got', 'got', 1, 1, null] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case 93facf772e34ad69
+0 push 0 7
+['', -, -, -, [undefined, -1], null, [3, true]] 7 0,4,5,6
+1 shift 1 '10'
+[-0, undefined, 1.5, undefined, ''] 5 0,1,2,3,4
+2 map 0 [true, false, true, false, true]
+[-0, undefined, 1.5, undefined, ''] 5 0,1,2,3,4
+3 findLast 0 undefined
+[100] 1 0
+4 findLast 5 100
+[100] 1 0
+5 with 0 RangeError: Invalid index : 3
+[100] 1 0
+6 from 0 [false, false, false, false]
+[0, 1, NaN, [undefined, 100]] 4 0,1,2,3
+7 push 0 1
+[1] 1 0
+8 indexOf 0 -1
+[1] 1 0
+9 findIndex 0 0
+[1] 1 0
+10 fill 3 itself
+[1] 1 0
+11 splice 0 []
+[1, 'a'] 2 0,1
+12 copyWithin 0 itself
+[6, 16, 4, 9, 5, 12, 6] 7 0,1,2,3,4,5,6
+13 pop 0 6
+[6, 16, 4, 9, 5, 12] 6 0,1,2,3,4,5
+14 slice 5 []
+[6, 16, 4, 9, 5, 12] 6 0,1,2,3,4,5
+15 from 0 []
+[] 0 
+16 push 3 1
+[['a', true]] 1 0
+17 flatMap 0 [false]
+[['a', true]] 1 0
+18 filter 0 [['a', true]]
+[['a', true]] 1 0
+19 filter 1 [['a', true]]
+[['a', true]] 1 0
+20 includes 0 false
+[['a', true]] 1 0
+21 concat 0 [NaN, 2, [null, undefined], 'b', 100]
+[NaN] 1 0
+22 copyWithin 0 itself
+[NaN] 1 0
+23 push 4 2
+[NaN, 100] 2 0,1
+24 sort 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[NaN, 100] 2 0,1
+# ok
+==== sg-case db0209b7cfe2f8e0
+0 reverse 0 itself
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+1 slice 0 []
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+2 flat 0 [2, 0, null, 1.5, -0, 7, -0]
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+3 join 0 '2-0,-1.5-0-7-0'
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+4 flatMap 0 [2, 0, null, 1.5, -0, 7, -0]
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+5 lastIndexOf 0 5
+[2, [0, null], 1.5, -0, 7, -0] 6 0,1,2,3,4,5
+6 push 0 9
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+7 some 0 true
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+8 toSorted 0 [2, [0, null], 7, 2, 1.5, -0, -0, 'b', 'a']
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+9 from 0 [[2, 0], [[0, null], 1], [1.5, 2], [-0, 3], [7, 4], [-0, 5], [2, 6], ['a', 7], ['b', 8]]
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+10 some 2 true
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+11 findLast 0 undefined
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+12 reduceRight 0 [[[[[..., 7], -0], 1.5], [0, null]], 2]
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+13 forEach 0 undefined
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+14 concat 0 [2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b', '', 1.5, null, 2]
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b'] 9 0,1,2,3,4,5,6,7,8
+15 push 2 10
+[2, [0, null], 1.5, -0, 7, -0, 2, 'a', 'b', -1] 10 0,1,2,3,4,5,6,7,8,9
+16 toReversed 0 [[[0], -, 1], undefined, undefined, -0, true]
+{0: true, 1: -0, 4: [[0], -, 1], length: 5} 5 0,1,4,length
+17 find 6 true
+{0: true, 1: -0, 4: [[0], -, 1], length: 5} 5 0,1,4,length
+18 reverse 0 itself
+{0: [[0], -, 1], 3: -0, 4: true, length: 5} 5 0,3,4,length
+19 findLastIndex 0 4
+{0: [[0], -, 1], 3: -0, 4: true, length: 5} 5 0,3,4,length
+20 forEach 0 undefined
+{0: [[0], -, 1], 3: -0, 4: true, length: 5} 5 0,3,4,length
+21 toSpliced 0 [[[0], -, 1], undefined, undefined, -0]
+{0: [[0], -, 1], 3: -0, 4: true, length: 5} 5 0,3,4,length
+22 push 0 8
+{0: [[0], -, 1], 3: -0, 4: true, 5: 'b', 6: -0, 7: 3, length: 8} 8 0,3,4,5,6,7,length
+23 join 6 '0,,1,,,0,true,b,0,3'
+{0: [[0], -, 1], 3: -0, 4: true, 5: 'b', 6: -0, 7: 3, length: 8} 8 0,3,4,5,6,7,length
+24 findLastIndex 0 -1
+{0: [[0], -, 1], 3: -0, 4: true, 5: 'b', 6: -0, 7: 3, length: 8} 8 0,3,4,5,6,7,length
+# ok
+==== sg-case 3e8d77e4208b6dcb
+0 find 5 undefined
+{0: -1, 1: '', 3: 'b', 4: [7, 3], 5: 1.5, length: 7} 7 0,1,3,4,5,length
+1 some 5 true
+{0: -1, 1: '', 3: 'b', 4: [7, 3], 5: 1.5, length: 7} 7 0,1,3,4,5,length
+2 some 2 true
+{0: -1, 1: '', 3: 'b', 4: [7, 3], 5: 1.5, length: 7} 7 0,1,3,4,5,length
+3 at 0 ''
+{0: -1, 1: '', 3: 'b', 4: [7, 3], 5: 1.5, length: 7} 7 0,1,3,4,5,length
+4 sort 0 itself
+['a', -1, -0, 3, 7, 100] 6 0,1,2,3,4,5
+5 toReversed 0 [100, 7, 3, -0, -1, 'a']
+['a', -1, -0, 3, 7, 100] 6 0,1,2,3,4,5
+6 every 0 false
+['', 1, 3, -0, '', 0] 6 0,1,2,3,4,5
+7 slice 6 ['', 1, 3, -0, '', 0]
+['', 1, 3, -0, '', 0] 6 0,1,2,3,4,5
+8 flat 0 ['', 1, 3, -0, '', 0]
+['', 1, 3, -0, '', 0] 6 0,1,2,3,4,5
+9 copyWithin 1 itself
+['', 1, 3, -0, '', 0] 6 0,1,2,3,4,5
+10 splice 0 [1, 3, -0, '', 0]
+['', 2, NaN] 3 0,1,2
+11 shift 0 ''
+[2, NaN] 2 0,1
+12 map 0 [false, false]
+[7, 1.5] 2 0,1
+13 find 0 7
+[7, 1.5] 2 0,1
+14 toReversed 6 [1.5, 7]
+[7, 1.5] 2 0,1
+15 reverse 0 itself
+[1.5, 7] 2 0,1
+16 concat 0 [19, 5, 15, 12, 8, [undefined, 3], 100, 'a']
+[19, 5, 15, 12, 8] 5 0,1,2,3,4
+17 find 0 undefined
+[19, 5, 15, 12, 8] 5 0,1,2,3,4
+18 every 0 true
+[19, 5, 15, 12, 8] 5 0,1,2,3,4
+19 unshift 0 8
+[3, 7, '', 19, 5, 15, 12, 8] 8 0,1,2,3,4,5,6,7
+20 at 0 3
+[3, 7, '', 19, 5, 15, 12, 8] 8 0,1,2,3,4,5,6,7
+21 with 0 [3, 7, '', 19, 5, 15, 12, 8]
+[3, 7, '', 19, 5, 15, 12, 8] 8 0,1,2,3,4,5,6,7
+22 copyWithin 0 itself
+[3, 7, '', 19, 5, 15, 12, 8] 8 0,1,2,3,4,5,6,7
+23 forEach 0 undefined
+[3, 1.5, [0, 1.5], true, 'got', 3] 6 0,1,2,3,4,5
+24 lastIndexOf 0 -1
+[3, 1.5, [0, 1.5], true, 'got', 3] 6 0,1,2,3,4,5
+# ok
+==== sg-case 06dd02482cd77162
+0 lastIndexOf 0 -1
+[] 0 
+1 find 0 undefined
+[] 0 
+2 unshift 4 1
+[7] 1 0
+3 sort 0 itself
+[7] 1 0
+4 from 2 []
+[] 0 
+5 at 0 undefined
+[] 0 
+6 filter 0 []
+[] 0 
+7 push 0 0
+[] 0 
+8 fill 0 itself
+[] 0 
+9 join 0 ''
+[] 0 
+10 concat 0 [1.5]
+[] 0 
+11 fill 3 itself
+[] 0 
+12 find 0 undefined
+[] 0 
+13 every 0 true
+[] 0 
+14 toSorted 0 []
+[] 0 
+15 findLast 0 undefined
+[] 0 
+16 reverse 0 itself
+[] 0 
+17 indexOf 0 -1
+[] 0 
+18 lastIndexOf 0 -1
+[] 0 
+19 reduceRight 0 TypeError: Reduce of empty array with no initial value
+[] 0 
+20 fill 0 itself
+[] 0 
+21 concat 0 [[1.5, undefined], 7, 'a', NaN]
+[] 0 
+22 every 0 true
+[] 0 
+23 reduce 0 'start'
+[] 0 
+24 from 0 []
+[] 0 
+# ok
+==== sg-case 1cd82ad8c9bd40dd
+0 flatMap 0 [1.5, 0]
+{0: 1.5, length: 1} 1 0,length
+1 flatMap 0 [1.5, 0]
+{0: 1.5, length: 1} 1 0,length
+2 findIndex 0 -1
+['a', 'a', true, '', -0] 5 0,1,2,3,4
+3 copyWithin 0 itself
+['a', 'a', true, '', -0] 5 0,1,2,3,4
+4 reduce 0 false
+['a', 'a', true, '', -0] 5 0,1,2,3,4
+5 find 0 'a'
+['a', 'a', true, '', -0] 5 0,1,2,3,4
+6 push 4 TypeError: Cannot add property 5, object is not extensible
+['a', 'a', true, '', -0] 5 0,1,2,3,4
+7 copyWithin 0 itself
+['a', 'a', 'a', true, ''] 5 0,1,2,3,4
+8 findLastIndex 3 4
+['a', 'a', 'a', true, ''] 5 0,1,2,3,4
+9 find 0 'a'
+['a', 'a', 'a', true, ''] 5 0,1,2,3,4
+10 copyWithin 0 itself
+['a', 'a', 'a', true, ''] 5 0,1,2,3,4
+11 reduceRight 0 ''
+['a', 'a', 'a', true, ''] 5 0,1,2,3,4
+12 splice 0 TypeError: Cannot add property 5, object is not extensible
+['a', 'a', 'a', true, 100] 5 0,1,2,3,4
+13 toSpliced 0 ['a', 'a', 'a', true, 100, -0, 2]
+['a', 'a', 'a', true, 100] 5 0,1,2,3,4
+14 at 0 'a'
+['a', 'a', 'a', true, 100] 5 0,1,2,3,4
+15 from 0 [true]
+['a'] 1 0
+16 reverse 0 itself
+['a'] 1 0
+17 includes 0 false
+['a'] 1 0
+18 reduceRight 0 'a'
+['a'] 1 0
+19 push 0 1
+['a'] 1 0
+20 forEach 0 undefined
+['a'] 1 0
+21 filter 0 ['a']
+['a'] 1 0
+22 reverse 0 itself
+['a'] 1 0
+23 shift 0 'a'
+[] 0 
+24 shift 0 undefined
+[] 0 
+# ok
+==== sg-case 0088f430fc63d7f4
+0 indexOf 0 -1
+[1, ['10', 'b']] 2 0,1
+1 find 0 12
+[12, 11, 7, 12] 4 0,1,2,3
+2 some 0 true
+[12, 11, 7, 12] 4 0,1,2,3
+3 toSorted 0 [11, 12, 12, 7]
+[12, 11, 7, 12] 4 0,1,2,3
+4 map 0 [-, 1.5, '', [[NaN], -, 1]]
+[-, 1.5, '', [[NaN], -, 1]] 4 1,2,3
+5 includes 0 true
+[-, 1.5, '', [[NaN], -, 1]] 4 1,2,3
+6 concat 0 [-, 1.5, '', [[NaN], -, 1], -1, '', '', NaN]
+[-, 1.5, '', [[NaN], -, 1]] 4 1,2,3
+7 with 0 [undefined, [['a'], -, 1], '', [[NaN], -, 1]]
+[-, 1.5, '', [[NaN], -, 1]] 4 1,2,3
+8 slice 0 []
+[-, 1.5, '', [[NaN], -, 1]] 4 1,2,3
+9 splice 6 []
+[-, 1.5, undefined, '', [[NaN], -, 1]] 5 1,2,3,4
+10 shift 0 undefined
+[1.5, undefined, '', [[NaN], -, 1]] 4 0,1,2,3
+11 splice 6 [[[NaN], -, 1]]
+[1.5, undefined, '', 7, [[1], -, 1]] 5 0,1,2,3,4
+12 splice 0 []
+[2, 1.5, undefined, '', 7, [[1], -, 1]] 6 0,1,2,3,4,5
+13 copyWithin 0 itself
+[true, '', -1, true] 4 0,1,2,3
+14 shift 3 true
+['', -1, true] 3 0,1,2
+15 from 4 [['', 0], [-1, 1], ['written', 2]]
+['', -1, 'written'] 3 0,1,2
+16 fill 0 itself
+[[7, true], [7, true], [7, true]] 3 0,1,2
+17 flatMap 0 [100, undefined, 'b', 1.5]
+{0: [100, undefined], 2: ['b', 1.5], length: 3} 3 0,2,length
+18 some 0 true
+{0: [100, undefined], 2: ['b', 1.5], length: 3} 3 0,2,length
+19 flat 0 [[100, undefined], ['b', 1.5]]
+{0: [100, undefined], 2: ['b', 1.5], length: 3} 3 0,2,length
+20 concat 2 [8, '', true, 0]
+[8] 1 0
+21 unshift 0 3
+[true, 1, 8] 3 0,1,2
+22 findIndex 0 0
+[[NaN, 7], true, [[2], -, 1], 0, 1.5, 0, 'got', 100] 8 0,1,2,3,4,5,6,7
+23 splice 0 []
+[[NaN, 7], 1.5, true, true, [[2], -, 1], 0, 'got', 0, 'got', 100] 10 0,1,2,3,4,5,6,7,8,9
+24 join 3 ',1,10,7,,-1'
+{1: 1, 2: '10', 3: 7, 5: -1, length: 6} 6 1,2,3,5,length
+# ok
+==== sg-case 67e399cc1f8b1cbf
+0 reverse 0 itself
+[-, -0, -] 3 1
+1 copyWithin 0 itself
+[-, -, -0] 3 2
+2 toSorted 0 [-0, undefined, undefined]
+[-, -, -0] 3 2
+3 reduce 0 -0
+[-, -, -0] 3 2
+4 fill 0 itself
+[null, null, null] 3 0,1,2
+5 includes 0 false
+['10', [[7], -, 1], [[3], -, 1], 0, 100, 1] 6 0,1,2,3,4,5
+6 reverse 0 itself
+[1, 100, 0, [[3], -, 1], [[7], -, 1], '10'] 6 0,1,2,3,4,5
+7 some 0 true
+[1, 100, 0, [[3], -, 1], [[7], -, 1], '10'] 6 0,1,2,3,4,5
+8 map 0 [1, 100, 0, [[3], -, 1], [[7], -, 1], '10']
+[1, 100, 0, [[3], -, 1], [[7], -, 1], '10'] 6 0,1,2,3,4,5
+9 findLastIndex 0 5
+[1, 100, 0, [[3], -, 1], [[7], -, 1], '10'] 6 0,1,2,3,4,5
+10 some 0 true
+[1, 100, 0, [[3], -, 1], [[7], -, 1], '10'] 6 0,1,2,3,4,5
+11 every 1 true
+[1] 1 0
+12 every 0 false
+[1] 1 0
+13 splice 0 TypeError: Cannot add property 1, object is not extensible
+[1] 1 0
+14 copyWithin 0 itself
+['b', 'a', NaN, 2] 4 0,1,2,3
+15 unshift 0 1
+[2] 1 0
+16 slice 0 []
+[2] 1 0
+17 splice 0 TypeError: Cannot add property 3, object is not extensible
+[2] 1 0
+18 copyWithin 0 itself
+[2] 1 0
+19 find 0 2
+[2] 1 0
+20 from 0 [2]
+[2] 1 0
+21 with 0 RangeError: Invalid index : -2
+[2] 1 0
+22 flat 0 []
+[] 0 
+23 map 0 []
+[] 0 
+24 filter 0 []
+[] 0 
+# ok
+==== sg-case 67fc0f679c60d907
+0 join 6 '-a-10-0-3'
+['', 'a', '10', 0, 3] 5 0,1,2,3,4
+1 find 2 undefined
+['', 'a', '10', 0, 3, 'pushed'] 6 0,1,2,3,4,5
+2 at 3 undefined
+[-, true, true, true, true, ''] 6 1,2,3,4,5
+3 reverse 0 itself
+['', true, true, true, true, -] 6 0,1,2,3,4
+4 flat 0 ['', true, true, true, true]
+['', true, true, true, true, -] 6 0,1,2,3,4
+5 toReversed 0 [undefined, true, true, true, true, '']
+['', true, true, true, true, -] 6 0,1,2,3,4
+6 findLast 0 true
+['', true, true, true, true, -] 6 0,1,2,3,4
+7 reverse 0 itself
+[-, true, true, true, true, ''] 6 1,2,3,4,5
+8 copyWithin 3 itself
+[-, true, true, true, true, true] 6 1,2,3,4,5
+9 shift 0 undefined
+[true, true, true, true, true] 5 0,1,2,3,4
+10 findLastIndex 0 -1
+[true, true, true, true, true] 5 0,1,2,3,4
+11 toSpliced 0 [true, 1.5, [[1.5], -, 1], -0, true, true]
+[true, true, true, true, true] 5 0,1,2,3,4
+12 join 0 'true-true-true-true-true'
+[true, true, true, true, true] 5 0,1,2,3,4
+13 reverse 0 itself
+[true, true, true, true, true] 5 0,1,2,3,4
+14 map 0 [false, false, false, false, false]
+[true, true, true, true, true] 5 0,1,2,3,4
+15 toSpliced 0 [true, true, true, null, 'b']
+[true, true, true, true, true] 5 0,1,2,3,4
+16 splice 0 []
+[true, true, true, true, true] 5 0,1,2,3,4
+17 shift 0 true
+[true, true, true, true] 4 0,1,2,3
+18 unshift 6 4
+[true, true, true, true] 4 0,1,2,3
+19 toReversed 0 [true, true, true, true]
+[true, true, true, true] 4 0,1,2,3
+20 reverse 0 itself
+[true, true, true, true] 4 0,1,2,3
+21 copyWithin 0 itself
+[true, true, true, true] 4 0,1,2,3
+22 reduce 0 [[[true, true], true], true]
+[true, true, true, true] 4 0,1,2,3
+23 reduce 0 false
+[true, true, true, true] 4 0,1,2,3
+24 flatMap 0 [true, 0, true, 1, true, 2, true, 3]
+[true, true, true, true] 4 0,1,2,3
+# ok
+==== sg-case e8ab5365ca84127c
+0 pop 0 0
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+1 at 0 100
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+2 toReversed 0 [undefined, [[0], -, 1], 2, [[''], -, 1], 100]
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+3 flat 0 [100, '', 1, 2, 0, 1]
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+4 slice 0 [[[''], -, 1]]
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+5 indexOf 0 -1
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+6 findLast 0 undefined
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+7 indexOf 0 -1
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+8 from 0 [[100, 0], [[[''], -, 1], 1], [2, 2], [[[0], -, 1], 3], [undefined, 4]]
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+9 filter 5 []
+{0: 100, 1: [[''], -, 1], 2: 2, 3: [[0], -, 1], length: 5} 5 0,1,2,3,length
+10 shift 0 100
+{0: [[''], -, 1], 1: 2, 2: [[0], -, 1], length: 4} 4 0,1,2,length
+11 push 0 4
+{0: [[''], -, 1], 1: 2, 2: [[0], -, 1], length: 4} 4 0,1,2,length
+12 forEach 3 undefined
+{0: [[''], -, 1], 2: [[0], -, 1], length: 4} 4 0,2,length
+13 push 0 5
+{0: [[''], -, 1], 2: [[0], -, 1], 4: NaN, length: 5} 5 0,2,4,length
+14 join 0 ',,1--0,,1--NaN'
+{0: [[''], -, 1], 2: [[0], -, 1], 4: NaN, length: 5} 5 0,2,4,length
+15 flat 0 [[[''], -, 1], [[0], -, 1], NaN]
+{0: [[''], -, 1], 2: [[0], -, 1], 4: NaN, length: 5} 5 0,2,4,length
+16 copyWithin 0 itself
+{0: [[''], -, 1], 2: [[0], -, 1], 4: NaN, length: 5} 5 0,2,4,length
+17 map 0 [true, -, true, -, true]
+{0: [[''], -, 1], 2: [[0], -, 1], 4: NaN, length: 5} 5 0,2,4,length
+18 filter 2 []
+[[['10'], -, 1], 1, 2, 3, 3, null, 'pushed'] 7 0,1,2,3,4,5,6
+19 reverse 0 itself
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+20 indexOf 0 -1
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+21 from 0 [true, false, true, false, true, false, true]
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+22 with 0 ['pushed', undefined, 3, 3, 2, 1, [['10'], -, 1]]
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+23 find 0 'pushed'
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+24 reduceRight 0 false
+['pushed', null, 3, 3, 2, 1, [['10'], -, 1]] 7 0,1,2,3,4,5,6
+# ok
+==== sg-case f4332e2eb6b4f2e9
+0 find 0 -1
+[-1, undefined, 3, NaN, 1, 0, 1.5] 7 0,1,2,3,4,5,6
+1 concat 5 [-1, undefined, 3, NaN, 1, 0, 1.5, 'a', '']
+[-1, undefined, 3, NaN, 1, 0, 1.5] 7 0,1,2,3,4,5,6
+2 concat 0 [-1, undefined, 3, NaN, 1, 0, 1.5, [[1.5], -, 1], NaN, 'a', null]
+[-1, undefined, 3, NaN, 1, 0, 1.5] 7 0,1,2,3,4,5,6
+3 splice 0 []
+[-1, undefined, true, 0, 0, 3, NaN, 1, 0, 1.5] 10 0,1,2,3,4,5,6,7,8,9
+4 shift 2 -1
+[undefined, true, 0, 0, 3, NaN, 1, 0, 1.5] 9 0,1,2,3,4,5,6,7,8
+5 unshift 0 7
+[undefined, 1, 3, [-0, 100], 0, true, -1] 7 0,1,2,3,4,5,6
+6 pop 0 -1
+[undefined, 1, 3, [-0, 100], 0, true] 6 0,1,2,3,4,5
+7 splice 0 [true]
+[undefined, 1, 3, [-0, 100], 0, undefined, undefined] 7 0,1,2,3,4,5,6
+8 unshift 0 8
+[null, undefined, 1, 3, [-0, 100], 0, undefined, undefined] 8 0,1,2,3,4,5,6,7
+9 push 0 9
+[null, undefined, 1, 3, [-0, 100], 0, undefined, undefined, ['', '']] 9 0,1,2,3,4,5,6,7,8
+10 copyWithin 6 itself
+[null, undefined, 1, 3, [-0, 100], 0, undefined, undefined, ['', '']] 9 0,1,2,3,4,5,6,7,8
+11 findLastIndex 0 8
+[null, undefined, 1, 3, [-0, 100], 0, undefined, undefined, ['', '']] 9 0,1,2,3,4,5,6,7,8
+12 at 4 undefined
+[null, undefined, 1, 3, [-0, 100], 0, undefined, undefined, ['', '']] 9 0,1,2,3,4,5,6,7,8
+13 findLast 0 undefined
+[-, -, -, -, -1, -] 6 4
+14 reduceRight 0 'start'
+[-, -, -, -, -1, -] 6 4
+15 indexOf 0 -1
+[-, -, -, -, -1, -] 6 4
+16 sort 0 itself
+[-1, -, -, -, -, -] 6 0
+17 pop 0 undefined
+[-1, -, -, -, -] 5 0
+18 unshift 0 5
+[-1, -, -, -, -] 5 0
+19 toReversed 0 [undefined, undefined, undefined, undefined, -1]
+[-1, -, -, -, -] 5 0
+20 map 0 [false, -, -, -, -]
+[-1, -, -, -, -] 5 0
+21 pop 0 undefined
+[-1, -, -, -] 4 0
+22 findLastIndex 0 3
+[-1, -, -, -] 4 0
+23 slice 0 []
+[-1, -, -, -] 4 0
+24 filter 0 [-1]
+[-1, -, -, -] 4 0
+# ok
+==== sg-case 56666c03dd03d53e
+0 at 0 undefined
+[] 0 
+1 slice 0 []
+[] 0 
+2 indexOf 0 -1
+[[[1], -, 1], NaN, [['b'], -, 1]] 3 0,1,2
+3 findLast 0 [['b'], -, 1]
+[[[1], -, 1], NaN, [['b'], -, 1]] 3 0,1,2
+4 toReversed 0 [[['b'], -, 1], NaN, [[1], -, 1]]
+[[[1], -, 1], NaN, [['b'], -, 1]] 3 0,1,2
+5 splice 0 []
+[[[1], -, 1], NaN, [['b'], -, 1], '10', 2] 5 0,1,2,3,4
+6 findIndex 4 -1
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+7 toSpliced 0 [[1.5, 1.5], 3, 'written', 0]
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+8 flat 0 [1.5, 1.5, 3, 'written', 0]
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+9 slice 0 []
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+10 pop 0 TypeError: Cannot delete property '3' of [object Array]
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+11 pop 0 TypeError: Cannot delete property '3' of [object Array]
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+12 with 0 RangeError: Invalid index : 9
+[[1.5, 1.5], 3, 'written', 0] 4 0,1,2,3
+13 reverse 0 itself
+[0, 'written', 3, [1.5, 1.5]] 4 0,1,2,3
+14 concat 0 [0, 'written', 3, [1.5, 1.5], NaN, null]
+[0, 'written', 3, [1.5, 1.5]] 4 0,1,2,3
+15 push 0 TypeError: Cannot add property 4, object is not extensible
+[0, 'written', 3, [1.5, 1.5]] 4 0,1,2,3
+16 toSorted 0 [0, 'written', 3, [1.5, 1.5]]
+[0, 'written', 3, [1.5, 1.5]] 4 0,1,2,3
+17 flatMap 0 ['10', -0, '10']
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+18 findLastIndex 0 6
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+19 every 0 false
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+20 concat 0 [{0: '10', 1: -0, 5: '10', length: 7}, '10', 100, 3]
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+21 toSorted 0 [-0, '10', '10', undefined, undefined, undefined, undefined]
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+22 toReversed 0 [undefined, '10', undefined, undefined, undefined, -0, '10']
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+23 findLast 0 undefined
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+24 includes 0 false
+{0: '10', 1: -0, 5: '10', length: 7} 7 0,1,5,length
+# ok
+==== sg-case 9ec5d69ba90bb34b
+0 filter 0 [-0]
+[-0] 1 0
+1 unshift 1 1
+[-0] 1 0
+2 findLast 0 undefined
+[-0] 1 0
+3 lastIndexOf 0 -1
+[-0] 1 0
+4 reduce 0 -0
+[-0] 1 0
+5 concat 0 [-0, ['', NaN], [null, -0], true, NaN]
+[-0] 1 0
+6 findLastIndex 0 0
+[-0] 1 0
+7 indexOf 0 -1
+[-0] 1 0
+8 flat 0 [2, 1, undefined]
+[2, 1, undefined] 3 0,1,2
+9 unshift 0 2
+{0: 2, 1: [true, undefined], length: 2} 2 0,1,length
+10 includes 2 false
+[-, -0] 2 1
+11 toSpliced 0 [undefined, -0]
+[-, -0] 2 1
+12 copyWithin 0 itself
+[13] 1 0
+13 some 2 true
+[13] 1 0
+14 at 0 undefined
+[13] 1 0
+15 splice 0 []
+[13] 1 0
+16 unshift 1 2
+[['a', 1.5], 13] 2 0,1
+17 every 0 true
+[['a', 1.5], 13] 2 0,1
+18 find 0 undefined
+[['a', 1.5], 13] 2 0,1
+19 push 0 4
+[['a', 1.5], 13, 100, -0] 4 0,1,2,3
+20 fill 0 itself
+[['a', 1.5], 7, 7, 7] 4 0,1,2,3
+21 includes 0 false
+[['a', 1.5], 7, 7, 7] 4 0,1,2,3
+22 flat 0 ['a', 1.5, 7, 7, 7]
+[['a', 1.5], 7, 7, 7] 4 0,1,2,3
+23 unshift 0 4
+[undefined, true, 1, -1] 4 0,1,2,3
+24 with 6 [undefined, true, 3, -1]
+[undefined, true, 1, -1] 4 0,1,2,3
+# ok
+==== sg-case 3b3a686f58633e60
+0 every 0 true
+[7, ['b', 'b'], 'got', ['b', '10']] 4 0,1,2,3
+1 shift 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+[1, 'b', 3] 3 0,1,2
+2 toSorted 0 [1, 'b', 3]
+[1, 'b', 3] 3 0,1,2
+3 at 0 undefined
+[1, 'b', 3] 3 0,1,2
+4 every 0 true
+[1, 'b', 3] 3 0,1,2
+5 reduce 3 [[1, 'b'], 3]
+[1, 'b', 3] 3 0,1,2
+6 toSpliced 5 [7, [[3], -, 1], -0, 1, [[0], -, 1], true]
+[7, [[3], -, 1], -0] 3 0,1,2
+7 splice 0 TypeError: Cannot add property 5, object is not extensible
+[7, [[3], -, 1], -0] 3 0,1,2
+8 concat 0 [7, [[3], -, 1], -0, 100, 2, 'b']
+[7, [[3], -, 1], -0] 3 0,1,2
+9 toSorted 0 [-0, [[3], -, 1], 7]
+[7, [[3], -, 1], -0] 3 0,1,2
+10 push 0 TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+[7, [[3], -, 1], -0] 3 0,1,2
+11 toReversed 0 [-0, [[3], -, 1], 7]
+[7, [[3], -, 1], -0] 3 0,1,2
+12 flat 0 []
+{length: 0} 0 length
+13 toSpliced 0 [1.5]
+{length: 0} 0 length
+14 reduce 0 'start'
+{length: 0} 0 length
+15 reduce 0 'start'
+{length: 0} 0 length
+16 push 0 0
+{length: 0} 0 length
+17 copyWithin 0 itself
+{length: 0} 0 length
+18 splice 6 []
+{0: [-0, NaN], 1: true, 2: [1, 'b'], length: 3} 3 0,1,2,length
+19 toSorted 0 []
+[] 0 
+20 flat 0 []
+[] 0 
+21 push 5 3
+[null, NaN, 1] 3 0,1,2
+22 forEach 2 undefined
+[null, NaN, 1, 'pushed'] 4 0,1,2,3
+23 splice 0 []
+[null, NaN, 1.5, null, 1, 'pushed'] 6 0,1,2,3,4,5
+24 filter 0 [1.5, 1, 'pushed']
+[null, NaN, 1.5, null, 1, 'pushed'] 6 0,1,2,3,4,5
+# ok
+==== sg-case 7d108990523d865d
+0 shift 0 [2, 1]
+[undefined, -1, 1.5] 3 0,1,2
+1 findIndex 0 0
+[undefined, -1, 1.5] 3 0,1,2
+2 indexOf 0 -1
+[undefined, -1, 1.5] 3 0,1,2
+3 some 0 false
+[undefined, -1, 1.5] 3 0,1,2
+4 toReversed 0 [1.5, -1, undefined]
+[undefined, -1, 1.5] 3 0,1,2
+5 splice 0 [-1]
+[undefined, 'a', NaN, true, 1.5] 5 0,1,2,3,4
+6 concat 0 [undefined, 'a', NaN, true, 1.5, [100], -, 1]
+[undefined, 'a', NaN, true, 1.5] 5 0,1,2,3,4
+7 pop 0 1.5
+[undefined, 'a', NaN, true] 4 0,1,2,3
+8 findLast 0 true
+[undefined, 'a', NaN, true] 4 0,1,2,3
+9 flat 0 [undefined, 'a', NaN, true]
+[undefined, 'a', NaN, true] 4 0,1,2,3
+10 from 6 [true, false, true, false]
+[undefined, 'late', NaN, true] 4 0,1,2,3
+11 findIndex 0 0
+{0: true, 1: 3, 2: [[3], -, 1], 3: undefined, 4: [[NaN], -, 1], 5: 'b', 6: 'a', length: 7} 7 0,1,2,3,4,5,6,length
+12 findIndex 0 0
+{0: true, 1: 3, 2: [[3], -, 1], 3: undefined, 4: [[NaN], -, 1], 5: 'b', 6: 'a', length: 7} 7 0,1,2,3,4,5,6,length
+13 with 0 RangeError: Invalid index : -9
+{0: true, 1: 3, 2: [[3], -, 1], 3: undefined, 4: [[NaN], -, 1], 5: 'b', 6: 'a', length: 7} 7 0,1,2,3,4,5,6,length
+14 findLast 6 'a'
+{0: true, 1: 3, 2: [[3], -, 1], 3: undefined, 4: [[NaN], -, 1], 5: 'b', 6: 'a', length: 7} 7 0,1,2,3,4,5,6,length
+15 find 0 true
+{0: true, 1: 3, 2: [[3], -, 1], 3: undefined, 4: [[NaN], -, 1], 5: 'b', 6: 'a', length: 7} 7 0,1,2,3,4,5,6,length
+16 sort 0 itself
+{0: true, 1: 3, 2: [[3], -, 1], 3: [[NaN], -, 1], 4: 'b', 5: 'a', 6: undefined, length: 7} 7 0,1,2,3,4,5,6,length
+17 fill 0 itself
+{0: true, 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], 6: [[undefined], -, 1], length: 7} 7 0,1,2,3,4,5,6,length
+18 shift 3 true
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+19 find 0 [[undefined], -, 1]
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+20 copyWithin 5 itself
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+21 toSpliced 5 [[[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1], 1, -0, -1, [[undefined], -, 1], [[undefined], -, 1]]
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+22 indexOf 0 -1
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+23 copyWithin 3 itself
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+24 toSpliced 0 ['a', [[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1], [[undefined], -, 1]]
+{0: [[undefined], -, 1], 1: [[undefined], -, 1], 2: [[undefined], -, 1], 3: [[undefined], -, 1], 4: [[undefined], -, 1], 5: [[undefined], -, 1], length: 6} 6 0,1,2,3,4,5,length
+# ok
+==== sg-case 671560ffb557b6e2
+0 includes 3 false
+[0, -1, 'got', true, '', ''] 6 0,1,2,3,4,5
+1 fill 0 itself
+[-1, -1, 'got', -1, -1, -1] 6 0,1,2,3,4,5
+2 at 0 -1
+[-1, -1, 'got', -1, -1, -1] 6 0,1,2,3,4,5
+3 includes 0 true
+[-1, -1, 'got', -1, -1, -1] 6 0,1,2,3,4,5
+4 indexOf 0 -1
+[-1, -1, 'got', -1, -1, -1] 6 0,1,2,3,4,5
+5 flat 0 [-1, -1, 'got', -1, -1, -1]
+[-1, -1, 'got', -1, -1, -1] 6 0,1,2,3,4,5
+6 splice 0 [-1]
+[-1, -1, 'got', -1, -1, [[-1], -, 1], ''] 7 0,1,2,3,4,5,6
+7 unshift 0 9
+[7, -0, 'got', -1, 'got', -1, -1, [[-1], -, 1], ''] 9 0,1,2,3,4,5,6,7,8
+8 every 0 false
+[7, -0, 'got', -1, 'got', -1, -1, [[-1], -, 1], ''] 9 0,1,2,3,4,5,6,7,8
+9 pop 0 ''
+[7, -0, 'got', -1, 'got', -1, -1, [[-1], -, 1]] 8 0,1,2,3,4,5,6,7
+10 slice 0 []
+[] 0 
+11 findLastIndex 4 -1
+[] 0 
+12 slice 0 []
+[8, 6, 6] 3 0,1,2
+13 reduce 0 0
+[-, -, 0] 3 2
+14 filter 6 []
+[-, 'late', 0] 3 2
+15 toReversed 4 [0, 'late', undefined]
+[-, 'late', 0] 3 2
+16 pop 0 0
+[-, 'late'] 2 
+17 findLastIndex 0 -1
+[-, 'late'] 2 
+18 shift 0 undefined
+['late'] 1 0
+19 indexOf 0 -1
+[[[-0], -, 1]] 1 0
+20 flatMap 0 [true, false, true, false, true]
+[-1, ['a', undefined], 2, NaN, [3, -0]] 5 0,1,2,3,4
+21 flatMap 4 [3, 0]
+[3, -, 'written'] 3 0,2
+22 push 0 2
+[[[3], -, 1], 7] 2 0,1
+23 splice 0 TypeError: Cannot add property 2, object is not extensible
+[[[3], -, 1], 7] 2 0,1
+24 includes 0 false
+[7, -0, 'got', -1, 1] 5 0,1,2,3,4
+# ok
+==== sg-case c81bf883a80b623f
+0 findIndex 0 -1
+[16, 8, 19, 16, 9, 18] 6 0,1,2,3,4,5
+1 toSorted 0 [19, 18, 16, 16, 9, 8]
+[16, 8, 19, 16, 9, 18] 6 0,1,2,3,4,5
+2 push 0 7
+[16, 8, 19, 16, 9, 18, 'b'] 7 0,1,2,3,4,5,6
+3 push 0 10
+[16, 8, 19, 16, 9, 18, 'b', 7, undefined, [-1, null]] 10 0,1,2,3,4,5,6,7,8,9
+4 splice 0 []
+[16, 8, 19, 16, 9, 18, 'b', 7, undefined, [-1, null]] 10 0,1,2,3,4,5,6,7,8,9
+5 push 0 13
+[16, 8, 19, 16, 9, 18, 'b', 7, undefined, [-1, null], 'b', -1, 'b'] 13 0,1,2,3,4,5,6,7,8,9,10,11,12
+6 reverse 0 itself
+['b', -1, 'b', [-1, null], undefined, 7, 'b', 18, 9, 16, 19, 8, 16] 13 0,1,2,3,4,5,6,7,8,9,10,11,12
+7 lastIndexOf 0 -1
+['b', 0, 'got', -1, 'a'] 5 0,1,2,3,4
+8 reduce 0 false
+[1, 17, 19, 17, 17] 5 0,1,2,3,4
+9 shift 0 1
+[17, 19, 17, 17] 4 0,1,2,3
+10 lastIndexOf 0 -1
+[17, 19, 17, 17] 4 0,1,2,3
+11 from 0 [false, false, false, false]
+[17, 19, 17, 17] 4 0,1,2,3
+12 concat 0 [17, 19, 17, 17, [[7], -, 1], [undefined, 3], 2, 0]
+[17, 19, 17, 17] 4 0,1,2,3
+13 push 0 7
+[17, 19, 17, 17, 100, true, ''] 7 0,1,2,3,4,5,6
+14 toSorted 0 [17, 19, 17, 17, 100, true, '']
+[17, 19, 17, 17, 100, true, ''] 7 0,1,2,3,4,5,6
+15 lastIndexOf 0 -1
+[17, 19, 17, 17, 100, true, ''] 7 0,1,2,3,4,5,6
+16 reduce 0 false
+[17, 19, 17, 17, 100, true, ''] 7 0,1,2,3,4,5,6
+17 reverse 0 itself
+['', true, 100, 17, 17, 19, 17] 7 0,1,2,3,4,5,6
+18 findLast 0 undefined
+['', true, 100, 17, 17, 19, 17] 7 0,1,2,3,4,5,6
+19 join 0 '-true-100-17-17-19-17'
+['', true, 100, 17, 17, 19, 17] 7 0,1,2,3,4,5,6
+20 includes 0 false
+['', true, 100, 17, 17, 19, 17] 7 0,1,2,3,4,5,6
+21 from 0 [['10', 0]]
+['10'] 1 0
+22 flat 0 ['10']
+['10'] 1 0
+23 unshift 0 TypeError: Cannot add property 3, object is not extensible
+['10'] 1 0
+24 shift 0 '10'
+[] 0 
+# ok
+==== sg-case 60c152e884e41d74
+0 toReversed 1 [8, 6, 4, 16]
+[16, 4, 6, 8] 4 0,1,2,3
+1 filter 0 [16, 6]
+[16, 4, 6, 8] 4 0,1,2,3
+2 splice 0 [8]
+[16, 4, 6, undefined] 4 0,1,2,3
+3 pop 0 undefined
+[16, 4, 6] 3 0,1,2
+4 fill 0 itself
+[16, undefined, undefined] 3 0,1,2
+5 lastIndexOf 0 -1
+[undefined, 100, null, 1.5, [-1, 'b'], 1] 6 0,1,2,3,4,5
+6 every 0 false
+[undefined, 100, null, 1.5, [-1, 'b'], 1] 6 0,1,2,3,4,5
+7 findLastIndex 0 5
+[undefined, 100, null, 1.5, [-1, 'b'], 1] 6 0,1,2,3,4,5
+8 pop 0 1
+[undefined, 100, null, 1.5, [-1, 'b']] 5 0,1,2,3,4
+9 at 0 1.5
+[undefined, 100, null, 1.5, [-1, 'b']] 5 0,1,2,3,4
+10 reverse 0 itself
+[[-1, 'b'], 1.5, null, 100, undefined] 5 0,1,2,3,4
+11 filter 0 [5, 18, 18, 8, 13, 3, 8]
+[5, 18, 18, 8, 13, 3, 8] 7 0,1,2,3,4,5,6
+12 reverse 0 itself
+[NaN, ['b', 3], '', 2] 4 0,1,2,3
+13 join 0 'NaN,b,3,,2'
+[NaN, ['b', 3], '', 2] 4 0,1,2,3
+14 reduce 0 true
+[NaN, ['b', 3], '', 2] 4 0,1,2,3
+15 flatMap 0 [NaN, 0, ['b', 3], 1, '', 2, 2, 3]
+[NaN, ['b', 3], '', 2] 4 0,1,2,3
+16 fill 0 itself
+[NaN, ['b', 3], '', true] 4 0,1,2,3
+17 slice 4 []
+[NaN, ['b', 3], '', true] 4 0,1,2,3
+18 splice 1 [NaN, ['b', 3], '']
+[NaN, true] 2 0,1
+19 forEach 0 undefined
+[NaN, true] 2 0,1
+20 flat 2 [NaN, true]
+[NaN, true] 2 0,1
+21 forEach 0 undefined
+[[[true], -, 1], [[1.5], -, 1], 1, NaN, 0] 5 0,1,2,3,4
+22 reduce 4 false
+[[[true], -, 1], [[1.5], -, 1], 'written', NaN, 0] 5 0,1,2,3,4
+23 toSorted 0 []
+{length: 0} 0 length
+24 flatMap 0 []
+{length: 0} 0 length
+# ok
+==== sg-case 2b368f895233597a
+0 push 0 8
+['a', -, 'b', -1, 'a', -0, 'b', 1] 8 0,2,3,4,5,6,7
+1 at 4 'a'
+['a', -, 'b', -1, 'a', -0, 'b', 1] 8 0,2,3,4,5,6,7
+2 copyWithin 0 itself
+['a', -, 'b', -1, 'a', -0, 'b', -] 8 0,2,3,4,5,6
+3 concat 0 ['a', -, 'b', -1, 'a', -0, 'b', -, 'b', 3, 1.5, 1]
+['a', -, 'b', -1, 'a', -0, 'b', -] 8 0,2,3,4,5,6
+4 find 0 'a'
+['a', -, 'b', -1, 'a', -0, 'b', -] 8 0,2,3,4,5,6
+5 findIndex 0 0
+['a', -, 'b', -1, 'a', -0, 'b', -] 8 0,2,3,4,5,6
+6 push 0 8
+['', 'a', '10', 'a', -1, 0, null, 100] 8 0,1,2,3,4,5,6,7
+7 toReversed 1 [100, null, 0, -1, 'a', '10', 'a', '']
+['', 'a', '10', 'a', -1, 0, null, 100] 8 0,1,2,3,4,5,6,7
+8 splice 0 []
+['', null, 'a', '10', 'a', -1, 0, null, 100] 9 0,1,2,3,4,5,6,7,8
+9 includes 0 false
+{0: 1, 1: null, 2: '10', 3: undefined, 4: null, 5: 0, 6: 'b', length: 7} 7 0,1,2,3,4,5,6,length
+10 toReversed 1 ['b', 0, null, undefined, '10', null, 1]
+{0: 1, 1: null, 2: '10', 3: undefined, 4: null, 5: 0, 6: 'b', length: 7} 7 0,1,2,3,4,5,6,length
+11 findLast 0 1.5
+[[3, ''], ['', ''], 3, [null, 100], 'b', 1.5] 6 0,1,2,3,4,5
+12 every 0 false
+[[3, ''], ['', ''], 3, [null, 100], 'b', 1.5] 6 0,1,2,3,4,5
+13 reverse 0 itself
+[1.5, 'b', [null, 100], 3, ['', ''], [3, '']] 6 0,1,2,3,4,5
+14 toSorted 0 [1.5, 'b', [3, ''], [null, 100], 3, ['', '']]
+[1.5, 'b', [null, 100], 3, ['', ''], [3, '']] 6 0,1,2,3,4,5
+15 find 0 1.5
+[1.5, 'b', [null, 100], 3, ['', ''], [3, '']] 6 0,1,2,3,4,5
+16 forEach 0 undefined
+[1.5, 'b', [null, 100], 3, ['', ''], [3, '']] 6 0,1,2,3,4,5
+17 copyWithin 0 itself
+[1.5, 'b', 'b', [null, 100], ['', ''], [3, '']] 6 0,1,2,3,4,5
+18 findLast 2 TypeError: Cannot add property 6, object is not extensible
+[1.5, 'b', 'b', [null, 100], ['', ''], [3, '']] 6 0,1,2,3,4,5
+19 fill 5 itself
+[1.5, '', '', '', '', ''] 6 0,1,2,3,4,5
+20 shift 0 TypeError: Cannot delete property '5' of [object Array]
+['', '', '', '', '', ''] 6 0,1,2,3,4,5
+21 flat 0 ['', '', '', '', '', '']
+['', '', '', '', '', ''] 6 0,1,2,3,4,5
+22 push 0 TypeError: Cannot add property 6, object is not extensible
+['', '', '', '', '', ''] 6 0,1,2,3,4,5
+23 find 2 'got'
+['got', [NaN, undefined], ''] 3 0,1,2
+24 copyWithin 6 TypeError: Cannot set property 1 of [object Array] which has only a getter
+['got', 'late', ''] 3 0,1,2
+# ok
+==== sg-case 3c90ac77aa66d795
+0 at 0 undefined
+[3, 'a'] 2 0,1
+1 join 1 '3,a'
+[3, 'a'] 2 0,1
+2 toSorted 0 [3, 'a']
+[3, 'a'] 2 0,1
+3 concat 0 [3, 'a', 0]
+[3, 'a'] 2 0,1
+4 splice 0 []
+[3, 'a', 1, 7, [[null], -, 1]] 5 0,1,2,3,4
+5 findLastIndex 0 4
+[3, 'a', 1, 7, [[null], -, 1]] 5 0,1,2,3,4
+6 concat 6 [3, 'a', 1, 7, [[null], -, 1], -0]
+[3, 'a', 1, 7, [[null], -, 1]] 5 0,1,2,3,4
+7 reduce 3 false
+[3, -, 1, 7, [[null], -, 1]] 5 0,2,3,4
+8 reduce 0 3
+[3, -, 1, 7, [[null], -, 1]] 5 0,2,3,4
+9 some 0 true
+[3, -, 1, 7, [[null], -, 1]] 5 0,2,3,4
+10 from 0 [[undefined, 0], [2, 1]]
+[-, 2] 2 1
+11 reduceRight 0 2
+[-, 2] 2 1
+12 concat 0 [-, 2, -0, -1, NaN, true, -1]
+[-, 2] 2 1
+13 toSpliced 2 [7, null, [[NaN], -, 1], 'got', -1]
+[[7, '10'], 1, true, [[NaN], -, 1], 'got', -1] 6 0,1,2,3,4,5
+14 splice 0 [[7, '10'], 1, true]
+['b', -1, [[NaN], -, 1], 'got', 'got'] 5 0,1,2,3,4
+15 reduceRight 0 [[[['got', 'got'], [[NaN], -, 1]], -1], 'b']
+['b', -1, [[NaN], -, 1], 'got', 'got'] 5 0,1,2,3,4
+16 findIndex 0 0
+['b', -1, [[NaN], -, 1], 'got', 'got'] 5 0,1,2,3,4
+17 with 0 RangeError: Invalid index : 5
+{2: 1.5, 3: '10', length: 4} 4 2,3,length
+18 at 6 undefined
+{2: 1.5, 3: '10', length: 4} 4 2,3,length
+19 pop 0 '10'
+{2: 1.5, length: 3} 3 2,length
+20 findLast 0 undefined
+[-1, -0, true, NaN, ''] 5 0,1,2,3,4
+21 reduceRight 0 ''
+[-1, -0, true, NaN, ''] 5 0,1,2,3,4
+22 find 0 -1
+[-1, -0, true, NaN, ''] 5 0,1,2,3,4
+23 filter 0 []
+[-1, -0, true, NaN, ''] 5 0,1,2,3,4
+24 splice 0 [-0, true, NaN, '']
+[-1, '', [3, undefined]] 3 0,1,2
+# ok
+==== sg-case 1be7b835a00260b8
+0 toSorted 0 [16, 19, 8]
+[16, 19, 8] 3 0,1,2
+1 pop 1 8
+[16, 19] 2 0,1
+2 every 0 true
+[16, 19] 2 0,1
+3 pop 0 19
+[16] 1 0
+4 find 0 16
+[16] 1 0
+5 toSpliced 3 [100, 0]
+[] 0 
+6 splice 0 []
+[null] 1 0
+7 toSpliced 0 [2, '', undefined, null]
+[null] 1 0
+8 find 0 undefined
+[null] 1 0
+9 shift 0 null
+[] 0 
+10 includes 0 false
+[] 0 
+11 push 5 1
+[-1] 1 0
+12 with 0 RangeError: Invalid index : #<Object>
+[-1] 1 0
+13 reverse 0 itself
+[] 0 
+14 sort 0 itself
+[] 0 
+15 push 1 0
+[] 0 
+16 lastIndexOf 3 -1
+[] 0 
+17 shift 3 undefined
+[] 0 
+18 fill 1 itself
+[] 0 
+19 copyWithin 0 itself
+[] 0 
+20 concat 3 [{0: null, 2: '', 3: 1.5, 4: 1.5, 5: 100, length: 6}, 7, 0, [undefined, undefined], [''], -, 1]
+{0: null, 2: '', 3: 1.5, 4: 1.5, 5: 100, length: 6} 6 0,2,3,4,5,length
+21 copyWithin 0 itself
+[7] 1 0
+22 reduceRight 0 7
+[7] 1 0
+23 flat 5 [7]
+[7] 1 0
+24 toSorted 3 [18, 9, 5, 1, 1]
+[1, -, 18, 5, 1] 5 0,2,3,4
+# ok
+==== sg-case 10d6e437238d0263
+0 splice 2 []
+[1.5, undefined, -0, [-1, -1], null, ''] 6 0,1,2,3,4,5
+1 push 0 7
+[1.5, undefined, -0, [-1, -1], null, '', -1] 7 0,1,2,3,4,5,6
+2 flat 0 [1.5, undefined, -0, [-1, -1], null, '', -1]
+[1.5, undefined, -0, [-1, -1], null, '', -1] 7 0,1,2,3,4,5,6
+3 join 0 '1.5,,0,-1,-1,,,-1'
+[1.5, undefined, -0, [-1, -1], null, '', -1] 7 0,1,2,3,4,5,6
+4 splice 0 []
+[1.5, undefined, -0, [-1, -1], null, '', -1] 7 0,1,2,3,4,5,6
+5 toSpliced 0 [[[0], -, 1], -0, 1.5, undefined, -0, [-1, -1], null, '', -1]
+[1.5, undefined, -0, [-1, -1], null, '', -1] 7 0,1,2,3,4,5,6
+6 push 0 10
+[1.5, undefined, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,1,2,3,4,5,6,7,8,9
+7 find 0 1.5
+[1.5, undefined, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,1,2,3,4,5,6,7,8,9
+8 map 0 [true, false, true, false, true, false, true, false, true, false]
+[1.5, undefined, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,1,2,3,4,5,6,7,8,9
+9 reduce 3 false
+[1.5, -, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,2,3,4,5,6,7,8,9
+10 includes 0 false
+[1.5, -, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,2,3,4,5,6,7,8,9
+11 join 0 '1.5,,0,-1,-1,,,-1,,7,1.5,1'
+[1.5, -, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,2,3,4,5,6,7,8,9
+12 findIndex 0 0
+[1.5, -, -0, [-1, -1], null, '', -1, ['', 7], 1.5, 1] 10 0,2,3,4,5,6,7,8,9
+13 forEach 5 undefined
+{length: 1} 1 length
+14 findIndex 0 0
+{length: 1} 1 length
+15 map 0 [-]
+{length: 1} 1 length
+16 toReversed 4 [undefined]
+{length: 1} 1 length
+17 splice 0 []
+{length: 1} 1 length
+18 findLastIndex 0 -1
+{length: 1} 1 length
+19 fill 0 itself
+['got'] 1 0
+20 lastIndexOf 0 -1
+[NaN, -] 2 0
+21 flatMap 0 [NaN, 0]
+[NaN, -] 2 0
+22 findIndex 0 -1
+[NaN, -] 2 0
+23 indexOf 0 -1
+[NaN, -] 2 0
+24 every 0 true
+[NaN, -] 2 0
+# ok
+==== sg-case d7dcd543923e33d6
+0 concat 0 [9, 18, 16, 7, 0, '', '10', 1.5, 'b']
+[9, 18, 16, 7, 0] 5 0,1,2,3,4
+1 slice 0 []
+[9, 18, 16, 7, 0] 5 0,1,2,3,4
+2 toSorted 0 [3]
+[3] 1 0
+3 shift 0 2
+[''] 1 0
+4 find 0 ''
+[''] 1 0
+5 splice 0 []
+[''] 1 0
+6 findIndex 0 0
+[''] 1 0
+7 toReversed 1 ['']
+[''] 1 0
+8 every 0 false
+[''] 1 0
+9 at 0 undefined
+[''] 1 0
+10 at 1 undefined
+[''] 1 0
+11 map 1 [['', 0]]
+[''] 1 0
+12 toSorted 0 ['']
+[''] 1 0
+13 with 0 RangeError: Invalid index : -2
+[''] 1 0
+14 toSorted 0 ['']
+[''] 1 0
+15 includes 0 false
+[100, '10', [['a'], -, 1], 1.5] 4 0,1,2,3
+16 forEach 0 undefined
+[-0, 'got'] 2 0,1
+17 shift 6 -0
+['got'] 1 0
+18 some 1 false
+['got'] 1 0
+19 copyWithin 0 itself
+['got'] 1 0
+20 every 0 true
+[16, 14, 15] 3 0,1,2
+21 filter 0 [16, 15]
+[16, 14, 15] 3 0,1,2
+22 filter 0 [16, 14, 15]
+[16, 14, 15] 3 0,1,2
+23 lastIndexOf 0 -1
+[16, 14, 15] 3 0,1,2
+24 push 6 4
+['', -1, 100, 'b'] 4 0,1,2,3
+# ok
+==== sg-case 87fffa8f5c5d1301
+0 flatMap 0 [7, 0, [[''], -, 1], 1, undefined, 2, [3, 7], 3, 0, 4, 2, 5]
+[7, [[''], -, 1], undefined, [3, 7], 0, 2] 6 0,1,2,3,4,5
+1 reverse 0 TypeError: Cannot assign to read only property '4' of object '[object Array]'
+[2, 0, undefined, [3, 7], 0, 7] 6 0,1,2,3,4,5
+2 map 5 [true, false, true, false, true, false]
+[2, 0, undefined, [3, 7], 0, 7] 6 0,1,2,3,4,5
+3 with 5 RangeError: Invalid index : -9
+[2, 0, undefined, [3, 7], 0, 7] 6 0,1,2,3,4,5
+4 splice 0 [7]
+[2, 0, undefined, [3, 7], 0] 5 0,1,2,3,4
+5 concat 0 [2, 0, undefined, [3, 7], 0, 3, [100, 1.5], 7]
+[2, 0, undefined, [3, 7], 0] 5 0,1,2,3,4
+6 some 0 true
+[2, 0, undefined, [3, 7], 0] 5 0,1,2,3,4
+7 at 0 undefined
+[2, 0, undefined, [3, 7], 0] 5 0,1,2,3,4
+8 shift 0 2
+[0, undefined, [3, 7], 0] 4 0,1,2,3
+9 flat 0 [0, undefined, 3, 7, 0]
+[0, undefined, [3, 7], 0] 4 0,1,2,3
+10 pop 0 0
+[0, undefined, [3, 7]] 3 0,1,2
+11 lastIndexOf 0 -1
+[-0, true, 0, -0, 'a', 100] 6 0,1,2,3,4,5
+12 forEach 0 undefined
+[-0, true, 0, -0, 'a', 100] 6 0,1,2,3,4,5
+13 findIndex 2 -1
+[-0, true, 0, -0, 'a', 100, 'pushed'] 7 0,1,2,3,4,5,6
+14 push 1 8
+[-0, true, 0, -0, 'a', 100, 'pushed', [0, -0]] 8 0,1,2,3,4,5,6,7
+15 lastIndexOf 6 -1
+[-0, true, 0, -0, 'a', 100, 'pushed', [0, -0]] 8 0,1,2,3,4,5,6,7
+16 findLastIndex 1 -1
+[-0] 1 0
+17 concat 0 [-0, 'b', 1]
+[-0] 1 0
+18 every 0 false
+[-0] 1 0
+19 findIndex 0 -1
+[-0] 1 0
+20 toReversed 0 [-0]
+[-0] 1 0
+21 filter 0 []
+[-0] 1 0
+22 splice 3 []
+[-0, 1.5, 3] 3 0,1,2
+23 every 0 false
+[-0, 1.5, 3] 3 0,1,2
+24 copyWithin 0 itself
+[-0, 1.5, 3] 3 0,1,2
+# ok
+==== sg-case 84ec5ff7b7951cb4
+0 push 2 3
+[2, 7, [2, 'b']] 3 0,1,2
+1 with 0 [2, 1, [2, 'b']]
+[2, 7, [2, 'b']] 3 0,1,2
+2 join 0 '2,7,2,b'
+[2, 7, [2, 'b']] 3 0,1,2
+3 findLastIndex 0 6
+['10', -, -1, 7, 3, 7, 'b'] 7 0,2,3,4,5,6
+4 concat 3 ['10', -, -1, 7, 3, 7, 'b', true, 7, -1, '10']
+['10', -, -1, 7, 3, 7, 'b'] 7 0,2,3,4,5,6
+5 findIndex 0 -1
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+6 splice 5 []
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+7 reduce 0 false
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+8 toReversed 0 [[[1], -, 1], -1, -1, [1.5, 0], 1.5, 'got']
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+9 every 0 true
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+10 toReversed 0 [[[1], -, 1], -1, -1, [1.5, 0], 1.5, 'got']
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+11 with 0 ['got', ['', 'b'], [1.5, 0], -1, -1, [[1], -, 1]]
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+12 join 0 'got,1.5,1.5,0,-1,-1,1,,1'
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+13 flat 0 ['got', 1.5, 1.5, 0, -1, -1, [1], 1]
+['got', 1.5, [1.5, 0], -1, -1, [[1], -, 1]] 6 0,1,2,3,4,5
+14 find 0 undefined
+{length: 0} 0 length
+15 toSpliced 0 ['b']
+{length: 0} 0 length
+16 find 0 undefined
+{length: 0} 0 length
+17 splice 0 []
+{0: ['10', 2], length: 1} 1 0,length
+18 reduce 0 ['10', 2]
+{0: ['10', 2], length: 1} 1 0,length
+19 toSpliced 0 [true, 'b', '10', undefined, 1]
+{0: true, 2: 1, length: 3} 3 0,2,length
+20 reduce 0 'start'
+{0: true, 2: 1, length: 3} 3 0,2,length
+21 map 0 [true, -, 1]
+{0: true, 2: 1, length: 3} 3 0,2,length
+22 flatMap 0 [false, false]
+{0: true, 2: 1, length: 3} 3 0,2,length
+23 copyWithin 0 itself
+{0: true, 2: 1, length: 3} 3 0,2,length
+24 toReversed 0 [1, undefined, true]
+{0: true, 2: 1, length: 3} 3 0,2,length
+# ok
+==== sg-case ec470592dabc617f
+0 splice 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+['a'] 1 0
+1 splice 0 TypeError: Cannot assign to read only property '0' of object '[object Array]'
+['a'] 1 0
+2 from 0 [['a', 0]]
+['a'] 1 0
+3 flatMap 0 [true]
+['a'] 1 0
+4 push 0 3
+['a', true, undefined] 3 0,1,2
+5 unshift 0 6
+[0, 10, 2, 14, 3, 8] 6 0,1,2,3,4,5
+6 reverse 0 itself
+['a'] 1 0
+7 at 0 undefined
+['a'] 1 0
+8 findLast 0 'a'
+['a'] 1 0
+9 forEach 0 undefined
+['a'] 1 0
+10 pop 0 'a'
+[] 0 
+11 toSorted 0 []
+[] 0 
+12 from 0 [false, false, false, false, false, false]
+[2, -, 2, 7, 3, -1] 6 0,2,3,4,5
+13 findLast 0 16
+[4, 1, 12, 5, 17, 10, 16] 7 0,1,2,3,4,5,6
+14 every 0 true
+[[NaN, NaN], 100, 0, 2, [NaN, null], [100, true], -] 7 0,1,2,3,4,5
+15 indexOf 0 -1
+[[NaN, NaN], 100, 0, 2, [NaN, null], [100, true], -] 7 0,1,2,3,4,5
+16 copyWithin 0 itself
+[1.5, -0, 3, 3] 4 0,1,2,3
+17 shift 0 1.5
+[-0, 3, 3] 3 0,1,2
+18 unshift 0 3
+[-0, 3, 3] 3 0,1,2
+19 splice 6 []
+[-0, ['a', 7], [['a'], -, 1], 3, 3] 5 0,1,2,3,4
+20 flat 2 [-0, ['a', 7], [['a'], -, 1], 3, 3]
+[-0, ['a', 7], [['a'], -, 1], 3, 3] 5 0,1,2,3,4
+21 fill 0 itself
+[-0, ['a', 7], [['a'], -, 1], -0, -0] 5 0,1,2,3,4
+22 sort 1 itself
+[-0, ['a', 7], [['a'], -, 1], -0, -0] 5 0,1,2,3,4
+23 reverse 0 itself
+[-0, -0, [['a'], -, 1], ['a', 7], -0] 5 0,1,2,3,4
+24 findIndex 0 0
+[-0, -0, [['a'], -, 1], ['a', 7], -0] 5 0,1,2,3,4
+# ok
+==== sg-case 8b406e0ee808b622
+0 concat 0 [-, -1, 1, 0]
+[-, -1] 2 1
+1 push 0 4
+[-, -1, null, 0] 4 1,2,3
+2 unshift 0 4
+[-, -1, null, 0] 4 1,2,3
+3 concat 0 [-, -, -, -, -0, 'b', 'a', 'a']
+[-, -, -, -, -0] 5 4
+4 at 0 undefined
+[-, -, -, -, -0] 5 4
+5 copyWithin 0 itself
+[-, -, -, -0, -0] 5 3,4
+6 slice 6 []
+{length: 0} 0 length
+7 copyWithin 4 itself
+{length: 0} 0 length
+8 copyWithin 6 itself
+{length: 0} 0 length
+9 push 0 6
+{1: '', 2: [[null], -, 1], 3: 2, 4: '10', 5: -0, length: 6} 6 1,2,3,4,5,length
+10 reverse 0 TypeError: Cannot assign to read only property '5' of object '[object Array]'
+[true, -0, 3, -0, 100, true] 6 0,1,2,3,4,5
+11 splice 0 TypeError: Cannot assign to read only property '5' of object '[object Array]'
+[true, -0, 3, -0, 100, true, -, -, true] 9 0,1,2,3,4,5,8
+12 push 0 12
+[true, -0, 3, -0, 100, true, -, -, true, 100, 100, true] 12 0,1,2,3,4,5,8,9,10,11
+13 toSpliced 0 [true, 100]
+{length: 0} 0 length
+14 sort 0 itself
+{length: 0} 0 length
+15 flatMap 0 [true, false, false, true]
+{0: [2, 1.5], 1: [[undefined], -, 1], 3: null, 4: 7, length: 5} 5 0,1,3,4,length
+16 reduceRight 2 [[[['start', 7], null], [[undefined], -, 1]], [2, 1.5]]
+{0: [2, 1.5], 1: [[undefined], -, 1], 3: null, 4: 7, 5: 'pushed', length: 6} 6 0,1,3,4,5,length
+17 shift 6 [2, 1.5]
+{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5} 5 0,2,3,4,length
+18 toReversed 6 ['pushed', 7, null, undefined, [[undefined], -, 1]]
+{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5} 5 0,2,3,4,length
+19 indexOf 0 -1
+{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5} 5 0,2,3,4,length
+20 concat 3 [{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5}, -0, -0]
+{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5} 5 0,2,3,4,length
+21 with 0 RangeError: Invalid index : 5
+{0: [[undefined], -, 1], 2: null, 3: 7, 4: 'pushed', length: 5} 5 0,2,3,4,length
+22 indexOf 0 -1
+{0: true, 2: 3, 3: '', 4: true, 5: 7, length: 6} 6 0,2,3,4,5,length
+23 findLastIndex 0 4
+{0: true, 2: 3, 3: '', 4: true, 5: 7, length: 6} 6 0,2,3,4,5,length
+24 toReversed 0 [7, true, '', 3, undefined, true]
+{0: true, 2: 3, 3: '', 4: true, 5: 7, length: 6} 6 0,2,3,4,5,length
+# ok
+==== sg-case a13b969f84ee859d
+0 reverse 0 itself
+[7, 7, '10'] 3 0,1,2
+1 toSorted 0 [7, 7, '10']
+[7, 7, '10'] 3 0,1,2
+2 findIndex 0 -1
+[7, 7, '10'] 3 0,1,2
+3 flatMap 0 [1.5, 0]
+[1.5] 1 0
+4 some 5 false
+[1.5] 1 0
+5 reduce 0 1.5
+[1.5] 1 0
+6 push 0 2
+[1.5, NaN] 2 0,1
+7 pop 5 NaN
+[1.5] 1 0
+8 splice 0 []
+[1.5] 1 0
+9 toReversed 0 [1.5]
+[1.5] 1 0
+10 findIndex 0 0
+[1.5] 1 0
+11 find 0 1.5
+[1.5] 1 0
+12 reduce 0 1.5
+[1.5] 1 0
+13 map 0 [1.5]
+[1.5] 1 0
+14 splice 0 []
+[1.5] 1 0
+15 reduceRight 0 'start'
+[-, [[1], -, 1]] 2 1
+16 forEach 3 undefined
+[-, [[1], -, 1]] 2 1
+17 sort 0 itself
+[[[1], -, 1], -] 2 0
+18 copyWithin 0 itself
+[[[1], -, 1], -] 2 0
+19 some 0 true
+[[[1], -, 1], -] 2 0
+20 concat 3 [[[1], -, 1], -, -0]
+[[[1], -, 1], -] 2 0
+21 pop 0 undefined
+[[[1], -, 1]] 1 0
+22 toReversed 6 [[[1], -, 1]]
+[[[1], -, 1]] 1 0
+23 with 0 RangeError: Invalid index : 2
+[[[1], -, 1]] 1 0
+24 forEach 0 undefined
+[[[1], -, 1]] 1 0
+# ok
+==== sg-case eee692b5ad9f5730
+0 slice 0 [2, '10', 7]
+[2, '10', 7, -] 4 0,1,2
+1 push 2 5
+[2, '10', 7, -, [[NaN], -, 1]] 5 0,1,2,4
+2 reverse 0 itself
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+3 toSorted 0 [[[NaN], -, 1], 2, 7, '10', undefined]
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+4 some 0 true
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+5 some 0 true
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+6 copyWithin 0 itself
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+7 includes 2 false
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+8 findLast 0 2
+[[[NaN], -, 1], -, 7, '10', 2] 5 0,2,3,4
+9 from 3 [false]
+[12] 1 0
+10 map 0 [true]
+[12] 1 0
+11 toSpliced 0 [[[-1], -, 1], 100]
+[] 0 
+12 findIndex 0 -1
+[] 0 
+13 reverse 0 itself
+[] 0 
+14 flat 5 []
+[] 0 
+15 find 2 undefined
+[-, -, -, 7] 4 3
+16 every 0 true
+[-, -, -, 7] 4 3
+17 indexOf 0 3
+[-, -, -, 7] 4 3
+18 every 3 false
+[-, -, -, 7] 4 3
+19 toSpliced 0 [3, '', 1, 1]
+[3, 1, 1] 3 0,1,2
+20 pop 2 1
+[3, 1] 2 0,1
+21 includes 0 false
+[NaN] 1 0
+22 fill 0 itself
+[[7, '10']] 1 0
+23 splice 0 [[7, '10']]
+[1.5] 1 0
+24 splice 0 []
+[1.5, [[NaN], -, 1]] 2 0,1
+# ok

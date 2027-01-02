@@ -43,7 +43,7 @@ pub struct FrameStageTotals {
     /// Inline SVG's pre-pass before the build.
     pub svg_ms: f64,
     /// #1825: the whole-page paint path's compare of the new build with the kept tree
-    /// (`declared_restyle_needs_layout`), after the build and before any layout.
+    /// (`script_restyle_needs_layout`), after the build and before any layout.
     pub paint_compare_ms: f64,
     /// `Engine::render`: the commit and the presenter's draw. Its
     /// breakdown follows (not more time).
@@ -246,4 +246,16 @@ pub fn host_call_rows_line(turn: u64) -> String {
         .map(|r| format!("{}/{}:{}:{:.3}", r.name, r.op, r.calls, r.ms))
         .collect();
     format!("Host calls turn={turn} rows={}", rows.join(","))
+}
+
+/// The thread's running cost of the bridge into host functions as one line, beside [`host_call_rows_line`]:
+/// `Host bridge turn=N calls=C lookup_ms=.. args_ms=.. result_ms=.. unsplit_ms=..`
+/// (`rustkit_js::host_bridge_totals`: the time between the engine's call and the function's entry, and after
+/// its return, which no row holds). Figures only: no names, no page content.
+pub fn host_bridge_line(turn: u64) -> String {
+    let b = rustkit_js::host_bridge_totals();
+    format!(
+        "Host bridge turn={turn} calls={} lookup_ms={:.3} args_ms={:.3} result_ms={:.3} unsplit_ms={:.3}",
+        b.calls, b.lookup_ms, b.args_ms, b.result_ms, b.unsplit_ms
+    )
 }

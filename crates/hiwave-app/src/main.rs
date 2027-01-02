@@ -7,7 +7,11 @@
 //! - HiWave WebView: Full window (browser UI frame + sidebar)
 //! - Content WebView: Right pane (excludes sidebar, below top bar)
 //! - Shelf WebView: Bottom (collapsible, aligned to content pane)
+//!
+//! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
+#![allow(unexpected_cfgs)]
 
+mod disk_writer;
 mod import;
 mod platform;
 
@@ -23,6 +27,7 @@ use tao::{
     window::{Icon, WindowBuilder},
 };
 use tracing::{error, info, trace, warn};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
 
 /// Default height of the chrome top bar area (workspace + tabs + toolbar)
@@ -38,12 +43,20 @@ const SIDEBAR_WIDTH: f64 = 220.0;
 /// slice, so the load keeps its pace and tao still takes events in between.
 #[cfg(target_os = "macos")]
 const LOAD_WAKE: std::time::Duration = std::time::Duration::from_millis(1);
+/// Coalesces off-thread `UserEvent::LiveTurn` wakes to at most one pending event per
+/// `Event::MainEventsCleared` drain.
+#[cfg(target_os = "macos")]
+static LIVE_WAKE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 mod ipc;
 mod state;
 mod webview;
 mod window_stall;
 
+#[cfg(target_os = "macos")]
+mod downloads;
+#[cfg(target_os = "macos")]
+mod page_close;
 #[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
@@ -73,20 +86,24 @@ mod content_webview_trait;
 #[cfg(target_os = "macos")]
 mod content_webview_enum;
 mod chrome_state;
+mod crash_reports;
 mod tab_shortcuts;
 #[cfg(target_os = "macos")]
 mod tab_views;
+mod tab_close_lifecycle;
 mod address_bar;
 use address_bar::claim_view;
 #[cfg(target_os = "macos")]
-use address_bar::{on_history_step, on_tab_page_update, page_update_events, show_document_url, uses_page};
+use address_bar::{on_step_event, on_tab_page_update, page_update_events, show_document_url, uses_page, HistoryStep};
+#[cfg(all(test, target_os = "macos"))]
+use address_bar::on_history_step;
 mod external_urls;
 
 use content_webview_trait::{ContentWebViewOps, Rect};
 #[cfg(target_os = "macos")]
 use content_webview_enum::ContentWebView as UnifiedContentWebView;
 
-use ipc::{IpcMessage, JS_BRIDGE};
+use ipc::{json_fault, IpcMessage, JS_BRIDGE};
 use state::AppState;
 
 /// The HTML content for the browser chrome
@@ -97,6 +114,8 @@ const SHELF_HTML: &str = include_str!("ui/shelf.html");
 const NEW_TAB_URL: &str = "hiwave://newtab";
 /// The about page (also the new tab page), its version badge filled in.
 mod about_version;
+#[cfg(target_os = "macos")]
+mod log_file;
 use about_version::{about_html, settings_html};
 const ABOUT_URL: &str = "hiwave://about";
 /// The HTML content for the settings window
@@ -104,6 +123,8 @@ const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 /// The HTML content for the analytics report page
 const REPORT_HTML: &str = include_str!("ui/report.html");
 const REPORT_URL: &str = "hiwave://report";
+/// The crash reports saved on this computer (CRASH-REPORTS).
+const CRASH_REPORT_URL: &str = "hiwave://crash-report";
 /// The document an `about:blank` navigation shows.
 const BLANK_HTML: &str = "<html><head></head><body></body></html>";
 pub(crate) const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
@@ -188,6 +209,23 @@ enum NavInitiator {
     /// The document in the tab: a link (clicked by the user or by script),
     /// a form submit, `location`, a meta refresh, a new-window request.
     Page,
+    /// Another app's link: the user's own load, as from the address bar, but it opens no browser page.
+    OtherApp,
+    /// The browser loads a page again: a tab or a workspace shown, a tab copied or taken from the shelf. A URL
+    /// not loaded before (a search from a menu) is the user's all the same.
+    Shown,
+}
+
+#[cfg(target_os = "macos")]
+impl NavInitiator {
+    /// Who the load's cookies are for.
+    fn load_by(self) -> rustkit_engine::LoadBy {
+        match self {
+            Self::Browser | Self::OtherApp => rustkit_engine::LoadBy::User,
+            Self::Page => rustkit_engine::LoadBy::Page,
+            Self::Shown => rustkit_engine::LoadBy::Again,
+        }
+    }
 }
 
 /// What [`navigate_content`] did with a navigation.
@@ -215,10 +253,14 @@ enum UserEvent {
     /// event, its navigation queued before the next, so each tab gets its own URL.
     OpenExternalUrls(std::collections::VecDeque<String>),
     ShowSelectedTab(u64),
+    /// Unload the content view to a blank surface when the last open tab closes.
+    ClearContent,
     PersistTabSelection(u64),
     GoBack,
     GoForward,
     Reload,
+    /// The chrome's page: the address bar does not have the keyboard, so the page takes it.
+    FocusPage(u64),
     Stop,
     NewTab,
     UpdateTitle(String),
@@ -237,6 +279,11 @@ enum UserEvent {
     SelectTab(tab_shortcuts::TabShortcut),
     SyncWorkspaces,
     SyncDownloads,
+    /// A page's file to save (`downloads.rs`), and what became of one.
+    #[cfg(target_os = "macos")]
+    SaveFile(rustkit_engine::PageDownload, Option<u64>),
+    #[cfg(target_os = "macos")]
+    Download { event: rustkit_engine::download::DownloadEvent, tab: Option<hiwave_core::types::TabId>, by_user: bool },
     SyncShieldStats,
     FindInPage {
         query: String,
@@ -290,6 +337,9 @@ enum UserEvent {
     // An inserted script's fetch finished. The event only wakes the loop;
     // MainEventsCleared runs the script on the live turn.
     LiveTurn,
+    /// The app was hidden or shown again (Cmd+H, "Hide Others", "Show All"): the main window's
+    /// pages hear whether they show. A show from another app's menu moves no focus.
+    AppHiddenOrShown,
     /// MULTI-VIEW-TABS: what a tab's page reported (its title, its committed
     /// URL), for that tab whether or not it is shown.
     TabPageUpdate {
@@ -661,6 +711,28 @@ fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, conte
     }
 }
 
+/// Call `changed` on the main thread whenever the app is hidden or shown again. The observers
+/// live as long as the app.
+#[cfg(target_os = "macos")]
+fn observe_app_hiding(changed: impl Fn() + 'static) {
+    use cocoa::base::{id, nil};
+    use cocoa::foundation::NSString;
+    use objc::{class, msg_send, sel, sel_impl};
+    let changed = std::rc::Rc::new(changed);
+    for name in ["NSApplicationDidHideNotification", "NSApplicationDidUnhideNotification"] {
+        let changed = changed.clone();
+        let block = block::ConcreteBlock::new(move |_note: id| changed()).copy();
+        // SAFETY: plain Foundation calls on the main thread; the centre copies the block and keeps
+        // it with the observer token, which is never removed. `name` is ours (alloc/init): the
+        // centre keeps its own copy, and ours is released when it drops.
+        unsafe {
+            let name = objc::rc::StrongPtr::new(NSString::alloc(nil).init_str(name));
+            let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _token: id = msg_send![center, addObserverForName: *name object: nil queue: nil usingBlock: &*block];
+        }
+    }
+}
+
 thread_local! {
     /// The page column's rect from the last `apply_layout`: a tab's view
     /// built or shown later is placed there (MULTI-VIEW-TABS).
@@ -755,17 +827,27 @@ fn pump_background_tab(
     inline: bool,
     now: std::time::Instant,
     views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
     proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
-    if inline {
+    let turned = if inline {
         if view.step_load() {
             return;
         }
-        if views.borrow_mut().background_turn_due(tab, now) {
+        let due = views.borrow_mut().background_turn_due(tab, now);
+        if due {
             view.process_events();
         }
+        due
     } else {
         view.process_events();
+        true
+    };
+    // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
+    if turned {
+        if let Some(script) = page_close::turn(view, Some(tab.0), state) {
+            let _ = proxy.send_event(UserEvent::EvaluateScript(script));
+        }
     }
     if let Some((url, _)) = view.take_script_navigation() {
         if url.starts_with("http://") || url.starts_with("https://") {
@@ -776,7 +858,7 @@ fn pump_background_tab(
                 initiator = %view.script_navigation_initiator(),
                 "Background tab navigation"
             );
-            let _ = view.wry_load_url(&url);
+            let _ = view.wry_load_url_by(&url, NavInitiator::Page);
         } else {
             info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
         }
@@ -812,7 +894,7 @@ fn reconcile_tab_views(
         return views.active_content();
     };
     let active = s.shell.get_active_tab().map(|tab| tab.id);
-    if let Some(tab) = active {
+    let closed = if let Some(tab) = active {
         if let tab_views::Activation::Shown { load } = views.activate(tab, make) {
             let content = views.active_content();
             if let Some(rect) = last_content_rect() {
@@ -821,8 +903,15 @@ fn reconcile_tab_views(
             chrome.keep_on_top();
             info!(?tab, load, live = views.live_count(), "Tab view shown");
         }
-    }
-    let closed = views.retain(|tab| s.shell.get_tab(tab).is_some());
+        views.retain(|id| s.shell.get_tab(id).is_some())
+    } else {
+        let emptied = views.active_tab().is_some();
+        let closed = views.clear_active(|id| s.shell.get_tab(id).is_some(), make);
+        if emptied {
+            chrome.keep_on_top();
+        }
+        closed
+    };
     drop(s);
     if !closed.is_empty() {
         info!(?closed, live = views.live_count(), "Tab views dropped");
@@ -841,7 +930,7 @@ fn chrome_html_with_bridge() -> String {
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
 
-/// What a tab switch to a page runs in the chrome: the address bar drops
+/// What a tab switch to a page, or the person's own navigation, runs in the chrome: the address bar drops
 /// what was typed and lets go of the focus, and shows the page's URL (the
 /// state this turn sent, `updateUrl`, which a focused, edited bar skips).
 const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
@@ -1146,6 +1235,7 @@ fn pump_rustkit_panel(
     handle: &mut dyn FnMut(&str),
     devtools: &mut devtools_panel::Devtools,
     inspector: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
     dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
@@ -1157,7 +1247,7 @@ fn pump_rustkit_panel(
     if let Some(id) = view.input_view() {
         for event in rustkit_viewhost::drain_input_view(id) {
             view.note_input(&event);
-            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, click_proxy);
+            dispatch_view_input(view, InputTarget::Panel, event.kind, devtools, inspector, chrome, click_proxy);
         }
     }
     for body in view.take_ipc_messages() {
@@ -1173,6 +1263,10 @@ fn pump_rustkit_panel(
         info!("RustKit panel IPC {}", panel_ipc_log_line(name, &body));
         handle(&body);
     }
+    // Settings saves its analytics export with `<a download>`.
+    for file in view.take_downloads() {
+        let _ = click_proxy.send_event(UserEvent::SaveFile(file, None));
+    }
     // A link or `location` in a panel would replace its own document.
     if let Some((url, _)) = view.take_script_navigation() {
         warn!(panel = name, url = %url_for_log(&url), "RustKit panel navigation not followed");
@@ -1186,9 +1280,10 @@ fn pump_rustkit_panel(
 /// A RustKit panel that closed gives the keyboard back to the page (CH3.A4).
 /// A WebKit panel: nothing, as before.
 #[cfg(target_os = "macos")]
-fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView) {
+fn panel_closed(panel: &LazyPanel, content: &UnifiedContentWebView, chrome: &impl ChromeUi) {
     if let (Some(PanelView::RustKit(_)), UnifiedContentWebView::RustKit(page)) = (panel.get(), content) {
         page.grab_keyboard();
+        address_bar::bar_lets_go(chrome);
     }
 }
 
@@ -1220,6 +1315,33 @@ impl<T: ChromeUi + ?Sized> ChromeUi for Arc<T> {
     fn flush_state(&self) {
         (**self).flush_state()
     }
+}
+
+fn apply_locked_layout(
+    window: &tao::window::Window,
+    chrome: &impl ChromeUi,
+    #[cfg(target_os = "macos")] content: &UnifiedContentWebView,
+    #[cfg(not(target_os = "macos"))] content: &WebView,
+    shelf: &LazyPanel,
+    inspector: &LazyPanel,
+    chrome_height: &std::sync::Mutex<f64>,
+    shelf_height: &std::sync::Mutex<f64>,
+    inspector_height: &std::sync::Mutex<f64>,
+    sidebar_width: &std::sync::Mutex<f64>,
+    right_sidebar_open: &std::sync::Mutex<bool>,
+) {
+    apply_layout(
+        window,
+        chrome,
+        content,
+        shelf,
+        inspector,
+        *chrome_height.lock().unwrap(),
+        *shelf_height.lock().unwrap(),
+        *inspector_height.lock().unwrap(),
+        *sidebar_width.lock().unwrap(),
+        *right_sidebar_open.lock().unwrap(),
+    );
 }
 
 fn apply_layout(
@@ -1319,6 +1441,17 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
         },
         // The command already made the tab (`handle_execute_command`).
         "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "tab_closed" => {
+            let mut events = vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces];
+            match result.get("next_tab").and_then(|v| v.as_u64()) {
+                Some(id) => events.push(UserEvent::ShowSelectedTab(id)),
+                None => events.push(UserEvent::ClearContent),
+            }
+            events
+        }
+        "workspace_created" => vec![UserEvent::SyncWorkspaces],
+        // The command already switched it, as for `IpcMessage::ToggleFocusMode`.
+        "toggle_focus_mode" => vec![UserEvent::ToggleFocusMode],
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
@@ -1331,9 +1464,25 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
     }
 }
 
+/// The load of a tab the chrome made for `url`: a menu's link, image or search in a new tab, whose URL is the
+/// page's choice, or one of the browser's own pages.
+fn created_tab_event(url: Option<String>) -> UserEvent {
+    match url {
+        Some(url) if is_internal_page_url(&url) => UserEvent::Navigate(url, NavInitiator::Browser),
+        Some(url) => UserEvent::Navigate(url, NavInitiator::Page),
+        None => UserEvent::NewTab,
+    }
+}
+
+/// The active tab, a copy of another, loads its page.
+fn active_tab_event(state: &Arc<Mutex<AppState>>) -> Option<UserEvent> {
+    let url = state.lock().ok()?.shell.get_active_tab().map(|tab| tab.url.to_string())?;
+    Some(UserEvent::Navigate(url, NavInitiator::Shown))
+}
+
 fn handle_chrome_ipc(
     body: &str,
-    chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    chrome_proxy: &impl tab_close_lifecycle::EventSender,
     chrome_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -1350,6 +1499,9 @@ fn handle_chrome_ipc(
             }
             IpcMessage::Reload => {
                 let _ = chrome_proxy.send_event(UserEvent::Reload);
+            }
+            IpcMessage::FocusPage { moves } => {
+                let _ = chrome_proxy.send_event(UserEvent::FocusPage(*moves));
             }
             IpcMessage::Stop => {
                 let _ = chrome_proxy.send_event(UserEvent::Stop);
@@ -1371,18 +1523,28 @@ fn handle_chrome_ipc(
                 info!("IPC response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                if let Some(u) = nav_url {
-                    let _ = chrome_proxy.send_event(UserEvent::Navigate(u, NavInitiator::Browser));
-                } else {
-                    let _ = chrome_proxy.send_event(UserEvent::NewTab);
+                let _ = chrome_proxy.send_event(created_tab_event(nav_url));
+            }
+            IpcMessage::DuplicateTab { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Duplicate tab response: {}", ipc_log_shape(body, &response));
+                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
+                if matches!(response, ipc::IpcResponse::Success { .. }) {
+                    if let Some(event) = active_tab_event(chrome_state) {
+                        let _ = chrome_proxy.send_event(event);
+                    }
                 }
             }
             IpcMessage::CloseTab { .. } => {
+                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Close tab response: {}", ipc_log_shape(body, &response));
                 if let ipc::IpcResponse::Success { data } = response {
                     if let Some(id) = data["next_tab"].as_u64() {
                         let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
+                    } else if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
+                        let _ = chrome_proxy.send_event(ev);
                     }
                 }
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
@@ -1434,40 +1596,10 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
             }
             IpcMessage::ActivateWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Activate workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                #[cfg(target_os = "macos")]
-                let per_tab = tab_views::view_per_tab_enabled();
-                #[cfg(not(target_os = "macos"))]
-                let per_tab = false;
-                if per_tab {
-                    // MULTI-VIEW-TABS: the workspace's tab is shown as a
-                    // selection, so a tab with a live view does not reload.
-                    let active = chrome_state.lock().ok().and_then(|mut s| {
-                        let id = s.shell.get_active_tab().map(|tab| tab.id)?;
-                        s.tab_to_show = Some(id);
-                        Some(id.0)
-                    });
-                    if let Some(id) = active {
-                        let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
-                    }
-                } else {
-                    let active_url = chrome_state
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.shell.get_active_tab().map(|tab| tab.url.to_string()));
-                    if let Some(url) = active_url {
-                        let _ = chrome_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Browser));
-                    }
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Activate workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::DeleteWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Delete workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Delete workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::RenameWorkspace { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1493,10 +1625,7 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncShelf(scope));
             }
             IpcMessage::AddToShelf { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Add to shelf response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Add to shelf response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncWorkspaces]);
             }
             IpcMessage::RestoreFromShelf { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1509,18 +1638,13 @@ fn handle_chrome_ipc(
                     if let Some(restored) = data.get("restored") {
                         if let Some(url) = restored.get("url").and_then(|v| v.as_str()) {
                             let _ = chrome_proxy
-                                .send_event(UserEvent::Navigate(url.to_string(), NavInitiator::Browser));
+                                .send_event(UserEvent::Navigate(url.to_string(), NavInitiator::Shown));
                         }
                     }
                 }
             }
             IpcMessage::MoveTabToWorkspace { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Move tab response: {}", ipc_log_shape(body, &response));
-                let _ =
-                    chrome_proxy.send_event(UserEvent::SyncShelf(ShelfScope::Workspace));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Move tab response", body, msg, &[UserEvent::SyncShelf(ShelfScope::Workspace), UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::LockPage { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1635,10 +1759,7 @@ fn handle_chrome_ipc(
                 info!("Remove from focus blocklist response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::BlockAndClose { .. } => {
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Block and close response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncBlocklist]);
             }
             IpcMessage::GetBlocklist => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1666,6 +1787,13 @@ fn handle_chrome_ipc(
                 info!("Clear downloads response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncDownloads);
             }
+            IpcMessage::DeleteCrashReports => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Delete crash reports response: {}", ipc_log_shape(body, &response));
+                if matches!(response, ipc::IpcResponse::Error { .. }) {
+                    let _ = chrome_proxy.send_event(UserEvent::EvaluateScript("hiwaveChrome.showCrashNotice('failed');".into()));
+                }
+            }
             IpcMessage::GetVisitHistory => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Get visit history response: {}", ipc_log_shape(body, &response));
@@ -1683,6 +1811,10 @@ fn handle_chrome_ipc(
             IpcMessage::ShowDownloadInFolder { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Show download response: {}", ipc_log_shape(body, &response));
+            }
+            IpcMessage::CancelDownload { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Cancel download response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::GetSidebarWidth => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1738,7 +1870,7 @@ fn handle_chrome_ipc(
             }
         },
         Err(e) => {
-            error!("Failed to parse IPC: {}", e);
+            error!("Failed to parse IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1748,7 +1880,7 @@ fn handle_chrome_ipc(
 /// feed it the same messages.
 fn handle_shelf_ipc(
     body: &str,
-    shelf_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    shelf_proxy: &impl tab_close_lifecycle::EventSender,
     shelf_state: &Arc<Mutex<AppState>>,
 ) {
 
@@ -1788,7 +1920,7 @@ fn handle_shelf_ipc(
             }
         }
         Err(e) => {
-            error!("Failed to parse Shelf IPC: {}", e);
+            error!("Failed to parse Shelf IPC: {}", json_fault(&e));
         }
     }
 }
@@ -1866,17 +1998,31 @@ fn handle_inspector_ipc(body: &str, inspector_proxy: &tao::event_loop::EventLoop
             }
         }
         Err(e) => {
-            error!("Failed to parse Inspector IPC: {}", e);
+            error!("Failed to parse Inspector IPC: {}", json_fault(&e));
         }
     }
+}
+
+/// The chrome asks for the shelf it shows, one workspace's or all: sent after what changes the shelf from outside.
+fn shelf_list_again() -> UserEvent {
+    UserEvent::EvaluateScript("requestShelf();".to_string())
 }
 
 /// The settings window's `window.ipc` messages. A function, not the
 /// handler closure, so the RustKit settings view (CH3.A4) can feed it the
 /// same messages.
-fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopProxy<UserEvent>) {
+fn handle_settings_ipc(
+    body: &str,
+    settings_proxy: &impl tab_close_lifecycle::EventSender,
+    settings_state: &Arc<Mutex<AppState>>,
+) {
     if let Ok(ipc_msg) = serde_json::from_str::<IpcMessage>(body) {
         match ipc_msg {
+            // "View Report", the one page Settings opens: a tab as from the sidebar, and Settings out of its way.
+            IpcMessage::CreateTab { url: Some(url) } if url == REPORT_URL => {
+                handle_chrome_ipc(body, settings_proxy, settings_state);
+                let _ = settings_proxy.send_event(UserEvent::CloseSettings);
+            }
             IpcMessage::CloseSettings => {
                 let _ = settings_proxy.send_event(UserEvent::CloseSettings);
             }
@@ -1906,12 +2052,14 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
             }
             IpcMessage::ClearBrowsingData { history, downloads, shelf, cookies } => {
                 let _ = settings_proxy.send_event(UserEvent::ClearBrowsingData { history, downloads, shelf, cookies });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::GetCellar => {
                 let _ = settings_proxy.send_event(UserEvent::GetCellar);
             }
             IpcMessage::RestoreFromCellar { id } => {
                 let _ = settings_proxy.send_event(UserEvent::RestoreFromCellar { id });
+                let _ = settings_proxy.send_event(shelf_list_again());
             }
             IpcMessage::ClearCellar => {
                 let _ = settings_proxy.send_event(UserEvent::ClearCellar);
@@ -1967,7 +2115,7 @@ fn handle_settings_ipc(body: &str, settings_proxy: &tao::event_loop::EventLoopPr
                 let _ = settings_proxy.send_event(UserEvent::ExportAnalyticsData { format });
             }
             _ => {
-                info!("Settings window received unhandled IPC: {:?}", ipc_msg);
+                info!(cmd = %ipc_cmd(body), len = body.len(), "Settings window: message not handled");
             }
         }
     }
@@ -2215,6 +2363,24 @@ fn on_navigate(
     navigate_content(url, initiator, state, content, chrome)
 }
 
+/// [`on_navigate`] for `UserEvent::Navigate`. Where the person sent the tab themselves (Return in the address bar, a
+/// bookmark), the page takes the keyboard, as in Chrome: what they type next is for it. Not on the start page, whose
+/// address bar has it.
+#[cfg(target_os = "macos")]
+fn on_navigate_event(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) {
+    let to_page = initiator == NavInitiator::Browser && !is_new_tab_url(&url);
+    if on_navigate(views, url, initiator, state, content, chrome) == NavOutcome::Followed && to_page {
+        address_bar::page_takes_keyboard(content, chrome);
+    }
+}
+
 /// WINDOW-OPEN, as the event loop handles a page's `open` request: the tab it makes, if any, and
 /// the form's POST that tab owns from here (`TabViews::note_open_request`).
 #[cfg(target_os = "macos")]
@@ -2225,6 +2391,13 @@ fn on_open_request(
     open: &rustkit_engine::OpenRequest,
 ) -> Option<hiwave_core::types::TabId> {
     let tab = open_page_tab(state, &open.url);
+    if let Some(tab) = tab {
+        rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+        // WINDOW-CLOSE: its page may close it. Not a tab from another app's link (`open_external_url`).
+        if let Ok(mut s) = state.lock() {
+            s.opened_by_page.insert(tab);
+        }
+    }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
 }
@@ -2245,6 +2418,9 @@ fn on_navigate_tab(
         info!(url = %crate::page_url_for_log(&url), "New tab not shown: it loads when selected");
         return None;
     }
+    // The person's: a page opens a tab only on a click ([`rustkit_engine::Engine::take_open_requests`]),
+    // and a link from another app is theirs too.
+    content.load_asked_by(&url, rustkit_engine::AskedBy::User);
     Some(on_navigate(views, url, initiator, state, content, chrome))
 }
 
@@ -2337,7 +2513,7 @@ pub(crate) fn show_selected_tab_view(
         info!("Activated tab: TabId({id}) (live)");
     } else {
         info!("Activated tab: TabId({id}) (loading {})", crate::page_url_for_log(&url));
-        if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        if navigate_content(url, NavInitiator::Shown, state, content, chrome) != NavOutcome::Followed {
             return;
         }
     }
@@ -2345,16 +2521,21 @@ pub(crate) fn show_selected_tab_view(
         let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
         chrome.take_keyboard();
     } else {
-        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
-        content.take_keyboard();
+        address_bar::page_takes_keyboard(content, chrome);
     }
 }
 
-/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
-/// (Chrome: a session area ends with its tab).
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` and its history
+/// go with it (Chrome: a session area ends with its tab).
 pub(crate) fn tab_storage_closed(tab: u64) {
     #[cfg(target_os = "macos")]
-    rustkit_engine::close_storage_tab(tab);
+    {
+        rustkit_engine::close_storage_tab(tab);
+        // A view of its own ends with its history.
+        if !tab_views::view_per_tab_enabled() {
+            webview_rustkit::tab_closed(tab);
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = tab;
 }
@@ -2483,6 +2664,7 @@ fn dispatch_view_input(
     kind: rustkit_viewhost::InputKind,
     devtools: &mut devtools_panel::Devtools,
     inspector_for_events: &dyn ChromeUi,
+    chrome: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
     // Any input to any view counts as activity for focus mode's idle clock.
@@ -2553,10 +2735,9 @@ fn dispatch_view_input(
             // the URL bar". Any click on the page takes the
             // keyboard, focused element or not: the page's own
             // shortcuts are keys with nothing focused.
-            view.grab_keyboard();
+            address_bar::click_takes_keyboard(view, target == InputTarget::Chrome, chrome);
             if let Some(tag) = outcome.focused {
-                info!(%tag, "Focused content element");
-                view.relayout();
+                info!(tag = tag_for_log(&tag), "Focused content element");
             }
             if let Some(url) = outcome.navigate.filter(|_| target == InputTarget::Page) {
                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
@@ -2636,7 +2817,6 @@ fn dispatch_view_input(
             };
             info!(?action, "Edit menu action");
             view.edit_command(command);
-            view.relayout();
         }
         rustkit_viewhost::InputKind::Key(key) => {
             // Cmd chords are menu shortcuts, except the editing
@@ -2672,16 +2852,20 @@ fn dispatch_view_input(
                 }
                 return;
             }
+            if let Some(code) = key.dead {
+                view.handle_dead_key(code, key.up, (key.ctrl, key.shift, key.alt));
+                return;
+            }
             let (vk, text) = mac_key_to_vk(&key);
             if vk == 0 && text.is_empty() {
-                return;
+                return; // no text and not dead: a volume or Japanese key, a combination the layout leaves empty
             }
             if key.up {
                 view.handle_key_up(vk, text, key.ctrl, key.shift, key.alt);
                 return;
             }
             if vk == 0x0D && target == InputTarget::Page {
-                if let Some(url) = view.form_submit_url() {
+                if let Some(url) = view.form_submit_url((key.ctrl, key.shift, key.alt, key.cmd)) {
                     info!(url = %crate::page_url_for_log(&url), "Form submitted");
                     let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                     return;
@@ -2689,7 +2873,8 @@ fn dispatch_view_input(
             }
             let focused = view.has_focused_element();
             if view.handle_text_key(vk, text, key.ctrl || key.cmd, key.shift, key.alt) {
-                view.relayout();
+                // `Engine::handle_text_key` already flushes DOM writes or runs one internal
+                // relayout for value/selection edits; no redundant second relayout here.
             } else if !focused && target == InputTarget::Page {
                 // Nothing focused and the page did not take
                 // the key: the keys that scroll, as in the
@@ -2732,6 +2917,41 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// The same for a key that reaches the window's loop while something on the page is focused.
+#[cfg(target_os = "macos")]
+fn window_key_to_vk(key: &tao::keyboard::Key) -> (u32, String) {
+    use tao::keyboard::Key;
+    let vk = match key {
+        Key::ArrowLeft => 0x25,
+        Key::ArrowRight => 0x27,
+        // A focused `<select>` opens, moves and closes its drop-down with these (CH2.E6).
+        Key::ArrowUp => 0x26,
+        Key::ArrowDown => 0x28,
+        Key::PageUp => 0x21,
+        Key::PageDown => 0x22,
+        Key::Escape => 0x1B,
+        Key::Home => 0x24,
+        Key::End => 0x23,
+        Key::Backspace => 0x08,
+        Key::Delete => 0x2E,
+        Key::Enter => 0x0D,
+        Key::Character(c) => return (0, c.to_string()),
+        Key::Space => return (0, " ".to_string()),
+        _ => 0,
+    };
+    (vk, String::new())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn the_space_bar_is_text_for_a_focused_field() {
+    use tao::keyboard::Key;
+    assert_eq!(window_key_to_vk(&Key::Space), (0, " ".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Character("a")), (0, "a".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Enter), (0x0D, String::new()));
+    assert_eq!(window_key_to_vk(&Key::Shift), (0, String::new()), "no text and no key of the edit model");
+}
+
 /// How long a test waits for something that must happen, before it says that it never did. Generous: it
 /// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
 #[cfg(all(test, target_os = "macos"))]
@@ -2765,6 +2985,9 @@ mod page_visibility_tests {
 mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod downloads_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod clear_cookies_tests;
 
 #[cfg(all(test, target_os = "macos"))]
@@ -2774,6 +2997,9 @@ mod close_tab_tests;
 mod startup_restore_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod tab_views_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod page_ids_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod report_page_tests;
@@ -3003,13 +3229,18 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
     if !allowed {
         return None;
     }
-    match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
+    let before = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id));
+    let tab = match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
         ipc::IpcResponse::Success { data } => data["tab_id"]
             .as_str()
             .and_then(|id| id.parse().ok())
             .map(hiwave_core::types::TabId),
         _ => None,
+    }?;
+    if let (Some(before), Ok(mut s)) = (before, state.lock()) {
+        s.opened_from.insert(tab, before);
     }
+    Some(tab)
 }
 
 /// OPEN-URL: a link from another app as a new, active tab, the way `open_page_tab` opens a page's
@@ -3055,7 +3286,7 @@ fn navigate_content(
     content: &impl ContentWebViewOps,
     chrome: &impl ChromeUi,
 ) -> NavOutcome {
-    if initiator == NavInitiator::Page && is_internal_page_url(&url) {
+    if matches!(initiator, NavInitiator::Page | NavInitiator::OtherApp) && is_internal_page_url(&url) {
         // As Chrome with `chrome://` from a web page: the page stays, and
         // its console says so.
         info!(url = %crate::page_url_for_log(&url), "Not following a page's navigation to a browser page");
@@ -3101,6 +3332,11 @@ fn navigate_content(
         set_active_tab_url(state, REPORT_URL);
         load_report_page(content);
         chrome_url(chrome, REPORT_URL);
+    } else if url == CRASH_REPORT_URL {
+        set_active_tab_url(state, CRASH_REPORT_URL);
+        let dir = state.lock().map(|s| crash_reports::dir(&s.config.data_dir)).unwrap_or_default();
+        let _ = content.load_html(&crash_reports::page(&hiwave_crash::Reports::open(&dir)));
+        chrome_url(chrome, CRASH_REPORT_URL);
     } else if !url.starts_with("about:") && !url.starts_with("hiwave://") {
         // Skip about: URLs (about:blank, about:srcdoc, etc.)
         // Skip hiwave:// protocol URLs (handled above if recognized, otherwise ignore)
@@ -3118,7 +3354,11 @@ fn navigate_content(
         if claimed {
             set_active_tab_url(state, &full_url);
         }
-        let loaded = content.load_url(&full_url);
+        #[cfg(target_os = "macos")]
+        if initiator == NavInitiator::Browser {
+            content.load_asked_by(&full_url, rustkit_engine::AskedBy::User);
+        }
+        let loaded = content.load_url(&full_url, initiator);
         match &loaded {
             // At once: the page's thread may be busy with the page it leaves.
             Ok(()) => chrome_loading(chrome, true),
@@ -3191,6 +3431,11 @@ mod chrome_ipc_log_tests {
     }
 
     #[test]
+    fn a_custom_element_is_logged_without_its_name() {
+        assert_eq!(["input", "example-shop-editor", "div"].map(tag_for_log), ["input", "custom element", "div"]);
+    }
+
+    #[test]
     fn the_logged_command_name_is_a_short_snake_case_word_or_unknown() {
         let ok = ipc::IpcResponse::success(serde_json::json!(1));
         for body in [
@@ -3231,6 +3476,39 @@ mod chrome_ipc_log_tests {
             }
         }
         assert!(whole_response_logs.is_empty(), "a command's response is logged whole: {whole_response_logs:?}");
+
+        // A message is not logged whole either, nor serde's own words about one it cannot read:
+        // they quote the value.
+        let mut message_logs: Vec<&str> = Vec::new();
+        for mac in ["info!(", "warn!(", "debug!(", "trace!(", "error!("] {
+            for (at, _) in production.match_indices(mac) {
+                let call = production[at..].split(");").next().unwrap_or("");
+                if call.contains("ipc_msg") || (call.contains("Failed to parse") && !call.contains("json_fault(")) {
+                    message_logs.push(call.lines().next().unwrap_or("").trim());
+                }
+            }
+        }
+        assert!(message_logs.is_empty(), "a message's text is logged: {message_logs:?}");
+        assert!(!production.contains("(%tag,"), "an element's tag is logged without tag_for_log");
+
+        // The vault and the ad blocker log no site and no user name, unless `RUST_LOG` asks for debug lines.
+        let mut site_logs: Vec<String> = Vec::new();
+        for (file, text) in [
+            ("hiwave-vault", include_str!("../../hiwave-vault/src/lib.rs")),
+            ("hiwave-shield", include_str!("../../hiwave-shield/src/lib.rs")),
+        ] {
+            for mac in ["info!(", "warn!(", "error!("] {
+                for (at, _) in text.match_indices(mac) {
+                    let call = text[at..].split(");").next().unwrap_or("");
+                    // What stands outside the quotes.
+                    let args: String = call.split('"').step_by(2).collect();
+                    if ["domain", "url", "host", "username", "password"].iter().any(|w| args.contains(w) || call.contains(&format!("{{{w}"))) {
+                        site_logs.push(format!("{file}: {}", call.lines().next().unwrap_or("").trim()));
+                    }
+                }
+            }
+        }
+        assert!(site_logs.is_empty(), "a log line names a site: {site_logs:?}");
 
         // No statement in the app's own code posts credentials into a page: not in main.rs and not
         // in ipc/autofill.rs (where the delivery now lives), and across wrapped lines. The chrome's
@@ -3369,6 +3647,39 @@ mod rust_log_tests {
         assert_eq!(rust_log_filter(Some("warn")).max_level_hint(), Some(LevelFilter::WARN));
         assert_eq!(rust_log_filter(Some("info,rustkit_engine=debug")).max_level_hint(), Some(LevelFilter::DEBUG));
     }
+
+    #[test]
+    fn the_log_file_is_scrubbed_unless_rust_log_really_asks() {
+        for (rust_log, scrubbed) in [
+            (None, true),
+            (Some(""), true),
+            (Some("  "), true),
+            (Some("===bad==="), true),
+            (Some("debug"), false),
+        ] {
+            assert_eq!(super::asked_filter(rust_log).is_none(), scrubbed, "{rust_log:?}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_log_file_never_lists_requests() {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        for rust_log in [None, Some("trace"), Some("off,rustkit_http::answers=debug"), Some("off,rustkit_http::answers[{message}]=debug")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("log");
+            let file = std::sync::Mutex::new(std::fs::File::create(&path).unwrap());
+            let file = file.with_filter(crate::log_file::may_go_to_the_file);
+            let subscriber = tracing_subscriber::fmt().with_env_filter(super::rust_log_filter(rust_log)).with_writer(file).finish();
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::error!(target: "rustkit_http::answers", "200 GET www.example.com/a");
+                tracing::error!(target: "rustkit_http", "something else");
+            });
+            let log = std::fs::read_to_string(&path).unwrap();
+            assert!(!log.contains("example.com"), "{rust_log:?}: {log}");
+            assert_eq!(log.contains("something else"), !rust_log.is_some_and(|r| r.starts_with("off")), "{rust_log:?}");
+        }
+    }
 }
 
 /// The settings page's `save_settings` payload applied to `state` and written
@@ -3479,10 +3790,37 @@ mod settings_save_tests {
 /// Unset, blank, and unparseable values stay at info, which is what the
 /// app logged before `RUST_LOG` was read.
 fn rust_log_filter(rust_log: Option<&str>) -> EnvFilter {
-    match rust_log.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => EnvFilter::try_new(value).unwrap_or_else(|_| EnvFilter::new("info")),
-        None => EnvFilter::new("info"),
+    asked_filter(rust_log).unwrap_or_else(|| EnvFilter::new("info"))
+}
+
+/// What `RUST_LOG` asks for; `None` if it is unset, blank or not a directive.
+fn asked_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
+    let value = rust_log.map(str::trim).filter(|value| !value.is_empty())?;
+    EnvFilter::try_new(value).ok()
+}
+
+/// An element's tag for a log line: a custom element's name (it has a hyphen) is the site's own.
+fn tag_for_log(tag: &str) -> &str {
+    if tag.contains('-') { "custom element" } else { tag }
+}
+
+/// Sets up logging, with log compatibility. `RUST_LOG` selects the level when it is set; otherwise
+/// info. The log goes to stdout, or to a file when stdout goes nowhere (log_file.rs).
+fn init_logging() {
+    tracing_log::LogTracer::init().expect("Failed to set log tracer");
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let subscriber = FmtSubscriber::builder().with_env_filter(rust_log_filter(rust_log.as_deref()));
+    // The file's lines are scrubbed unless `RUST_LOG` really asks for something.
+    #[cfg(target_os = "macos")]
+    if let Some(file) = log_file::open_if_unseen(asked_filter(rust_log.as_deref()).is_none()) {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        file.record_panics();
+        let writer = (move || file.clone()).with_filter(log_file::may_go_to_the_file);
+        let subscriber = subscriber.with_ansi(false).with_writer(writer).finish().with(hiwave_crash::LogTail);
+        tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+        return;
     }
+    tracing::subscriber::set_global_default(subscriber.finish().with(hiwave_crash::LogTail)).expect("Failed to set subscriber");
 }
 
 /// Stack size of the calling thread, as the OS reports it. Logged at startup
@@ -3526,15 +3864,12 @@ fn main() {
     // native-recursion budget (the 1 MiB fallback would throw on pages Chrome renders).
     #[cfg(target_os = "macos")]
     rustkit_engine::set_thread_native_stack_budget(Some(main_thread_stack_size() / 2));
-    // Initialize logging with log compatibility. `RUST_LOG` selects the
-    // level when it is set; otherwise info, as before.
-    tracing_log::LogTracer::init().expect("Failed to set log tracer");
-    let subscriber = FmtSubscriber::builder()
-        .with_env_filter(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
+    init_logging();
+
+    let crash_reports = crash_reports::start();
 
     info!("Starting HiWave...");
+    info!("Build: {}", about_version::label(env!("CARGO_PKG_VERSION"), about_version::build_commit()));
     #[cfg(target_os = "macos")]
     info!(
         "Main thread stack: {} MiB",
@@ -3551,6 +3886,12 @@ fn main() {
     );
     #[cfg(target_os = "macos")]
     info!("Chrome: RustKit");
+    // Before the first page: sockets, connections and files share this limit, 256 for an app.
+    #[cfg(target_os = "macos")]
+    match rustkit_net::raise_open_file_limit() {
+        Ok(limit) => info!("Open files: at most {limit}"),
+        Err(e) => warn!(error = %e, "The open-file limit stays as it was"),
+    }
 
     // Initialize application state
     let state = match AppState::with_defaults() {
@@ -3562,6 +3903,9 @@ fn main() {
     };
 
     info!("Application state initialized");
+    // Offload atomic `file.sync_all()` saves for workspace state and visit history off the
+    // AppKit main thread (flushed synchronously on clean exit).
+    state::enable_async_persistence();
 
     // Attach persistent cookies to the shared content jar before any content
     // view is built (PROFILE-PERSISTENCE phase 1, #1844).
@@ -3628,6 +3972,16 @@ fn main() {
         .expect("Failed to create window");
 
     let main_window_id = window.id();
+    // Cmd+H and "Show All": the main window's pages hear when the app is hidden or shown again.
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = Mutex::new(proxy.clone());
+        observe_app_hiding(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::AppHiddenOrShown);
+            }
+        });
+    }
 
     // Initialize platform manager and menu
     let platform = get_platform_manager();
@@ -3731,11 +4085,14 @@ fn main() {
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
-        // does not poll for it.
+        // does not poll for it. Coalesce bursting wakes into a single
+        // `UserEvent::LiveTurn` per `MainEventsCleared` drain.
         let wake_proxy = Arc::new(Mutex::new(proxy.clone()));
         rustkit_engine::set_live_wake(Arc::new(move || {
-            if let Ok(proxy) = wake_proxy.lock() {
-                let _ = proxy.send_event(UserEvent::LiveTurn);
+            if !LIVE_WAKE_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                if let Ok(proxy) = wake_proxy.lock() {
+                    let _ = proxy.send_event(UserEvent::LiveTurn);
+                }
             }
         }));
         // A restored tab is queued below as `UserEvent::Navigate`. With the
@@ -3920,6 +4277,7 @@ fn main() {
     let inspector_webview = Arc::new(inspector_webview);
 
     let chrome_for_events = Arc::clone(&chrome_webview);
+    crash_reports::announce(&crash_reports, &chrome_for_events);
     #[cfg(not(target_os = "macos"))]
     let content_for_events = Arc::clone(&content_webview);
     // CH3.A3: the RustKit chrome goes over the page, so its popups can
@@ -3930,6 +4288,10 @@ fn main() {
         let (ChromeView::RustKit(ref chrome), UnifiedContentWebView::RustKit(ref page)) =
             (&**chrome_webview, &*content_webview);
         rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), page.host_view_raw());
+        // The first page has the keyboard from the start, before a person can have typed in the address bar.
+        if !is_new_tab_url(&initial_url) {
+            page.grab_keyboard();
+        }
         // CH3.A3c: a transparent surface, so its shadows, rounded corners
         // and the find modal's dimming layer reach the page; the region
         // below is then its hit region only.
@@ -4030,6 +4392,10 @@ fn main() {
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
+    // Coalesce burst WindowEvent::Resized notifications during live drag into
+    // one apply_layout() per MainEventsCleared turn on macOS.
+    #[cfg(target_os = "macos")]
+    let mut pending_main_resize = false;
     // The Inspector's native path for RustKit content: picking, the
     // selection and the console's place.
     #[cfg(target_os = "macos")]
@@ -4152,7 +4518,7 @@ fn main() {
                         // clears focus, which is what makes a later keystroke
                         // unambiguous about where it belongs.
                         if let Some(tag) = view.focus_at_point(content_x as f32, content_y as f32) {
-                            info!(%tag, "Focused content element");
+                            info!(tag = tag_for_log(&tag), "Focused content element");
                         }
                         // The content view already recorded this click when
                         // the page runs on its own thread. Asking here races
@@ -4191,49 +4557,21 @@ fn main() {
                         // wiring); mapping here keeps that model untouched.
                         if view.has_focused_element() {
                             let mods = modifiers.get();
-                            let (vk, text) = match &key_event.logical_key {
-                                Key::ArrowLeft => (0x25u32, String::new()),
-                                Key::ArrowRight => (0x27, String::new()),
-                                // A focused `<select>` opens, moves and
-                                // closes its drop-down with these (CH2.E6);
-                                // the native key path already maps them.
-                                Key::ArrowUp => (0x26, String::new()),
-                                Key::ArrowDown => (0x28, String::new()),
-                                Key::PageUp => (0x21, String::new()),
-                                Key::PageDown => (0x22, String::new()),
-                                Key::Escape => (0x1B, String::new()),
-                                Key::Home => (0x24, String::new()),
-                                Key::End => (0x23, String::new()),
-                                Key::Backspace => (0x08, String::new()),
-                                Key::Delete => (0x2E, String::new()),
-                                Key::Enter => {
-                                    // Enter in a form field submits it. Done
-                                    // before the edit model sees the key: the
-                                    // model reports Submit but cannot
-                                    // navigate, and swallowing Enter into a
-                                    // single-line field would do nothing
-                                    // visible at all.
-                                    if let Some(url) = view.form_submit_url() {
-                                        info!(url = %crate::page_url_for_log(&url), "Form submitted");
-                                        let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
-                                        return;
-                                    }
-                                    (0x0D, String::new())
+                            let held = (mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key());
+                            // Enter in a form field submits it. Done before the
+                            // edit model sees the key: the model reports Submit
+                            // but cannot navigate, and swallowing Enter into a
+                            // single-line field would do nothing visible at all.
+                            if key_event.logical_key == Key::Enter {
+                                if let Some(url) = view.form_submit_url(held) {
+                                    info!(url = %crate::page_url_for_log(&url), "Form submitted");
+                                    let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                    return;
                                 }
-                                Key::Character(c) => (0, c.to_string()),
-                                _ => (0, String::new()),
-                            };
+                            }
+                            let (vk, text) = window_key_to_vk(&key_event.logical_key);
                             if vk != 0 || !text.is_empty() {
-                                if view.handle_text_key(
-                                    vk,
-                                    &text,
-                                    mods.control_key() || mods.super_key(),
-                                    mods.shift_key(),
-                                    mods.alt_key(),
-                                ) {
-                                    // The edit lives in engine state, so
-                                    // nothing else would repaint it.
-                                    view.relayout();
+                                if view.handle_text_key_with(vk, &text, held) {
                                     return;
                                 }
                             }
@@ -4270,7 +4608,6 @@ fn main() {
                                     mods.alt_key(),
                                 )
                             {
-                                view.relayout();
                                 return;
                             }
                         }
@@ -4316,6 +4653,7 @@ fn main() {
                     // The frame log's last lines (a scroll right before closing); waits at
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
+                    state::flush_persistence_on_exit();
                     #[cfg(target_os = "macos")]
                     webview_rustkit::close_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
@@ -4369,27 +4707,32 @@ fn main() {
                 ..
             } => {
                 #[cfg(target_os = "macos")]
-                sync_page_visibility(&window, &chrome_for_events, &content_for_events);
-                let ch = *chrome_height_for_events.lock().unwrap();
-                let sh = *shelf_height_for_events.lock().unwrap();
-                let ih = *inspector_height_for_events.lock().unwrap();
-                let sw = *sidebar_width_for_events.lock().unwrap();
-                let right_sidebar_open = *right_sidebar_open_for_events.lock().unwrap();
-                apply_layout(
-                    &window,
-                    &chrome_for_events,
-                    &content_for_events,
-                    &shelf_for_events,
-                    &inspector_for_events,
-                    ch,
-                    sh,
-                    ih,
-                    sw,
-                    right_sidebar_open,
+                {
+                    pending_main_resize = true;
+                }
+                #[cfg(not(target_os = "macos"))]
+                apply_locked_layout(
+                    &window, &chrome_for_events, &content_for_events,
+                    &shelf_for_events, &inspector_for_events,
+                    &chrome_height_for_events, &shelf_height_for_events,
+                    &inspector_height_for_events, &sidebar_width_for_events,
+                    &right_sidebar_open_for_events,
                 );
             }
             #[cfg(target_os = "macos")]
             Event::MainEventsCleared => {
+                // Allow the next off-thread event after this drain begins to schedule a wake.
+                LIVE_WAKE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                if std::mem::take(&mut pending_main_resize) {
+                    sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                    apply_locked_layout(
+                        &window, &chrome_for_events, &content_for_events,
+                        &shelf_for_events, &inspector_for_events,
+                        &chrome_height_for_events, &shelf_height_for_events,
+                        &inspector_height_for_events, &sidebar_width_for_events,
+                        &right_sidebar_open_for_events,
+                    );
+                }
                 // CH3.A10: the chrome state this turn's events changed goes
                 // as one script, before the chrome's own turn.
                 chrome_for_events.flush_state();
@@ -4398,6 +4741,14 @@ fn main() {
                 let chrome_input = {
                     let ChromeView::RustKit(ref chrome) = **chrome_for_events;
                     chrome.process_events();
+                    if chrome.take_restarted() {
+                        // PAGE-RECOVERY: its page is new and knows nothing.
+                        chrome_for_events.send_all_again();
+                        let url = state_for_events.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.url.to_string()));
+                        if let Some(url) = url {
+                            chrome_url(&chrome_for_events, if url == NEW_TAB_URL { "" } else { &url });
+                        }
+                    }
                     // Its input (step 3b), through the page's dispatch. Taken
                     // whatever the page is doing: the address bar answers
                     // while a page loads, as the WebKit chrome did. The
@@ -4411,6 +4762,7 @@ fn main() {
                                 event.kind,
                                 &mut devtools,
                                 &inspector_for_events,
+                                &chrome_for_events,
                                 &click_proxy,
                             );
                         }
@@ -4460,6 +4812,7 @@ fn main() {
                         },
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4469,6 +4822,7 @@ fn main() {
                         &mut |body| handle_inspector_ipc(body, &chrome_ipc_proxy),
                         &mut devtools,
                         &*inspector_for_events,
+                        &chrome_for_events,
                         &click_proxy,
                         &dialog_wake,
                     )),
@@ -4476,9 +4830,10 @@ fn main() {
                         Ok(Some((_, settings))) => pump_rustkit_panel(
                             settings,
                             "settings",
-                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy),
+                            &mut |body| handle_settings_ipc(body, &chrome_ipc_proxy, &chrome_ipc_state),
                             &mut devtools,
                             &*inspector_for_events,
+                            &chrome_for_events,
                             &click_proxy,
                             &dialog_wake,
                         ),
@@ -4534,6 +4889,7 @@ fn main() {
                                         event.kind,
                                         &mut devtools,
                                         &*inspector_for_events,
+                                        &chrome_for_events,
                                         &click_proxy,
                                     );
                                 }
@@ -4548,6 +4904,7 @@ fn main() {
                                     event.kind,
                                     &mut devtools,
                                     &inspector_for_events,
+                                    &chrome_for_events,
                                     &click_proxy,
                                 );
                                 continue;
@@ -4575,12 +4932,15 @@ fn main() {
                             if uses_page(&event.kind) {
                                 show_document_url(&state_for_events, &*chrome_for_events, view.page_tab());
                             }
-                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &click_proxy);
+                            dispatch_view_input(view, InputTarget::Page, event.kind, &mut devtools, &inspector_for_events, &chrome_for_events, &click_proxy);
                         }
                         // Timers that came due, late fetches, and what the
                         // input above started; then sleep until the next timer.
                         let sleep = view.process_events();
                         live_wake.set(sleep.map(|d| std::time::Instant::now() + d));
+                        for file in view.take_downloads() {
+                            let _ = click_proxy.send_event(UserEvent::SaveFile(file, view.page_tab()));
+                        }
                         // A navigation the page started itself: `location.href
                         // = url`, a script's `link.click()` or `form.submit()`,
                         // a submit from a timer. Until 2026-10-06 these were
@@ -4607,6 +4967,10 @@ fn main() {
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
                                 let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, open.url, NavInitiator::Page));
                             }
+                        }
+                        // WINDOW-CLOSE: the page's window.close().
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &state_for_events) {
+                            let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {
                             if from_user {
@@ -4674,7 +5038,7 @@ fn main() {
                     let inline = !rustkit_engine::content_thread_enabled();
                     for (tab, content) in background {
                         let UnifiedContentWebView::RustKit(ref view) = *content;
-                        pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
+                        pump_background_tab(tab, view, inline, now, &tab_views, &state_for_events, &click_proxy);
                     }
                     if inline {
                         // An inline background page gets its turn at least
@@ -4696,7 +5060,7 @@ fn main() {
                                 info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::OtherApp));
                             }
                         }
                         if !urls.is_empty() {
@@ -4713,7 +5077,7 @@ fn main() {
                     }
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(target_os = "macos")]
-                        on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        on_navigate_event(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                         #[cfg(not(target_os = "macos"))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
@@ -4740,6 +5104,15 @@ fn main() {
                         #[cfg(not(target_os = "macos"))]
                         show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
+                    UserEvent::ClearContent => {
+                        #[cfg(target_os = "macos")]
+                        let shared = !tab_views.borrow().per_tab();
+                        #[cfg(not(target_os = "macos"))]
+                        let shared = true;
+                        if tab_close_lifecycle::clear_content_view(&state_for_events, shared.then_some(&*content_for_events), &*chrome_for_events) {
+                            window.set_title("HiWave");
+                        }
+                    }
                     UserEvent::TabPageUpdate { tab, url, title, settled } => {
                         #[cfg(target_os = "macos")]
                         on_tab_page_update(
@@ -4761,13 +5134,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoBack => {
-                        info!("Going back");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_back()) {
-                                info!("GoBack: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Back);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4775,13 +5145,10 @@ fn main() {
                         }
                     }
                     UserEvent::GoForward => {
-                        info!("Going forward");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_forward()) {
-                                info!("GoForward: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Forward);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
@@ -4789,19 +5156,20 @@ fn main() {
                         }
                     }
                     UserEvent::Reload => {
-                        info!("Reloading");
                         #[cfg(target_os = "macos")]
                         {
                             let UnifiedContentWebView::RustKit(ref v) = *content_for_events;
-                            if !on_history_step(&state_for_events, &*chrome_for_events, v, |v| v.nav_reload()) {
-                                info!("Reload: nowhere to go");
-                            }
+                            on_step_event(&state_for_events, &*chrome_for_events, v, HistoryStep::Reload);
                         }
                         #[cfg(not(target_os = "macos"))]
                         {
                             let _ = content_for_events.evaluate_script("location.reload();");
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::FocusPage(moves) => address_bar::on_focus_page(&*content_for_events, moves),
+                    #[cfg(not(target_os = "macos"))]
+                    UserEvent::FocusPage(_) => {}
                     UserEvent::Stop => {
                         info!("Stopping load");
                         #[cfg(target_os = "macos")]
@@ -4967,6 +5335,16 @@ fn main() {
                     UserEvent::SyncDownloads => {
                         sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
                     }
+                    #[cfg(target_os = "macos")]
+                    UserEvent::SaveFile(file, tab) => downloads::save(file, tab, &state_for_events, &click_proxy),
+                    #[cfg(target_os = "macos")]
+                    UserEvent::Download { event, tab, by_user } => {
+                        if let Some(url) = downloads::note(&state_for_events, event, tab) {
+                            content_for_events.load_asked_by(&url, rustkit_engine::AskedBy::Link { by_user });
+                            on_navigate(&tab_views, url, NavInitiator::Page, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        }
+                        sync_downloads_to_chrome(&state_for_events, &chrome_for_events);
+                    }
                     UserEvent::SyncShelf(scope) => {
                         sync_shelf_to_chrome(&state_for_events, &chrome_for_events, scope);
                     }
@@ -5071,6 +5449,7 @@ fn main() {
                         "#);
                         // The RustKit shelf takes the keyboard (CH3.A4).
                         shelf_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                     }
                     UserEvent::CollapseShelf => {
                         let ch = *chrome_height_for_events.lock().unwrap();
@@ -5095,7 +5474,7 @@ fn main() {
                         );
                         // The RustKit shelf gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&shelf_for_events, &content_for_events);
+                        panel_closed(&shelf_for_events, &content_for_events, &chrome_for_events);
                     }
                     UserEvent::SetSidebarOpen(open) => {
                         // Get current width or use default when opening
@@ -5406,7 +5785,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportBookmarks { browser, profile_path } => {
-                        info!("Importing bookmarks from {} at {}", browser, profile_path);
+                        info!("Importing bookmarks from {}", browser);
                         let browser_type = match browser.to_lowercase().as_str() {
                             "chrome" => import::Browser::Chrome,
                             "firefox" => import::Browser::Firefox,
@@ -5696,28 +6075,7 @@ fn main() {
                         }
                     }
                     UserEvent::ImportStateData { data, replace } => {
-                        let result_json = match serde_json::from_str::<crate::state::HiWaveExport>(&data) {
-                            Ok(import_data) => {
-                                let mut state = state_for_events.lock().unwrap();
-                                match state.import_data(&import_data, replace) {
-                                    Ok(result) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "success": result.success,
-                                        "workspaces_created": result.workspaces_created,
-                                        "tabs_created": result.tabs_created,
-                                        "errors": result.errors
-                                    }),
-                                    Err(e) => serde_json::json!({
-                                        "type": "import_data_result",
-                                        "error": e.to_string()
-                                    }),
-                                }
-                            }
-                            Err(e) => serde_json::json!({
-                                "type": "import_data_result",
-                                "error": format!("Invalid import format: {}", e)
-                            }),
-                        }.to_string();
+                        let result_json = tab_close_lifecycle::import_state_data(&state_for_events, &proxy, data, replace).to_string();
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6303,6 +6661,10 @@ fn main() {
                     UserEvent::LiveTurn => {
                         // MainEventsCleared follows and runs the live turn.
                     }
+                    UserEvent::AppHiddenOrShown => {
+                        #[cfg(target_os = "macos")]
+                        sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                    }
                     UserEvent::DecayTick => {
                         // Get decay settings and calculate decay levels for all tabs
                         let state = state_for_events.lock().unwrap();
@@ -6348,31 +6710,13 @@ fn main() {
                         if mode == "zen" {
                             if let Some(shelf_days) = auto_shelf_days {
                                 if shelf_days > 0 {
-                                    let mut state = state_for_events.lock().unwrap();
-                                    let expired = state.shell.expired_tabs(None, shelf_days);
-
-                                    for tab in expired {
-                                        // Add to shelf
-                                        let workspace_name = state.shell
-                                            .get_workspace(tab.workspace_id)
-                                            .map(|ws| ws.name.clone())
-                                            .unwrap_or_else(|| "Default".to_string());
-
-                                        let shelf_item = crate::state::ShelfItem {
-                                            id: format!("shelf-{}", crate::state::AppState::current_timestamp_secs()),
-                                            url: tab.url.to_string(),
-                                            title: tab.title.clone(),
-                                            workspace: workspace_name.clone(),
-                                            added_at: crate::state::AppState::current_timestamp_secs(),
-                                        };
-
-                                        state.shelves
-                                            .entry(workspace_name)
-                                            .or_default()
-                                            .push(shelf_item);
-
-                                        // Close the tab
-                                        let _ = state.close_tab(tab.id);
+                                    let (closed_any, ev) = tab_close_lifecycle::auto_shelf_expired_tabs(&state_for_events, shelf_days);
+                                    if closed_any {
+                                        let _ = click_proxy.send_event(UserEvent::SyncTabs);
+                                        let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
+                                        if let Some(ev) = ev {
+                                            let _ = click_proxy.send_event(ev);
+                                        }
                                     }
                                 }
                             }
@@ -6492,6 +6836,12 @@ fn main() {
                             let _ = proxy.send_event(UserEvent::SyncTabs);
                             return;
                         }
+                        #[cfg(target_os = "macos")]
+                        if is_active {
+                            let UnifiedContentWebView::RustKit(ref view) = *content_for_events;
+                            view.mute_media(new_muted);
+                        }
+                        #[cfg(not(target_os = "macos"))]
                         if is_active {
                             let script = if new_muted {
                                 "document.querySelectorAll('video, audio').forEach(el => el.muted = true);"
@@ -6568,6 +6918,7 @@ fn main() {
                         // shelf does: its console without a click first
                         // (#910 R1 nit 6).
                         inspector_for_events.take_keyboard();
+                        address_bar::bar_lets_go(&chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.open(view, &inspector_for_events)) {
                             return;
                         }
@@ -6612,7 +6963,7 @@ fn main() {
                         );
                         // The RustKit Inspector gives the keyboard back to the page (CH3.A4).
                         #[cfg(target_os = "macos")]
-                        panel_closed(&inspector_for_events, &content_for_events);
+                        panel_closed(&inspector_for_events, &content_for_events, &chrome_for_events);
                         if with_rustkit_content!(content_for_events, view => devtools.close(view, &inspector_for_events)) {
                             return;
                         }
@@ -6826,6 +7177,9 @@ fn main() {
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
                 rustkit_engine::flush_frame_log_on_exit();
+                // A file half arrived is not left behind.
+                #[cfg(target_os = "macos")]
+                rustkit_engine::download::stop_all();
                 #[cfg(target_os = "macos")]
                 webview_rustkit::close_profile_on_exit();
             }

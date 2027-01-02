@@ -24,7 +24,7 @@ fn line(width: f32) -> TextLine {
 fn wrapped_text(widths: &[f32]) -> LayoutBox {
     let mut run = LayoutBox::new(BoxType::Text("…".into()), ComputedStyle::new());
     let max_w = widths.iter().copied().fold(0.0_f32, f32::max);
-    run.text_lines = Some(widths.iter().copied().map(line).collect());
+    run.text_lines = Some(std::sync::Arc::new(widths.iter().copied().map(line).collect()));
     run.dimensions.content = Rect::new(0.0, 0.0, max_w, 20.0 * widths.len() as f32);
     run
 }
@@ -74,7 +74,7 @@ fn wrapped_text_path_names_a_single_run_under_nested_inlines() {
     // One line, or a mid-line split, is not this path.
     let mut single = inline_holding(wrapped_text(&[100.0]));
     assert_eq!(LayoutBox::wrapped_text_path(&single), None);
-    single.children[0].text_lines = Some(vec![line(50.0), line(40.0)]);
+    single.children[0].text_lines = Some(std::sync::Arc::new(vec![line(50.0), line(40.0)]));
     single.children[0].text_flow_first_offset = Some(12.0);
     assert_eq!(LayoutBox::wrapped_text_path(&single), None);
 

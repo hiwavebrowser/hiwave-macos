@@ -20,7 +20,7 @@ const PAGE: &str = "<html><body style='margin:0'>\
 
 fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server, tokio::runtime::Runtime) {
     // These tests count the CPU canvas raster's stages, so the GPU canvas stays
-    // off on this thread whatever HIWAVE_GPU_CANVAS says.
+    // off on this thread.
     rustkit_bindings::canvas::set_gpu_canvas(Some(false));
     let server = serve_routes(vec![("/", "text/html", page.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -188,7 +188,15 @@ fn host_calls_are_part_of_script_time_and_hold_the_canvas_raster() {
     }
     let d = frame_stage_totals().since(&before);
     let line = host_call_rows_line(5);
+    let bridge = host_bridge_line(5);
     set_frame_stage_timing(false);
+    // The bridge's line counts the same calls and splits their cost outside the functions.
+    let field = |name: &str| -> f64 {
+        let at = bridge.find(name).unwrap_or_else(|| panic!("{name}: {bridge}")) + name.len();
+        bridge[at..].split(' ').next().unwrap().parse().unwrap()
+    };
+    assert!(bridge.starts_with("Host bridge turn=5 calls="), "{bridge}");
+    assert!(field("calls=") >= 18.0 && field("lookup_ms=") > 0.0 && field("args_ms=") > 0.0, "{bridge}");
     // Each frame: clearRect, fillStyle, fillRect, beginPath, arc, stroke.
     assert!(d.renders >= 3 && d.host_calls >= 6 * 3, "{d:?}");
     assert!(d.host_ms <= d.script_ms, "{d:?}");

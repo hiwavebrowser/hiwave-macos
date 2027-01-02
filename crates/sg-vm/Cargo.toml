@@ -6,4 +6,14 @@ description = "sg engine: the interpreter, feedback and inline caches (SG3)"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
+[features]
+hold-stress = []
+
 [dependencies]
+sg-bigint = { path = "../sg-bigint" }
+sg-bytecode = { path = "../sg-bytecode" }
+sg-jit = { path = "../sg-jit" }
+# Only for `word_value.rs`: the object model's value as the interpreter's word.
+sg-value = { path = "../sg-value" }
+# The text of a number that is not a small whole one. The page engine uses the same version.
+ryu-js = "1.0.3"

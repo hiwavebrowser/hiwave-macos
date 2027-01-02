@@ -1,0 +1,62 @@
+==== sg-case e013d12dc7f9ae6d
+RangeError: Invalid count value: -1
+RangeError: Invalid count value: Infinity
+RangeError: Invalid count value: -Infinity
+RangeError: Invalid count value: -2
+RangeError: Invalid count value: [object Array]
+RangeError: Invalid count value: #<Object>
+RangeError: Invalid count value: [object T]
+RangeError: Invalid count value: [object T]
+RangeError: Invalid count value: [object T]
+RangeError: Invalid count value: #<Object>
+RangeError: Invalid count value: #<Array>
+RangeError: Invalid count value: -1                                                                                                                                                                                                        
+RangeError: Invalid count value: [object Number]
+RangeError: Invalid count value: [object String]
+RangeError: Invalid count value: Error: e
+# ok
+==== sg-case 525316309a527538
+RangeError: Invalid count value: 
+RangeError: Invalid count value: N: m
+RangeError: Invalid count value: [object Array]
+RangeError: Invalid count value: [object Array]
+RangeError: Invalid count value: [object Array]
+RangeError: Invalid count value: [object Array]
+# ok
+==== sg-case 5c5e231c1e6b20f5
+TypeError: number 5 is not a function
+TypeError: number 5 is not a function
+TypeError: '5' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "s" is not a function
+TypeError: string "s" is not a function
+TypeError: 's' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: boolean true is not a function
+TypeError: boolean true is not a function
+TypeError: 'true' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: symbol is not a function
+TypeError: symbol is not a function
+TypeError: 'Symbol(y)' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: '[object Array]' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: 'Error: e' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: '[object Object]' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq�<...>" is not a function
+TypeError: string "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq�<...>" is not a function
+TypeError: 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: string "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq<...>" is not a function
+TypeError: string "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq<...>" is not a function
+TypeError: 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: symbol is not a function
+TypeError: symbol is not a function
+TypeError: 'Symbol(qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq...<omitted>...qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq)' returned for property 'Symbol(Symbol.replace)' of object '#<Object>' is not a function
+TypeError: '1' returned for property 'Symbol(Symbol.replace)' of object '[object Array]' is not a function
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.replace)' of object 'Error: E' is not a function
+# ok

@@ -48,8 +48,8 @@ fn text(rt: &mut JsRuntime, script: &str) -> String {
 }
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 #[test]
@@ -115,7 +115,8 @@ fn a_kept_realm_and_a_held_object_survive_a_collection() {
     rt.evaluate_script("globalThis.made = Object.create({ tag: 'proto-of-dropped' });")
         .expect("script");
     rt.enter_realm(outer);
-    rt.expose_realm_global(RealmId::MAIN, "other", other)
+    let main = rt.main_realm();
+    rt.expose_realm_global(main, "other", other)
         .expect("expose");
     rt.evaluate_script("globalThis.held = other.made; delete globalThis.other;")
         .expect("script");
@@ -128,7 +129,7 @@ fn a_kept_realm_and_a_held_object_survive_a_collection() {
     );
     rt.enter_realm(kept);
     assert_eq!(text(&mut rt, "String(n)"), "7");
-    rt.enter_realm(RealmId::MAIN);
+    rt.enter_realm(main);
     assert_eq!(
         text(&mut rt, "held.tag + ':' + Object.getPrototypeOf(held).tag"),
         "proto-of-dropped:proto-of-dropped"

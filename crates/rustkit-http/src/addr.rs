@@ -26,6 +26,11 @@ pub enum AddressPolicy {
     /// link-local, unique-local, CGNAT, unspecified, multicast and
     /// documentation/benchmark ranges are refused.
     PublicOnly,
+    /// Loopback addresses on a specific port only (e.g. a local replay proxy).
+    LoopbackPort(u16),
+    /// Globally routable addresses, or one specific private origin `(ip, port)`
+    /// (with `ip == None` permitting loopback on `port` for `localhost`).
+    PublicOrOrigin { ip: Option<IpAddr>, port: u16 },
     /// A caller-supplied rule over the resolved socket address.
     Custom(Arc<dyn Fn(&SocketAddr) -> bool + Send + Sync>),
 }
@@ -35,6 +40,12 @@ impl std::fmt::Debug for AddressPolicy {
         match self {
             AddressPolicy::Any => f.write_str("Any"),
             AddressPolicy::PublicOnly => f.write_str("PublicOnly"),
+            AddressPolicy::LoopbackPort(port) => f.debug_tuple("LoopbackPort").field(port).finish(),
+            AddressPolicy::PublicOrOrigin { ip, port } => f
+                .debug_struct("PublicOrOrigin")
+                .field("ip", ip)
+                .field("port", port)
+                .finish(),
             AddressPolicy::Custom(_) => f.write_str("Custom(..)"),
         }
     }
@@ -46,6 +57,15 @@ impl AddressPolicy {
         match self {
             AddressPolicy::Any => true,
             AddressPolicy::PublicOnly => is_public_ip(addr.ip()),
+            AddressPolicy::LoopbackPort(port) => addr.ip().is_loopback() && addr.port() == *port,
+            AddressPolicy::PublicOrOrigin { ip, port } => {
+                is_public_ip(addr.ip())
+                    || (addr.port() == *port
+                        && match ip {
+                            Some(allowed) => addr.ip() == *allowed,
+                            None => addr.ip().is_loopback(),
+                        })
+            }
             AddressPolicy::Custom(rule) => rule(addr),
         }
     }
@@ -121,6 +141,8 @@ impl Resolve for SystemResolver {
     }
 }
 
+/// Its errors name no host: they are logged, and a one-word name does not look like one there.
+#[cfg(test)]
 pub(crate) async fn connect_vetted(
     resolver: &dyn Resolve,
     policy: &AddressPolicy,
@@ -131,7 +153,7 @@ pub(crate) async fn connect_vetted(
     // localhost is private by definition; refuse it by name so no lookup runs
     // and a resolver that answers something else cannot make it public.
     if matches!(policy, AddressPolicy::PublicOnly) && is_local_name(host) {
-        return Err(HttpError::AddressDenied(format!("{host} is a local name")));
+        return Err(HttpError::AddressDenied("a local name".into()));
     }
     let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         Ok(ip) => vec![SocketAddr::new(ip, port)],
@@ -147,15 +169,36 @@ pub(crate) async fn connect_vetted(
             .await
             .map_err(|e| HttpError::LookupFailed(e.to_string()))?,
     };
-    if addrs.is_empty() {
-        return Err(HttpError::LookupFailed(format!("{host}: no addresses")));
+    connect_addrs(policy, &addrs).await
+}
+
+/// Same as [`connect_vetted`], backed by the pool's TTL/singleflight [`crate::pool::DnsCache`].
+/// Every cached address is still vetted against `policy` before any socket is opened.
+pub(crate) async fn connect_vetted_cached(
+    dns: &crate::pool::DnsCache,
+    resolver: &dyn Resolve,
+    policy: &AddressPolicy,
+    host: &str,
+    port: u16,
+) -> Result<TcpStream, HttpError> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if matches!(policy, AddressPolicy::PublicOnly) && is_local_name(host) {
+        return Err(HttpError::AddressDenied("a local name".into()));
     }
-    for addr in &addrs {
+    let addrs = dns.resolve(resolver, host, port).await?;
+    connect_addrs(policy, &addrs).await
+}
+
+async fn connect_addrs(policy: &AddressPolicy, addrs: &[SocketAddr]) -> Result<TcpStream, HttpError> {
+    if addrs.is_empty() {
+        return Err(HttpError::LookupFailed("the name has no addresses".into()));
+    }
+    for addr in addrs {
         if !policy.permits(addr) {
-            return Err(HttpError::AddressDenied(format!("{host} resolves to {}", addr.ip())));
+            return Err(HttpError::AddressDenied(format!("the host is at {}", addr.ip())));
         }
     }
-    TcpStream::connect(&addrs[..])
+    TcpStream::connect(addrs)
         .await
         .map_err(|e| HttpError::ConnectionFailed(e.to_string()))
 }
@@ -301,6 +344,19 @@ mod tests {
         let r = connect_vetted(&stub, &AddressPolicy::PublicOnly, "mixed.test", port).await;
         assert!(matches!(r, Err(HttpError::AddressDenied(_))), "{r:?}");
         assert!(nobody_connected(&l).await);
+    }
+
+    #[tokio::test]
+    async fn an_error_names_no_host() {
+        let stub = Stub(HashMap::from([("intranet", vec![ip("10.0.0.7")])]));
+        for (host, policy) in [
+            ("intranet", AddressPolicy::PublicOnly),
+            ("nowhere", AddressPolicy::PublicOnly),
+            ("printer.localhost", AddressPolicy::PublicOnly),
+        ] {
+            let e = connect_vetted(&stub, &policy, host, 80).await.unwrap_err();
+            assert!(!e.to_string().contains(host) && !format!("{e:?}").contains(host), "{e:?}");
+        }
     }
 
     #[tokio::test]

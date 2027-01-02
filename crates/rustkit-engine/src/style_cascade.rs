@@ -56,7 +56,7 @@ impl layout_ctx::LayoutCtx {
             | rustkit_css::Length::Vmax(_)
             | rustkit_css::Length::Min(_)
             | rustkit_css::Length::Max(_)
-            | rustkit_css::Length::Clamp(_)
+            | rustkit_css::Length::Clamp(_) | rustkit_css::Length::Round(_)
             | rustkit_css::Length::Calc(_)) => {
                 let viewport = self.building_viewport();
                 match viewport {
@@ -111,57 +111,23 @@ impl layout_ctx::LayoutCtx {
         siblings_before: &[SiblingKey],
         sib: SiblingContext,
         parent_style: Option<&ComputedStyle>,
-    ) -> ComputedStyle {
+    ) -> rustkit_layout::LayoutStyle {
         #[cfg(test)]
         CASCADES.with(|c| c.set(c.get() + 1));
         work_counters::count(|c| c.elements_restyled += 1);
         let _ancestor_filter = AncestorFilterScope::install(ancestors);
         let _ua_control_border = UaControlBorderScope::enter(tag_name);
         let _border_style_declared = BorderStyleDeclaredScope::enter(tag_name);
-        let mut style = ComputedStyle::new();
+        let _css_wide = css_wide::CssWideScope::enter();
+        let initial_font = parent_style.map_or_else(
+            || rustkit_css::INITIAL_FONT_FAMILY.to_string(),
+            |p| p.font_family.clone(),
+        );
+        let mut style = ComputedStyle::new_with_font_family(initial_font);
         style.color = rustkit_css::Color::BLACK;
-        // CSS Display 3: the initial value of `display` is `inline`.
-        // `ComputedStyle`'s Rust default is `Block`, which made every
-        // unknown and custom element a block box (`shreddit-post-flair`
-        // filled the post width). The UA arms below set the elements HTML
-        // renders as blocks; everything else stays inline.
         style.display = rustkit_css::Display::Inline;
-
-        // CSS inheritance (CSS 2.1 §6.2): inherited properties default to the
-        // PARENT's computed value; UA defaults and author rules below
-        // override. Until now only TEXT nodes inherited — an element with no
-        // matching font-size rule silently reset to 16px, so
-        // `body { font-size: 14px }` never reached any descendant div/span
-        // (css-selectors: every unruled row +2px tall, sections drifting
-        // +29px by the page bottom). font-size seeds the parent's already-
-        // absolutized px; a relative author value (em/%) still resolves
-        // against the parent right after cascade in the build walk.
-        // line-height is NOT seeded here: it has its own inheritance pass.
-        //
-        // white-space / word-break / overflow-wrap / line-break /
-        // text-transform ARE seeded (css-text-3: all five inherit). Until
-        // n36 this comment said white-space was "handled separately" — it
-        // was not: only TEXT nodes copied it, from their own element, which
-        // had never received it. So `.title { white-space: nowrap }` reached
-        // the title's bare text but not `<span>` inside it: the span's text
-        // wrapped onto a second (clipped) line, and the run after the span
-        // painted on line one where the ellipsis belonged
-        // (parity-tests/repro/nowrap-span-probe.html: every span variant
-        // wrapped unless it restated nowrap itself).
-        //
-        // text-align IS seeded (it is a genuinely inherited CSS property).
-        // The old "double-shift" fear was a PRE-Slice-A artifact: back then
-        // both the leaf AND the parent shifted a centered run. IFC Slice A
-        // made the line-owning block the SOLE owner of horizontal alignment
-        // (apply_text_align_offset reads the block's own text_align; leaves
-        // never self-align). So `<div style="text-align:center"><h1>…</h1>`
-        // only centers if the h1 itself carries Center — a block child is
-        // never shifted by its parent's line alignment, so there is no
-        // double-shift. Without this, about's hero (logo/tagline/version) and
-        // any centered-container heading left-aligned.
         if let Some(parent) = parent_style {
             style.copy_font_size_from(parent);
-            style.font_family = parent.font_family.clone();
             style.font_weight = parent.font_weight;
             style.font_style = parent.font_style;
             style.font_stretch = parent.font_stretch;
@@ -186,6 +152,11 @@ impl layout_ctx::LayoutCtx {
             style.border_spacing = parent.border_spacing;
             style.border_collapse = parent.border_collapse;
             style.logical_flow = parent.logical_flow;
+            style.list_style_type = parent.list_style_type.clone();
+            style.list_style_inside = parent.list_style_inside;
+            style.list_style_image = parent.list_style_image.clone();
+            style.list_depth = parent.list_depth;
+            style.quotes = parent.quotes.clone();
         }
         // The UA sheet's `[dir=rtl] { direction: rtl }` and `[dir=ltr]`
         // (HTML §15.3.1), for the sides flow-relative properties map to.
@@ -358,16 +329,7 @@ impl layout_ctx::LayoutCtx {
                 // (CH2.B3: the painter used to put ButtonFace back under
                 // every alpha-0 button, so chrome.html's transparent
                 // expanders and lock buttons painted as white blocks).
-                let button_like = tag_name == "button"
-                    || (tag_name == "input"
-                        && attributes.get("type").is_some_and(|t| {
-                            matches!(t.to_ascii_lowercase().as_str(), "button" | "submit" | "reset")
-                        }));
-                style.background_color = if button_like {
-                    rustkit_css::Color::new(239, 239, 239, 1.0)
-                } else {
-                    rustkit_css::Color::WHITE
-                };
+                apply_ua_control_defaults(tag_name, attributes, &mut style);
                 if tag_name == "textarea" {
                     style.font_family = "monospace".to_string();
                 }
@@ -413,7 +375,7 @@ impl layout_ctx::LayoutCtx {
             // Code and preformatted
             "pre" => {
                 style.display = rustkit_css::Display::Block;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
                 style.margin_top = rustkit_css::Length::Em(1.0); // 1em
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 // HTML §15.3.9 UA sheet: `pre { white-space: pre }`. This
@@ -425,14 +387,14 @@ impl layout_ctx::LayoutCtx {
             }
             "listing" | "xmp" | "plaintext" => {
                 style.display = rustkit_css::Display::Block;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
                 style.margin_top = rustkit_css::Length::Em(1.0);
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 style.white_space = rustkit_css::WhiteSpace::Pre;
             }
             "code" | "kbd" | "samp" | "tt" => {
                 style.display = rustkit_css::Display::Inline;
-                style.font_family = "monospace".to_string();
+                style.set_font_families("monospace");
             }
             // Lists
             "ul" | "ol" | "menu" | "dir" => {
@@ -440,10 +402,10 @@ impl layout_ctx::LayoutCtx {
                 style.margin_top = rustkit_css::Length::Em(1.0); // 1em
                 style.margin_bottom = rustkit_css::Length::Em(1.0);
                 style.padding_left = rustkit_css::Length::Px(40.0);
+                lists::enter_list(&mut style, parent_style, &lower_tag(tag_name));
             }
             "li" => {
-                // `list-item`: lays out as a block (no marker yet); the
-                // computed style reads `list-item`.
+                // `list-item`: a block with a marker (`lists.rs`).
                 style.display = rustkit_css::Display::Block;
                 style.display_modifier = rustkit_css::DisplayModifier::ListItem;
             }
@@ -479,6 +441,8 @@ impl layout_ctx::LayoutCtx {
                 // unset and `hr { border-style: solid }` took medium there
                 // (CH2.B18 R1: 1/3/3/3, height 4). Inset paints as solid here.
                 style.display = rustkit_css::Display::Block;
+                style.overflow_x = rustkit_css::Overflow::Hidden;
+                style.overflow_y = rustkit_css::Overflow::Hidden;
                 let one = rustkit_css::Length::Px(1.0);
                 let gray = rustkit_css::Color::new(128, 128, 128, 1.0);
                 style.border_top_width = one.clone();
@@ -596,36 +560,27 @@ impl layout_ctx::LayoutCtx {
             "colgroup" => {
                 style.display = rustkit_css::Display::TableColumnGroup;
             }
-            // Media
-            "img" => {
+            // Media (Chrome 148 UA sheet: `img, video, canvas { overflow: clip }`, `svg:not(:root) { overflow: hidden }`).
+            "img" | "canvas" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
-            // MEDIA-AVF M1.1 (Chrome 148's UA sheet): `video { object-fit: contain }`,
-            // and an `<audio>` without `controls` is not displayed.
             "video" => {
                 style.display = rustkit_css::Display::Inline;
-                style.object_fit = "contain".to_string();
+                style.object_fit = Cow::Borrowed("contain");
+                style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
             "audio" => {
-                style.display = if attributes.contains_key("controls") {
-                    rustkit_css::Display::Inline
-                } else {
-                    rustkit_css::Display::None
-                };
+                style.display = if attributes.contains_key("controls") { rustkit_css::Display::Inline } else { rustkit_css::Display::None };
             }
-            "canvas" => {
-                style.display = rustkit_css::Display::Inline;
-            }
-            // Chrome's UA sheet has no display rule for <svg>: an inline
-            // svg is an inline-level replaced element. The `_ => {}`
-            // fallback below leaves ComputedStyle's default (Block), which
-            // made every inline svg a block — and, being childless with no
-            // visible styling, a dropped one.
             "svg" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Hidden; style.overflow_y = rustkit_css::Overflow::Hidden;
             }
             "iframe" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Clip;
+                style.overflow_y = rustkit_css::Overflow::Clip;
                 // `iframe { border: 2px inset }` (Chrome 148: 2px inset,
                 // currentColor), with nested browsing contexts on only.
                 // The paint styles have no `inset` (rustkit-css
@@ -933,11 +888,25 @@ impl layout_ctx::LayoutCtx {
         // Every UA border width above comes with a UA border style
         // (hr inset, fieldset groove, dialog/popover solid).
         note_ua_border_sides(&style);
+        if rules_for(false).iter().chain(rules_for(true).iter()).any(|(rule, _, _)| rule.declares_revert)
+            || attributes.get("style").is_some_and(|s| css_wide::mentions_revert(s))
+        {
+            css_wide::CssWideScope::note_ua(&style);
+        }
 
-        // HTML presentational hints for tables (HTML §15.3.8): declarations
-        // that sit above the UA defaults and below every author rule.
-        let hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        // HTML presentational hints (tables HTML §15.3.8, replaced aspect-ratio §15.4.2):
+        // declarations that sit above the UA defaults and below every author rule.
+        let lower_t = lower_tag(tag_name);
+        let mut hints = table_presentational_hints(&lower_t, attributes);
+        replaced_aspect_ratio_hints(&lower_t, attributes, &mut hints);
+        if self.nested_contexts.get() {
+            hints.extend(frame_presentational_hints(&lower_t, attributes));
+        }
+        lists::list_hints(&lower_t, attributes, sib.type_index == 0, &mut hints);
         for (property, value) in &hints {
+            if lists::apply_hint(&mut style, parent_style, property, value) {
+                continue;
+            }
             self.apply_style_property(&mut style, property, value);
         }
 
@@ -974,12 +943,15 @@ impl layout_ctx::LayoutCtx {
                     // `<audio controls>`, `[popover]` (fixed and inset; `ua_hidden` alone matches
                     // a `[hidden]` look-alike) and `<dialog open>` (#2944: a skip link with no
                     // `href` shared an `href="#"` one's pointer).
-                    let ua_attrs: String = ["href", "controls", "popover", "open", FOCUS_VISIBLE_MARK]
-                        .iter()
-                        .map(|name| if attributes.contains_key(*name) { '1' } else { '0' })
-                        .collect();
-                    if ua_attrs.contains('1') {
-                        h.push(("ua-attributes", ua_attrs));
+                    let ua_flags = [
+                        attributes.contains_key("href"),
+                        attributes.contains_key("controls"),
+                        attributes.contains_key("popover"),
+                        attributes.contains_key("open"),
+                        attributes.contains_key(FOCUS_VISIBLE_MARK),
+                    ];
+                    if ua_flags.iter().any(|&present| present) {
+                        h.push(("ua-attributes", ua_flags.iter().map(|&p| if p { '1' } else { '0' }).collect()));
                     }
                     // `dir` sets `logical_flow` above: a `dir="rtl"` row must not take
                     // an identical ltr row's style (its children then mapped
@@ -994,7 +966,7 @@ impl layout_ctx::LayoutCtx {
             _ => StyleShared::Untracked,
         };
         let share = match share {
-            StyleShared::Hit(shared) => return *shared,
+            StyleShared::Hit(shared) => return shared,
             other => other,
         };
 
@@ -1052,7 +1024,7 @@ impl layout_ctx::LayoutCtx {
         // name one of them pays for the walk.
         let parent_flow = parent_style.map(|p| p.logical_flow).unwrap_or_default();
         let inline_flow = inline_decls.iter().any(|d| {
-            d.split_once(':').is_some_and(|(p, _)| is_flow_property(&p.trim().to_ascii_lowercase()))
+            d.split_once(':').is_some_and(|(p, _)| is_flow_property(&rustkit_css::canonical_property(p.trim())))
         });
         if inline_flow
             || rules_for(false).iter().chain(rules_for(true).iter()).any(|(rule, _, _)| rule.declares_flow)
@@ -1084,11 +1056,9 @@ impl layout_ctx::LayoutCtx {
                     continue;
                 }
                 for declaration in &inline_decls {
-                    if let Some((property, value)) = declaration.split_once(':') {
-                        let property = property.trim().to_ascii_lowercase();
-                        let (value, important) = split_important(value.trim());
+                    if let Some((property, value, important)) = inline_declaration(declaration) {
                         if important == important_pass && is_flow_property(&property) {
-                            let value = self.resolve_css_variables_or_invalid(value, css_vars);
+                            let value = self.resolve_css_variables_or_invalid(&value, css_vars);
                             seed_logical_flow(&mut style, parent_flow, &property, value.as_deref());
                         }
                     }
@@ -1214,7 +1184,8 @@ impl layout_ctx::LayoutCtx {
         zero_width_of_borderless_sides(&mut style);
 
         // Needs all three line-clamp properties, whatever their order.
-        style.apply_line_clamp_display();
+        style.apply_webkit_box_display();
+        compute_overflow_axes(&mut style);
 
         style.settle_animation_opacity(stylesheets);
 
@@ -1236,6 +1207,7 @@ impl layout_ctx::LayoutCtx {
         };
         style.custom_properties = vars;
 
+        let style = rustkit_layout::LayoutStyle::from(style);
         style_share_store(share, &style);
 
         if recording {
@@ -1280,14 +1252,13 @@ impl layout_ctx::LayoutCtx {
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
-            if let Some((property, value)) = declaration.split_once(':') {
-                let (value, important) = split_important(value.trim());
+            if let Some((property, value, important)) = inline_declaration(&declaration) {
                 if important != important_pass {
                     continue;
                 }
                 records.push(DeclarationRecord {
-                    property: property.trim().to_lowercase(),
-                    value: self.resolve_css_variables(value, css_vars),
+                    property: property.into_owned(),
+                    value: self.resolve_css_variables(&value, css_vars),
                     selector: "style=".to_string(),
                     // An inline declaration outranks any selector; CSS gives
                     // it a specificity above (1,0,0) rather than a tuple.
@@ -1300,6 +1271,15 @@ impl layout_ctx::LayoutCtx {
             }
         }
     }
+}
+
+/// One declaration of a `style` attribute: its property (an alias resolved, as the stylesheet parser
+/// does), its value and whether it is `!important`.
+fn inline_declaration(text: &str) -> Option<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>, bool)> {
+    let (name, value) = text.split_once(':')?;
+    let name = name.trim();
+    let (value, important) = split_important(value.trim());
+    Some((rustkit_css::canonical_property(name), rustkit_css::alias_value(name, value), important))
 }
 
 impl Engine {
@@ -1381,6 +1361,9 @@ impl layout_ctx::LayoutCtx {
             AUTHOR_IMPORTANT_BORDER.with(|c| *c.borrow_mut() = Some(BorderSnapshot::take(style)));
         } else {
             AUTHOR_BORDER.with(|c| *c.borrow_mut() = Some(BorderSnapshot::take(style)));
+            if css_wide::mentions_revert(style_attr) {
+                css_wide::CssWideScope::note_author(style);
+            }
         }
         let was_inline = INLINE_STYLE_PASS.with(|c| c.replace(true));
         let was_important = INLINE_IMPORTANT_PASS.with(|c| c.replace(important_pass));
@@ -1400,16 +1383,14 @@ impl layout_ctx::LayoutCtx {
         important_pass: bool,
     ) {
         for declaration in rustkit_css::split_declaration_list(style_attr) {
-            if let Some((property, value)) = declaration.split_once(':') {
-                let property = property.trim().to_lowercase();
-                let (value, important) = split_important(value.trim());
+            if let Some((property, value, important)) = inline_declaration(&declaration) {
                 if important != important_pass || property.starts_with("--") {
                     // `--*` are already in `css_vars` (the cascade's first pass).
                     continue;
                 }
                 // Resolve CSS variables in the value; an unresolvable `var()`
                 // makes the declaration `unset` (CSS Variables 1 §3).
-                let Some(resolved_value) = self.resolve_declaration(&property, value, css_vars)
+                let Some(resolved_value) = self.resolve_declaration(&property, &value, css_vars)
                 else {
                     self.apply_invalid_at_computed_value_time(style, parent_style, &property);
                     continue;
@@ -1419,9 +1400,8 @@ impl layout_ctx::LayoutCtx {
         }
     }
 
-    /// One cascaded declaration: `inherit` copies the parent's computed
-    /// value where `inherit_property` knows the property; everything else
-    /// goes through `apply_style_property`.
+    /// One cascaded declaration: a CSS-wide keyword goes to `css_wide`,
+    /// everything else through `apply_style_property`.
     pub(crate) fn apply_cascaded(
         &self,
         style: &mut ComputedStyle,
@@ -1429,22 +1409,8 @@ impl layout_ctx::LayoutCtx {
         property: &str,
         value: &str,
     ) {
-        if value.trim().eq_ignore_ascii_case("inherit") {
-            // A flow-relative size inherits as its physical property (LOGICAL-SIZE):
-            // `inline-size: inherit` is `width: inherit`.
-            let property = match (property, logical_to_physical(property)) {
-                (
-                    "inline-size" | "block-size" | "min-inline-size" | "min-block-size" | "max-inline-size"
-                    | "max-block-size",
-                    Some(LogicalMapping::Side(physical)),
-                ) => physical,
-                _ => property,
-            };
-            if let Some(parent) = parent_style {
-                if Engine::inherit_property(style, parent, property) {
-                    return;
-                }
-            }
+        if let Some(keyword) = css_wide::CssWide::parse(value) {
+            return self.apply_css_wide(style, parent_style, property, keyword);
         }
         // Relative font weights (including those inside `font`) depend on
         // the parent, even after a UA default or a lower-priority declaration.
@@ -1487,7 +1453,8 @@ impl layout_ctx::LayoutCtx {
             font.font_style = style.font_style;
             font.font_weight = style.font_weight;
             let mut apply = |property: &str, value: &str| {
-                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight") {
+                if !matches!(property, "font" | "font-size" | "font-family" | "font-style" | "font-weight" | "font-stretch"
+                    | "font-variation-settings" | "font-optical-sizing") {
                     return;
                 }
                 let Some(mut resolved) = self.resolve_css_variables_or_invalid(value, css_vars) else {
@@ -1512,10 +1479,9 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
                 for declaration in ch.inline {
-                    if let Some((property, value)) = declaration.split_once(':') {
-                        let (value, is_important) = split_important(value.trim());
+                    if let Some((property, value, is_important)) = inline_declaration(declaration) {
                         if is_important == important {
-                            apply(&property.trim().to_ascii_lowercase(), value);
+                            apply(&property, &value);
                         }
                     }
                 }
@@ -1527,173 +1493,4 @@ impl layout_ctx::LayoutCtx {
         });
         self.apply_cascaded(style, parent_style, property, &substitute_ch_units(value, *advance));
     }
-}
-
-/// A size the child inherits: the parent's computed value. An `em` length
-/// computes to pixels in the parent's font (CSS Values 4 §6.1.1), so it is
-/// handed down as pixels; everything else is handed down as written.
-pub(crate) fn inherited_size(length: &rustkit_css::Length, parent: &ComputedStyle) -> rustkit_css::Length {
-    match (length, &parent.font_size) {
-        (rustkit_css::Length::Em(n), rustkit_css::Length::Px(font)) => rustkit_css::Length::Px(n * font),
-        _ => length.clone(),
-    }
-}
-
-impl Engine {
-
-    /// Apply a single CSS property to a computed style.
-    /// `property: inherit` — copy the parent's computed value (CSS Cascade 4
-    /// §7.3.1). Returns false for a property this does not know, which then
-    /// falls through to `apply_style_property`'s old keep-what-you-have
-    /// behaviour.
-    ///
-    /// Keeping what you have was only right when nothing had overwritten the
-    /// parent seed. The UA arm overwrites it for links (`a { color: inherit }`
-    /// stayed #0000EE) and form controls (`input { font-family: inherit }`
-    /// stayed Arial), and a lower-specificity author value survived too.
-    pub(crate) fn inherit_property(
-        style: &mut ComputedStyle,
-        parent: &ComputedStyle,
-        property: &str,
-    ) -> bool {
-        match property {
-            // The parent's list, recorded and written to the layers (#1813 R1).
-            _ if rustkit_css::background::BackgroundLonghands::records(property) => {
-                style.background_longhands.inherit(property, parent);
-                style.background_longhands.apply(&mut style.background_layers);
-            }
-            "color" => style.color = parent.color,
-            "-webkit-text-fill-color" => style.webkit_text_fill_color = parent.webkit_text_fill_color,
-            "opacity" => style.opacity = parent.opacity,
-            "font-family" => style.font_family = parent.font_family.clone(),
-            "font-size" => {
-                style.copy_font_size_from(parent);
-            }
-            "font-weight" => style.font_weight = parent.font_weight,
-            "font-style" => style.font_style = parent.font_style,
-            "font-stretch" => style.font_stretch = parent.font_stretch,
-            "line-height" => style.line_height = parent.line_height,
-            "font" => {
-                style.font_family = parent.font_family.clone();
-                style.copy_font_size_from(parent);
-                style.font_weight = parent.font_weight;
-                style.font_style = parent.font_style;
-                style.font_stretch = parent.font_stretch;
-                style.line_height = parent.line_height;
-            }
-            "letter-spacing" => style.letter_spacing = parent.letter_spacing.clone(),
-            "word-spacing" => style.word_spacing = parent.word_spacing.clone(),
-            "text-align" => style.text_align = parent.text_align,
-            "text-transform" => style.text_transform = parent.text_transform,
-            "-webkit-font-smoothing" | "font-smooth" => style.font_smoothing = parent.font_smoothing,
-            "text-rendering" => {
-                style.text_rendering_geometric_precision = parent.text_rendering_geometric_precision
-            }
-            "white-space" => style.white_space = parent.white_space,
-            "word-break" => style.word_break = parent.word_break,
-            "overflow-wrap" | "word-wrap" => style.overflow_wrap = parent.overflow_wrap,
-            "line-break" => style.line_break = parent.line_break,
-            "visibility" => style.visibility = parent.visibility,
-            // The parent's whole list (R1 on #1290).
-            "box-shadow" => style.box_shadows = parent.box_shadows.clone(),
-            // Not inherited by default, and asked for by name on nearly
-            // every page: `*, :before, :after { box-sizing: inherit }`
-            // under `html { box-sizing: border-box }`.
-            "box-sizing" => style.box_sizing = parent.box_sizing,
-            // The box's sizes (LAY1): the parent's COMPUTED value, so a
-            // percentage stays a percentage and resolves against this box's
-            // own containing block, and an `em` length is the parent's
-            // (computed in the parent's font). A recorded search page's
-            // result cards are `a { width: inherit; height: inherit }` under
-            // a `width: 100%; height: 100%` box; the keyword used to leave the
-            // child at `auto`.
-            "width" => {
-                style.width = inherited_size(&parent.width, parent);
-                style.size_declared[0] = true;
-            }
-            "height" => {
-                style.height = inherited_size(&parent.height, parent);
-                style.size_declared[1] = true;
-            }
-            "min-width" => style.min_width = inherited_size(&parent.min_width, parent),
-            "min-height" => style.min_height = inherited_size(&parent.min_height, parent),
-            "max-width" => style.max_width = inherited_size(&parent.max_width, parent),
-            "max-height" => style.max_height = inherited_size(&parent.max_height, parent),
-            "transform" => style.transform = parent.transform.clone(),
-            "pointer-events" => style.pointer_events = parent.pointer_events,
-            "cursor" => style.cursor = parent.cursor,
-            "scrollbar-color" => style.scrollbar_color = parent.scrollbar_color,
-            "scrollbar-width" => style.scrollbar_width = parent.scrollbar_width,
-            "border-spacing" => style.border_spacing = parent.border_spacing,
-            "border-collapse" => style.border_collapse = parent.border_collapse,
-            "vertical-align" => style.vertical_align = parent.vertical_align,
-            "background-color" => style.background_color = parent.background_color,
-            "border-color" => {
-                style.border_top_color = parent.border_top_color;
-                style.border_right_color = parent.border_right_color;
-                style.border_bottom_color = parent.border_bottom_color;
-                style.border_left_color = parent.border_left_color;
-            }
-            "border-top-color" => style.border_top_color = parent.border_top_color,
-            "border-style" => {
-                for side in ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"] {
-                    Engine::inherit_property(style, parent, side);
-                }
-            }
-            "border-top-style" | "border-right-style" | "border-bottom-style"
-            | "border-left-style" => {
-                let (side_style, parent_style, parent_width) = match property {
-                    "border-top-style" => (&mut style.border_top_style, parent.border_top_style, &parent.border_top_width),
-                    "border-right-style" => (&mut style.border_right_style, parent.border_right_style, &parent.border_right_width),
-                    "border-bottom-style" => (&mut style.border_bottom_style, parent.border_bottom_style, &parent.border_bottom_width),
-                    _ => (&mut style.border_left_style, parent.border_left_style, &parent.border_left_width),
-                };
-                *side_style = parent_style;
-                // A parent side that had no style ends with the initial
-                // `Solid` and an unset (`Length::Zero`) width: it is `none`,
-                // so the child's side stays undeclared too.
-                if !(parent_style == rustkit_css::BorderStyle::Solid
-                    && *parent_width == rustkit_css::Length::Zero)
-                {
-                    note_border_style(border_side_bit(property));
-                }
-            }
-            // The shorthand leaves `outline-offset` alone.
-            "outline" => {
-                style.outline.style = parent.outline.style;
-                style.outline.width = parent.outline.width.clone();
-                style.outline.color = parent.outline.color;
-            }
-            "flex-flow" => {
-                style.flex_direction = parent.flex_direction;
-                style.flex_wrap = parent.flex_wrap;
-            }
-            "outline-style" => style.outline.style = parent.outline.style,
-            "outline-width" => style.outline.width = parent.outline.width.clone(),
-            "outline-color" => style.outline.color = parent.outline.color,
-            "outline-offset" => style.outline.offset = parent.outline.offset.clone(),
-            "border-right-color" => style.border_right_color = parent.border_right_color,
-            "border-bottom-color" => style.border_bottom_color = parent.border_bottom_color,
-            "border-left-color" => style.border_left_color = parent.border_left_color,
-            // apple's nav: `display: inherit` wrappers under a `contents`
-            // item. The legacy `-webkit-box` and the declared-contents flag
-            // that `@container` reads come along with the keyword.
-            "display" => {
-                // A `contents` box hands its children a parent style whose
-                // `display` is the grandparent's, for blockification; the
-                // declared flag still says what the parent computed to.
-                style.display = if parent.display_contents_declared {
-                    rustkit_css::Display::Contents
-                } else {
-                    parent.display
-                };
-                style.webkit_box = parent.webkit_box;
-                style.display_modifier = parent.display_modifier;
-                style.display_contents_declared = parent.display_contents_declared;
-            }
-            _ => return false,
-        }
-        true
-    }
-
 }

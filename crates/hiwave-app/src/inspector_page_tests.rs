@@ -11,7 +11,7 @@ use rustkit_engine::{Engine, EngineConfig, EngineViewId};
 use rustkit_viewhost::Bounds;
 
 fn inspector() -> (Engine, EngineViewId) {
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
     let view = engine
         .create_headless_view(Bounds::new(0, 0, 800, 300))
         .expect("view");

@@ -282,7 +282,7 @@ fn mirror_lines_from_the_network_runtime_carry_the_pages_nav_and_no_query() {
 
 #[test]
 fn the_kill_switch_and_an_unlistened_view_keep_requests_working() {
-    // T7 test 9. HIWAVE_NET_RUNTIME=0: the page-polled path of before,
+    // T7 test 9. Force the page-polled path,
     // where nothing happens, not even the request record, until polled.
     struct Reset;
     impl Drop for Reset {
@@ -417,4 +417,23 @@ fn an_over_budget_page_gets_requests_again_after_the_refill() {
     std::thread::sleep(Duration::from_millis(1000));
     let _d = rig.start(4, "/hello", 0);
     assert_eq!(refused(&rig), vec![3], "a second later (two refills at 2/s) the page may ask again");
+}
+
+#[test]
+fn draining_a_burst_preserves_both_ready_and_waiting_request_order() {
+    use crate::script_net::{drain_ready_live, settle_live, LiveFuture};
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let mut jobs: Vec<LiveFuture<usize>> = (0usize..512).map(|i| {
+        let mut wait = i % 3 == 0;
+        Box::pin(std::future::poll_fn(move |_| {
+            if std::mem::take(&mut wait) {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(i)
+            }
+        })) as LiveFuture<usize>
+    }).collect();
+    assert_eq!(rt.block_on(drain_ready_live(&mut jobs)), (0..512).filter(|i| i % 3 != 0).collect::<Vec<_>>());
+    assert_eq!(rt.block_on(settle_live(&mut jobs, Duration::ZERO)), (0..512).step_by(3).collect::<Vec<_>>());
+    assert!(jobs.is_empty());
 }

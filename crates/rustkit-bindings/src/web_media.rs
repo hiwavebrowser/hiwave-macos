@@ -42,9 +42,19 @@ pub enum MediaCall {
     /// `play()`, with whether the element is muted as script reads it: the engine
     /// holds the autoplay policy too (#1766 R1).
     Play(bool),
-    Pause,
-    /// `currentTime = t`.
-    Seek(f64),
+    /// Where it was then, if it played.
+    Pause(Option<f64>),
+    /// A load starts here: `load()`, or a `src` that script set. The element's calls after it belong to
+    /// the new resource.
+    Load {
+        /// Another load has begun before it, which the engine may not have come to.
+        again: bool,
+        /// Script has not heard of the resource of the load before it: the one it still reads.
+        unheard: Option<String>,
+    },
+    /// `currentTime = t`, and whether script held `t` to the resource's end: not before it has heard of the
+    /// metadata.
+    Seek(f64, bool),
     /// `playbackRate = r`.
     Rate(f64),
     /// `defaultPlaybackRate = r`: what the load algorithm sets `playbackRate` back to.
@@ -56,35 +66,67 @@ pub enum MediaCall {
     Event(&'static str),
 }
 
+/// A live MediaSource.
+#[derive(Default)]
+pub(crate) struct Source {
+    /// A removed buffer leaves `None` so the others keep their index.
+    buffers: Vec<Option<mse::SourceBuffer>>,
+    /// Another number whenever what `__rk.mseStatus` says may have changed.
+    revision: u64,
+    /// Its element's position: coded frame eviction keeps the data there.
+    now: f64,
+}
+
+impl Source {
+    fn live(&self) -> impl Iterator<Item = &mse::SourceBuffer> {
+        self.buffers.iter().flatten()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MediaStore {
     /// Elements (raw NodeIds) whose `load()` script called, in call order.
     pub(crate) loads: Vec<usize>,
     pub(crate) can_play: Option<MediaCanPlay>,
-    /// Each live MediaSource's SourceBuffers, by the id `mseNew` gave it; a removed buffer
-    /// leaves `None` so the others keep their index.
-    sources: HashMap<u32, Vec<Option<mse::SourceBuffer>>>,
+    /// By the id `mseNew` gave it.
+    sources: HashMap<u32, Source>,
     next_source: u32,
+    /// The outputs that play the elements' MediaSources.
+    pub(crate) sounds: HashMap<usize, std::rc::Weak<dyn mse::Sound>>,
+    /// The elements that play a MediaSource, as of the last step.
+    pub(crate) moving: HashMap<usize, mse::Moving>,
+    /// The MediaSources a SourceBuffer with audio was taken from ([`Self::take_mse_audio_cut`]).
+    lost_audio: Vec<u32>,
     /// Playback calls, in call order, by element.
     pub(crate) calls: Vec<(usize, MediaCall)>,
     /// The engine has a player host: media can play.
     pub(crate) playback: bool,
     /// The document has had a user activation (sticky activation, HTML §6.4.1).
     pub(crate) activated: bool,
+    /// Shared byte stash (`__rk.stashBytes`) for zero-string-copy `appendBuffer`.
+    pub(crate) byte_stash: Option<Rc<RefCell<HashMap<u64, Vec<u8>>>>>,
 }
 
 impl MediaStore {
     /// The bytes every live MediaSource's buffers hold, and how many MediaSources there are.
-    #[cfg(test)]
     pub(crate) fn mse_held(&self) -> (usize, usize) {
         let bytes = self
             .sources
             .values()
-            .flatten()
-            .flatten()
+            .flat_map(Source::live)
             .map(mse::SourceBuffer::held_bytes)
             .sum();
         (bytes, self.sources.len())
+    }
+
+    /// [`mse::SourceBuffer::take_audio_cut`] of MediaSource `id`; `t` when a SourceBuffer with
+    /// audio was taken from it.
+    pub(crate) fn take_mse_audio_cut(&mut self, id: u32, t: f64) -> Option<f64> {
+        let lost = self.lost_audio.contains(&id);
+        self.lost_audio.retain(|of| *of != id);
+        let buffers = self.sources.get_mut(&id).into_iter().flat_map(|s| &mut s.buffers).flatten();
+        let cut = buffers.filter_map(|b| b.take_audio_cut(t)).reduce(f64::min);
+        if lost { Some(t) } else { cut }
     }
 
     /// `f` over MediaSource `id`'s audio: the codec the frames were coded with and the
@@ -100,38 +142,70 @@ impl MediaStore {
         let buffer = self
             .sources
             .get(&id)?
-            .iter()
-            .flatten()
+            .live()
             .find(|b| b.codec(false).is_some())?;
         let (codec, frames) = buffer.audio_run(from, to)?;
         Some(f(codec, &frames))
     }
 
-    /// `f` over MediaSource `id`'s video at `t`: the shown frame's codec, the coded frames to decode
-    /// (decode order) and the shown frame's presentation time
-    /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.
+    /// `f` over MediaSource `id`'s video GOP at `t`: the shown frame's codec, the full GOP
+    /// in decode order, the shown frame's index within that GOP, and its presentation time
+    /// ([`mse::SourceBuffer::video_gop`]), from its first buffer with a video track.
     pub(crate) fn with_mse_video<R>(
         &self,
         id: u32,
         t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], f64) -> R,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         let buffer = self
             .sources
             .get(&id)?
-            .iter()
-            .flatten()
+            .live()
             .find(|b| b.codec(true).is_some())?;
         // The shown frame's own configuration, not the latest init segment's (a frame
         // buffered before a quality switch decodes with the configuration it was coded with).
-        let (codec, frames, shown) = buffer.video_run(t)?;
-        Some(f(codec, &frames, shown))
+        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
+        Some(f(codec, &gop, shown_idx, shown))
+    }
+
+    /// Like [`Self::with_mse_video`], returning `None` without allocating a GOP slice when
+    /// the frame at `t` has the same presentation time as `skip_pts`.
+    pub(crate) fn with_mse_video_if_changed<R>(
+        &self,
+        id: u32,
+        t: f64,
+        skip_pts: Option<f64>,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
+    ) -> Option<R> {
+        let buffer = self
+            .sources
+            .get(&id)?
+            .live()
+            .find(|b| b.codec(true).is_some())?;
+        if skip_pts.is_some() && buffer.video_pts_at(t) == skip_pts {
+            return None;
+        }
+        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
+        Some(f(codec, &gop, shown_idx, shown))
+    }
+
+    /// The element at MediaSource `id` is at `now`. The source's revision: the same one means the same
+    /// `__rk.mseStatus`. `None` once script let go of it.
+    pub(crate) fn mse_at(&mut self, id: u32, now: f64) -> Option<u64> {
+        let source = self.sources.get_mut(&id)?;
+        if now.is_finite() {
+            source.now = now;
+        }
+        Some(source.revision)
+    }
+
+    fn source(&mut self, args: &[JsValue]) -> Option<&mut Source> {
+        self.sources.get_mut(&(num(args, 3)? as u32))
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
-        let id = num(args, 3)? as u32;
         let i = num(args, 4)? as usize;
-        self.sources.get_mut(&id)?.get_mut(i)?.as_mut()
+        self.source(args)?.buffers.get_mut(i)?.as_mut()
     }
 }
 
@@ -143,6 +217,7 @@ impl Drop for SourceGuard {
         if let Some(store) = self.0.upgrade() {
             if let Ok(mut store) = store.try_borrow_mut() {
                 store.sources.remove(&self.1);
+                store.lost_audio.retain(|of| *of != self.1);
             }
         }
     }
@@ -171,18 +246,45 @@ fn spans_json(spans: &[mse::Span]) -> String {
     format!("[{}]", parts.join(","))
 }
 
+fn take_append_bytes(store: &MediaStore, arg: Option<&JsValue>) -> Vec<u8> {
+    match arg {
+        Some(JsValue::Number(key)) => store
+            .byte_stash
+            .as_ref()
+            .and_then(|stash| stash.borrow_mut().remove(&(*key as u64)))
+            .unwrap_or_default(),
+        Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The MediaSource ops that leave what `__rk.mseStatus` says as it is. Any other is taken for a change, so one
+/// that is new is never missed.
+const MSE_READS: [&str; 4] = ["mseBuffered", "mseNear", "mseHighestPts", "mseDropBytes"];
+
 /// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
 fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
+    if let Some(source) = store.source(args).filter(|_| !MSE_READS.contains(&op)) {
+        source.revision += 1;
+    }
+    // `(id)`: web_mse.js changed something it holds itself (`tell`).
+    if op == "mseChanged" {
+        return JsValue::Undefined;
+    }
+    mse_op(store, op, args)
+}
+
+fn mse_op(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
     match op {
         "mseNew" => {
             store.next_source += 1;
             let id = store.next_source;
-            store.sources.insert(id, Vec::new());
+            store.sources.insert(id, Source::default());
             JsValue::Number(id as f64)
         }
         // `(id)`: the new buffer's index.
         "mseAdd" => {
-            let Some(list) = num(args, 3).and_then(|id| store.sources.get_mut(&(id as u32))) else {
+            let Some(list) = store.source(args).map(|s| &mut s.buffers) else {
                 return JsValue::Undefined;
             };
             list.push(Some(mse::SourceBuffer::new()));
@@ -194,9 +296,12 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                 if let Some(slot) = store
                     .sources
                     .get_mut(&(id as u32))
-                    .and_then(|l| l.get_mut(i as usize))
+                    .and_then(|s| s.buffers.get_mut(i as usize))
                 {
-                    *slot = None;
+                    let had = slot.take();
+                    if had.is_some_and(|b| b.codec(false).is_some()) && !store.lost_audio.contains(&(id as u32)) {
+                        store.lost_audio.push(id as u32);
+                    }
                 }
             }
             JsValue::Undefined
@@ -218,19 +323,16 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             }
             JsValue::Undefined
         }
-        // `(id, index, windowStart, windowEnd, bytes)`, the bytes as a binary string
-        // (`__rk.binaryDecode`): `{"init": bool, "duration": n|null, "offset": n}` as
-        // JSON (the offset now, which sequence mode moves), or `null` when the bytes do
-        // not parse (the append error algorithm).
+        // `(id, index, windowStart, windowEnd, bytes_or_stash_key)`: bytes either as a
+        // stashed key from `__rk.stashBytes` (zero string conversion) or a binary string
+        // (`__rk.binaryDecode`). Returns `{"init": bool, "duration": n|null, "offset": n}`
+        // as JSON, or `null` when the bytes do not parse (the append error algorithm).
         "mseAppend" => {
             let (start, end) = (
                 num(args, 5).unwrap_or(0.0),
                 num(args, 6).unwrap_or(f64::INFINITY),
             );
-            let bytes: Vec<u8> = match args.get(7) {
-                Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
-                _ => Vec::new(),
-            };
+            let bytes = take_append_bytes(store, args.get(7));
             let Some(sb) = store.buffer(args) else {
                 return JsValue::Null;
             };
@@ -267,10 +369,18 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                 }
             }
         }
-        // `(id, index, now, bytes)`: coded frame eviction before an append of `bytes`
-        // bytes with the element at `now`; false when there is no room.
+        // `(key)`: drop stashed appendBuffer bytes when an append is aborted/removed.
+        "mseDropBytes" => {
+            if let (Some(key), Some(stash)) = (num(args, 3), store.byte_stash.as_ref()) {
+                stash.borrow_mut().remove(&(key as u64));
+            }
+            JsValue::Undefined
+        }
+        // `(id, index, bytes)`: coded frame eviction before an append of `bytes` bytes, at the
+        // element's position ([`MediaStore::mse_at`], 0 until one is attached); false when there
+        // is no room.
         "mseEvict" => {
-            let (now, bytes) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
+            let (now, bytes) = (store.source(args).map_or(0.0, |s| s.now), num(args, 5).unwrap_or(0.0));
             match store.buffer(args) {
                 Some(sb) => JsValue::Boolean(sb.evict(now, bytes as usize)),
                 None => JsValue::Boolean(true),
@@ -296,35 +406,31 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         // last element's end when `ended`.
         // `(id)`: the highest presentation timestamp held across its buffers.
         "mseHighestPts" => {
-            let Some(list) = num(args, 3).and_then(|id| store.sources.get(&(id as u32))) else {
+            let Some(source) = store.source(args) else {
                 return JsValue::Number(0.0);
             };
             JsValue::Number(
-                list.iter()
-                    .flatten()
+                source
+                    .live()
                     .map(|sb| sb.highest_pts())
                     .fold(0.0, f64::max),
             )
         }
         "mseNear" => {
-            let list = num(args, 3).and_then(|id| store.sources.get(&(id as u32)));
-            let all: Vec<&mse::SourceBuffer> = list.into_iter().flatten().flatten().collect();
+            let all: Vec<&mse::SourceBuffer> = store.source(args).map(|s| &*s).into_iter().flat_map(Source::live).collect();
             JsValue::Number(mse::near(&all))
         }
         "mseBuffered" => {
             let ended = matches!(args.get(5), Some(JsValue::Boolean(true)));
-            let Some(id) = num(args, 3) else {
-                return JsValue::Undefined;
-            };
-            let Some(list) = store.sources.get(&(id as u32)) else {
+            let Some(source) = store.source(args) else {
                 return JsValue::Undefined;
             };
             let i = num(args, 4).unwrap_or(-1.0);
             let spans = if i < 0.0 {
-                let all: Vec<&mse::SourceBuffer> = list.iter().flatten().collect();
+                let all: Vec<&mse::SourceBuffer> = source.live().collect();
                 mse::buffered(&all, ended)
             } else {
-                match list.get(i as usize) {
+                match source.buffers.get(i as usize) {
                     Some(Some(sb)) => sb.buffered(ended),
                     _ => Vec::new(),
                 }
@@ -342,6 +448,7 @@ pub(crate) fn install(
     store: &SharedMedia,
     host: &SharedDomHost,
 ) -> Result<(), JsError> {
+    store.borrow_mut().byte_stash = Some(runtime.byte_stash());
     let (s, h) = (store.clone(), host.clone());
     runtime.register_host_function_by_op(
         "__rustkit_media",
@@ -354,10 +461,23 @@ pub(crate) fn install(
             };
             match op {
                 "load" => {
-                    if let Some(node) = DomHost::node_of(&h, args) {
-                        s.borrow_mut().loads.push(node);
+                    let Some(node) = DomHost::node_of(&h, args) else {
+                        return JsValue::Undefined;
+                    };
+                    let mut store = s.borrow_mut();
+                    // The old resource is silent at once.
+                    if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
+                        sound.stop_now();
                     }
-                    JsValue::Undefined
+                    store.moving.remove(&node);
+                    store.loads.push(node);
+                    let again = matches!(args.get(3), Some(JsValue::Boolean(true)));
+                    let unheard = match args.get(4) {
+                        Some(JsValue::String(src)) => Some(src.to_string()),
+                        _ => None,
+                    };
+                    store.calls.push((node, MediaCall::Load { again, unheard }));
+                    JsValue::String("ok".into())
                 }
                 "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
                     let Some(node) = DomHost::node_of(&h, args) else {
@@ -382,8 +502,13 @@ pub(crate) fn install(
                             }
                             MediaCall::Play(flag(3))
                         }
-                        "pause" => MediaCall::Pause,
-                        "seek" => MediaCall::Seek(num(3)),
+                        // args[3]: the page's clock.
+                        "pause" => {
+                            let heard = store.sounds.get(&node).and_then(std::rc::Weak::upgrade).map(|s| s.clock());
+                            let moving = store.moving.remove(&node);
+                            MediaCall::Pause(moving.map(|m| m.position(num(3) / 1000.0, heard)))
+                        }
+                        "seek" => MediaCall::Seek(num(3), flag(4)),
                         "rate" => MediaCall::Rate(num(3)),
                         "defaultRate" => MediaCall::DefaultRate(num(3)),
                         "volume" => MediaCall::Volume(num(3), flag(4)),
@@ -397,8 +522,19 @@ pub(crate) fn install(
                             _ => return JsValue::Undefined,
                         },
                     };
+                    if let Some(sound) = store.sounds.get(&node).and_then(std::rc::Weak::upgrade) {
+                        match call {
+                            MediaCall::Pause(_) | MediaCall::Seek(..) => sound.stop_now(),
+                            MediaCall::Volume(_, true) => sound.mute_now(),
+                            _ => {}
+                        }
+                    }
+                    if matches!(call, MediaCall::Seek(..)) {
+                        store.moving.remove(&node);
+                    }
+                    let at = if let MediaCall::Pause(at) = call { at } else { None };
                     store.calls.push((node, call));
-                    JsValue::String("ok".into())
+                    at.map_or(JsValue::String("ok".into()), JsValue::Number)
                 }
                 "defaultMuted" => JsValue::Boolean(
                     DomHost::node_of(&h, args).is_some_and(|node| h.borrow().default_muted(node)),

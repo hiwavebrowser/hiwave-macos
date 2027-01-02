@@ -113,18 +113,16 @@ fn a_script_that_throws_does_not_stop_the_later_scripts() {
     assert!(!outcomes[1].1 && !outcomes[2].1, "{log:?}");
 }
 
-/// `document.write` in an early script: what it does is unchanged by when
-/// the scripts run. Today the document is parsed before any script runs,
-/// so the write does not reach the tree.
+/// What an early script writes is there before the next script runs, and the page's own text stands behind it.
 #[test]
-fn document_write_in_an_early_script_is_unchanged() {
+fn document_write_in_an_early_script_is_read_before_the_next() {
     let page = r#"<!doctype html><body><p id="main">main</p>
 <script>window.order = ['i1']; document.write('<p id="written">w</p>');</script>
 <script src="/e2.js"></script>
-<script>order.push('i3:' + (document.getElementById('written') ? 'written' : 'none') + ':' + (document.getElementById('main') ? 'main' : 'gone'));</script>"#;
+<script>order.push('i3:' + written.nextElementSibling.localName + ':' + main.nextElementSibling.localName);</script>"#;
     let fixture = serve(vec![("/page", html(page)), ("/e2.js", slow_js("order.push('e2');", 300))]);
     let (mut engine, view) = load_engine(&fixture, "/page");
-    assert_eq!(read(&mut engine, view, "order.join(',')"), "i1,e2,i3:none:main");
+    assert_eq!(read(&mut engine, view, "order.join(',')"), "i1,e2,i3:script:script");
 }
 
 /// A classic script whose fetch fails is logged in its place in the
@@ -227,7 +225,10 @@ fn each_page_of_the_i0a_chain_is_left_before_its_slow_script_arrives() {
     // part after that: from the moment the page asked for its slow script
     // (its scripts were found) to the moment the next page was requested.
     // Before LAT17 that was the slow script's 1.5 s and more.
-    let left: Vec<u128> = (0..4).map(|i| asked[i + 1] - fixture.requests(SLOW[i])[0]).collect();
+    // A page may also be left before it asked: that is no wait at all, whether the request still came later or never.
+    let left: Vec<u128> = (0..4)
+        .map(|i| fixture.requests(SLOW[i]).first().map_or(0, |slow| asked[i + 1].saturating_sub(*slow)))
+        .collect();
     eprintln!("LAT17 i0a chain: next page requested {left:?} ms after the slow script was");
     assert!(left.iter().all(|ms| *ms < 500), "a page waited for its slow script before it was left: {left:?} ms");
     for (n, nav) in NAV.iter().enumerate() {

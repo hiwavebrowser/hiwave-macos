@@ -45,7 +45,7 @@
     }
 
     // ---- numbers and dates: each type's value as a number, its step, and how a bound reads in a message
-    // The page chooses these texts, of any length: a digit has one place to match, so no pattern goes back over them.
+    // A valid floating-point number (HTML), a dot at its end allowed.
     var NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
     function pad(n, w) { n = String(n); while (n.length < w) n = '0' + n; return n; }
     function utc(y, m, d) { var t = new D(0); t.setUTCFullYear(y, m, d); return t.getTime(); }

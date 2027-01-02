@@ -325,3 +325,24 @@ fn stress_collects_the_old_space_too() {
     assert_eq!(numbers(&scope, head).len(), 50);
     assert_eq!(heap.counters().collections_old, 50);
 }
+
+#[test]
+fn remembered_starts_expire_even_when_a_neighbour_keeps_the_page_live() {
+    for slots in [2, 9000] {
+        let heap = small();
+        let scope = heap.scope();
+        let kept = scope.alloc(1, 2).unwrap();
+        let dead = {
+            let inner = scope.child();
+            let other = inner.alloc(1, slots).unwrap();
+            promote(&heap);
+            inner.get(other)
+        };
+        for _ in 0..3 {
+            assert_eq!(heap.kind_of(dead), Some(1));
+        }
+        heap.collect();
+        assert_eq!(heap.kind_of(dead), None);
+        assert_eq!(heap.kind_of(scope.get(kept)), Some(1));
+    }
+}

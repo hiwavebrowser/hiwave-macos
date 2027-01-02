@@ -243,6 +243,7 @@ impl Document {
         // `:defined` is cascade input outside the tree: a change to it is one to what a
         // build of the document builds (`mutation_generation`).
         crate::note_mutation();
+        crate::svg_track::note_all();
         self.defined_custom_elements
             .borrow_mut()
             .insert(name.to_string());
@@ -252,6 +253,14 @@ impl Document {
     /// The custom element names defined so far.
     pub fn defined_custom_elements(&self) -> std::collections::HashSet<String> {
         self.defined_custom_elements.borrow().clone()
+    }
+
+    pub fn has_any_defined_custom_elements(&self) -> bool {
+        !self.defined_custom_elements.borrow().is_empty()
+    }
+
+    pub fn has_defined_custom_element(&self, name: &str) -> bool {
+        self.defined_custom_elements.borrow().contains(name)
     }
 
     /// A navigation's load has run its scripts and lost at least one (it
@@ -281,6 +290,7 @@ impl Document {
         if !settled.is_empty() {
             // As `define_custom_element`: the cascade's `:defined` changed.
             crate::note_mutation();
+            crate::svg_track::note_all();
         }
         !settled.is_empty()
     }
@@ -347,6 +357,7 @@ impl Document {
     ) -> Result<Rc<Node>, DomError> {
         let not_supported = || DomError::InvalidOperation("NotSupportedError".into());
         crate::note_mutation();
+        crate::svg_track::note_all();
         if let Some(existing) = host.shadow_root() {
             match &mut *existing.shadow.borrow_mut() {
                 Some(ShadowLink::Host(_, current, still_declarative))
@@ -432,6 +443,21 @@ pub(crate) fn move_link(old: &Rc<Node>, new: &Rc<Node>) {
     *new.shadow.borrow_mut() = link;
 }
 
+/// The mode of the shadow root that `node` asks for, if it is a template that asks for one.
+pub(crate) fn declarative_mode(node: &Node) -> Option<ShadowRootMode> {
+    let mode = node.get_attribute("shadowrootmode").filter(|_| node.tag_name() == Some("template"))?;
+    match mode.to_ascii_lowercase().as_str() {
+        "open" => Some(ShadowRootMode::Open),
+        "closed" => Some(ShadowRootMode::Closed),
+        _ => None,
+    }
+}
+
+/// The shadow root of `host` that a template of the page became, until `attachShadow` takes it over.
+pub(crate) fn declarative_root(host: &Node) -> Option<Rc<Node>> {
+    host.shadow_root().filter(|root| matches!(&*root.shadow.borrow(), Some(ShadowLink::Host(_, _, true))))
+}
+
 /// HTML §13.2.6.4.4 (the "in head"/"in body" template start tag with
 /// `shadowrootmode`), applied after the parse: each such template whose
 /// parent can host a shadow root and has none yet becomes that parent's
@@ -454,14 +480,7 @@ pub(crate) fn attach_declarative(doc: &Document) {
     post_order(&doc.root, &mut templates);
     let mut attached = false;
     for template in templates {
-        let mode = match template
-            .get_attribute("shadowrootmode")
-            .map(str::to_ascii_lowercase)
-        {
-            Some(m) if m == "open" => ShadowRootMode::Open,
-            Some(m) if m == "closed" => ShadowRootMode::Closed,
-            _ => continue,
-        };
+        let Some(mode) = declarative_mode(&template) else { continue };
         let Some(host) = template.parent() else {
             continue;
         };
@@ -488,7 +507,13 @@ pub(crate) fn attach_declarative(doc: &Document) {
                 by_id.entry(id.to_string()).or_insert_with(|| std::rc::Rc::downgrade(n));
             }
         });
-        *doc.elements_by_id.borrow_mut() = by_id;
+        let before = std::mem::replace(&mut *doc.elements_by_id.borrow_mut(), by_id);
+        // Who is in the shadow tree with one finds it still (`first_element_with_id_beside`).
+        for (id, node) in before.iter().filter_map(|(id, node)| Some((id, node.upgrade()?))) {
+            if !doc.get_element_by_id(id).is_some_and(|now| Rc::ptr_eq(&now, &node)) {
+                doc.note_shared_id(id, &node);
+            }
+        }
     }
 }
 

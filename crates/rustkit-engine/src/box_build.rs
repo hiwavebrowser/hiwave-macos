@@ -25,14 +25,13 @@ impl layout_ctx::LayoutCtx {
 
 impl Engine {
 
-    /// `:empty` input: any element or text child (whitespace included —
+    /// `:empty` input: any element child, or a text child that holds text (whitespace included —
     /// Selectors 4 §14.5 counts it); comments do not count.
     pub(crate) fn node_has_children(node: &Rc<Node>) -> bool {
-        node.children().iter().any(|c| {
-            matches!(
-                c.node_type,
-                NodeType::Element { .. } | NodeType::Text(_)
-            )
+        node.borrow_children().iter().any(|c| match &c.node_type {
+            NodeType::Element { .. } => true,
+            NodeType::Text(text) => !text.is_empty(),
+            _ => false,
         })
     }
 
@@ -86,8 +85,7 @@ impl layout_ctx::LayoutCtx {
                 );
 
                 if is_hidden {
-                    // Return an empty block for hidden elements
-                    return LayoutBox::new(BoxType::Block, ComputedStyle::new());
+                    return LayoutBox::new(BoxType::Block, style_memo::hidden_box_style());
                 }
                 #[cfg(test)]
                 BUILT_ELEMENTS.with(|c| c.set(c.get() + 1));
@@ -120,11 +118,8 @@ impl layout_ctx::LayoutCtx {
                     // Transitions: start what this cascade's changes call for
                     // and overlay the running ones (after the memo, so the
                     // memo keeps the cascade's own result).
-                    let may_animate = self.animate_style(node.id.raw(), &mut style, stylesheets);
-                    // TRANS-F: a registered custom property moves. What reads
-                    // it (`var()` in this element's own declarations) is
-                    // cascaded again with the moving values; what the
-                    // animations set over the cascade is carried across.
+                    let may_animate = self.animate_style_layout(node, &mut style, stylesheets);
+                    // TRANS-F: a registered custom property moves.
                     if let Some(values) = self.take_custom_overlay(node.id.raw()) {
                         let cascaded = self.cascaded_style(node.id.raw());
                         let _override = registered_props::OverrideScope::install(values);
@@ -145,18 +140,14 @@ impl layout_ctx::LayoutCtx {
                             animations::carry_animated(&cascaded, &style, &mut fresh);
                         }
                         fresh.custom_properties = style.custom_properties.clone();
-                        *style = fresh;
+                        style = fresh;
                     }
-                    // Its memo entry is the bare cascade, and transitions and animations are applied
-                    // after it: an element that animates, or may (it names an animation or a
-                    // transition), hands its children values its entry does not show. A retained
-                    // build treats it as changed, so they cascade (#1246 R1 item 1).
                     if may_animate {
                         note_retained_animating(node.id);
                     }
 
-                    self.resolve_computed_values(&mut style, parent_style);
-                    (rustkit_layout::LayoutStyle::from(style), share_id, may_animate)
+                    self.resolve_computed_values_layout(&mut style, parent_style);
+                    (style, share_id, may_animate)
                 };
 
                 // Check for display: none. The element generates no box,
@@ -178,44 +169,13 @@ impl layout_ctx::LayoutCtx {
                         &styled.style,
                         false,
                     );
-                    // The empty box handed back says `none`, so the parent
-                    // drops it even where an empty block is kept (a flex or
-                    // grid item): CH2.B10, chrome.html's hidden panels were
-                    // flex items and took a `gap` each.
-                    let mut none = ComputedStyle::new();
-                    none.display = rustkit_css::Display::None;
-                    return LayoutBox::new(BoxType::Block, none);
+                    return LayoutBox::new(BoxType::Block, style_memo::display_none_box_style());
                 }
 
-                // CSS Display 3 §2.7 / CSS 2.1 §9.7: flex and grid items,
-                // floats, and absolutely positioned boxes are blockified.
-                // `none` and `contents` generate no box, so `blockified`
-                // leaves them. An absolute box's float computes to none
-                // before that, or a `float: left; position: absolute` span
-                // would be blockified twice and still report a float.
-                let out_of_flow = matches!(
-                    style.position,
-                    rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
-                );
-                if out_of_flow {
-                    style.float = rustkit_css::Float::None;
-                }
-                let is_item = parent_style.is_some_and(|p| p.display.is_flex() || p.display.is_grid());
-                let floated = style.float != rustkit_css::Float::None;
-                // The root is blockified where `<html>`'s style is computed
-                // (layout starts at body). A document with no body builds
-                // the html box here, so the same rule applies.
-                if tag_lower == "html" && style.display == rustkit_css::Display::Contents {
-                    style.display = rustkit_css::Display::Block;
-                }
-                // An inline-level abspos box keeps its static position on
-                // the line (CH2.B25), so layout is told what it was.
-                if out_of_flow {
-                    style.abspos_was_inline_level = style.display.is_inline_level();
-                }
-                if is_item || out_of_flow || floated || tag_lower == "html" {
-                    style.display = style.display.blockified();
-                }
+                self.note_shown(node);
+                // CSS Display 3 §2.7 / CSS 2.1 §9.7: blockify flex/grid items, floats, abspos, and root.
+                let (out_of_flow, floated, is_item) =
+                    style_memo::blockify_box_style(&mut style, parent_style, &tag_lower);
 
                 // Handle replaced elements (images)
                 if tag_lower == "img" {
@@ -226,19 +186,14 @@ impl layout_ctx::LayoutCtx {
                     let env = image_source::Env { viewport_w: vw, viewport_h: vh, dpr: self.building_dpr().max(0.1) };
                     let pick = Engine::pick_image_source(node, attributes, &env);
                     let density = pick.as_ref().map_or(1.0, |p| p.density);
-                    let src = pick.map(|p| p.url).unwrap_or_default();
 
                     // Parse explicit dimensions from attributes: HTML
                     // dimension values, so `245px` is 245, `7xyz` 7, `50%` a
                     // percentage and `+20` nothing (IMG-ATTR-UNITS). Only a
                     // plain number was read, as `f32::parse` reads it.
-                    let hint = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| html_dimension(v, false))
-                            .and_then(|v| rustkit_css::parse_length(&v))
-                    };
+                    let hint = |name: &str| Engine::image_dimension(node, attributes, pick.as_ref(), name);
                     let (width_hint, height_hint) = (hint("width"), hint("height"));
+                    let src = pick.map(|p| p.url).unwrap_or_default();
                     // The px ones also stand in for a natural size the
                     // image does not have yet; a percentage cannot.
                     let px = |l: &Option<rustkit_css::Length>| match l {
@@ -334,22 +289,12 @@ impl layout_ctx::LayoutCtx {
                 // script draws on its 2D context replaces the image command
                 // in the display list (canvas_paint).
                 // <iframe> (nested browsing contexts, Stage 3): a replaced
-                // element, 300x150 without width/height (which are
-                // presentational hints here), whose paint is its frame's
-                // display list (`frame_key`).
+                // element, 300x150 with no ratio, whose paint is its frame's
+                // display list (`frame_key`). Its width/height attributes are
+                // hints in the cascade (`frame_presentational_hints`).
                 if tag_lower == "iframe" && self.nested_contexts.get() {
-                    let attr = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
-                            .filter(|v| *v >= 0.0)
-                    };
                     let mut b = LayoutBox::new(
-                        BoxType::Image {
-                            url: frame_key(node.id.raw()),
-                            natural_width: attr("width").unwrap_or(300.0),
-                            natural_height: attr("height").unwrap_or(150.0),
-                        },
+                        BoxType::Image { url: frame_key(node.id.raw()), natural_width: 300.0, natural_height: 150.0 },
                         style.clone(),
                     );
                     Engine::transfer_positioning(&mut b, &style);
@@ -397,7 +342,12 @@ impl layout_ctx::LayoutCtx {
                         .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
                         .map(|(_, u)| u);
-                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    let answer = target.as_ref().and_then(|u| match blob_images::is_blob_url(u.as_str()) {
+                        true => self.with_building_lay(|lay| lay.blob_images.borrow().answer(node.id.raw(), u.as_str())).flatten(),
+                        false => Some(true),
+                    });
+                    let target = target.filter(|_| answer != Some(false));
+                    let cached = target.as_ref().filter(|_| answer.is_some()).and_then(|u| self.images().manager.get_cached(u));
                     // A poster still on its way (or that never comes) changes the box when it lands, and a reused
                     // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
                     if target.is_some() && cached.is_none() {
@@ -432,12 +382,12 @@ impl layout_ctx::LayoutCtx {
                     // replaced box while the element has `controls`.
                     if attributes.contains_key("controls") {
                         if let Some(root) = node.shadow_root() {
-                            for child in root.children() {
+                            for child in root.borrow_children().iter() {
                                 if !matches!(child.node_type, NodeType::Element { .. }) {
                                     continue;
                                 }
                                 let child_box = self.build_layout_from_parent_style_and_path(
-                                    &child,
+                                    child,
                                     &[],
                                     css_vars,
                                     &[],
@@ -497,8 +447,12 @@ impl layout_ctx::LayoutCtx {
                     } else if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
                         // #1840 R2: a restyle keeps the notes it does not walk, and these may be
                         // stale under the svg it built. Forgotten, a read finds paint rows alone and
-                        // asks for the walk again.
-                        self.forget_hidden_notes(node);
+                        // asks for the walk again. Only a read leaves any.
+                        self.with_building_lay(|lay| {
+                            if lay.hidden_styles.held.get() {
+                                lay.forget_hidden_notes(node);
+                            }
+                        });
                     }
                     let attr_px = |name: &str| {
                         attributes
@@ -701,13 +655,17 @@ impl layout_ctx::LayoutCtx {
                         // expander measured ~113px for "▾" (Chromium 15.7).
                         let text = match style.white_space {
                             rustkit_css::WhiteSpace::Normal
-                            | rustkit_css::WhiteSpace::Nowrap
-                            | rustkit_css::WhiteSpace::PreLine => {
+                            | rustkit_css::WhiteSpace::Nowrap => {
                                 text.split_whitespace().collect::<Vec<_>>().join(" ")
+                            }
+                            rustkit_css::WhiteSpace::PreLine
+                            | rustkit_css::WhiteSpace::PreserveBreaksNowrap => {
+                                text.split('\n').map(|line| line.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+                                    .collect::<Vec<_>>().join("\n")
                             }
                             _ => text,
                         };
-                        let label = if text.trim().is_empty() {
+                        let label = if text.is_empty() {
                             // No text, no children: an empty button renders
                             // empty, not a placeholder word.
                             attributes.get("value").cloned().unwrap_or_default()
@@ -976,7 +934,7 @@ impl layout_ctx::LayoutCtx {
                 // CH2.E7: a scroll container's (and the root's)
                 // `::-webkit-scrollbar*` parts.
                 if Self::may_show_scrollbars(&layout_box.style) {
-                    layout_box.style.webkit_scrollbar = self.webkit_scrollbar_style(
+                    let sb = self.webkit_scrollbar_style(
                         &tag_lower,
                         attributes,
                         stylesheets,
@@ -985,6 +943,23 @@ impl layout_ctx::LayoutCtx {
                         sib,
                         &layout_box.style,
                     );
+                    if layout_box.style.webkit_scrollbar != sb {
+                        layout_box.style.webkit_scrollbar = sb;
+                    }
+                }
+
+                if layout_box.style.display_modifier == rustkit_css::DisplayModifier::ListItem {
+                    let own = stylesheets
+                        .iter()
+                        .any(|s| s.styles_markers)
+                        .then(|| {
+                            self.pseudo_element_style(
+                                &tag_lower, attributes, stylesheets, ancestors, siblings_before, sib, "::marker",
+                                Some(&layout_box.style),
+                            )
+                        })
+                        .flatten();
+                    Self::add_list_marker(&mut layout_box, own);
                 }
 
                 // Check for ::before pseudo-element
@@ -1004,7 +979,7 @@ impl layout_ctx::LayoutCtx {
                 // as the element's are.
                 let key = animations::pseudo_key(node.id.raw(), "::before");
                 if let Some(style) = before_style.as_mut() {
-                    self.animate_style(key, style, stylesheets);
+                    self.animate_style(node, key, style, stylesheets);
                 }
                 self.note_pseudo_style(node.id.raw(), "::before", before_style.as_ref(), &layout_box.style);
                 if let Some(before_box) = before_style
@@ -1092,13 +1067,7 @@ impl layout_ctx::LayoutCtx {
                     in_foreign_content || Engine::enters_foreign_content(&tag_lower);
                 // Same-tag totals feed the `-of-type` pseudo-classes and the
                 // selector segments (`:nth-of-type` needs the full count).
-                let mut type_totals: HashMap<Cow<'_, str>, usize> = HashMap::new();
-                for c in child_nodes.iter() {
-                    if let NodeType::Element { tag_name, .. } = &c.node_type {
-                        *type_totals.entry(lower_tag(tag_name)).or_insert(0) += 1;
-                    }
-                }
-                let mut type_seen: HashMap<Cow<'_, str>, usize> = HashMap::new();
+                let mut type_counts = type_counts::TypeCounts::new(&child_nodes, child_element_count);
                 // A <details> renders its first <summary> child first,
                 // wherever it sits, and without `open` nothing else (HTML
                 // §15.3.9: the summary goes in the UA shadow tree's first
@@ -1160,7 +1129,7 @@ impl layout_ctx::LayoutCtx {
                         SKIPPED_SIBLINGS.with(|n| n.set(n.get() + 1));
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
-                            *type_seen.entry(t.clone()).or_insert(0) += 1;
+                            type_counts.bump_seen(&t);
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
@@ -1181,11 +1150,12 @@ impl layout_ctx::LayoutCtx {
                         (_, Some(identity)) => Cow::Borrowed(&identity.selector),
                         (NodeType::Element { tag_name, attributes, .. }, _) if !selector_path.is_empty() => {
                             let t = lower_tag(tag_name);
+                            let (seen, total) = type_counts.seen_and_total(&t);
                             let segment = Engine::selector_segment(
                                 &t,
                                 attributes,
-                                type_seen.get(&*t).copied().unwrap_or(0) + 1,
-                                type_totals.get(&*t).copied().unwrap_or(1),
+                                seen + 1,
+                                total,
                                 children_are_foreign || Engine::enters_foreign_content(&t),
                             );
                             Cow::Owned(Engine::child_selector_path(selector_path, Some(&segment)))
@@ -1195,12 +1165,12 @@ impl layout_ctx::LayoutCtx {
                     let child_sib = match &child.node_type {
                         NodeType::Element { tag_name, .. } => {
                             let t = lower_tag(tag_name);
-                            let type_index = *type_seen.get(&*t).unwrap_or(&0);
+                            let (type_index, type_count) = type_counts.seen_and_total(&t);
                             SiblingContext {
                                 index: preceding_siblings.len(),
                                 count: child_element_count,
                                 type_index,
-                                type_count: type_totals.get(&*t).copied().unwrap_or(1),
+                                type_count,
                                 has_children: Engine::node_has_children(child),
                             }
                         }
@@ -1238,7 +1208,7 @@ impl layout_ctx::LayoutCtx {
                             });
                         }
                         let t = lower_tag(tag_name);
-                        *type_seen.entry(t.clone()).or_insert(0) += 1;
+                        type_counts.bump_seen(&t);
                         if chain == root_restyle::Chain::Full {
                             let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
@@ -1282,7 +1252,7 @@ impl layout_ctx::LayoutCtx {
                                         c.position,
                                         rustkit_layout::Position::Absolute
                                             | rustkit_layout::Position::Fixed
-                                    )
+                                    ) || c.only_anchors()
                                 })
                             {
                                 Some("a dropped inline keeps its out-of-flow boxes")
@@ -1384,12 +1354,13 @@ impl layout_ctx::LayoutCtx {
                             // positions out of the flow stays: a badge in an
                             // otherwise empty link still paints, at the
                             // link's place, and the line hears nothing of it
-                            // (#689 review, round 3).
+                            // (#689 review, round 3). A positioned inline in it
+                            // stays too: it is the containing block of its own.
                             for out_of_flow in child_box.children.into_iter().filter(|grandchild| {
                                 matches!(
                                     grandchild.position,
                                     rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
-                                )
+                                ) || grandchild.only_anchors()
                             }) {
                                 Engine::push_child_hoisting_line_breaks(&mut layout_box.children, out_of_flow);
                             }
@@ -1428,7 +1399,7 @@ impl layout_ctx::LayoutCtx {
                 // as the element's are.
                 let key = animations::pseudo_key(node.id.raw(), "::after");
                 if let Some(style) = after_style.as_mut() {
-                    self.animate_style(key, style, stylesheets);
+                    self.animate_style(node, key, style, stylesheets);
                 }
                 self.note_pseudo_style(node.id.raw(), "::after", after_style.as_ref(), &layout_box.style);
                 if let Some(after_box) = after_style
@@ -1471,13 +1442,7 @@ impl layout_ctx::LayoutCtx {
                         return false;
                     }
                     let at = run.chars().count();
-                    let collapsible = !matches!(
-                        last.style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::PreLine
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    );
+                    let collapsible = !last.style.white_space.preserves_breaks();
                     let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
                     run.push_str(&next[dropped..]);
                     last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
@@ -1485,92 +1450,18 @@ impl layout_ctx::LayoutCtx {
                 });
                 layout_box.children.shrink_to_fit();
 
-                // css-text §4.2 phase 2: collapsed spaces at segment
-                // boundaries do not render. A text child's leading space is
-                // stripped unless the previous sibling is inline-level; its
-                // trailing space unless the next sibling is inline-level.
-                // Text boxes reduced to nothing (inter-block whitespace)
-                // are removed entirely.
-                // An absolutely positioned box is not on the line (css-text
-                // §4.1.1): the neighbours that decide are the nearest in-flow
-                // siblings on each side, and a space after one that already
-                // ends in a collapsible space collapses into it. wikipedia's
-                // language button (`<input abs> <label inline-flex>` in a
-                // shrink-to-fit float) kept the space after its absolute
-                // checkbox, so the label wrapped to a second line.
-                let n = layout_box.children.len();
-                // A text box already stripped to nothing is not a neighbour
-                // either (the retain below removes it).
-                let out_of_flow = |b: &LayoutBox| {
-                    matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
-                        || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
-                };
-                for i in 0..n {
-                    let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
-                    // Past an out-of-flow box, a whitespace-only text is
-                    // no neighbour either: it collapses into this run's
-                    // trailing space (its own is stripped below, `prev_inline`),
-                    // so what follows it decides whether that space survives.
-                    // `XXXXX <abs> </span>` at a line end keeps no space, as
-                    // in Chrome 148 (WPT position-absolute-in-inline-006);
-                    // taking the whitespace for the neighbour kept one, and
-                    // the span's last fragment was a space too wide.
-                    let blank = |b: &LayoutBox| matches!(&b.box_type, BoxType::Text(t) if t.trim_matches(' ').is_empty());
-                    let next = (i + 1..n).find(|&j| {
-                        let c = &layout_box.children[j];
-                        !out_of_flow(c) && !(blank(c) && (i + 1..j).any(|k| !matches!(&layout_box.children[k].box_type, BoxType::Text(_))))
-                    });
-                    let across_oof = prev.is_some_and(|j| j + 1 < i);
-                    let prev_inline = prev.is_some_and(|j| {
-                        let p = &layout_box.children[j];
-                        Engine::is_inline_level_box(p)
-                            && !(across_oof && matches!(&p.box_type, BoxType::Text(t) if t.ends_with(' ')))
-                    });
-                    let next_inline = next.is_some_and(|j| Engine::is_inline_level_box(&layout_box.children[j]));
-                    // Phase 2 only applies to COLLAPSIBLE spaces. Under
-                    // pre/pre-wrap/break-spaces every space is preserved
-                    // and renders (css-text §4.1.1): " XX" in a pre-wrap
-                    // box starts with a space-wide gap, and a
-                    // whitespace-only line is a line. Stripping here made
-                    // WPT word-break-break-all-011's " <br>X<br>X" lose
-                    // its first line entirely.
-                    let preserved = matches!(
-                        layout_box.children[i].style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    );
-                    if preserved {
-                        continue;
-                    }
-                    let child = &mut layout_box.children[i];
-                    if let BoxType::Text(ref mut t) = child.box_type {
-                        // Strip the collapsed SPACE only: `trim_start()` also
-                        // eats a following nbsp, which is content.
-                        let before = t.chars().count();
-                        let mut from = 0;
-                        if !prev_inline && t.starts_with(' ') {
-                            let kept = t.trim_start_matches(' ').to_string();
-                            from = before - kept.chars().count();
-                            *t = kept;
-                        }
-                        if !next_inline && t.ends_with(' ') {
-                            *t = t.trim_end_matches(' ').to_string();
-                        }
-                        if t.chars().count() != before {
-                            let len = t.chars().count();
-                            child.keep_text_sources(from, len);
-                        }
-                    }
+                // css-text-3 §4.1.1 and §4.1.2: spaces at line edges and beside other spaces go.
+                for gone in edge_spaces::settle(&mut layout_box) {
+                    self.note_boxless_style(&gone, Some(&layout_box.style));
                 }
-                layout_box
-                    .children
-                    .retain(|c| !matches!(&c.box_type, BoxType::Text(t) if t.is_empty()));
 
                 // CSS 2.1 §17.2.1: anonymous rows, cells and tables around
                 // misparented table boxes among this element's children
                 // (theirs are already fixed).
                 rustkit_layout::table::fixup_table_children(&mut layout_box);
+                if layout_box.style.is_webkit_flexbox() {
+                    Engine::wrap_inline_runs(&mut layout_box);
+                }
 
                 layout_box
             }
@@ -1584,13 +1475,7 @@ impl layout_ctx::LayoutCtx {
                 // it has the sibling context this node-level code lacks.
                 // Pre-family white-space keeps the raw text.
                 let ws = parent_style.map(|p| p.white_space).unwrap_or_default();
-                let collapsible = !matches!(
-                    ws,
-                    rustkit_css::WhiteSpace::Pre
-                        | rustkit_css::WhiteSpace::PreWrap
-                        | rustkit_css::WhiteSpace::PreLine
-                        | rustkit_css::WhiteSpace::BreakSpaces
-                );
+                let collapsible = !ws.preserves_breaks();
                 let content = if collapsible {
                     // Only DOCUMENT white space collapses (css-text §4.1:
                     // space, tab, and the line-ending characters).
@@ -1805,20 +1690,16 @@ impl layout_ctx::LayoutCtx {
         sib: SiblingContext,
         element: &ComputedStyle,
     ) -> Option<Box<rustkit_css::WebkitScrollbar>> {
-        let candidates: Vec<&Rule> = stylesheets
-            .iter()
-            .flat_map(|s| s.rules.iter())
-            .filter(|r| r.selector.contains("-webkit-scrollbar"))
-            .collect();
+        let rules = scrollbar_rules(stylesheets);
+        let candidates: Vec<&Rule> = rules.iter().map(|&(s, r)| &stylesheets[s as usize].rules[r as usize]).collect();
         if candidates.is_empty() {
             return None;
         }
         let part = |pseudo: &str| -> Option<ComputedStyle> {
-            let single_colon = pseudo.replace("::", ":");
             let mut matched: Vec<((usize, usize, usize), &Rule)> = Vec::new();
             for rule in &candidates {
                 let Some((base, bare, members)) =
-                    pseudo_list_base(&rule.selector, pseudo, single_colon.as_str())
+                    pseudo_list_base(&rule.selector, pseudo, pseudo)
                 else {
                     continue;
                 };
@@ -2036,7 +1917,9 @@ impl layout_ctx::LayoutCtx {
                     && matches!(d.value, rustkit_css::PropertyValue::Specified(_))
             })
         });
-        if !declares_content {
+        // A list item's marker is there whether or not a rule gives it content.
+        let marker = pseudo == "::marker";
+        if !declares_content && !(marker && !matching_rules.is_empty()) {
             return None;
         }
 
@@ -2047,6 +1930,7 @@ impl layout_ctx::LayoutCtx {
         // `line-height`. They started from the initial values, so pseudo
         // text was always black 16px in the default face.
         let _border_style_declared = BorderStyleDeclaredScope::enter(pseudo);
+        let _css_wide = css_wide::CssWideScope::enter();
         let mut pseudo_style = ComputedStyle::new();
         // `display` is not inherited, but its initial value is `inline`, not
         // `Display`'s Rust default (Block). A pseudo with no `display` was an
@@ -2077,6 +1961,7 @@ impl layout_ctx::LayoutCtx {
             pseudo_style.visibility = parent.visibility;
             pseudo_style.pointer_events = parent.pointer_events;
             pseudo_style.cursor = parent.cursor;
+            pseudo_style.quotes = parent.quotes.clone();
         }
 
         // Sort by cascade layer, then specificity (a, b, c); the sort is
@@ -2133,7 +2018,9 @@ impl layout_ctx::LayoutCtx {
                     // `inherit` takes the generating element's value, as an
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
-                    match self.resolve_declaration(&declaration.property, value_str, &*vars) {
+                    let resolved = self.resolve_declaration(&declaration.property, value_str, &*vars);
+                    css_wide::note_own_color(&mut pseudo_style, &declaration.property, resolved.as_deref());
+                    match resolved {
                         Some(resolved) => self.apply_cascaded(
                             &mut pseudo_style,
                             parent,
@@ -2159,7 +2046,7 @@ impl layout_ctx::LayoutCtx {
         if pseudo_out_of_flow {
             pseudo_style.float = rustkit_css::Float::None;
         }
-        if parent.is_some_and(|p| p.display.is_flex() || p.display.is_grid())
+        if parent.is_some_and(ComputedStyle::blockifies_children)
             || pseudo_out_of_flow
             || pseudo_style.float != rustkit_css::Float::None
         {
@@ -2215,7 +2102,7 @@ impl layout_ctx::LayoutCtx {
 
         // Without `content` there is no box, so there is nothing to keep:
         // `*::before, *::after { box-sizing: … }` matches on every element.
-        pseudo_style.content.is_some().then_some(pseudo_style)
+        (marker || pseudo_style.content.is_some()).then_some(pseudo_style)
     }
 }
 
@@ -2235,7 +2122,10 @@ impl Engine {
     /// The box half of `create_pseudo_element`, from the cascaded style.
     pub(crate) fn pseudo_element_box(pseudo_style: ComputedStyle) -> Option<LayoutBox> {
         // Only create pseudo-element if content property is set
-        let content = pseudo_style.content.as_ref()?;
+        let mut content = pseudo_style.content.clone()?;
+        if let Some(pieces) = &pseudo_style.content_counters {
+            content = lists::unnumbered(&pieces.1, &pseudo_style.quotes);
+        }
         // `display: none` generates no box (CSS Display 3 §2.5). It used to
         // fall to the Block arm below, and an abspos one painted (reddit's
         // interstitial disc over its logo).
@@ -2260,7 +2150,8 @@ impl Engine {
         if !content.is_empty() {
             let mut text_style = pseudo_style.clone();
             text_style.content = None;
-            let text_box = LayoutBox::new(BoxType::Text(content.clone()), text_style);
+            text_style.content_counters = None;
+            let text_box = LayoutBox::new(BoxType::Text(content), text_style);
             pseudo_box.children.push(text_box);
         }
 

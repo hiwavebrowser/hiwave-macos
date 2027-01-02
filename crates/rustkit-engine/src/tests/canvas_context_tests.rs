@@ -510,7 +510,7 @@ fn draw_image_of_an_svg_img_matches_chrome() {
 /// (status, extra header lines, content type, body), made from its port.
 pub(crate) fn serve_with_redirects(routes: impl FnOnce(u16) -> Vec<(String, u16, String, &'static str, Vec<u8>)>) -> u16 {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let routes = routes(port);
     std::thread::spawn(move || {
@@ -590,7 +590,7 @@ fn canvas_origin_checks_follow_redirects_like_chrome() {
             failures.push(format!("{name}: ours {ours:?}, Chrome {chrome:?}"));
         }
         let at = |path: &str| url::Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
-        let hops = engine.lctx.image_manager.response_urls(&at("/to-same"));
+        let hops = engine.images_of(id).manager.response_urls(&at("/to-same"));
         if hops != vec![at("/to-same"), at("/img.png")] {
             failures.push(format!("{name}: response URLs {hops:?}"));
         }

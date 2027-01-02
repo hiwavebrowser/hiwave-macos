@@ -1,0 +1,56 @@
+==== sg-case 122b2cca46e36494
+__defineGetter__ 2 true false true false
+TypeError
+__defineSetter__ 2 true false true false
+TypeError
+__lookupGetter__ 1 true false true false
+TypeError
+__lookupSetter__ 1 true false true false
+TypeError
+# ok
+==== sg-case 520dacc6fa3a9777
+undefined
+5
+['function', undefined, true, true]
+undefined
+5 6
+['function', 'function']
+['x', 'y']
+undefined undefined
+# ok
+==== sg-case e140f6ca18f4f9f3
+TypeError: Object.prototype.__defineGetter__: Expecting function
+TypeError: Object.prototype.__defineGetter__: Expecting function
+TypeError: Object.prototype.__defineSetter__: Expecting function
+TypeError: Object.prototype.__defineGetter__: Expecting function
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+undefined
+TypeError: Object.prototype.__defineGetter__: Expecting function
+thrown 'key'
+# ok
+==== sg-case e8c02e3f049e8412
+TypeError: Cannot define property x, object is not extensible
+TypeError: Cannot redefine property: x
+TypeError: Cannot redefine property: x
+TypeError: Cannot redefine property: k
+TypeError: Cannot redefine property: length
+s three
+# ok
+==== sg-case 8e77ccb25b787a1c
+true true
+['function', undefined, undefined, 'function', undefined, undefined, undefined, undefined]
+undefined
+'function'
+undefined
+undefined
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+thrown 'key'
+undefined
+# ok
+==== sg-case ef9ef690f606f3c3
+'constructor,__defineGetter__,__defineSetter__,hasOwnProperty,__lookupGetter__,__lookupSetter__,isPrototypeOf,propertyIsEnumerable,toString,valueOf,__proto__,toLocaleString'
+0
+true
+# ok

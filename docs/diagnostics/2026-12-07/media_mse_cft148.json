@@ -2365,6 +2365,272 @@
           "ms_state": "open"
         }
       }
+    },
+    "reinsert": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /av/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /av/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1.0217]]",
+        "sb0:updateend:u0:[[0,1.0217]]",
+        "<sb0.append /av/seg2.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,1.0217]]",
+        "sb0:update:u0:[[0,2.0201]]",
+        "sb0:updateend:u0:[[0,2.0201]]",
+        "v:play:rs1:ns2:p0:s0:e0",
+        "v:waiting:rs1:ns2:p0:s0:e0",
+        "v:progress:rs1:ns2:p0:s0:e0",
+        "v:loadeddata:rs4:ns2:p0:s0:e0",
+        "v:canplay:rs4:ns2:p0:s0:e0",
+        "v:playing:rs4:ns2:p0:s0:e0",
+        "v:canplaythrough:rs4:ns2:p0:s0:e0",
+        "v:timeupdate+:rs4:ns2:p0:s0:e0",
+        "<remove>",
+        "v:timeupdate:rs4:ns2:p1:s0:e0",
+        "v:pause:rs4:ns2:p1:s0:e0",
+        "<append>",
+        "<sb0.append /av/seg3.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,2.0201]]",
+        "sb0:update:u0:[[0,3.0186]]",
+        "sb0:updateend:u0:[[0,3.0186]]",
+        "<play>",
+        "v:play:rs4:ns2:p0:s0:e0",
+        "v:playing:rs4:ns2:p0:s0:e0",
+        "v:progress:rs4:ns2:p0:s0:e0",
+        "v:timeupdate:rs4:ns2:p0:s0:e0"
+      ],
+      "sync": {
+        "paused": false
+      },
+      "out": {
+        "sb": [
+          [
+            [
+              0,
+              2.0201
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            2.0201
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open",
+        "t": null,
+        "paused": true,
+        "sourceBuffers": 1,
+        "ns": 2,
+        "error": null,
+        "moved": false
+      },
+      "back": {
+        "sb": [
+          [
+            [
+              0,
+              2.0201
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            2.0201
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open",
+        "t": null,
+        "paused": true,
+        "sourceBuffers": 1,
+        "ns": 2,
+        "error": null,
+        "moved": false
+      },
+      "append": null,
+      "played": "resolved",
+      "went_on": true,
+      "end": {
+        "sb": [
+          [
+            [
+              0,
+              3.0186
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            3.0186
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open",
+        "t": null,
+        "paused": false,
+        "sourceBuffers": 1,
+        "ns": 2,
+        "error": null
+      }
+    },
+    "reinsert_used_outside": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /av/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /av/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1.0217]]",
+        "sb0:updateend:u0:[[0,1.0217]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "<remove>",
+        "v:progress:rs4:ns2:p1:s0:e0",
+        "<sb0.append /av/seg2.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,1.0217]]",
+        "sb0:update:u0:[[0,2.0201]]",
+        "sb0:updateend:u0:[[0,2.0201]]",
+        "<play>",
+        "v:play:rs4:ns2:p0:s0:e0",
+        "v:playing:rs4:ns2:p0:s0:e0",
+        "v:timeupdate:rs4:ns2:p0:s0:e0",
+        "v:progress:rs4:ns2:p0:s0:e0",
+        "<append>",
+        "v:timeupdate:rs4:ns2:p1:s0:e0",
+        "v:pause:rs4:ns2:p1:s0:e0"
+      ],
+      "append": null,
+      "out": {
+        "sb": [
+          [
+            [
+              0,
+              2.0201
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            2.0201
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open"
+      },
+      "played": "resolved",
+      "went_on": true,
+      "paused": false,
+      "back": {
+        "sb": [
+          [
+            [
+              0,
+              2.0201
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            2.0201
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open"
+      }
+    },
+    "reinsert_same_task": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /av/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /av/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1.0217]]",
+        "sb0:updateend:u0:[[0,1.0217]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "<sb0.append /av/seg2.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,1.0217]]",
+        "sb0:update:u0:[[0,2.0201]]",
+        "sb0:updateend:u0:[[0,2.0201]]",
+        "v:play:rs4:ns2:p0:s0:e0",
+        "v:playing:rs4:ns2:p0:s0:e0",
+        "v:timeupdate:rs4:ns2:p0:s0:e0",
+        "<move>",
+        "v:progress:rs4:ns2:p0:s0:e0",
+        "v:timeupdate+:rs4:ns2:p1:s0:e0",
+        "v:pause:rs4:ns2:p1:s0:e0"
+      ],
+      "out": {
+        "paused": false,
+        "went_on": true,
+        "sourceBuffers": 1,
+        "ms_state": "open"
+      }
     }
   }
 }

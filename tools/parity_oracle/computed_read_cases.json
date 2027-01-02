@@ -132,8 +132,7 @@
    {
     "prop": "transform",
     "value": "translate3d(1px,2px,3px)",
-    "chrome": "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1)",
-    "gap": "3D is flattened on parse: reads matrix()"
+    "chrome": "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1)"
    }
   ],
   "clip": [
@@ -368,14 +367,12 @@
    {
     "prop": "text-decoration",
     "value": "line-through #c00",
-    "chrome": "line-through rgb(204, 0, 0)",
-    "gap": "the shorthand stores only the line"
+    "chrome": "line-through rgb(204, 0, 0)"
    },
    {
     "prop": "text-decoration",
     "value": "underline dotted",
-    "chrome": "underline dotted",
-    "gap": "the shorthand stores only the line"
+    "chrome": "underline dotted"
    },
    {
     "prop": "text-decoration",
@@ -496,8 +493,7 @@
    {
     "prop": "vertical-align",
     "value": "10px",
-    "chrome": "10px",
-    "gap": "the parser drops a length"
+    "chrome": "10px"
    },
    {
     "prop": "vertical-align",
@@ -522,8 +518,7 @@
    {
     "prop": "vertical-align",
     "value": "50%",
-    "chrome": "50%",
-    "gap": "the parser drops a percentage"
+    "chrome": "50%"
    },
    {
     "prop": "text-overflow",
@@ -724,15 +719,13 @@
     "prop": "background-position-x",
     "value": "20px",
     "base": "background-image:linear-gradient(#c00,#00c)",
-    "chrome": "20px",
-    "gap": "no parser arm"
+    "chrome": "20px"
    },
    {
     "prop": "background-position-y",
     "value": "10px",
     "base": "background-image:linear-gradient(#c00,#00c)",
-    "chrome": "10px",
-    "gap": "no parser arm"
+    "chrome": "10px"
    },
    {
     "prop": "background-position-x",
@@ -810,8 +803,7 @@
    {
     "prop": "background-size",
     "value": "30px",
-    "chrome": "30px",
-    "gap": "kept per image layer: with no image it is dropped"
+    "chrome": "30px"
    }
   ],
   "object": [
@@ -985,8 +977,7 @@
    {
     "prop": "transition",
     "value": "opacity 1s, color 2s",
-    "chrome": "opacity 1s, color 2s",
-    "gap": "one transition is kept, not a list"
+    "chrome": "opacity 1s, color 2s"
    }
   ],
   "animation": [
@@ -1282,8 +1273,7 @@
    {
     "prop": "aspect-ratio",
     "value": "1.5",
-    "chrome": "1.5 / 1",
-    "gap": "one number kept: reads 3 / 2"
+    "chrome": "1.5 / 1"
    }
   ],
   "box_shorthands": [
@@ -1335,8 +1325,7 @@
    {
     "prop": "overflow",
     "value": "hidden scroll",
-    "chrome": "hidden scroll",
-    "gap": "the parser drops the two-value form"
+    "chrome": "hidden scroll"
    },
    {
     "prop": "overflow",
@@ -1504,8 +1493,7 @@
    {
     "prop": "border-color",
     "value": "#00c #c00",
-    "chrome": "rgb(0, 0, 204) rgb(204, 0, 0)",
-    "gap": "the parser keeps one colour only for all four sides"
+    "chrome": "rgb(0, 0, 204) rgb(204, 0, 0)"
    },
    {
     "prop": "border-color",
@@ -1617,8 +1605,7 @@
    {
     "prop": "border",
     "value": "0 solid #000",
-    "chrome": "0px solid rgb(0, 0, 0)",
-    "gap": "an unset style is stored solid: zero width with solid reads none"
+    "chrome": "0px solid rgb(0, 0, 0)"
    }
   ],
   "flex": [
@@ -1840,14 +1827,12 @@
    {
     "prop": "justify-content",
     "value": "flex-start",
-    "chrome": "flex-start",
-    "gap": "the enum default: reads as unset, normal"
+    "chrome": "flex-start"
    },
    {
     "prop": "align-items",
     "value": "stretch",
-    "chrome": "stretch",
-    "gap": "the enum default: reads as unset, normal"
+    "chrome": "stretch"
    },
    {
     "prop": "gap",
@@ -1872,8 +1857,7 @@
     "prop": "grid-template-columns",
     "value": "90px 1fr",
     "base": "display:grid",
-    "chrome": "90px 10px",
-    "gap": "used grid tracks are not kept; reads empty"
+    "chrome": "90px 10px"
    },
    {
     "prop": "grid-template-columns",

@@ -125,14 +125,47 @@ pub trait MediaBackend: Send + Sync {
     fn now(&self) -> Option<f64> {
         None
     }
+    /// Whether a MediaSource's sound, which the engine plays itself, is heard.
+    fn audible(&self) -> bool {
+        true
+    }
 }
 
-/// A decoded frame: `width` x `height` RGBA rows, not premultiplied (video is opaque).
+/// A host for a run nobody listens to: pages find one, as in the app, a MediaSource plays with its
+/// sound muted, and a `src` file never loads.
+pub struct SilentHost;
+
+impl MediaBackend for SilentHost {
+    fn send(&self, _: Command) {}
+    fn drain(&self, _: PlayerId) -> Vec<Snapshot> {
+        Vec::new()
+    }
+    fn audible(&self) -> bool {
+        false
+    }
+}
+
+/// A decoded frame: `width` x `height` tight 4-byte-per-pixel rows, not premultiplied
+/// (video is opaque). When `bgra` is true, bytes are in native macOS BGRA8 order so the GPU
+/// uploads them directly into a `Bgra8Unorm` texture without a scalar CPU swizzle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RgbaFrame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    pub bgra: bool,
+}
+
+impl RgbaFrame {
+    /// RGB triplet at `(x, y)` regardless of whether the backing buffer is RGBA or BGRA.
+    pub fn pixel_rgb(&self, x: u32, y: u32) -> [u8; 3] {
+        let at = ((y * self.width + x) * 4) as usize;
+        if self.bgra {
+            [self.rgba[at + 2], self.rgba[at + 1], self.rgba[at]]
+        } else {
+            [self.rgba[at], self.rgba[at + 1], self.rgba[at + 2]]
+        }
+    }
 }
 
 /// Where a player's frames come from: `pull` gives the frame to show now when it is a
@@ -179,13 +212,76 @@ impl VideoFrames {
     }
 }
 
+/// Bounded recycled pixel-buffer pool so 30-60 fps video decode does not repeatedly
+/// `mmap`/`munmap` 8-33 MiB RGBA/BGRA buffers on every frame. Holds at most 4 buffers
+/// of the active frame byte length and 128 MiB, and is cleared when all video elements detach.
+static FRAME_BUFFER_POOL: std::sync::LazyLock<Mutex<Vec<Vec<u8>>>> =
+    std::sync::LazyLock::new(Default::default);
+const MAX_POOLED_FRAME_BUFFERS: usize = 4;
+const MAX_POOLED_FRAME_BYTES: usize = 128 * 1024 * 1024;
+
+/// An empty buffer with room for `len` bytes: a recycled one, or a new one if the pool has none. Not
+/// filled with zeros, as the copy of a picture writes every byte.
+pub fn take_frame_buffer(len: usize) -> Vec<u8> {
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        if let Some(pos) = pool.iter().position(|b| b.capacity() >= len && b.capacity() <= len.saturating_mul(2)) {
+            return pool.swap_remove(pos);
+        }
+    }
+    Vec::with_capacity(len)
+}
+
+/// Return a finished video pixel buffer to the pool for reuse on the next decoded frame.
+pub fn recycle_frame_buffer(mut buf: Vec<u8>) {
+    if buf.capacity() < 64 * 1024 {
+        return;
+    }
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        // Keep only buffers matching the active frame size so resolution switches don't retain stale slabs.
+        let cap = buf.capacity();
+        pool.retain(|b| b.capacity() == cap);
+        if pool.len() < MAX_POOLED_FRAME_BUFFERS && (pool.len() + 1).saturating_mul(cap) <= MAX_POOLED_FRAME_BYTES {
+            buf.clear();
+            pool.push(buf);
+        }
+    }
+}
+
+/// Release all pooled video pixel buffers (called when the last video frame is forgotten).
+pub fn clear_frame_buffer_pool() {
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        pool.clear();
+        pool.shrink_to_fit();
+    }
+}
+
+/// Copy strided BGRA rows (`stride` bytes apart) into a tightly packed BGRA buffer without
+/// CPU channel swizzling (uploaded directly into a `Bgra8Unorm` GPU texture).
+pub fn copy_bgra_tight(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
+    let row_bytes = width * 4;
+    let total = row_bytes * height;
+    let mut out = take_frame_buffer(total);
+    if stride == row_bytes {
+        out.extend_from_slice(&bgra[..total]);
+        return out;
+    }
+    for y in 0..height {
+        out.extend_from_slice(&bgra[y * stride..y * stride + row_bytes]);
+    }
+    out
+}
+
 /// BGRA rows (`stride` bytes apart) to tight RGBA: the copy upload of step 1a.
 pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(width * height * 4);
-    for y in 0..height {
-        let row = &bgra[y * stride..y * stride + width * 4];
-        for px in row.chunks_exact(4) {
-            out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    let row_bytes = width * 4;
+    let mut out = vec![0u8; row_bytes * height];
+    for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
+        let src_row = &bgra[y * stride..y * stride + row_bytes];
+        for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
         }
     }
     out
@@ -194,6 +290,33 @@ pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_copied_into_the_memory_of_an_earlier_one() {
+        clear_frame_buffer_pool();
+        for stride in [256 * 4, 256 * 4 + 64] {
+            let (old, new) = (vec![0x5a; stride * 128], vec![0xa5; stride * 128]);
+            let first = copy_bgra_tight(&old, 256, 128, stride);
+            let at = first.as_ptr();
+            recycle_frame_buffer(first);
+            let empty = take_frame_buffer(256 * 128 * 4);
+            assert!(empty.is_empty(), "it was filled for nothing");
+            recycle_frame_buffer(empty);
+            let second = copy_bgra_tight(&new, 256, 128, stride);
+            assert_eq!(second.as_ptr(), at, "new memory");
+            assert_eq!(second, vec![0xa5; 256 * 128 * 4]);
+            recycle_frame_buffer(second);
+        }
+        // Few of the big ones, and none beyond the limit.
+        for size in [50 * 1024 * 1024, MAX_POOLED_FRAME_BYTES + 1] {
+            for _ in 0..4 {
+                recycle_frame_buffer(Vec::with_capacity(size));
+                let held: usize = FRAME_BUFFER_POOL.lock().unwrap().iter().map(Vec::capacity).sum();
+                assert!(held <= MAX_POOLED_FRAME_BYTES, "{held}");
+            }
+        }
+        clear_frame_buffer_pool();
+    }
 
     #[test]
     fn bgra_rows_with_padding_become_tight_rgba() {
@@ -206,6 +329,19 @@ mod tests {
             bgra_to_rgba(&bgra, 2, 2, 12),
             vec![3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
         );
+        let tight = copy_bgra_tight(&bgra, 2, 2, 12);
+        assert_eq!(
+            tight,
+            vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+        );
+        let frame = RgbaFrame {
+            width: 2,
+            height: 2,
+            rgba: tight,
+            bgra: true,
+        };
+        assert_eq!(frame.pixel_rgb(0, 0), [3, 2, 1]);
+        assert_eq!(frame.pixel_rgb(1, 1), [12, 11, 10]);
     }
 
     struct Once(Mutex<Option<RgbaFrame>>);
@@ -223,6 +359,7 @@ mod tests {
             width: 1,
             height: 1,
             rgba: vec![n, n, n, 255],
+            bgra: false,
         };
         frames.attach(Box::new(Once(Mutex::new(Some(frame(1))))));
         frames.push(frame(2));

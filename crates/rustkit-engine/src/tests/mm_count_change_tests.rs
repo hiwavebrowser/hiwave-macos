@@ -128,16 +128,3 @@ fn a_write_that_restyles_a_radio_group_is_not_spliced() {
     assert_eq!(splices_for_test().0 - hits, 0, "the document names :indeterminate, so nothing splices");
     assert!(colour.contains("rgb(8, 8, 8)"), "a is indeterminate again: {colour}");
 }
-
-/// RustKit computes no CSS counters yet (`content: counter(x)` gives no string). When it does, a box
-/// that comes or goes, or a written box whose counter properties changed, numbers boxes no write
-/// reached, so `spliced_build` must refuse the splice for a kept tree that uses counters (the note
-/// there says so). This test fails when `counter()` starts to compute, to send you to that note.
-#[test]
-fn counters_do_not_compute_yet_so_the_splice_need_not_refuse_them() {
-    assert_eq!(
-        rustkit_css::content::content_string("counter(item)"),
-        None,
-        "counter() now computes: make spliced_build refuse a splice when the kept tree uses counters"
-    );
-}

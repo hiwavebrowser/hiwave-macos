@@ -181,11 +181,20 @@
     function mediaLocalOf(el) {
         var l = mediaLocal.get(el);
         if (!l) {
-            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [], owed: 0, away: false };
             mediaLocal.set(el, l);
         }
         return l;
     }
+    // The media element `id` (web_mse.js ties an attached MediaSource to it).
+    __rk.mediaElement = function (id) { return wrap(id); };
+    // Only the position of media element `id` changed. False: there is no state to put it in.
+    __rk.mediaTime = function (id, t) {
+        var target = wrap(id), st = target && mediaStates.get(target);
+        if (!st) return false;
+        st.t = t;
+        return true;
+    };
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
@@ -193,35 +202,44 @@
             var st = JSON.parse(state);
             // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
             if (st.duration === 'Infinity') st.duration = Infinity;
+            var l = mediaLocal.get(target), before = mediaStates.get(target), dropped = l && l.owed && st.seq < l.owed;
+            // From a load's first event to its `loadstart` the new source is not taken yet, if there is one.
+            st.between = !dropped && /^(abort|emptied)$/.test(type || '') || !!(before && before.between) && (dropped || type !== 'loadstart' && st.ns !== 0);
+            if (dropped) st.src = before ? before.src : st.src;
             mediaStates.set(target, st);
-            var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;
+            // Of the source before the one script has set since: a load drops the events still to come (HTML
+            // §4.8.11.5; Chrome 148, media_new_source_cft148 another_source_when_it_aborts).
+            if (dropped) return;
+            // The engine got to the call that owed a load (`owed`, its number) and found none to do: the source
+            // is the one it has. A play() waits for nothing where that one plays.
+            if (l && l.owed && st.seq >= l.owed && !/^(abort|emptied|loadstart)$/.test(type || '')) {
+                l.owed = 0;
+                if (!st.paused && st.rs >= 3) l.pending.splice(0).forEach(function (x) { x[0](); });
+            }
         }
         if (!type) return;
         // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
-        // engine fires `ratechange` when that changed it).
+        // engine fires `ratechange` when that changed it); of a load script asked for, it was at once.
         var reset = mediaLocal.get(target);
-        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
+        if (type === 'emptied' && reset && !reset.owed) reset.rate = reset.defaultRate;
+        if (reset && type === 'loadstart') reset.away = target.ownerDocument !== document;
+        // The plays this event settles: those made before it, not those its listeners make. The load that
+        // calls waited for does not end the plays made after it: `loadOwed` ended the earlier ones.
+        var due = reset ? reset.pending.slice() : [];
+        if (reset && reset.owed && (type === 'emptied' || type === 'loadstart')) {
+            reset.owed = 0;
+            due = [];
+        }
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
-        var local = mediaLocal.get(target);
-        if (!local || !local.pending.length) return;
-        if (type === 'emptied') {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
-            });
-        } else if (type === 'playing') {
-            local.pending.splice(0).forEach(function (x) { x[0](); });
-        } else if (type === 'pause') {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
-            });
-        } else if (type === 'error' && mediaStates.get(target).error === 4) {
-            local.pending.splice(0).forEach(function (x) {
-                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
-            });
-        }
+        var why = type === 'emptied' ? ['The play() request was interrupted by a new load request.', 'AbortError']
+            : type === 'pause' ? ['The play() request was interrupted by a call to pause().', 'AbortError']
+            : type === 'error' && mediaStates.get(target).error === 4 ? ['The element has no supported sources.', 'NotSupportedError'] : null;
+        if (!due.length || (!why && type !== 'playing')) return;
+        reset.pending = reset.pending.filter(function (x) { return due.indexOf(x) < 0; });
+        due.forEach(function (x) { if (why) x[1](new g.DOMException(why[0], why[1])); else x[0](); });
     };
     // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
     // (web_media_controls.js builds them).
@@ -383,9 +401,9 @@
             var n = typeof id === 'number' ? wrap(id) : null, probe = { type: 'wheel' };
             // The legacy type is looked for only when something could hear
             // it: each handler lookup reads the node's attributes.
-            var legacy = mousewheelListeners > 0 || mousewheelHandler || N.wheelAttribute();
+            var legacy = WHEEL.legacy > 0 || mousewheelHandler || N.wheelAttribute();
             while (n) {
-                var all = LISTENERS.get(n);
+                var all = mapGet(LISTENERS, n);
                 if (all && (blocks(all.wheel) || (legacy && blocks(all.mousewheel)))) return true;
                 if (typeof handlerOf(n, 'wheel') === 'function' || (legacy && typeof handlerOf(n, 'mousewheel') === 'function')) return true;
                 n = eventParent(n, probe);
@@ -417,7 +435,7 @@
             // A target with no `wheel` listener or handler hears the legacy
             // `mousewheel` instead (Chrome for Testing 148; the user's
             // wheel only). Kept in a private map, read by `invoke`.
-            if (mousewheelListeners > 0 || mousewheelHandler || N.wheelAttribute()) mapSet(LEGACY_TYPE, ev, 'mousewheel');
+            if (WHEEL.legacy > 0 || mousewheelHandler || N.wheelAttribute()) mapSet(LEGACY_TYPE, ev, 'mousewheel');
             var at = bare({
                 pageX: init.clientX + (g.scrollX || 0), pageY: init.clientY + (g.scrollY || 0),
                 offsetX: init.offsetX, offsetY: init.offsetY
@@ -486,7 +504,9 @@
             if (type === 'keypress') {
                 init.keyCode = init.charCode = init.key === 'Enter' ? 13 : (init.key.codePointAt(0) || 0);
             } else {
-                init.keyCode = virtualKey(init.key);
+                init.keyCode = init.key !== 'Dead' ? virtualKey(init.key)
+                    : type === 'keydown' && editsText(target.ownerDocument || g.document, target, 0) ? 229
+                    : virtualKey(usKey(init.code));
                 init.charCode = 0;
             }
             var ev = make('KeyboardEvent', type, init);
@@ -503,6 +523,39 @@
         ';': 186, ':': 186, '=': 187, '+': 187, ',': 188, '<': 188, '-': 189, '_': 189, '.': 190, '>': 190,
         '/': 191, '?': 191, '`': 192, '~': 192, '[': 219, '{': 219, '\\': 220, '|': 220, ']': 221, '}': 221,
         "'": 222, '"': 222 };
+    // Whether text is edited at `el`, what has the focus in `doc`. A dead key's press says 229 there ("the input method
+    // has it"), so that an editor does not take the start of an accent for its Alt+E command (Chrome 148). An editor in
+    // a frame counts when the frame has the focus, or nothing has: a click into a frame does not tell this page.
+    var NO_TEXT_INPUT = /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden|date|month|week|time|datetime-local)$/i;
+    function editsText(doc, el, depth) {
+        try {
+            if (String(doc.designMode).toLowerCase() === 'on') return true;
+            if (!el || depth > 8) return false;
+            if (el.localName === 'iframe') return editsFrame(el, depth);
+            if (el.localName === 'textarea' || el.localName === 'input') {
+                return !el.hasAttribute('readonly') && !(el.localName === 'input' && NO_TEXT_INPUT.test(el.getAttribute('type') || ''));
+            }
+            for (var n = el; n && n.nodeType === 1; n = n.parentNode) {
+                var v = n.getAttribute('contenteditable');
+                if (v !== null && /^(|true|plaintext-only)$/i.test(v)) return true;
+                if (v !== null && /^false$/i.test(v)) return false;
+            }
+            var frames = el === doc.body ? doc.querySelectorAll('iframe') : [];
+            for (var i = 0; i < frames.length; i++) if (editsFrame(frames[i], depth)) return true;
+        } catch (e) { /* a page's own getter threw */ }
+        return false;
+    }
+    function editsFrame(el, depth) {
+        var doc = el.contentDocument;
+        return !!doc && editsText(doc, doc.activeElement, depth + 1);
+    }
+    // What a US keyboard writes at a place that is a dead key here.
+    var US_MARKS = { Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+        Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
+    function usKey(code) {
+        // "KeyE", "Digit6"
+        return hasOwn(US_MARKS, code) ? US_MARKS[code] : code[0] === 'K' ? code[3] : code[0] === 'D' ? code[5] : '';
+    }
     function virtualKey(key) {
         if (hasOwn(VK_NAMED, key)) return VK_NAMED[key];
         if (hasOwn(VK_MARKS, key)) return VK_MARKS[key];

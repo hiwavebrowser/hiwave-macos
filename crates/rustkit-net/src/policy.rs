@@ -12,8 +12,7 @@
 //! own origin sends and keeps cookies (unless it asked for `omit`); a
 //! cross-origin one carries none, whatever its `credentials`, though CORS is
 //! still checked as if the page had asked for credentials. Responses arrive
-//! whole (no streaming bodies), and `WebSocket`/`EventSource`/`sendBeacon`
-//! are out of scope.
+//! whole (no streaming bodies). `WebSocket` is `web_socket.rs`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -22,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::{fetch_site, AddressPolicy};
+use rustkit_http::{fetch_site, AddressPolicy, CookieSite};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -322,23 +321,29 @@ impl SlotWait {
 /// The policy for one page. Share it behind an `Arc`; it holds the page's
 /// request counters and preflight cache.
 pub struct FetchPolicy {
-    page_url: Url,
+    pub(crate) page_url: Url,
     /// The document whose security its requests are held to ([`FetchPolicy::held_to`]).
-    container: Url,
-    page_origin: Origin,
+    pub(crate) container: Url,
+    pub(crate) page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
     /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
     /// `request_refill_per_sec`): the tokens left, as of when.
     budget: Mutex<(f64, Instant)>,
-    cancel: tokio::sync::watch::Sender<bool>,
+    pub(crate) cancel: tokio::sync::watch::Sender<bool>,
+    /// The page's WebSockets.
+    pub(crate) sockets: crate::web_socket::PageSockets,
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     /// The page's referrer policy, for the requests that set none of their own.
     referrer_policy: Mutex<ReferrerPolicy>,
+    /// [`Request::cache_site`] of every request: the page's own site.
+    cache_site: Option<String>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    pub(crate) cookie_site: CookieSite,
     #[cfg(test)]
-    address_override: Option<AddressPolicy>,
+    pub(crate) address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
     #[cfg(test)]
     skew: Mutex<Duration>,
@@ -461,6 +466,48 @@ fn split_list(v: Option<&str>) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// [`FetchPolicy::blob_module`] for a document that has no policy of its own (a frame).
+pub fn blob_module(url: &Url, body: &[u8], mime: &str, integrity: Option<&str>) -> Result<ModuleSource, Denial> {
+    if url.scheme() != "blob" {
+        return Err(Denial::Scheme(url.scheme().to_string()));
+    }
+    let mut headers = HeaderMap::new();
+    headers.extend(http::HeaderValue::from_str(mime).ok().map(|mime| (http::header::CONTENT_TYPE, mime)));
+    let response = ScriptResponse {
+        id: RequestId::new(),
+        url: url.clone(),
+        status: 200,
+        status_text: "OK".into(),
+        headers,
+        body: Bytes::copy_from_slice(body),
+        kind: ResponseKind::Basic,
+        redirected: false,
+    };
+    module_source(check_integrity(integrity.unwrap_or_default(), response)?)
+}
+
+/// What a module's response holds: it must be 2xx and of a JavaScript type.
+fn module_source(r: ScriptResponse) -> Result<ModuleSource, Denial> {
+    if !(200..300).contains(&r.status) {
+        return Err(Denial::BadStatus(r.status));
+    }
+    let ty = header_str(&r.headers, "content-type").unwrap_or("");
+    if !is_javascript_mime(ty) {
+        return Err(Denial::BadMime(ty.to_string()));
+    }
+    // Modules are always UTF-8, whatever the charset label says.
+    let text = String::from_utf8_lossy(&r.body);
+    let source = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    Ok(ModuleSource {
+        final_url: r.url,
+        source,
+        status: r.status,
+        // A header clone shares its bytes: nothing is allocated here.
+        content_type: r.headers.get(http::header::CONTENT_TYPE).cloned(),
+        body_len: r.body.len(),
+    })
+}
+
 /// `response`, if `integrity` allows it. A response the page cannot read (opaque, or a redirect kept by
 /// `redirect: "manual"`) is refused for any value but the empty one, one that asks for nothing included, as in
 /// Chrome 148 (docs/diagnostics/2026-12-21/sri_cft148.json).
@@ -476,7 +523,7 @@ fn check_integrity(integrity: &str, response: ScriptResponse) -> Result<ScriptRe
     Ok(response)
 }
 
-fn map_net_error(e: NetError) -> Denial {
+pub(crate) fn map_net_error(e: NetError) -> Denial {
     match e {
         NetError::Blocked(reason) => Denial::Shield(reason),
         NetError::MixedContent => Denial::MixedContent,
@@ -508,14 +555,7 @@ pub(crate) fn page_address_policy(page: &Url, target: &Url) -> AddressPolicy {
         return AddressPolicy::PublicOnly;
     }
     let port = target.port_or_known_default().unwrap_or(0);
-    AddressPolicy::Custom(Arc::new(move |a| {
-        rustkit_http::is_public_ip(a.ip())
-            || (a.port() == port
-                && match page_ip {
-                    Some(ip) => a.ip() == ip,
-                    None => a.ip().is_loopback(),
-                })
-    }))
+    AddressPolicy::PublicOrOrigin { ip: page_ip, port }
 }
 
 /// True when `url`'s host is an IP literal outside the public range or a
@@ -561,10 +601,13 @@ impl FetchPolicy {
             csp,
             budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
+            sockets: Default::default(),
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
+            cache_site: fetch_site::site(&page_url),
+            cookie_site: CookieSite::Unstated,
             limits,
             container: page_url.clone(),
             page_url,
@@ -573,6 +616,25 @@ impl FetchPolicy {
             #[cfg(test)]
             skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// What its requests are cached under.
+    pub fn cache_site(&self) -> Option<&str> {
+        self.cache_site.as_deref()
+    }
+
+    /// For a frame's policy: `site`, the top-level page's (`fetch_site::framed_site`), in place of the frame's own
+    /// ([`Request::cache_site`]).
+    pub fn with_cache_site(mut self, site: Option<String>) -> Self {
+        self.cache_site = site;
+        self
+    }
+
+    /// Say whose requests these are ([`CookieSite::of_documents`]); without it they send and keep only
+    /// `SameSite=None` cookies.
+    pub fn with_cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
+        self
     }
 
     /// Hold the page's requests to the mixed content rules of `document`: for a frame inside an https page, that
@@ -616,7 +678,7 @@ impl FetchPolicy {
     /// One request's token from the page's budget, if it has one: the bucket refills at
     /// `request_refill_per_sec` up to `max_request_burst`. A runaway loop gets the burst at once and
     /// then the refill rate; a page that asks now and then is never refused, however long it lives.
-    fn take_request_token(&self) -> bool {
+    pub(crate) fn take_request_token(&self) -> bool {
         let mut budget = self.budget.lock().unwrap();
         // Read under the lock, so two takers can't store their times out of order.
         let now = self.now();
@@ -857,24 +919,22 @@ impl FetchPolicy {
         req.destination = RequestDestination::Script;
         req.integrity = integrity.unwrap_or_default().to_string();
         let r = self.execute_waited(loader, req, wait).await?;
-        if !(200..300).contains(&r.status) {
-            return Err(Denial::BadStatus(r.status));
+        module_source(r)
+    }
+
+    /// The module behind a `blob:` URL of the page, whose bytes and type the caller has read from the page's blob store:
+    /// under the page's `script-src`, with the same demands on its type and `integrity` as a fetched one.
+    pub fn blob_module(&self, url: &Url, body: &[u8], mime: &str, integrity: Option<&str>) -> Result<ModuleSource, Denial> {
+        // `'self'` and `*` do not name a blob; the scheme does, and a script that runs under `'strict-dynamic'` may.
+        let names_blobs = |source: &CspSource| match source {
+            CspSource::Scheme(scheme) => scheme.trim_end_matches(':').eq_ignore_ascii_case("blob"),
+            source => matches!(source, CspSource::StrictDynamic),
+        };
+        let sources = self.csp.as_ref().and_then(|csp| csp.get_sources(CspDirective::ScriptSrc));
+        if sources.is_some_and(|sources| !sources.iter().any(names_blobs)) {
+            return Err(Denial::Csp);
         }
-        let ty = header_str(&r.headers, "content-type").unwrap_or("");
-        if !is_javascript_mime(ty) {
-            return Err(Denial::BadMime(ty.to_string()));
-        }
-        // Modules are always UTF-8, whatever the charset label says.
-        let text = String::from_utf8_lossy(&r.body);
-        let source = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-        Ok(ModuleSource {
-            final_url: r.url,
-            source,
-            status: r.status,
-            // A header clone shares its bytes: nothing is allocated here.
-            content_type: r.headers.get(http::header::CONTENT_TYPE).cloned(),
-            body_len: r.body.len(),
-        })
+        blob_module(url, body, mime, integrity)
     }
 
     fn validate_shape(&self, req: &ScriptRequest) -> Result<(), Denial> {
@@ -935,7 +995,7 @@ impl FetchPolicy {
         })
     }
 
-    fn address_policy(&self, url: &Url) -> AddressPolicy {
+    pub(crate) fn address_policy(&self, url: &Url) -> AddressPolicy {
         #[cfg(test)]
         if let Some(p) = &self.address_override {
             return p.clone();
@@ -1121,14 +1181,16 @@ impl FetchPolicy {
             _ if cross || hop.tainted => CredentialsMode::Omit,
             _ => CredentialsMode::SameOrigin,
         };
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
-        // The shared cache is keyed by URL alone, so only a same-origin GET
-        // may be served from it: a CORS response varies by `Origin`, and a
-        // cross-origin hit would skip the address vet.
-        let use_cache = !cross && !hop.tainted && hop.method == Method::GET;
+        request.cache_site = self.cache_site.clone();
+        // The cache is partitioned by `(url, site, cookies, origin)` and checks `Vary` headers,
+        // so untainted public GETs (including cross-origin CORS fonts/modules/assets) can reuse
+        // cached responses while private hosts always connect and vet addresses.
+        let use_cache = !hop.tainted && hop.method == Method::GET && !url_host_is_private(&hop.url);
         let resp = loader
             .fetch_governed_hop(
                 request,
@@ -1187,6 +1249,7 @@ impl FetchPolicy {
         request.destination = RequestDestination::Fetch;
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
@@ -2757,7 +2820,7 @@ mod tests {
         let s = serve(|_| resp(200, &[("Cache-Control", "max-age=600")], b"private body")).await;
         let l = loader();
         let url = s.url("/cached.css");
-        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document);
+        let nav = Request::unprompted(url.clone()).destination(RequestDestination::Document).cached_for("http://127.0.0.1");
         l.fetch(nav).await.expect("navigation caches it");
         assert!(denied(l.fetch(sub(&url, "http://example.com/", RequestDestination::Style)).await));
         assert_eq!(s.hits(), 1, "second request must not connect, and must not be served from cache");
@@ -2991,6 +3054,26 @@ mod tests {
         let p = allow_ports(page("http://page.test/"), &[hop.port, end.port]);
         let m = module(&p, &loader(), &hop.url("/start.js")).await.unwrap();
         assert_eq!(m.final_url, end.url("/final.js"));
+    }
+
+    /// What Chrome 148 takes as a module behind a `blob:` URL (tools/parity_oracle/blob_modules_page.html), and the
+    /// page's `script-src`, which `'self'` does not open to blobs.
+    #[test]
+    fn a_blob_module_has_a_script_type_its_integrity_and_the_pages_leave() {
+        let url = Url::parse("blob:http://example.com/00000000-0000-4000-8000-000000000000").unwrap();
+        let ask = |p: &FetchPolicy, mime: &str, integrity: Option<&str>| p.blob_module(&url, "\u{feff}let a".as_bytes(), mime, integrity);
+        let p = page("http://example.com/");
+        let m = ask(&p, "text/javascript;charset=utf-8", None).expect("a script");
+        assert_eq!((m.source.as_str(), &m.final_url), ("let a", &url));
+        for mime in ["", "text/plain"] {
+            assert_eq!(ask(&p, mime, None).unwrap_err(), Denial::BadMime(mime.into()));
+        }
+        assert!(matches!(ask(&p, "text/javascript", Some("sha256-AAAA")).unwrap_err(), Denial::Integrity(_)));
+        for (csp, allowed) in [("script-src 'self'", false), ("script-src *", false), ("script-src blob:", true), ("default-src 'none'", false), ("connect-src 'none'", true), ("script-src 'nonce-x' 'strict-dynamic'", true)] {
+            let mut p = page("http://example.com/");
+            p.csp = Some(ContentSecurityPolicy::parse(csp).unwrap());
+            assert_eq!(ask(&p, "text/javascript", None).is_ok(), allowed, "{csp}");
+        }
     }
 
     #[tokio::test]

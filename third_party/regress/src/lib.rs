@@ -163,6 +163,8 @@ compile_error!(
 extern crate alloc;
 
 pub use crate::api::*;
+/// HIWAVE PATCH (regex-questions)
+pub use crate::unicode::{is_name_character, property_kind};
 
 #[macro_use]
 mod util;
@@ -175,6 +177,8 @@ mod codepointset;
 mod cursor;
 mod emit;
 mod exec;
+#[cfg(feature = "utf16")]
+mod firstunit;
 mod indexing;
 mod insn;
 mod ir;

@@ -299,6 +299,7 @@ pub(crate) fn has_percentage(l: &Length) -> bool {
         Length::Calc(sum) => sum.percent != 0.0,
         Length::Min(pair) | Length::Max(pair) => has_percentage(&pair.0) || has_percentage(&pair.1),
         Length::Clamp(t) => has_percentage(&t.0) || has_percentage(&t.1) || has_percentage(&t.2),
+        Length::Round(r) => has_percentage(&r.value) || has_percentage(&r.step) || has_percentage(&r.plus),
         _ => false,
     }
 }
@@ -315,7 +316,7 @@ fn definite_height_px(b: &LayoutBox, l: &Length) -> Option<f32> {
         Length::Px(v) => Some(*v),
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         l if crate::grid::is_font_or_viewport_relative(l) => Some(b.length_to_px(l, 0.0)),
-        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
             if !has_percentage(l) =>
         {
             Some(b.length_to_px(l, 0.0))
@@ -382,6 +383,19 @@ fn has_percent_height_child(b: &LayoutBox) -> bool {
 fn clear_percent_height_marks(b: &mut LayoutBox) {
     for child in &mut b.children {
         child.percent_height_is_auto = false;
+    }
+}
+
+/// Synchronize `percent_height_is_auto` on a block flex item's children before
+/// flowing them: clear when flex made the item's height definite, or restore
+/// `auto` when the item has no definite height (a prior pass's step-11 stretch
+/// may have cleared the mark before an ancestor grid/flex re-laid this row out).
+fn sync_item_percent_height_marks(b: &mut LayoutBox, clear: bool, has_definite_height: bool) {
+    if clear {
+        clear_percent_height_marks(b);
+    } else if !has_definite_height && b.definite_content_height_for_children(0.0, false).is_none() {
+        let cb = b.dimensions.clone();
+        b.mark_percent_height_bases(None, &cb);
     }
 }
 
@@ -502,10 +516,16 @@ fn layout_flex_container_at_run(
     percent_min_inner_main: Option<f32>,
 ) {
     crate::count_flex_layout();
+    let _measuring = crate::table::MeasuringPass::enter();
+    let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     // A flex item is a formatting root (css-flexbox-1 §3): it encloses its
     // floats. Marked before anything lays an item out.
     for child in &mut container.children {
         child.formatting_root = true;
+        // Step 13 places it from here on, on an axis with no inset.
+        if child.awaits_containing_block {
+            child.dimensions.content = Rect::new(container_box.content.x, container_box.content.y, 0.0, 0.0);
+        }
     }
     // Resolved once, up front, and read by both the main-size choice below
     // and step 11d's redistribution: these take `&LayoutBox`, and from the
@@ -532,6 +552,7 @@ fn layout_flex_container_at_run(
     let row_cross_clamp = (min_inner_main_size(container), max_inner_main_size(container));
 
     let style = &container.style;
+    let webkit_box = style.is_webkit_flexbox();
 
     // 1. Determine main/cross axes
     let direction = style.flex_direction;
@@ -783,6 +804,7 @@ fn layout_flex_container_at_run(
             main_is_definite,
             container_cross_size,
             definite_inner_cross,
+            webkit_box,
         );
         aspect_ratio_flex_base(
             &mut item,
@@ -1097,16 +1119,19 @@ fn layout_flex_container_at_run(
                     // `auto` for the same reason.
                     let resolved_cross = cross_axis == Axis::Vertical
                         && item.explicit_cross_size.is_some();
-                    if fixed_by_flex.is_some() || resolved_cross {
-                        clear_percent_height_marks(item.layout_box);
-                    }
+                    let child_percent_base = definite_cross_height.or(fixed_by_flex);
+                    sync_item_percent_height_marks(
+                        item.layout_box,
+                        fixed_by_flex.is_some() || resolved_cross,
+                        child_percent_base.is_some() || resolved_main_height.is_some(),
+                    );
                     item.layout_box.layout_block_children_with_collapse(
                         &mut item_margin_context,
                         &mut item_float_context,
                         // Same definite height, same rule: a percentage-height
                         // child resolves against the item's used cross size
                         // (CSS 2.1 §10.5), not against the item's flow cursor.
-                        definite_cross_height.or(fixed_by_flex),
+                        child_percent_base,
                     );
                     // A grid container that is a flex item: the flow above
                     // only measured its items, as the block path's own flow
@@ -1150,6 +1175,8 @@ fn layout_flex_container_at_run(
                     let pending = item_margin_context.resolve();
                     if pending > 0.0 {
                         item.layout_box.dimensions.content.height += pending;
+                        let content = item.layout_box.content_height + pending;
+                        item.layout_box.note_content_height(content);
                     }
                     // A definite cross size wins over both the flow and the
                     // pending margin (§9.4), so the restore goes last.
@@ -1164,7 +1191,7 @@ fn layout_flex_container_at_run(
                         let ratio_height = (border - item.cross_pb()).max(0.0);
                         let flowed = item.layout_box.dimensions.content.height;
                         let min_auto = matches!(item.layout_box.style.min_height, Length::Auto)
-                            && matches!(item.layout_box.style.overflow_y, rustkit_css::Overflow::Visible);
+                            && !item.layout_box.style.overflow_y.is_scroll_container();
                         item.layout_box.dimensions.content.height =
                             if min_auto { ratio_height.max(flowed) } else { ratio_height };
                     }
@@ -1285,7 +1312,7 @@ fn layout_flex_container_at_run(
                             // sized this item (`ratio_cross`): conservative,
                             // an item with an unused ratio keeps the guess
                             // as it did before CB6c.
-                            && item.layout_box.style.aspect_ratio.is_none()))
+                            && preferred_ratio(item.layout_box).is_none()))
                 {
                     // Only an AUTHORED minimum floors it: without one,
                     // `min_cross_size` is that same one-line content floor.
@@ -1397,7 +1424,7 @@ fn layout_flex_container_at_run(
                 // one `min_cross_size` is the one-line content guess, and a
                 // stretched item in a 5px line is 5 (CB6c; Chrome for
                 // Testing 148), not that guess.
-                let floor = if authored_min || item.layout_box.style.aspect_ratio.is_some() {
+                let floor = if authored_min || preferred_ratio(item.layout_box).is_some() {
                     item.min_cross_size
                 } else {
                     0.0
@@ -1764,6 +1791,17 @@ fn layout_flex_container_at_run(
         }
     }
 
+    // A media element's controls fill its box, and the steps above may have given that box another size.
+    // An item's children are laid out here now, not as its block pre-pass noted; an absolute child is none of the items.
+    for child in &mut container.children {
+        if child.position != crate::Position::Absolute {
+            child.children_laid_at = None;
+        }
+        if matches!(child.box_type, crate::BoxType::Image { .. }) {
+            child.layout_replaced_overlay();
+        }
+    }
+
     // 13. css-flexbox-1 §4.1: the STATIC POSITION of an out-of-flow child of a
     // flex container is where it would sit "as if it were the sole flex item"
     // — `justify-content` on the main axis, `align-self`/`align-items` on the
@@ -1857,6 +1895,7 @@ pub(crate) fn place_static_position_children(
     let reverse_cross = container.style.flex_wrap == FlexWrap::WrapReverse;
     let container_align_items = container.style.align_items;
     let container_justify = container.style.justify_content;
+    let webkit_box = container.style.is_webkit_flexbox();
     for child in &mut container.children {
         if !matches!(
             child.style.position,
@@ -1898,34 +1937,33 @@ pub(crate) fn place_static_position_children(
         // `height: 100%` hero layer under `align-items: flex-end` at the
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
-        let main_start = match container_justify {
-            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
-            JustifyContent::FlexEnd => free_main,
+        let main_share = match container_justify {
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left | JustifyContent::SpaceBetween => 0.0,
+            JustifyContent::FlexEnd | JustifyContent::Right => 1.0,
             JustifyContent::Center
             | JustifyContent::SpaceAround
-            | JustifyContent::SpaceEvenly => free_main / 2.0,
+            | JustifyContent::SpaceEvenly => 0.5,
         };
         // `row-reverse`/`column-reverse` put main-start at the far edge.
-        let main_start = if reverse_main {
-            free_main - main_start
-        } else {
-            main_start
-        };
+        let main_share = if reverse_main { 1.0 - main_share } else { main_share };
+        let main_start = free_main * main_share;
 
         let free_cross = used_inner_cross - outer_cross;
-        let align = resolved_align(child.style.align_self, container_align_items);
-        let cross_start = match align {
+        let align = if webkit_box {
+            container_align_items
+        } else {
+            resolved_align(child.style.align_self, container_align_items)
+        };
+        let cross_share = match align {
             // A static-position box is not stretched by `stretch`, and
             // `baseline` has no line to sit on: both align to cross-start.
             AlignItems::FlexStart | AlignItems::Stretch | AlignItems::Baseline => 0.0,
-            AlignItems::FlexEnd => free_cross,
-            AlignItems::Center => free_cross / 2.0,
+            AlignItems::FlexEnd => 1.0,
+            AlignItems::Center => 0.5,
         };
-        let cross_start = if reverse_cross {
-            free_cross - cross_start
-        } else {
-            cross_start
-        };
+        let cross_share = if reverse_cross { 1.0 - cross_share } else { cross_share };
+        let cross_start = free_cross * cross_share;
+        child.static_share_x = if main_is_horizontal { main_share } else { cross_share };
 
         let (target_x, target_y) = if main_is_horizontal {
             (content.x + main_start, content.y + cross_start)
@@ -1970,13 +2008,21 @@ fn create_flex_item<'a>(
     main_is_definite: bool,
     container_cross: f32,
     definite_inner_cross: Option<f32>,
+    webkit_box: bool,
 ) -> FlexItem<'a> {
     // Extract all values from style first to avoid borrow conflicts
-    let order = layout_box.style.order;
-    let flex_grow = layout_box.style.flex_grow;
-    let flex_shrink = layout_box.style.flex_shrink;
     let flex_basis_value = layout_box.style.flex_basis;
-    let align_self = layout_box.style.align_self;
+    // An item of a `display: -webkit-box` flexes and orders by the old properties alone, is
+    // aligned by its container alone, and has no automatic minimum (Chrome 148,
+    // css_alias_cases.json); `flex-basis` still applies.
+    let (order, flex_grow, flex_shrink, align_self) = if webkit_box {
+        let s = &layout_box.style;
+        let flex = s.webkit_box_flex.max(0.0);
+        (s.webkit_box_ordinal.min(i32::MAX as u32) as i32, flex, flex, AlignSelf::Auto)
+    } else {
+        let s = &layout_box.style;
+        (s.order, s.flex_grow, s.flex_shrink, s.align_self)
+    };
 
     // Get margins
     let (main_margin_start, main_margin_end, cross_margin_start, cross_margin_end) = match main_axis
@@ -2158,9 +2204,9 @@ fn create_flex_item<'a>(
     //     is explicitly asking to shrink to nothing and must keep getting it,
     //     which is why this tests the Length variant rather than `> 0.0`
     //     (resolve_length maps both Auto and Px(0) to 0.0).
-    //   - the item's own overflow on the main axis is `visible`; any other
-    //     value means the item can clip its content, so the content stops
-    //     floring the box.
+    //   - the item is not a scroll container on the main axis: its overflow
+    //     is `visible` or `clip`. A scroller can scroll to its content, so
+    //     the content stops flooring the box.
     //
     // estimate_min_content_width already returns a border-box figure for
     // element boxes (it adds padding+border itself) and a bare text measure
@@ -2172,14 +2218,12 @@ fn create_flex_item<'a>(
             Axis::Vertical => &layout_box.style.min_height,
         },
         rustkit_css::Length::Auto
-    );
-    let main_overflow_is_visible = matches!(
-        match main_axis {
-            Axis::Horizontal => layout_box.style.overflow_x,
-            Axis::Vertical => layout_box.style.overflow_y,
-        },
-        rustkit_css::Overflow::Visible
-    );
+    ) && !webkit_box;
+    let not_a_scroller = !match main_axis {
+        Axis::Horizontal => layout_box.style.overflow_x,
+        Axis::Vertical => layout_box.style.overflow_y,
+    }
+    .is_scroll_container();
 
     // §4.5's specified size suggestion: a definite main size caps the
     // content-based minimum (`width:0` with text inside stays 0 wide).
@@ -2193,7 +2237,7 @@ fn create_flex_item<'a>(
     };
     let min_main = if css_min_main > 0.0 {
         spec_main_to_border_box(css_min_main)
-    } else if specified_min_is_auto && main_overflow_is_visible {
+    } else if specified_min_is_auto && not_a_scroller {
         let content_min = match main_axis {
             // A size container (`container-type: inline-size` or `size`)
             // has inline-size containment: its content does not size it,
@@ -2255,7 +2299,7 @@ fn create_flex_item<'a>(
     };
     let auto_min_main = main_axis == Axis::Vertical
         && specified_min_is_auto
-        && main_overflow_is_visible
+        && not_a_scroller
         && matches!(
             layout_box.box_type,
             crate::BoxType::Block | crate::BoxType::Inline | crate::BoxType::AnonymousBlock
@@ -2362,12 +2406,13 @@ fn create_flex_item<'a>(
         // height) and inflated the header to 53 against Chrome's 41.
         0.0
     } else if main_axis == Axis::Horizontal
-        && layout_box.style.aspect_ratio.is_none()
-        && natural_image_ratio(layout_box).is_some()
+        && (row_replaced_ratio(layout_box).is_some() || is_empty_video(layout_box))
     {
         // IMG1: a row image's height follows its used width through its
         // ratio (`aspect_ratio_cross`); its natural height is not a floor
         // (a 400x200 image shrunk to 300 wide is 150 tall in Chrome 148).
+        // Nor is a `<video>`'s 150 before its media: stretched in a 100px
+        // row it is 100 tall. (`<audio controls>` keeps its 54.)
         0.0
     } else {
         intrinsic_cross + cross_pb
@@ -3141,7 +3186,7 @@ fn distribute_lines(
 /// fixed overlay its parent's height and centres its items in the wrong box.
 /// The bare-unit-tree fallback (no viewport set) is that same code's
 /// fallback, not a new rule.
-fn inset_definite_used_main(container: &LayoutBox, containing_block: &Dimensions) -> Option<f32> {
+pub(crate) fn inset_definite_used_main(container: &LayoutBox, containing_block: &Dimensions) -> Option<f32> {
     if container.position == crate::Position::Fixed
         && container.viewport.0 > 0.0
         && container.viewport.1 > 0.0
@@ -3223,11 +3268,11 @@ fn distribute_main_axis(
         free_space
     };
     let (initial_offset, spacing) = match justify_content {
-        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
+        JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left => (0.0, main_gap),
         // `center` / `flex-end` place the signed space (auto margins take
         // none of a negative one, §9.5.12); the space-* values read the
         // clamped one, so they fall back to the start, as in Chromium.
-        JustifyContent::FlexEnd => (unsafe_space, main_gap),
+        JustifyContent::FlexEnd | JustifyContent::Right => (unsafe_space, main_gap),
         JustifyContent::Center => (unsafe_space / 2.0, main_gap),
         JustifyContent::SpaceBetween => {
             if line.items.len() > 1 {
@@ -3623,7 +3668,7 @@ fn aspect_ratio_flex_base(
         return;
     }
     let style = &item.layout_box.style;
-    let css_ratio = style.aspect_ratio.filter(|r| *r > 0.0 && r.is_finite());
+    let css_ratio = preferred_ratio(item.layout_box);
     // IMG1: an image with no `aspect-ratio` of its own has its natural
     // one. In a column its height follows a specified or stretched width
     // through it (Chrome 148: a 400x200 image stretched in a 500px column
@@ -3720,9 +3765,9 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
         crate::BoxType::Block | crate::BoxType::AnonymousBlock => css_ratio?,
         // IMG1: a row image with an auto height takes it from its USED
         // width through its natural ratio (Chrome 148: a 400x200 image
-        // shrunk to 300 is 150 tall; the engine kept 200). An image with
-        // its own `aspect-ratio` keeps the replaced path.
-        crate::BoxType::Image { .. } if css_ratio.is_none() => natural_image_ratio(b)?,
+        // shrunk to 300 is 150 tall; the engine kept 200), or through the
+        // page's `aspect-ratio`, the only one of a `<video>` with no media.
+        crate::BoxType::Image { .. } => row_replaced_ratio(b)?,
         _ => return None,
     };
     let main_pb = item.main_pb_start + item.main_pb_end;
@@ -3735,10 +3780,39 @@ fn aspect_ratio_cross(item: &FlexItem) -> Option<f32> {
     })
 }
 
-/// An image's natural width over its natural height, when it has both.
+/// A `<video>` with no media yet and no poster: 300x150 and no ratio.
+fn is_empty_video(b: &crate::LayoutBox) -> bool {
+    matches!(&b.box_type, crate::BoxType::Image { url, .. }
+        if url.strip_prefix(crate::NO_RATIO_KEY_PREFIX).is_some_and(|k| k.starts_with("video:")))
+}
+
+/// The page's `aspect-ratio`, unless it is `auto <ratio>` on an image with a ratio of its own
+/// (css-sizing-4 §5.1). The `width` and `height` attributes are such an `auto` hint: Chrome 148
+/// makes a 400x200 image with `width=300 height=100` and `height: auto` 300x150 in a column.
+fn preferred_ratio(b: &crate::LayoutBox) -> Option<f32> {
+    b.style
+        .aspect_ratio
+        .filter(|r| *r > 0.0 && r.is_finite())
+        .filter(|_| !(b.style.aspect_ratio_auto && natural_image_ratio(b).is_some()))
+}
+
+/// The ratio that gives an auto-height replaced box its height from its used width in a row: its
+/// natural one, or the page's `aspect-ratio` (`preferred_ratio`).
+fn row_replaced_ratio(b: &crate::LayoutBox) -> Option<f32> {
+    match (&b.box_type, preferred_ratio(b)) {
+        (crate::BoxType::Image { .. }, Some(ratio)) => Some(ratio),
+        (_, Some(_)) => None,
+        (_, None) => natural_image_ratio(b),
+    }
+}
+
+/// An image's natural width over its natural height, when it has both. A `<video>` with no media yet
+/// has natural sizes and no ratio: Chrome 148 keeps it 150 tall at any width.
 fn natural_image_ratio(b: &crate::LayoutBox) -> Option<f32> {
-    match b.box_type {
-        crate::BoxType::Image { natural_width, natural_height, .. } if natural_width > 0.0 && natural_height > 0.0 => {
+    match &b.box_type {
+        crate::BoxType::Image { url, natural_width, natural_height }
+            if *natural_width > 0.0 && *natural_height > 0.0 && !crate::key_has_no_ratio(url) =>
+        {
             Some(natural_width / natural_height)
         }
         _ => None,
@@ -3989,7 +4063,7 @@ fn main_size_is_auto(length: &Length, resolved: f32, main_is_definite: bool) -> 
     match length {
         Length::Auto | Length::FitContent => true,
         Length::Percent(_) => !main_is_definite || resolved == 0.0,
-        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) => resolved == 0.0,
+        Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => resolved == 0.0,
         _ => false,
     }
 }
@@ -7437,5 +7511,79 @@ mod windows_flex_pins {
 
         let x = container.children[0].dimensions.content.x;
         assert!(x.abs() < 0.5, "an overflowing item starts at x=0, got {x}");
+    }
+
+    /// Re-laying out an auto-height flex row (e.g. a flex row inside a grid
+    /// item laid out first in the block pre-pass and again in grid Phase 9)
+    /// must not let a `height: 100%` child of a previously stretched item
+    /// resolve against the viewport height instead of computing to `auto`.
+    #[test]
+    fn relayed_auto_height_row_keeps_percent_height_children_auto() {
+        let mut short_inner = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(100.0),
+            height: Length::Px(20.0),
+            ..Default::default()
+        });
+        short_inner.set_viewport(1280.0, 800.0);
+
+        let mut pct_child = LayoutBox::new(BoxType::Block, ComputedStyle {
+            display: rustkit_css::Display::Flex,
+            height: Length::Percent(100.0),
+            ..Default::default()
+        });
+        pct_child.set_viewport(1280.0, 800.0);
+        pct_child.children.push(short_inner);
+
+        let mut item_a = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            ..Default::default()
+        });
+        item_a.set_viewport(1280.0, 800.0);
+        item_a.children.push(pct_child);
+
+        let mut tall_inner = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            height: Length::Px(280.0),
+            ..Default::default()
+        });
+        tall_inner.set_viewport(1280.0, 800.0);
+
+        let mut item_b = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            ..Default::default()
+        });
+        item_b.set_viewport(1280.0, 800.0);
+        item_b.children.push(tall_inner);
+
+        let mut row = LayoutBox::new(BoxType::Block, ComputedStyle {
+            display: rustkit_css::Display::Flex,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Stretch,
+            width: Length::Px(600.0),
+            ..Default::default()
+        });
+        row.set_viewport(1280.0, 800.0);
+        row.children.push(item_a);
+        row.children.push(item_b);
+
+        let cb = Dimensions {
+            content: Rect::new(0.0, 0.0, 600.0, 800.0),
+            ..Default::default()
+        };
+        // First pass: block pre-pass + flex (stretches item_a and clears its
+        // children's percent_height_is_auto marks).
+        row.layout_with_collapse(&cb, &mut crate::MarginCollapseContext::new(), &mut crate::FloatContext::new());
+        let first_h = row.dimensions.content.height;
+        assert!((first_h - 280.0).abs() < 1.0, "first pass height should be 280, got {first_h}");
+
+        // Second pass: ancestor grid Phase 9 re-runs layout_flex_container.
+        let row_box = row.dimensions.clone();
+        layout_flex_container(&mut row, &row_box);
+        let second_h = row.dimensions.content.height;
+        assert!(
+            (second_h - 280.0).abs() < 1.0,
+            "second pass height must stay 280 (not fall back to 800px viewport), got {second_h}"
+        );
     }
 }

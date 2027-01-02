@@ -1,22 +1,15 @@
 //! Canvas 2D paint (HTML §4.12.5, CH2.E10 phase 1): a `<canvas>` lays out
 //! as a replaced box (`BoxType::Image` under [`canvas_key`], its natural
 //! size the bitmap's), and when the display list is built the image
-//! command is replaced by what script drew on the canvas's 2D context
-//! (`DomBindings::canvas_snapshot`), as vector commands mapped from bitmap
-//! pixels onto the box: fills as tessellated polygons (rustkit-svg's fill),
-//! strokes as polylines, text as text runs, the clip as a clip rect.
-//!
-//! Vector, not a raster: the renderer already draws every one of these
-//! commands (inline SVG is painted the same way), text goes through the
-//! same shaper and glyph cache as the page's own text, and a canvas drawn
-//! at devicePixelRatio stays sharp. The cost is what a vector recording
-//! cannot express (see the module's "not done" list in the PR): compositing
-//! modes, pixel reads. A partial `clearRect` is painted as clips: what was
-//! drawn before it paints only outside the rects cleared after it.
+//! command is replaced by the canvas's bitmap, or its texture, under a key
+//! of its own ([`CanvasPaint`]), with the text drawn on the canvas as text
+//! runs over it (`DomBindings::canvas_snapshot`): text goes through the same
+//! shaper and glyph cache as the page's own. A partial `clearRect` is painted
+//! as clips: text drawn before it paints only outside the rects cleared after
+//! it.
 
 use rustkit_bindings::canvas::{
-    command_extent, CanvasFont, CanvasStyle, DrawCommand, LineDash, LinearGradient, TextAlign, TextBaseline,
-    Transform2D,
+    command_extent, CanvasFont, CanvasStyle, DrawCommand, TextAlign, TextBaseline, Transform2D,
 };
 use rustkit_bindings::{CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 use rustkit_css::Color;
@@ -62,26 +55,79 @@ pub(crate) fn text_measurer() -> CanvasTextMeasurer {
     })
 }
 
-/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`).
+/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`, `PageImages::canvas_svgs`).
 pub(crate) type CanvasSvgs =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<rustkit_svg::SvgDocument>>>>;
 
 /// The image cache as canvas `drawImage`/`createPattern` reads it: an
 /// `<img>`'s decoded pixels by URL (its first frame), `None` when the
 /// image is not decoded. An SVG image is rasterized at `size` (its natural
-/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn.
-pub(crate) fn image_loader(images: std::sync::Arc<rustkit_image::ImageManager>, svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn. A
+/// `blob:` image is there only if the store of `lay`'s document had it.
+/// `page` is the store of the page whose script asks; `data_svgs` holds the
+/// `data:` ones.
+pub(crate) fn image_loader(
+    page: &crate::page_images::PageImages,
+    data_svgs: CanvasSvgs,
+    lay: Option<std::rc::Rc<crate::layout_ctx::ViewLayout>>,
+) -> rustkit_bindings::CanvasImageLoader {
+    let (images, svgs) = (page.manager.clone(), page.canvas_svgs.clone());
     Box::new(move |url: &str, size: (u32, u32)| {
-        let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());
-        let url = url::Url::parse(url).ok()?;
-        let hops = images.response_urls(&url);
-        if let Some(doc) = doc {
-            return svg_bitmap(&doc, size).map(|b| (b, hops));
+        if crate::blob_images::is_blob_url(url) && !lay.as_ref().is_some_and(|lay| lay.blob_images.borrow().had.contains(url)) {
+            return None;
         }
-        let image = images.get_cached(&url)?;
+        let doc = [&svgs, &data_svgs].into_iter().find_map(|svgs| svgs.lock().ok()?.get(url).cloned());
+        let parsed = url::Url::parse(url).ok()?;
+        let hops = images.response_urls(&parsed);
+        if let Some(doc) = doc {
+            return svg_bitmap_cached(url, &doc, size).map(|b| (b, hops));
+        }
+        let image = images.get_cached(&parsed)?;
         let frame = image.current_frame(std::time::Duration::ZERO);
         rustkit_bindings::canvas::CanvasBitmap::from_rgba(frame.width(), frame.height(), frame.data()).map(|b| (b, hops))
     })
+}
+
+/// Bounded cache of rasterized SVG bitmaps keyed by `(url, w, h)` so `drawImage(svg, ...)` in
+/// animation/render loops does not re-rasterize the same vector paths every frame.
+fn svg_bitmap_cached(
+    url: &str,
+    doc: &rustkit_svg::SvgDocument,
+    size: (u32, u32),
+) -> Option<rustkit_bindings::canvas::CanvasBitmap> {
+    use std::collections::VecDeque;
+    const MAX_ENTRIES: usize = 64;
+    const MAX_BYTES: usize = 16 << 20;
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<VecDeque<((String, u32, u32), rustkit_bindings::canvas::CanvasBitmap)>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, bmp)) = guard.iter().find(|((u, w, h), _)| u == url && (*w, *h) == size) {
+            return Some(bmp.clone());
+        }
+    }
+    let bmp = svg_bitmap(doc, size)?;
+    let bytes_of = |b: &rustkit_bindings::canvas::CanvasBitmap| {
+        (b.width() as usize)
+            .saturating_mul(b.height() as usize)
+            .saturating_mul(4)
+    };
+    let bmp_bytes = bytes_of(&bmp);
+    if bmp_bytes <= MAX_BYTES {
+        if let Ok(mut guard) = cache.lock() {
+            let mut total: usize = guard.iter().map(|(_, b)| bytes_of(b)).sum();
+            while !guard.is_empty()
+                && (guard.len() >= MAX_ENTRIES || total.saturating_add(bmp_bytes) > MAX_BYTES)
+            {
+                if let Some((_, evicted)) = guard.pop_front() {
+                    total = total.saturating_sub(bytes_of(&evicted));
+                }
+            }
+            guard.push_back(((url.to_string(), size.0, size.1), bmp.clone()));
+        }
+    }
+    Some(bmp)
 }
 
 /// `doc` rasterized at `size` (its natural size for `(0, 0)`, 300x150
@@ -177,6 +223,12 @@ static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// placeholder `canvas_key`).
 pub(crate) fn is_bitmap_key(url: &str) -> bool {
     url.strip_prefix(KEY_PREFIX).is_some_and(|rest| rest.contains('@'))
+}
+
+#[cfg(test)]
+pub(crate) fn post_bitmap(key: &str, width: u32, height: u32) {
+    let rgba = vec![255; (width * height * 4) as usize];
+    FRAMES.lock().unwrap().insert(key.to_string(), std::sync::Arc::new(CanvasFrame { width, height, rgba }));
 }
 
 /// The bitmap a display list names under `key`, if its paint is alive.
@@ -421,23 +473,11 @@ impl CanvasPaint {
             *url = key.clone();
         }
         commands.push(bitmap);
-        if let Some(mut snapshot) = source.snapshot(node) {
-            // Text is drawn over the bitmap from the recording, with the
-            // clears and clips that cut it (slice 3 rasterizes text).
-            snapshot.commands.retain(|c| {
-                matches!(
-                    c,
-                    DrawCommand::FillText { .. }
-                        | DrawCommand::StrokeText { .. }
-                        | DrawCommand::Clip { .. }
-                        | DrawCommand::ClearRect { .. }
-                )
-            });
-            if snapshot
-                .commands
-                .iter()
-                .any(|c| matches!(c, DrawCommand::FillText { .. } | DrawCommand::StrokeText { .. }))
-            {
+        // Text is drawn over the bitmap from the recording, with the clears
+        // and clips that cut it (slice 3 rasterizes text). A canvas that
+        // drew no text has nothing to copy.
+        if source.has_text(node) {
+            if let Some(snapshot) = source.snapshot(node) {
                 commands.extend(paint_commands(&snapshot, dest, content));
             }
         }
@@ -623,78 +663,6 @@ fn emit_run(
 fn paint_one(out: &mut Vec<DisplayCommand>, command: &DrawCommand, to_box: &Transform2D) {
         match command {
             DrawCommand::Clip { .. } => {}
-            DrawCommand::FillRect {
-                x,
-                y,
-                w,
-                h,
-                style,
-                transform,
-            } => {
-                let t = to_box.multiply(transform);
-                let solid = solid(style);
-                if let (Some(color), true) = (solid, t.b == 0.0 && t.c == 0.0) {
-                    let (ax, ay) = t.apply(*x, *y);
-                    let (bx, by) = t.apply(x + w, y + h);
-                    let rect = Rect::new(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
-                    if color.a > 0.0 {
-                        out.push(DisplayCommand::FillRect { rect, color });
-                    }
-                } else {
-                    let contour = vec![(*x, *y), (x + w, *y), (x + w, y + h), (*x, y + h)];
-                    fill(out, &[contour], false, style, &t);
-                }
-            }
-            DrawCommand::FillPath {
-                segments,
-                style,
-                even_odd,
-                transform,
-            } => {
-                fill(
-                    out,
-                    segments,
-                    *even_odd,
-                    style,
-                    &to_box.multiply(transform),
-                );
-            }
-            DrawCommand::StrokeRect {
-                x,
-                y,
-                w,
-                h,
-                style,
-                line_width,
-                dash,
-                transform,
-            } => {
-                let contour = vec![(*x, *y), (x + w, *y), (x + w, y + h), (*x, y + h), (*x, *y)];
-                stroke(
-                    out,
-                    &[contour],
-                    style,
-                    *line_width,
-                    dash,
-                    &to_box.multiply(transform),
-                );
-            }
-            DrawCommand::StrokePath {
-                segments,
-                style,
-                line_width,
-                dash,
-                transform,
-            } => {
-                stroke(
-                    out,
-                    segments,
-                    style,
-                    *line_width,
-                    dash,
-                    &to_box.multiply(transform),
-                );
-            }
             DrawCommand::FillText {
                 text,
                 x,
@@ -732,11 +700,8 @@ fn paint_one(out: &mut Vec<DisplayCommand>, command: &DrawCommand, to_box: &Tran
                     &to_box.multiply(transform),
                 );
             }
-            // Clears are applied as the runs' clips (paint_commands);
-            // images are not drawn in phase 1.
-            DrawCommand::ClearRect { .. }
-            | DrawCommand::DrawImage { .. }
-            | DrawCommand::PutImageData { .. } => {}
+            // Clears are applied as the runs' clips (paint_commands).
+            DrawCommand::ClearRect { .. } => {}
         }
 }
 
@@ -748,15 +713,8 @@ fn intersect(a: Rect, b: Rect) -> Rect {
     Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
-fn solid(style: &CanvasStyle) -> Option<Color> {
-    match style {
-        CanvasStyle::Color(c) => Some(*c),
-        _ => None,
-    }
-}
-
 /// One colour standing for a style a command cannot paint as such: a
-/// gradient's middle (strokes and text with a gradient).
+/// gradient's middle (text with a gradient).
 fn representative(style: &CanvasStyle) -> Color {
     match style {
         CanvasStyle::Color(c) => *c,
@@ -770,143 +728,8 @@ fn representative(style: &CanvasStyle) -> Color {
     }
 }
 
-fn device(segments: &[Vec<(f32, f32)>], t: &Transform2D) -> Vec<Vec<(f32, f32)>> {
-    segments
-        .iter()
-        .map(|s| s.iter().map(|&(x, y)| t.apply(x, y)).collect())
-        .collect()
-}
-
-fn fill(
-    out: &mut Vec<DisplayCommand>,
-    segments: &[Vec<(f32, f32)>],
-    even_odd: bool,
-    style: &CanvasStyle,
-    t: &Transform2D,
-) {
-    let contours = device(segments, t);
-    match style {
-        CanvasStyle::Color(c) => {
-            if c.a > 0.0 {
-                out.extend(rustkit_svg::fill_device_contours(&contours, even_odd, *c));
-            }
-        }
-        CanvasStyle::LinearGradient(LinearGradient {
-            x0,
-            y0,
-            x1,
-            y1,
-            stops,
-        }) => {
-            if stops.is_empty() {
-                return;
-            }
-            let stops = stops.iter().map(|s| (s.offset, s.color)).collect();
-            out.extend(rustkit_svg::fill_device_contours_linear(
-                &contours,
-                even_odd,
-                t.apply(*x0, *y0),
-                t.apply(*x1, *y1),
-                stops,
-            ));
-        }
-        other => {
-            let c = representative(other);
-            if c.a > 0.0 {
-                out.extend(rustkit_svg::fill_device_contours(&contours, even_odd, c));
-            }
-        }
-    }
-}
-
 fn scale_of(t: &Transform2D) -> f32 {
     (t.a * t.d - t.b * t.c).abs().sqrt()
-}
-
-fn stroke(
-    out: &mut Vec<DisplayCommand>,
-    segments: &[Vec<(f32, f32)>],
-    style: &CanvasStyle,
-    line_width: f32,
-    dash: &LineDash,
-    t: &Transform2D,
-) {
-    let color = representative(style);
-    if color.a <= 0.0 {
-        return;
-    }
-    let scale = scale_of(t);
-    let width = line_width * scale;
-    for segment in segments {
-        let pieces = if dash.segments.iter().any(|d| *d > 0.0) {
-            dashed(segment, &dash.segments, dash.offset)
-        } else {
-            vec![segment.clone()]
-        };
-        for piece in pieces {
-            if piece.len() < 2 {
-                continue;
-            }
-            let points: Vec<(f32, f32)> = piece.iter().map(|&(x, y)| t.apply(x, y)).collect();
-            out.push(DisplayCommand::Polyline {
-                points,
-                color,
-                width,
-            });
-        }
-    }
-}
-
-/// Split a polyline (user space) into its dashes: `pattern` alternates
-/// on and off lengths, starting `offset` into it.
-fn dashed(points: &[(f32, f32)], pattern: &[f32], offset: f32) -> Vec<Vec<(f32, f32)>> {
-    let total: f32 = pattern.iter().sum();
-    if total <= 0.0 {
-        return vec![points.to_vec()];
-    }
-    let mut index = 0;
-    let mut left = pattern[0];
-    let mut pos = offset.rem_euclid(total);
-    while pos > 0.0 {
-        if pos >= left {
-            pos -= left;
-            index = (index + 1) % pattern.len();
-            left = pattern[index];
-        } else {
-            left -= pos;
-            pos = 0.0;
-        }
-    }
-    let mut out = Vec::new();
-    let mut current: Vec<(f32, f32)> = Vec::new();
-    if index % 2 == 0 {
-        current.push(points[0]);
-    }
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let len = (b.0 - a.0).hypot(b.1 - a.1);
-        let mut at = 0.0;
-        while len - at > left {
-            at += left;
-            let p = (a.0 + (b.0 - a.0) * at / len, a.1 + (b.1 - a.1) * at / len);
-            if index % 2 == 0 {
-                current.push(p);
-                out.push(std::mem::take(&mut current));
-            } else {
-                current.push(p);
-            }
-            index = (index + 1) % pattern.len();
-            left = pattern[index];
-        }
-        left -= len - at;
-        if index % 2 == 0 {
-            current.push(b);
-        }
-    }
-    if index % 2 == 0 && current.len() > 1 {
-        out.push(current);
-    }
-    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -988,15 +811,6 @@ fn draw_text(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-
-    #[test]
-    fn dashes_split_a_line_into_on_runs() {
-        let runs = dashed(&[(0.0, 0.0), (10.0, 0.0)], &[2.0, 3.0], 0.0);
-        assert_eq!(
-            runs,
-            vec![vec![(0.0, 0.0), (2.0, 0.0)], vec![(5.0, 0.0), (7.0, 0.0)]]
-        );
-    }
 
     #[test]
     fn bitmap_size_reads_attributes_as_html_does() {

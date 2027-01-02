@@ -10,7 +10,9 @@
 //! 4. **Computed values**: Resolve relative units and keywords
 
 use rustkit_cssparser::parse_stylesheet;
-pub use rustkit_cssparser::split_declaration_list;
+pub use rustkit_cssparser::{
+    alias_value, canonical_property, split_declaration_list, RENAMED_ALIASES, WEBKIT_ALIASES,
+};
 use thiserror::Error;
 use tracing::debug;
 
@@ -583,6 +585,64 @@ pub enum Length {
     /// A `calc()` that reduces to a single unit is NOT this variant — see
     /// `CalcSum::into_length`.
     Calc(Box<CalcSum>),
+    /// `round()`, `mod()` or `rem()`, scaled and added to: what a `calc()` around one comes to.
+    Round(Box<Stepped>),
+}
+
+/// `scale * f(value, step) + plus`, where `f` is a stepped-value function (css-values-4 §10.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stepped {
+    pub how: Step,
+    pub value: Length,
+    pub step: Length,
+    pub scale: f32,
+    pub plus: Length,
+}
+
+/// The stepped-value functions: `round()` by its strategy, `mod()` and `rem()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Nearest,
+    Up,
+    Down,
+    ToZero,
+    Mod,
+    Rem,
+}
+
+impl Step {
+    /// The function on numbers. A zero step or an infinite value has no answer, which a length uses as 0; an infinite
+    /// step rounds to 0 or away to infinity (css-values-4 §10.3.1).
+    pub fn apply(self, value: f32, step: f32) -> f32 {
+        let out = match self {
+            Step::Mod if step.is_infinite() => {
+                if value.is_sign_negative() == step.is_sign_negative() || value == 0.0 { value } else { f32::NAN }
+            }
+            Step::Rem if step.is_infinite() => value,
+            Step::Mod => value - (value / step).floor() * step,
+            Step::Rem => value % step,
+            _ => {
+                let step = step.abs();
+                if step.is_infinite() {
+                    match self {
+                        Step::Up if value > 0.0 => f32::INFINITY,
+                        Step::Down if value < 0.0 => f32::NEG_INFINITY,
+                        _ => 0.0,
+                    }
+                } else {
+                    let steps = value / step;
+                    step * match self {
+                        Step::Up => steps.ceil(),
+                        Step::Down => steps.floor(),
+                        Step::ToZero => steps.trunc(),
+                        // Halfway goes up, towards positive infinity.
+                        _ => (steps + 0.5).floor(),
+                    }
+                }
+            }
+        };
+        if out.is_nan() { 0.0 } else { out }
+    }
 }
 
 /// One corner of `border-radius`: the two radii of its quarter ellipse
@@ -627,7 +687,8 @@ impl Length {
             | Length::FitContent
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => return None,
+            | Length::Clamp(_)
+            | Length::Round(_) => return None,
         }
         Some(sum)
     }
@@ -727,6 +788,12 @@ impl Length {
                 // css-values-4 §10.1: max(MIN, min(VAL, MAX)), so MIN wins
                 // over a smaller MAX. `f32::clamp` panics there.
                 pref.min(max_val).max(min_val)
+            }
+            Length::Round(r) => {
+                let px = |l: &Length| {
+                    l.to_px_with_viewport(font_size, root_font_size, container_size, viewport_width, viewport_height)
+                };
+                r.scale * r.how.apply(px(&r.value), px(&r.step)) + px(&r.plus)
             }
             Length::Calc(sum) => {
                 sum.px
@@ -1444,10 +1511,21 @@ pub enum JustifyContent {
     Normal,
     FlexStart,
     FlexEnd,
+    Left,
+    Right,
     Center,
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,
+}
+
+/// The flex container properties [`ComputedStyle::apply_webkit_box_display`] writes over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AuthoredFlex {
+    pub direction: FlexDirection,
+    pub wrap: FlexWrap,
+    pub align_items: AlignItems,
+    pub justify_content: JustifyContent,
 }
 
 /// Align items property (cross axis alignment for all items).
@@ -1526,6 +1604,9 @@ pub enum TrackSize {
     MinMax(Box<TrackSize>, Box<TrackSize>),
     /// Fit content with maximum.
     FitContent(f32),
+    /// Any other length: `em`, viewport units, `calc()`, `min()`, `max()` and `clamp()`. Layout
+    /// turns it into `Px` against the grid container (`GridTemplate::resolve_lengths`).
+    Length(Box<Length>),
 }
 
 impl TrackSize {
@@ -1542,6 +1623,25 @@ impl TrackSize {
     /// Create a minmax constraint.
     pub fn minmax(min: TrackSize, max: TrackSize) -> Self {
         TrackSize::MinMax(Box::new(min), Box::new(max))
+    }
+
+    /// This size with every `Length` in it as `px` gives it; `None` from `px` (a percentage of
+    /// an indefinite size) makes it `auto`.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> TrackSize {
+        match self {
+            TrackSize::Length(l) => px(l).map_or(TrackSize::Auto, |v| TrackSize::Px(v.max(0.0))),
+            TrackSize::MinMax(min, max) => TrackSize::minmax(min.resolve_lengths(px), max.resolve_lengths(px)),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether a `Length` is in it.
+    pub fn has_length(&self) -> bool {
+        match self {
+            TrackSize::Length(_) => true,
+            TrackSize::MinMax(min, max) => min.has_length() || max.has_length(),
+            _ => false,
+        }
     }
 
     /// Check if this is a flexible track (contains fr units).
@@ -1626,6 +1726,28 @@ impl GridTemplate {
     /// Create an empty template (no explicit tracks).
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// The template with every `TrackSize::Length` resolved by `px`, borrowed when it has none.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> std::borrow::Cow<'_, GridTemplate> {
+        let any = |tracks: &[TrackDefinition]| tracks.iter().any(|t| t.size.has_length());
+        let of_repeat = |r: &TrackRepeat| match r {
+            TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => any(t),
+        };
+        if !any(&self.tracks) && !self.repeats.iter().any(|(_, r)| of_repeat(r)) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        let resolve = |tracks: &mut Vec<TrackDefinition>| {
+            tracks.iter_mut().for_each(|t| t.size = t.size.resolve_lengths(px));
+        };
+        resolve(&mut out.tracks);
+        for (_, r) in &mut out.repeats {
+            match r {
+                TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => resolve(t),
+            }
+        }
+        std::borrow::Cow::Owned(out)
     }
 
     /// Create from a list of track sizes.
@@ -2158,10 +2280,24 @@ impl LineHeight {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
     #[default]
+    Start,
+    End,
     Left,
     Right,
     Center,
     Justify,
+}
+
+impl TextAlign {
+    /// The side layout aligns to: `start` is left and `end` right. Lines are
+    /// laid out left to right whatever `direction` says.
+    pub fn used(self) -> TextAlign {
+        match self {
+            TextAlign::Start => TextAlign::Left,
+            TextAlign::End => TextAlign::Right,
+            side => side,
+        }
+    }
 }
 
 /// `visibility` (CSS 2.1 §11.2). Inherited. A hidden box still takes up
@@ -2315,6 +2451,13 @@ impl Overflow {
     /// Check if this overflow creates a scroll container.
     pub fn is_scrollable(self) -> bool {
         matches!(self, Overflow::Scroll | Overflow::Auto)
+    }
+
+    /// Neither `visible` nor `clip`: the box is a scroll container (css-overflow-3 §3.1), so its
+    /// automatic minimum size is zero. `overflow: clip` keeps the content-based one, and Chrome's
+    /// own sheet gives it to `img`, `video`, `canvas`, `iframe` and text fields.
+    pub fn is_scroll_container(self) -> bool {
+        !matches!(self, Overflow::Visible | Overflow::Clip)
     }
 
     /// Check if content is clipped.
@@ -2483,6 +2626,8 @@ pub enum WhiteSpace {
     PreWrap,
     PreLine,
     BreakSpaces,
+    PreserveBreaksNowrap,
+    BreakSpacesNowrap,
 }
 
 /// Word break behavior.
@@ -2549,6 +2694,7 @@ pub enum VerticalAlign {
     Bottom,
     TextBottom,
     Length(f32),
+    Percent(f32),
 }
 
 /// Writing mode.
@@ -2619,11 +2765,13 @@ impl LogicalFlow {
 
 // ==================== Transform Types ====================
 
-/// A single 2D transform operation.
+/// A transform operation, projected onto the page plane for painting.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransformOp {
     /// translate(x, y)
     Translate(Length, Length),
+    /// Preserve depth for computed reads without enlarging every operation.
+    Translate3d(Box<(Length, Length, Length)>),
     /// translateX(x)
     TranslateX(Length),
     /// translateY(y)
@@ -2676,6 +2824,11 @@ impl TransformList {
                 TransformOp::Translate(x, y) => {
                     let tx = x.to_px(16.0, root_font_px(), container_width);
                     let ty = y.to_px(16.0, root_font_px(), container_height);
+                    [1.0, 0.0, 0.0, 1.0, tx, ty]
+                }
+                TransformOp::Translate3d(args) => {
+                    let tx = args.0.to_px(16.0, root_font_px(), container_width);
+                    let ty = args.1.to_px(16.0, root_font_px(), container_height);
                     [1.0, 0.0, 0.0, 1.0, tx, ty]
                 }
                 TransformOp::TranslateX(x) => {
@@ -3024,7 +3177,7 @@ impl Outline {
             None => 3.0,
             Some(width) => width.to_px(font_size, root_font_size, 0.0).max(0.0),
         };
-        if px > 0.0 { px.floor().max(1.0) } else { 0.0 }
+        device_scale::line_width(px)
     }
 
     /// The offset as Chromium computes it, floored to a 64th of a pixel.
@@ -3084,6 +3237,14 @@ impl CustomProperties {
     const LARGE_LAYER: usize = 64;
     /// The longest chain large layers can build before they are copied too.
     const MAX_LAYERS: u32 = 32;
+
+    /// Shared empty custom-property layer (avoids allocating an `Arc` on every `ComputedStyle::new`).
+    #[inline]
+    pub fn empty_arc() -> std::sync::Arc<Self> {
+        static EMPTY: std::sync::LazyLock<std::sync::Arc<CustomProperties>> =
+            std::sync::LazyLock::new(|| std::sync::Arc::new(CustomProperties::default()));
+        EMPTY.clone()
+    }
 
     /// One flat layer.
     pub fn from_map(map: std::collections::HashMap<String, String>) -> Self {
@@ -3237,6 +3398,9 @@ impl ComputedStyle {
     /// `-webkit-inline-box` put back.
     pub fn display_keyword(&self) -> &'static str {
         if let Some(inline) = self.webkit_box {
+            if self.line_clamp().is_some() {
+                return if inline { "inline-block" } else { "flow-root" };
+            }
             return if inline { "-webkit-inline-box" } else { "-webkit-box" };
         }
         match (self.display, self.display_modifier) {
@@ -3270,6 +3434,8 @@ impl ComputedStyle {
         // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
         // reads the layers, compared on their own below. A hover `background: #eee` records them.
         self.background_longhands = from.background_longhands.clone();
+        self.explicit_inherits = from.explicit_inherits;
+        self.pseudo_has_own_color = from.pseudo_has_own_color;
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3396,6 +3562,8 @@ pub struct ComputedStyle {
     pub max_width: Length,
     pub max_height: Length,
     pub aspect_ratio: Option<f32>, // width / height ratio
+    /// Original `(width, height)` operands of `aspect-ratio` for Chrome-matching computed serialization.
+    pub aspect_ratio_pair: Option<(f32, f32)>,
     /// `aspect-ratio: auto <ratio>` (either order): a replaced box with a
     /// natural ratio uses that instead of `aspect_ratio`; every other box
     /// uses `aspect_ratio` as if `auto` were absent.
@@ -3464,6 +3632,8 @@ pub struct ComputedStyle {
     pub font_size_absolute: bool,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
+    /// The family list, then any font options as one more entry (`font_options`): read the list
+    /// alone with `font_families`, set it with `set_font_families`.
     pub font_family: String,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
@@ -3473,6 +3643,28 @@ pub struct ComputedStyle {
     pub letter_spacing: Length,
     pub word_spacing: Length,
     pub text_indent: Length,
+    /// `list-style-type`; inherited.
+    pub list_style_type: lists::ListStyleType,
+    /// `list-style-position: inside`; inherited.
+    pub list_style_inside: bool,
+    /// `list-style-image: url()`; inherited.
+    pub list_style_image: Option<std::sync::Arc<str>>,
+    /// How many lists (`ul`, `ol`, `menu`, `dir`) this is in, itself
+    /// included, up to 3: the UA sheet's bullet by depth. Inherited.
+    pub list_depth: u8,
+    /// css-lists-3 §4: the counters this element resets, increments and
+    /// sets, in that order. Not inherited.
+    pub counter_reset: Option<lists::CounterList>,
+    pub counter_increment: Option<lists::CounterList>,
+    pub counter_set: Option<lists::CounterList>,
+    pub list_hints: lists::ListHints,
+    /// `quotes`; inherited.
+    pub quotes: content::Quotes,
+    /// `content: none`, which on a `::marker` is no marker.
+    pub content_none: bool,
+    /// A `content` that names a counter or a quote: its text as written, and its
+    /// pieces. The engine writes its text once the boxes are built.
+    pub content_counters: Option<std::sync::Arc<(String, Vec<content::Piece>)>>,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
     pub text_decoration_style: TextDecorationStyle,
@@ -3593,12 +3785,26 @@ pub struct ComputedStyle {
     /// `appearance` / `-webkit-appearance`; see [`Appearance`].
     pub appearance: Appearance,
     /// The cascaded `display` was `-webkit-box` (`Some(false)`) or
-    /// `-webkit-inline-box` (`Some(true)`). `display` keeps its previous
-    /// value: the legacy flexbox is not laid out, except in the line-clamp
-    /// form, see [`ComputedStyle::line_clamp`]. Not inherited.
+    /// `-webkit-inline-box` (`Some(true)`): the 2009 flexbox, laid out as
+    /// Chrome does by [`ComputedStyle::apply_webkit_box_display`]. Not
+    /// inherited.
     pub webkit_box: Option<bool>,
     /// `-webkit-box-orient: vertical` (or `block-axis`). Not inherited.
     pub webkit_box_orient_vertical: bool,
+    /// `-webkit-box-direction: reverse`. Not inherited.
+    pub webkit_box_reverse: bool,
+    /// `-webkit-box-align`. Not inherited.
+    pub webkit_box_align: AlignItems,
+    /// `-webkit-box-pack` (`start` is `Normal`). Not inherited.
+    pub webkit_box_pack: JustifyContent,
+    /// `-webkit-box-flex`: an item's grow and shrink factor in a
+    /// `-webkit-box`; negative is 0 there. Not inherited.
+    pub webkit_box_flex: f32,
+    /// `-webkit-box-ordinal-group`, less its initial 1. Not inherited.
+    pub webkit_box_ordinal: u32,
+    /// The author's own flex properties, which a laid-out `-webkit-box`
+    /// does not use and `getComputedStyle` still reads.
+    pub webkit_box_authored: Option<Box<AuthoredFlex>>,
     /// `-webkit-line-clamp: <integer>`; `None` is `none`. Not inherited.
     pub webkit_line_clamp: Option<u32>,
     /// css-contain-3 §6.1 `container-type`. Not inherited.
@@ -3619,6 +3825,12 @@ pub struct ComputedStyle {
     /// The winning `width` is `min-content` (prefixed or any case), as `width_max_content` is for
     /// max-content (CB3d). Not inherited.
     pub width_min_content: bool,
+    /// Intrinsic sizing keywords (`min-content` / `max-content`, prefixed or any case) on
+    /// `min-width` / `min-height`, which `Length` cannot carry. Not inherited.
+    pub min_width_min_content: bool,
+    pub min_width_max_content: bool,
+    pub min_height_min_content: bool,
+    pub min_height_max_content: bool,
     /// A `writing-mode` other than `horizontal-tb` was declared. Layout
     /// does not honour it yet, but `@container` treats the box's width as
     /// unknown (its inline size is the physical height). Not inherited.
@@ -3660,7 +3872,7 @@ pub struct ComputedStyle {
 
     // Image/replaced element
     pub image_url: Option<String>,
-    pub object_fit: String, // "fill", "contain", "cover", "none", "scale-down"
+    pub object_fit: std::borrow::Cow<'static, str>, // "fill", "contain", "cover", "none", "scale-down"
     /// `object-position` as a fraction of the free space per axis…
     pub object_position: (f32, f32),
     /// …plus a pixel offset per axis (`right 10px` is 100% and -10px).
@@ -3671,6 +3883,8 @@ pub struct ComputedStyle {
     pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
+    /// Explicit stretch shares the layout behavior of initial normal.
+    pub align_items_stretch: bool,
     pub align_content: AlignContent,
     pub row_gap: Length,
     pub column_gap: Length,
@@ -3726,6 +3940,15 @@ pub struct ComputedStyle {
     // Background clip for gradient text
     pub background_clip: BackgroundClip,
     pub webkit_text_fill_color: Option<Color>,
+
+    /// The animatable properties, by the engine's index, that `inherit` copied
+    /// here though they do not inherit by themselves. A frame that moves one on
+    /// the parent moves it here too. Not a property.
+    pub explicit_inherits: u64,
+
+    /// On a pseudo-element's style: its own rules gave it its `color`, it does
+    /// not have its element's. Not a property.
+    pub pseudo_has_own_color: bool,
 
     /// Custom properties (`--*`) in effect on this element, with `var()`
     /// already substituted (CSS Variables 1 §2: they inherit, and resolve at
@@ -3785,15 +4008,55 @@ impl ComputedStyle {
     /// Run once the cascade is done: a line-clamped `-webkit-box` is laid
     /// out as a block container (Chrome computes its display to
     /// `flow-root`), so the clamp has line boxes to count. Every other
-    /// `-webkit-box` is left alone.
-    pub fn apply_line_clamp_display(&mut self) {
-        if let (Some(inline), Some(_)) = (self.webkit_box, self.line_clamp()) {
-            self.display = if inline {
-                Display::InlineBlock
-            } else {
-                Display::Block
-            };
+    /// `-webkit-box` is a single-line flex container that takes its
+    /// direction and alignment from the `-webkit-box-*` properties alone
+    /// (its items: `flex::create_flex_item`).
+    pub fn apply_webkit_box_display(&mut self) {
+        let Some(inline) = self.webkit_box else { return };
+        if self.line_clamp().is_some() {
+            self.display = if inline { Display::InlineBlock } else { Display::Block };
+            return;
         }
+        self.display = if inline { Display::InlineFlex } else { Display::Flex };
+        self.webkit_box_authored = Some(Box::new(AuthoredFlex {
+            direction: self.flex_direction,
+            wrap: self.flex_wrap,
+            align_items: self.align_items,
+            justify_content: self.justify_content,
+        }));
+        self.flex_direction = match (self.webkit_box_orient_vertical, self.webkit_box_reverse) {
+            (false, false) => FlexDirection::Row,
+            (false, true) => FlexDirection::RowReverse,
+            (true, false) => FlexDirection::Column,
+            (true, true) => FlexDirection::ColumnReverse,
+        };
+        self.flex_wrap = FlexWrap::NoWrap;
+        self.align_items = self.webkit_box_align;
+        self.justify_content = self.webkit_box_pack;
+    }
+
+    /// Whether children of this box are blockified: a flex or grid container's items. A
+    /// `-webkit-box` leaves its inline children inline, in anonymous items (Chrome 148).
+    pub fn blockifies_children(&self) -> bool {
+        self.display.is_grid() || self.display.is_flex() && !self.is_webkit_flexbox()
+    }
+
+    /// Whether this is a `-webkit-box` laid out as a flex container.
+    pub fn is_webkit_flexbox(&self) -> bool {
+        self.webkit_box.is_some() && self.line_clamp().is_none()
+    }
+
+    /// This style with the flex properties the author gave, for reads.
+    pub fn with_authored_flex(&self) -> std::borrow::Cow<'_, ComputedStyle> {
+        let Some(a) = self.webkit_box_authored.as_deref() else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut s = self.clone();
+        s.flex_direction = a.direction;
+        s.flex_wrap = a.wrap;
+        s.align_items = a.align_items;
+        s.justify_content = a.justify_content;
+        std::borrow::Cow::Owned(s)
     }
 
     /// Whether this text is drawn with dilated (smoothed) glyph masks, as
@@ -3811,13 +4074,14 @@ impl ComputedStyle {
     /// `FontDescription::IsMonospace`): `monospace, monospace` or
     /// `Menlo, monospace` is not.
     pub fn is_generic_monospace(&self) -> bool {
-        self.font_family.trim().eq_ignore_ascii_case("monospace")
+        self.font_families().trim().eq_ignore_ascii_case("monospace")
     }
 
     /// The px size of size keyword `keyword` (1..=8) for a default font of
     /// 16px, or of 13px for the bare generic `monospace` (the fixed-font
     /// default): Blink's `kStrictFontSizeTable` rows "proportional font
     /// default (16)" and "fixed font default (13)", Chromium 148.
+    // Adapted from Blink `core/css/font_size_functions.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     pub fn font_size_for_keyword(keyword: u8, monospace: bool) -> f32 {
         const PROPORTIONAL: [f32; 8] = [9.0, 10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
         const FIXED: [f32; 8] = [9.0, 10.0, 12.0, 13.0, 16.0, 20.0, 26.0, 39.0];
@@ -3831,6 +4095,7 @@ impl ComputedStyle {
     /// absolute is recomputed: a keyword size from the fixed-font (13px) or
     /// proportional (16px) table, anything else (em/% of a keyword) scaled
     /// by 13/16 or 16/13. `font_size` must already be resolved to px.
+    // Adapted from Blink `core/css/resolver/font_builder.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     pub fn apply_fixed_font_default(&mut self, parent: Option<&ComputedStyle>) {
         if self.font_size_absolute {
             return;
@@ -3882,49 +4147,42 @@ impl ComputedStyle {
         self.font_size_absolute = other.font_size_absolute;
     }
 
-    /// Create default style.
-    pub fn new() -> Self {
-        Self {
+    /// Create default style with an explicit `font_family` (avoids allocating/dropping the initial family when inheriting).
+    #[inline]
+    pub fn new_with_font_family(font_family: String) -> Self {
+        static TEMPLATE: std::sync::LazyLock<ComputedStyle> = std::sync::LazyLock::new(|| ComputedStyle {
             font_size: Length::Px(16.0),
             font_size_keyword: 4,
             line_height: LineHeight::Normal,
             opacity: 1.0,
             color: Color::BLACK,
             background_color: Color::TRANSPARENT,
-            font_family: INITIAL_FONT_FAMILY.to_string(),
+            font_family: String::new(),
             text_decoration_line: TextDecorationLine::NONE,
             text_decoration_color: None,
             text_decoration_thickness: Length::Auto,
-            // Flexbox item defaults
-            flex_shrink: 1.0, // Default is 1, not 0
-            // Width/height defaults to auto (fill available space)
+            flex_shrink: 1.0,
             width: Length::Auto,
             height: Length::Auto,
-            // CSS 2.1 / Flexbox §4.5: the INITIAL value of min-width and
-            // min-height is `auto`, not zero. The distinction is invisible in
-            // most contexts — Length::Auto and Length::Zero both resolve to
-            // 0.0 in to_px_with_viewport — but it is load-bearing for flex
-            // items, where `auto` means "floor at the content-based minimum"
-            // and an explicitly authored `0` means "you may shrink me to
-            // nothing". Defaulting to Zero made those two indistinguishable,
-            // so every flex item was shrinkable to zero and text got squeezed
-            // below the width it actually paints at.
             min_width: Length::Auto,
             min_height: Length::Auto,
-            max_width: Length::Auto, // No max constraint
+            max_width: Length::Auto,
             max_height: Length::Auto,
-            // Image/replaced element defaults
             image_url: None,
-            // CSS Images 3 §5.5: the initial value of object-fit is FILL.
-            // We defaulted to `contain`, which letterboxes every image that
-            // does not set the property — i.e. almost all of them — and is
-            // why sized images rendered smaller than their box with visible
-            // gaps (Wikipedia globe, live session 2026-08-07).
-            object_fit: "fill".to_string(),
-            object_position: (0.5, 0.5), // center center
+            object_fit: std::borrow::Cow::Borrowed("fill"),
+            object_position: (0.5, 0.5),
             object_position_offset: (0.0, 0.0),
+            custom_properties: CustomProperties::empty_arc(),
             ..Default::default()
-        }
+        });
+        let mut s = TEMPLATE.clone();
+        s.font_family = font_family;
+        s
+    }
+
+    /// Create default style.
+    pub fn new() -> Self {
+        Self::new_with_font_family(INITIAL_FONT_FAMILY.to_string())
     }
 
     /// Create style with inheritance from parent.
@@ -3964,6 +4222,11 @@ impl ComputedStyle {
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
             text_indent: parent.text_indent.clone(),
+            list_style_type: parent.list_style_type.clone(),
+            list_style_inside: parent.list_style_inside,
+            list_style_image: parent.list_style_image.clone(),
+            list_depth: parent.list_depth,
+            quotes: parent.quotes.clone(),
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             word_break: parent.word_break,
@@ -3984,9 +4247,8 @@ impl ComputedStyle {
             text_decoration_style: TextDecorationStyle::Solid,
             text_decoration_thickness: Length::Auto,
 
-            // Non-inherited get defaults
-            // Initial values, not `Default`'s zeroes: `opacity` is 1 and `width` is `auto`.
-            ..Self::new()
+            // Non-inherited get defaults (initial values, not `Default`'s zeroes).
+            ..Self::new_with_font_family(String::new())
         }
     }
 }
@@ -4031,6 +4293,9 @@ pub struct Rule {
     /// The rule declares `direction` or `writing-mode` (set at parse): the
     /// cascade walks only such rules to find an element's `logical_flow`.
     pub declares_flow: bool,
+    /// A declaration's value is `revert` or `revert-layer` (set at parse):
+    /// the cascade keeps the UA style only for elements such a rule matches.
+    pub declares_revert: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4174,6 +4439,9 @@ pub struct Stylesheet {
     /// CSSOM builds the link's `cssRules` from it. `None` for every other
     /// sheet.
     pub cssom_text: Option<std::sync::Arc<str>>,
+    /// Whether a rule may style a `::marker`: a list item in a document
+    /// without one needs no pseudo-element cascade.
+    pub styles_markers: bool,
 }
 
 impl ComputedStyle {
@@ -4250,7 +4518,11 @@ impl Stylesheet {
             .into_iter()
             .map(|r| Rule {
                 declares_flow: r.declarations.iter().any(|d| {
-                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                    matches!(d.property.as_str(), "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
+                declares_revert: r.declarations.iter().any(|d| {
+                    let value = d.value.trim();
+                    value.eq_ignore_ascii_case("revert") || value.eq_ignore_ascii_case("revert-layer")
                 }),
                 media: r.media,
                 container: r.container,
@@ -4284,6 +4556,7 @@ impl Stylesheet {
 
         debug!(rule_count = rules.len(), "CSS parsed");
         Ok(Stylesheet {
+            styles_markers: rules.iter().any(|r| r.selector.contains("::marker")),
             rules,
             layer_statements,
             keyframes: ast.keyframes,
@@ -4298,15 +4571,20 @@ impl Stylesheet {
 }
 
 pub mod background;
-mod color_mix;
+mod color_space;
+mod white_space;
+pub use color_space::{is_modern_color, Interpolation};
 pub mod mask;
 pub use mask::Mask;
 
 pub mod registered_property;
 pub use registered_property::{PropertyRegistry, Registration, TypedValue};
 
+pub mod device_scale;
+
 pub mod font_face;
-pub use font_face::{parse_font_face, FontDisplayValue, FontFaceRule};
+pub mod font_options;
+pub use font_face::{font_stretch_percent, parse_font_face, FontDisplayValue, FontFaceRule};
 
 pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};
@@ -4330,6 +4608,7 @@ mod outline_parse_tests;
 #[cfg(test)]
 mod cq_unit_parse_tests;
 pub mod content;
+pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;
@@ -4527,12 +4806,12 @@ pub fn parse_color(value: &str) -> Option<Color> {
         return Some(Color::new(r, g, b, a));
     }
 
-    if value.starts_with("color-mix(") {
-        return color_mix::parse_color_mix(&value.to_lowercase());
-    }
-
+    // color-mix(), lab(), oklch(), color(), and relative colours; then
     // rgb() / rgba() / hsl() / hsla(), comma or space syntax
     let lower = value.to_ascii_lowercase();
+    if color_space::is_wide(&lower) {
+        return color_space::parse_wide(&lower).map(color_space::Wide::to_color);
+    }
     if lower.starts_with("hwb(") {
         return color_fn::parse_hwb(&lower);
     }
@@ -4679,6 +4958,11 @@ fn parse_length_unheld(value: &str) -> Option<Length> {
         return Some(Length::Px(0.0));
     }
 
+    // Function names, keywords and units in any case: `ROUND(DOWN, 27px, 10PX)`.
+    if value.contains('(') && value.bytes().any(|b| b.is_ascii_uppercase()) {
+        return parse_length(&value.to_ascii_lowercase());
+    }
+
     // Math functions nest at most MATH_MAX_NESTING deep, counting their parentheses too, as in
     // Chrome 148 (100 nested calc() parse, 101 do not; min/max/clamp alike).
     if value.contains('(') && nesting_depth(value) > MATH_MAX_NESTING {
@@ -4702,6 +4986,12 @@ fn parse_length_unheld(value: &str) -> Option<Length> {
             parse_math_arg(preferred)?,
             parse_math_arg(max)?,
         ))));
+    }
+
+    for name in ["round", "mod", "rem"] {
+        if let Some(inner) = function_body(value, name) {
+            return parse_stepped(inner, name);
+        }
     }
 
     if let Some(inner) = function_body(value, "calc") {
@@ -5076,6 +5366,39 @@ fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
     bounded_math(level.pop()?)
 }
 
+/// `round(<strategy>?, A, B?)`, `mod(A, B)` or `rem(A, B)` over lengths (css-values-4 §10.3). Without `B`, `round()` takes
+/// only a number, so for a length it is invalid.
+fn parse_stepped(inner: &str, name: &str) -> Option<Length> {
+    let mut args = math_function_args(inner)?;
+    let how = match name {
+        "mod" => Step::Mod,
+        "rem" => Step::Rem,
+        _ => {
+            let strategy = match args.first()?.trim().to_ascii_lowercase().as_str() {
+                "nearest" => Some(Step::Nearest),
+                "up" => Some(Step::Up),
+                "down" => Some(Step::Down),
+                "to-zero" => Some(Step::ToZero),
+                _ => None,
+            };
+            if strategy.is_some() {
+                args.remove(0);
+            }
+            strategy.unwrap_or(Step::Nearest)
+        }
+    };
+    let [value, step] = <[&str; 2]>::try_from(args).ok()?;
+    // A bare number is no length: `round(20px, 3)` is invalid.
+    if [value, step].iter().any(|a| a.trim().parse::<f32>().is_ok()) {
+        return None;
+    }
+    let (value, step) = (parse_math_arg(value)?, parse_math_arg(step)?);
+    if let (Length::Px(value), Length::Px(step)) = (&value, &step) {
+        return Some(Length::Px(how.apply(*value, *step)));
+    }
+    bounded_math(Length::Round(Box::new(Stepped { how, value, step, scale: 1.0, plus: Length::Px(0.0) })))
+}
+
 /// How deep a tree of min()/max()/clamp() nodes may be. Resolving one and
 /// dropping it recurse once per level, so this bounds both. Chrome's
 /// nesting limit (100 levels of parentheses, `MATH_MAX_NESTING`) is the
@@ -5089,6 +5412,7 @@ fn math_depth(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_depth(&p.0).max(math_depth(&p.1)),
         Length::Clamp(t) => 1 + math_depth(&t.0).max(math_depth(&t.1)).max(math_depth(&t.2)),
+        Length::Round(r) => 1 + math_depth(&r.value).max(math_depth(&r.step)).max(math_depth(&r.plus)),
         _ => 1,
     }
 }
@@ -5117,6 +5441,7 @@ fn math_nodes(l: &Length) -> usize {
     match l {
         Length::Min(p) | Length::Max(p) => 1 + math_nodes(&p.0) + math_nodes(&p.1),
         Length::Clamp(t) => 1 + math_nodes(&t.0) + math_nodes(&t.1) + math_nodes(&t.2),
+        Length::Round(r) => 1 + math_nodes(&r.value) + math_nodes(&r.step) + math_nodes(&r.plus),
         _ => 1,
     }
 }
@@ -5144,6 +5469,11 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
                 math_add(v, b.clone(), sign)?,
                 math_add(hi, b, sign)?,
             )))
+        }
+        // Rounding does not commute with adding: the other operand waits outside it.
+        Length::Round(mut r) => {
+            r.plus = math_add(std::mem::take(&mut r.plus), b, sign)?;
+            Length::Round(r)
         }
         a if a.to_calc_sum().is_some() => {
             // `a` is a sum and `b` a function: a + sign*b, with sign*b
@@ -5178,6 +5508,11 @@ fn math_scale(a: Length, k: f32) -> Option<Length> {
             } else {
                 return bounded_math(Length::Min(Box::new((lo, Length::Max(Box::new((v, hi)))))));
             }
+        }
+        Length::Round(mut r) => {
+            r.scale *= k;
+            r.plus = math_scale(std::mem::take(&mut r.plus), k)?;
+            Length::Round(r)
         }
         _ => return None,
     })
@@ -5216,7 +5551,7 @@ fn parse_math_unit(input: &str) -> Option<Length> {
     if let Some(inner) = s.strip_prefix('(') {
         return parse_math_sum(inner.strip_suffix(')')?);
     }
-    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
+    if ["min(", "max(", "clamp(", "calc(", "round(", "mod(", "rem("].iter().any(|f| s.starts_with(f)) {
         return parse_length(s);
     }
     parse_calc_unit(s).map(CalcSum::into_length)
@@ -5640,7 +5975,7 @@ pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {
 /// `inline flex`, `block flow list-item`, ...), which were dropped before, so
 /// the element kept its previous display. `flow-root` lays out as a block
 /// (its new formatting context only matters for floats and margin collapse);
-/// `list-item` lays out as its outer display, with no marker. The CSS 2.1
+/// `list-item` lays out as its outer display, with a marker. The CSS 2.1
 /// table keywords (and `block table` / `inline table`) map to the table
 /// variants. `ruby` stays unsupported (`None`).
 pub fn parse_display(value: &str) -> Option<Display> {
@@ -5655,8 +5990,8 @@ pub fn parse_display_modifier(value: &str) -> Option<(Display, DisplayModifier)>
         "block" => Some(Display::Block),
         "inline" => Some(Display::Inline),
         "inline-block" => Some(Display::InlineBlock),
-        "flex" => Some(Display::Flex),
-        "inline-flex" => Some(Display::InlineFlex),
+        "flex" | "-webkit-flex" => Some(Display::Flex),
+        "inline-flex" | "-webkit-inline-flex" => Some(Display::InlineFlex),
         "grid" => Some(Display::Grid),
         "inline-grid" => Some(Display::InlineGrid),
         "none" => Some(Display::None),
@@ -5881,17 +6216,18 @@ mod tests {
         s.webkit_line_clamp = Some(2);
         assert_eq!(s.line_clamp(), Some(2));
         s.display = Display::Flex;
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(
             s.display,
             Display::Block,
             "a clamped -webkit-box is a block container"
         );
         s.webkit_box = Some(true);
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(s.display, Display::InlineBlock);
 
-        // Any one of the three missing: no clamp, display untouched.
+        // Any one of the three missing: no clamp. Without `-webkit-box` the display is untouched;
+        // with it the box is the old flexbox (Chrome 148, css_alias_cases.json).
         for (webkit_box, vertical, count) in [
             (None, true, Some(2)),
             (Some(false), false, Some(2)),
@@ -5905,8 +6241,8 @@ mod tests {
                 s.webkit_line_clamp,
             ) = (webkit_box, vertical, count);
             assert_eq!(s.line_clamp(), None);
-            s.apply_line_clamp_display();
-            assert_eq!(s.display, Display::Inline);
+            s.apply_webkit_box_display();
+            assert_eq!(s.display, if webkit_box.is_none() { Display::Inline } else { Display::Flex });
         }
     }
 
@@ -6112,6 +6448,22 @@ mod tests {
         assert_ne!(parse_length("fit-content"), Some(Length::Auto));
         // Content-sized like auto everywhere that resolves a used value.
         assert_eq!(Length::FitContent.to_px(16.0, 16.0, 500.0), 0.0);
+    }
+
+    /// css-values-4 §10.3.1: an infinite or zero step, which no authored px value reaches without `infinity`.
+    #[test]
+    fn stepping_by_zero_or_infinity() {
+        let inf = f32::INFINITY;
+        assert_eq!(Step::Nearest.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Mod.apply(20.0, 0.0), 0.0);
+        assert_eq!(Step::Nearest.apply(20.0, inf), 0.0);
+        assert_eq!(Step::Up.apply(20.0, inf), inf);
+        assert_eq!(Step::Up.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Down.apply(-20.0, inf), -inf);
+        assert_eq!(Step::Mod.apply(20.0, inf), 20.0);
+        assert_eq!(Step::Mod.apply(-20.0, inf), 0.0);
+        assert_eq!(Step::Rem.apply(-20.0, inf), -20.0);
+        assert_eq!(Step::Down.apply(inf, 5.0), inf);
     }
 
     #[test]

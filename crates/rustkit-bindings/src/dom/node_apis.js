@@ -17,7 +17,7 @@
         var ctor = function () { illegal(); };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
-        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
         Object.defineProperty(g, name, { value: ctor, writable: true, configurable: true });
         return ctor;
     }
@@ -55,16 +55,9 @@
         SVG_PROTOS.radialGradient = iface('SVGRadialGradientElement', Gradient).prototype;
         SVG_PROTOS.pattern = iface('SVGPatternElement', g.SVGElement).prototype;
     })();
-    // SVG elements get the SVG interfaces (the tag table already maps
-    // `svg`); elements in any other non-HTML namespace are plain Element.
-    I.extendElementProto(function (id, base) {
-        var ns = NS(I.gen(), 'of', id);
-        if (ns === null || ns === HTML_NS) return base(id);
-        if (ns !== SVG_NS) return Element.prototype;
-        var p = base(id);
-        if (p === g.SVGSVGElement.prototype) return p;
-        return SVG_PROTOS[I.local(id)] || g.SVGElement.prototype;
-    });
+    // Register SVG element prototypes directly with wrap() so wrapping an element
+    // needs one host call instead of three (wrap + namespace + localName).
+    I.setSvgProtos(SVG_PROTOS, g.SVGElement.prototype);
     var HOOKS = __rk.domHooks;
     Document.prototype.createElementNS = function (ns, qualified) {
         var r = NS(I.gen(), 'create', ns == null ? '' : String(ns), String(qualified));
@@ -124,6 +117,7 @@
         Object.defineProperty(a, OWNER, { value: el, writable: true });
         return a;
     }
+    if (HOOKS) HOOKS.isAttr = function (o) { return o[NAME] !== undefined; };
     // The stored name `name` refers to on `el`, or null (HTML lowercases).
     function storedName(el, name) {
         name = String(name);
@@ -469,6 +463,17 @@
         // The engine always asks afterwards: the page may have refused.
         moved = true;
     };
+    // HTML 6.6.7 "flush autofocus candidates": the first of these elements (node ids, as inserted) that takes the
+    // focus gets it, once a page; not when something has it already, or the URL's fragment names an element.
+    var autofocused = false;
+    __rk.autofocus = function (ids) {
+        if (autofocused) return;
+        autofocused = !!current() || !!(__rk.fragmentTarget && __rk.fragmentTarget());
+        for (var i = 0; !autofocused && i < ids.length; i++) {
+            var el = I.wrap(ids[i]);
+            if (el && isFocusable(el)) { autofocused = true; take(el); }
+        }
+    };
     // Where the focus is, when it moved since the engine last asked: the
     // node id, -1 for nothing; undefined when it has not moved.
     __rk.takeFocus = function () {
@@ -527,6 +532,4 @@
         return dispatch.apply(this, arguments);
     }
     g.EventTarget.prototype.dispatchEvent = dispatchEvent;
-    // The global took its own copy of the method (dom.rs).
-    if (g.dispatchEvent === dispatch) g.dispatchEvent = dispatchEvent;
 })(globalThis);

@@ -117,15 +117,22 @@ pub struct AnimatedStyles {
     pub script: HashMap<usize, Vec<(String, String, String)>>,
     /// Bumped by each write.
     pub generation: u64,
-    /// The engine's CSS animations and transitions as of the last layout,
-    /// what `getAnimations()` lists.
-    pub css: Vec<CssAnimationInfo>,
-    /// The properties those animate, per raw NodeId: a `getComputedStyle`
-    /// read keeps the published row for them rather than the inline text.
-    pub css_props: HashMap<usize, Vec<String>>,
+    /// The engine's CSS animations and transitions, asked when script
+    /// reads them. `None` before the first layout.
+    pub css: Option<Rc<dyn CssAnimations>>,
     /// Script's `pause()`/`play()`/`cancel()`/`finish()` on those, for the
     /// engine to apply at its next layout.
     pub controls: Vec<CssAnimationControl>,
+}
+
+/// The engine's CSS animations and transitions as its last build left them.
+pub trait CssAnimations: std::fmt::Debug {
+    /// What `getAnimations()` lists.
+    fn list(&self) -> Vec<CssAnimationInfo>;
+    /// Whether one of them sets `property` of the element: a
+    /// `getComputedStyle` read then keeps the published row rather than the
+    /// inline text.
+    fn animates(&self, node: usize, property: &str) -> bool;
 }
 
 /// One of the engine's CSS animations or transitions, for script.
@@ -230,6 +237,9 @@ pub struct ControlWrites {
     /// (the build) without the layout pass, and the result carries only `computed_lines`; its
     /// geometry, hit tester and text rects are not a layout's and are not used.
     pub style_only: bool,
+    /// The read needs only the hidden elements `HiddenStyles::wanted` names styled, beside the styles
+    /// there are: nothing is written since. `None` from the engine when that takes a build.
+    pub hidden_only: bool,
     /// LAT22 probe: what the read was and what was pending, for the
     /// engine's log line when the read builds the tree.
     pub probe: ForcedReadProbe,
@@ -243,6 +253,8 @@ pub struct ForcedReadProbe {
     pub read: &'static str,
     /// The kind of the first write since the last published layout.
     pub cause: &'static str,
+    /// The kind of the last write since the last forced build that left no `MutationLog` record.
+    pub unlogged: Option<&'static str>,
     /// The element read, when the read is of one element.
     pub read_node: Option<usize>,
     /// A write other than Web Animations' layer is pending (a style,
@@ -279,6 +291,21 @@ pub struct ForcedGeometry {
     /// LAT19: answered from an animation frame over the published boxes
     /// (`ControlWrites::layer_only`), not a build: not a forced layout.
     pub framed: bool,
+}
+
+impl ForcedGeometry {
+    /// What a build that lays nothing out has: styles alone (`ControlWrites::style_only`).
+    pub fn styles(computed_lines: Option<ComputedLines>) -> Self {
+        Self {
+            offset_size: None,
+            source: Box::new(Default::default),
+            text_rects: None,
+            hit_tester: None,
+            computed_lines,
+            max_scroll: (0.0, 0.0),
+            framed: false,
+        }
+    }
 }
 
 /// REBUILD-AUDIT-READS: what a read of computed style alone reads: an element, and for

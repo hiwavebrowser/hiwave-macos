@@ -98,8 +98,8 @@ fn adoptnode_detaches_and_validates() {
 fn document_fonts_exists_resolves_and_holds_what_is_added() {
     let b = bound();
     assert_eq!(
-        ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, document.fonts.check('12px Foo'), document.fonts instanceof FontFaceSet].join()"),
-        "object,loaded,0,true,true"
+        ev(&b, "[typeof document.fonts, document.fonts.status, document.fonts.size, document.fonts.check('12px Foo'), document.fonts instanceof EventTarget, typeof FontFaceSet].join()"),
+        "object,loaded,0,true,true,undefined"
     );
     b.evaluate("var log = []; document.fonts.ready.then(function (s) { log.push('ready:' + (s === document.fonts)); });").unwrap();
     b.evaluate("var f = new FontFace('Foo', 'url(foo.woff2)', { weight: '700' }); document.fonts.add(f); f.load().then(function (x) { log.push('loaded:' + (x === f) + ':' + f.status); });").unwrap();
@@ -292,4 +292,39 @@ fn document_accessors_check_the_receiver_and_domain_refuses_other_documents_and_
     assert_eq!(ev(&b, "document.domain"), "a.b.example.test", "the page's domain is unchanged");
     assert_eq!(thrown(&b, "document.domain = 'test';"), "SecurityError");
     assert_eq!(ev(&b, "document.domain = 'b.example.test'; document.domain"), "b.example.test");
+}
+
+/// Chrome for Testing 148.0.7778.216, including the two prototype chains.
+#[test]
+fn html_document_interface_chrome_148() {
+    let b = bound();
+    assert_eq!(ev(&b, "typeof window.HTMLDocument"), "function");
+    let result = ev(&b, r#"(function () {
+        var H = window.HTMLDocument, p = H.prototype, parser = new DOMParser();
+        function flags(o, k) {
+            var d = Object.getOwnPropertyDescriptor(o, k);
+            return [+d.writable, +d.enumerable, +d.configurable].join('');
+        }
+        return [H.name, H.length, Object.getPrototypeOf(H) === Document,
+            Object.getPrototypeOf(p) === Document.prototype, p.constructor === H,
+            Object.getPrototypeOf(document) === p, document instanceof H,
+            document instanceof Document, Object.prototype.toString.call(document),
+            flags(window, 'HTMLDocument'), flags(H, 'prototype'), flags(p, 'constructor'),
+            flags(p, Symbol.toStringTag), document.implementation.createHTMLDocument() instanceof H,
+            parser.parseFromString('', 'text/html') instanceof H,
+            parser.parseFromString('<x/>', 'text/xml') instanceof H,
+            new Document() instanceof H].join();
+    })()"#);
+    assert_eq!(result, "HTMLDocument,0,true,true,true,true,true,true,[object HTMLDocument],101,000,101,001,true,true,false,false");
+    assert_eq!(thrown(&b, "new HTMLDocument()"), "TypeError");
+    assert_eq!(thrown(&b, "HTMLDocument()"), "TypeError");
+}
+
+/// Chrome for Testing 148.0.7778.216 keeps the XML factory separate.
+#[test]
+fn html_document_interface_excludes_xml_factory() {
+    let b = bound();
+    assert_eq!(ev(&b, "var x = document.implementation.createDocument(null, 'x'); \
+        [x instanceof HTMLDocument, x instanceof XMLDocument, x instanceof Document].join()"),
+        "false,true,true");
 }

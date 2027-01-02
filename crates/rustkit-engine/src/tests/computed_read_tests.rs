@@ -2,9 +2,7 @@
 //! every property the engine stores. The expected values are Chromium
 //! 143.0.7499.4's answers on this same page, written into
 //! `tools/parity_oracle/computed_read_cases.json` by `computed_read_log.mjs`;
-//! none is typed by hand. A case with a `gap` is one the engine cannot answer
-//! yet, with the reason: it is required to stay wrong, so the list of gaps
-//! cannot go stale.
+//! Every case must match its recorded value.
 
 #![cfg(all(target_os = "macos", feature = "headless"))]
 
@@ -74,15 +72,9 @@ fn family(name: &str) {
                 "getComputedStyle(document.getElementById('c{i}')).getPropertyValue('{prop}')"
             ),
         );
-        let gap = c.get("gap").is_some();
-        if (read == chrome) == gap {
-            let why = if gap {
-                "gap now right, drop the mark"
-            } else {
-                "wrong"
-            };
+        if read != chrome {
             wrong.push(format!(
-                "{prop}: {:?} read {read:?}, Chromium {chrome:?} ({why})",
+                "{prop}: {:?} read {read:?}, Chromium {chrome:?}",
                 c["value"]
             ));
         }
@@ -149,9 +141,9 @@ fn a_style_write_reads_back_serialized() {
 }
 
 /// How many of the R1 pages one test may load. A test holds the GPU guard from its first engine to its
-/// end, and every GPU test queued behind it fails once it has held the guard for
-/// [`crate::test_gpu::MAX_WAIT`] (T23: all the pages in one test held it 131 s, and 11 unrelated tests
-/// failed). Pages are counted, not seconds: with a limit in seconds a loaded machine failed this test
+/// end, and every GPU test queued behind it waits (T23: all the pages in one test held it 131 s, and
+/// under the guard's old 120 s limit on waiters, 11 unrelated tests failed; the limit is now on the
+/// holder, [`crate::test_gpu::HOLD_LIMIT`]). Pages are counted, not seconds: with a limit in seconds a loaded machine failed this test
 /// (64 s at load 40, every read right).
 const R1_PAGES_A_TEST: usize = 32;
 const R1_PARTS: usize = 4;

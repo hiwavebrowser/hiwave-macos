@@ -2,7 +2,7 @@ use super::*;
 use std::io::{Read, Write};
 
 fn serve(routes: Vec<(&'static str, String, Vec<u8>)>) -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {

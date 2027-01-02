@@ -31,14 +31,7 @@ impl Engine {
         };
         let layout_json = layout_box_to_json_under(layout, None, &svg_shapes);
 
-        // Get viewport size from compositor
-        let (width, height) = if let Some(presenter) = self.presenter.as_ref() {
-            presenter.surface_size(view.viewhost_id).unwrap_or((0, 0))
-        } else if let Some(bounds) = view.headless_bounds {
-            (bounds.width, bounds.height)
-        } else {
-            (0, 0)
-        };
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = layout_export_wrapper(layout_json, width, height);
 
@@ -190,7 +183,7 @@ impl Engine {
                     "y": y,
                     "color": color(c),
                     "font_size": font_size,
-                    "font_family": font_family,
+                    "font_family": rustkit_css::font_options::FontOptions::strip(font_family),
                     "font_weight": font_weight,
                     "font_style": font_style,
                     // The ADVANCE CONTRACT, made visible. `advances: null`
@@ -405,6 +398,7 @@ impl Engine {
                 Cmd::FillPolygon { .. } => "fill_polygon",
                 Cmd::FillQuads { .. } => "fill_quads",
                 Cmd::GradientPolygon { .. } => "gradient_polygon",
+                Cmd::FillPath { .. } => "fill_path",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
             }
@@ -423,11 +417,7 @@ impl Engine {
             })
             .collect();
 
-        let (width, height) = self
-            .presenter
-            .as_ref()
-            .and_then(|presenter| presenter.surface_size(view.viewhost_id).ok())
-            .unwrap_or((0, 0));
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = serde_json::json!({
             "version": 1,
@@ -955,10 +945,9 @@ pub(crate) fn layout_box_to_json(layout_box: &LayoutBox) -> serde_json::Value {
 /// `None` wherever the mapping is not the one the painter uses: no viewBox
 /// (an svg sized without one puts its shapes in raw user units, which is a
 /// different lane and unverified here), a degenerate viewBox, or a non-default
-/// `object-fit` (which would make the paint dest differ from the content box). Chrome's
-/// default `preserveAspectRatio="xMidYMid"` also CENTERS letterboxed content
-/// and `render_with_color` does not, so a non-square fit is refused rather
-/// than reported from a transform known to differ.
+/// `object-fit` (which would make the paint dest differ from the content box), or a
+/// viewBox of another shape than the content box: `preserveAspectRatio` places it there
+/// (`SvgDocument::view_box_fit`), and this index does not have that attribute.
 pub(crate) fn svg_shape_children_json(
     layout_box: &LayoutBox,
     shapes: &HashMap<String, InlineSvgShapes>,
@@ -976,7 +965,7 @@ pub(crate) fn svg_shape_children_json(
     if !(view_box.width > 0.0 && view_box.height > 0.0) {
         return None;
     }
-    if !matches!(layout_box.style.object_fit.as_str(), "fill" | "") {
+    if !matches!(layout_box.style.object_fit.as_ref(), "fill" | "") {
         return None;
     }
 
@@ -990,8 +979,7 @@ pub(crate) fn svg_shape_children_json(
             true => (sx, sy),
             false => {
                 let s = sx.min(sy);
-                // A letterboxed fit is where the painter and Chrome's
-                // xMidYMid centering part company; refuse rather than report.
+                // Placed by `preserveAspectRatio`, which is not known here.
                 if (sx - sy).abs() > 1e-4 {
                     return None;
                 }

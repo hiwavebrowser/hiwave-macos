@@ -1,5 +1,9 @@
 # Stress truth, 2026-11-21: Speedometer, MotionMark, JetStream vs Chrome 148
 
+> **Correction, 2026-12-25:** HiWave's MotionMark figures here come from a frame of 300x150 instead of 900x600 (every
+> build before 83788c161, #2173, gave a frame sized by a stylesheet 300x150). They are too high and not comparable with
+> Chrome's or Ladybird's, nor with later HiWave figures. Speedometer and JetStream are not affected.
+
 The owner's bar (11-12, restated 11-16): the three stress suites at or better than
 Chrome for Testing 148.0.7778.216 on this Mac. This is where HiWave stands
 today, what stops each suite, and which single fix moves which suite most.

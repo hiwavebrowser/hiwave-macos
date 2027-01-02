@@ -9,8 +9,10 @@
 //! language (`de`, `fr`) and the region kept where it does not (`en-GB`, `es-MX`, `pt-BR`, `zh-CN`).
 //!
 //! The mapping below is derived from 96 tags measured on Linux with the same Chrome (the table in the tests, from
-//! `docs/diagnostics/2026-12-17/locale-from-host/`) and agrees with the four Mac pins. What the 96 do not cover is a guess from
-//! Chromium's rule and is marked: the other `es`/`pt`/`en` regions, and script forms (`zh-Hans`, `zh-Hant`).
+//! `docs/diagnostics/2026-12-17/locale-from-host/`) and agrees with the four Mac pins. What the 96 do not cover is
+//! our own choice and is marked: the other `es`/`pt`/`en` regions, and script forms (`zh-Hans`, `zh-Hant`).
+//! Chromium itself has rules there, not lists (`CheckAndResolveLocale` in ui/base/l10n/l10n_util.cc): every `es` region but
+//! ES is `es-419`, every `pt` region but BR is `pt-PT`, and every `en` region but LR and PH that it ships no UI for is `en-GB`.
 
 use std::sync::RwLock;
 
@@ -84,10 +86,12 @@ const REGIONAL: &[(&str, &str)] = &[
 /// `ms`, `ur`, `af`). Every other language without a UI is `en-US` in both (measured: `eu`, `gl`, `is`, `sq`, `mk`, `nn`).
 const INTL_ONLY: &[&str] = &["ms", "ur", "af"];
 
-/// Latin American Spanish: `es-419` for all of these (measured: MX AR US CO and 419; the rest are Chromium's list, not measured).
+/// Latin American Spanish: `es-419` for all of these (measured: MX AR US CO and 419; the rest are our own list, not
+/// measured; Chromium has no list, see the top of this file).
 const ES_419: &[&str] = &["419", "MX", "AR", "US", "CO", "BO", "CL", "CR", "CU", "DO", "EC", "GT", "HN", "NI", "PA", "PE", "PR", "PY", "SV", "UY", "VE"];
 
-/// Portuguese outside Brazil (`pt-PT`; measured: PT only, the rest are Chromium's list, not measured). Bare `pt` is `pt-BR`.
+/// Portuguese outside Brazil (`pt-PT`; measured: PT only, the rest are our own list, not measured;
+/// Chromium has no list, see the top of this file). Bare `pt` is `pt-BR`.
 const PT_PT: &[&str] = &["PT", "AO", "CV", "GW", "MO", "MZ", "ST", "TL"];
 
 /// English with British conventions: `en-GB` (measured: AU CA IN NZ ZA IE and GB); any other `en` is `en-US`.
@@ -119,7 +123,7 @@ pub fn ui_language(tag: &str) -> String {
         "es" => "es-ES".into(),
         "pt" if in_list(PT_PT) => "pt-PT".into(),
         "pt" => "pt-BR".into(),
-        // Hant, TW, HK and MO are Traditional (measured: TW, HK, SG, CN and bare zh; script forms are Chromium's rule, not measured).
+        // Hant, TW, HK and MO are Traditional (measured: TW, HK, SG, CN and bare zh; script forms are our own choice, not measured).
         "zh" if script == Some("Hant") || matches!(region, Some("TW" | "HK" | "MO")) => "zh-TW".into(),
         "zh" => "zh-CN".into(),
         "tl" => "fil".into(),
@@ -341,7 +345,7 @@ mod tests {
         assert_eq!(later, first, "a language changed in the OS after startup must not reach a later reader");
     }
 
-    /// Not measured: Chromium's rule for the regions and scripts the table does not carry. Pinned so a change is seen, not
+    /// Not measured: regions and scripts the table does not carry. `es-CL` and `pt-AO` are as in Chromium's l10n_util.cc. Pinned so a change is seen, not
     /// because Chrome was asked.
     #[test]
     fn what_is_not_measured_follows_chromiums_rule() {

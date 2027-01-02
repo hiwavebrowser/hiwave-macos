@@ -526,9 +526,9 @@ fn decode_all(sb: &SourceBuffer, audio: bool) -> Decoded {
         if let Some(Codec::Aac(asc)) = sb.codec(false) {
             if let Ok(out) = rustkit_media::audio_sync::AacOutput::new(asc) {
                 for frame in sb.frames(false).iter().take(MAX_AUDIO) {
-                    let _ = out.enqueue(frame);
+                    let _ = out.enqueue_all(&[frame], |_, _| {});
                 }
-                out.set_rate(0.0);
+                out.pause();
             }
         }
     }

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustkit_http::{CookieJar, CookieSource};
+use rustkit_http::{CookieJar, CookieSource, SiteAccess};
 use url::Url;
 
 use crate::{CookieProfile, FixedKey, KeySource};
@@ -38,7 +38,12 @@ fn start(dir: &Path, key: &dyn KeySource) -> (Arc<CookieJar>, Option<CookieProfi
 }
 
 fn set(jar: &CookieJar, header: &str) {
-    jar.set(&site(), header, CookieSource::Http);
+    jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
+}
+
+/// One of 25 registrable sites: 3,001 cookies over them stay under the cap of 180 a site (cookies.rs).
+fn one_of_many_sites(i: u64) -> String {
+    format!("site{}.test", i % 25)
 }
 
 fn flush(profile: &Option<CookieProfile>) {
@@ -96,7 +101,7 @@ fn a_restart_sends_the_persistent_cookie_and_not_the_session_one() {
         flush(&profile);
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=2"));
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=2"));
 }
 
 #[test]
@@ -112,7 +117,7 @@ fn an_expired_row_is_not_restored_and_max_age_zero_deletes_a_row() {
     }
     std::thread::sleep(Duration::from_millis(1100));
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     assert_eq!(rows(dir.path()), 0, "the expired row was deleted at startup");
 }
 
@@ -132,7 +137,7 @@ fn a_clear_leaves_nothing_to_restore() {
         assert_eq!(rows(dir.path()), 0, "the clear deleted the kept row");
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
 }
 
 /// Privacy: a persistent cookie replaced by a session cookie of the same
@@ -148,7 +153,7 @@ fn a_persistent_cookie_replaced_by_a_session_one_leaves_no_row() {
         assert_eq!(rows(dir.path()), 0);
     }
     let (jar, _profile) = start(dir.path(), &key());
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
 }
 
 #[test]
@@ -156,10 +161,32 @@ fn eviction_past_the_cap_deletes_the_evicted_rows() {
     let dir = tempfile::tempdir().unwrap();
     let (jar, profile) = start(dir.path(), &key());
     for i in 0..3001 {
-        set(&jar, &format!("c{i}=1; Max-Age=3600"));
+        let url = Url::parse(&format!("https://{}/", one_of_many_sites(i))).unwrap();
+        jar.set(&url, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
     }
     flush(&profile);
     assert_eq!(rows(dir.path()), 3000);
+}
+
+/// A site past its own cap of 180 keeps its 150 newest (Chrome 148), on disk too; another site keeps its cookie.
+#[test]
+fn eviction_past_the_cap_of_one_site_deletes_the_evicted_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    let other = Url::parse("https://other.test/").unwrap();
+    jar.set(&other, "old=1; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+    for i in 0..180 {
+        set(&jar, &format!("c{i}=1; Max-Age=3600"));
+    }
+    flush(&profile);
+    assert_eq!(rows(dir.path()), 181, "at the cap nothing goes");
+    set(&jar, "c180=1; Max-Age=3600");
+    flush(&profile);
+    assert_eq!(rows(dir.path()), 151);
+    let kept = jar.header_for(&site(), false, SiteAccess::SameSite).unwrap();
+    let kept: Vec<&str> = kept.split("; ").collect();
+    assert!(kept.contains(&"c31=1") && kept.contains(&"c180=1") && !kept.contains(&"c30=1"), "{kept:?}");
+    assert_eq!(jar.header_for(&other, false, SiteAccess::SameSite).as_deref(), Some("old=1"));
 }
 
 /// No Keychain: nothing is written at all (no plaintext fallback), and the
@@ -170,7 +197,7 @@ fn without_the_keychain_nothing_is_written() {
     let (jar, profile) = start(dir.path(), &NoKeychain);
     assert!(profile.is_none());
     set(&jar, "keep=1; Max-Age=3600");
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=1"));
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=1"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the profile directory stays empty");
 }
 
@@ -184,7 +211,7 @@ fn rows_under_another_key_are_not_restored() {
         flush(&profile);
     }
     let (jar, _profile) = start(dir.path(), &FixedKey([9; 32]));
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     assert_eq!(rows(dir.path()), 0);
 }
 
@@ -194,7 +221,7 @@ fn a_corrupt_file_is_moved_aside_and_the_jar_starts_empty() {
     std::fs::write(dir.path().join("cookies.sqlite"), b"this is not a database, it is garbage of some length").unwrap();
     let (jar, profile) = start(dir.path(), &key());
     assert!(profile.is_some(), "a fresh file replaces the corrupt one");
-    assert_eq!(jar.header_for(&site(), false), None);
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite), None);
     let aside: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -241,7 +268,7 @@ fn a_newer_schema_leaves_the_file_untouched() {
     let (jar, profile) = start(dir.path(), &key());
     assert!(profile.is_none(), "nothing is kept this run");
     set(&jar, "keep=1; Max-Age=3600");
-    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=1"), "the jar works in memory");
+    assert_eq!(jar.header_for(&site(), false, SiteAccess::SameSite).as_deref(), Some("keep=1"), "the jar works in memory");
     assert_eq!(std::fs::read(&path).unwrap(), before, "the newer file is untouched");
     let names: Vec<String> =
         std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -276,6 +303,36 @@ fn a_failed_write_makes_the_flush_fail() {
     assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
 }
 
+/// SameSite survives a restart, and a row written before it was kept reads as "not given", never as `None`.
+#[test]
+fn same_site_is_kept_across_a_restart() {
+    use rustkit_http::SameSite;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (jar, profile) = start(dir.path(), &key());
+        for (name, attribute) in [("s", "; SameSite=Strict"), ("l", "; samesite=LAX"), ("n", "; SameSite=None; Secure"), ("plain", ""), ("odd", "; SameSite=banana")] {
+            set(&jar, &format!("{name}=1; Max-Age=3600{attribute}"));
+        }
+        flush(&profile);
+    }
+    let read = || {
+        let mut store = crate::Store::open(dir.path(), &[7; 32]).unwrap();
+        let mut all: Vec<_> = store.load().0.into_iter().map(|c| (c.name, c.same_site)).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let kept = |name: &str, same_site| (name.as_bytes().to_vec(), same_site);
+    assert_eq!(
+        read(),
+        [kept("l", Some(SameSite::Lax)), kept("n", Some(SameSite::None)), kept("odd", None), kept("plain", None), kept("s", Some(SameSite::Strict))]
+    );
+    let file = rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap();
+    file.execute("UPDATE cookies SET same_site = NULL WHERE name = 's'", []).unwrap();
+    // The profile wants the file to itself.
+    file.close().unwrap();
+    assert_eq!(read()[4], kept("s", None));
+}
+
 /// #1844 R2 nit: rows past the jar's 3,000 cap at restore (the oldest) are
 /// deleted from the file, not left to come back.
 #[test]
@@ -287,14 +344,15 @@ fn rows_past_the_cap_at_restore_are_deleted() {
         let changes: Vec<_> = (0..3001u64)
             .map(|i| {
                 rustkit_http::CookieChange::Upsert(rustkit_http::PersistentCookie {
-                    name: format!("c{i}"),
+                    name: format!("c{i}").into(),
                     value: "1".into(),
-                    domain: "example.com".into(),
+                    domain: one_of_many_sites(i),
                     host_only: true,
                     path: "/".into(),
                     expires: later,
                     secure: false,
                     http_only: false,
+                    same_site: None,
                     created: i + 1,
                 })
             })
@@ -304,7 +362,10 @@ fn rows_past_the_cap_at_restore_are_deleted() {
     assert_eq!(rows(dir.path()), 3001);
     let (jar, _profile) = start(dir.path(), &key());
     assert_eq!(rows(dir.path()), 3000, "the evicted row was deleted");
-    assert!(!jar.header_for(&site(), false).unwrap().split("; ").any(|c| c == "c0=1"));
+    let oldest = Url::parse(&format!("https://{}/", one_of_many_sites(0))).unwrap();
+    let kept = jar.header_for(&oldest, false, SiteAccess::SameSite).unwrap();
+    assert!(!kept.split("; ").any(|c| c == "c0=1"), "the oldest went: {kept}");
+    assert!(kept.split("; ").any(|c| c == "c25=1"), "the site's next one stays: {kept}");
 }
 
 /// #1844 R2 nit: SQLite's side files are private too.
@@ -420,4 +481,21 @@ fn turning_off_keeps_the_files_until_the_writer_has_finished() {
     jar.set_observer(Box::new(|_| {}));
     crate::turn_off(profile, dir.path(), FLUSH).expect("the writer finished");
     assert!(!dir.path().join("cookies.sqlite").exists());
+}
+
+/// A name and a value that are not UTF-8 are kept as they are, and deleted like any other.
+#[test]
+fn a_cookie_that_is_not_text_comes_back_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |header: &[u8]| {
+        let (jar, profile) = start(dir.path(), &key());
+        jar.set(&site(), header, CookieSource::Http, SiteAccess::SameSite);
+        flush(&profile);
+    };
+    let read = || start(dir.path(), &key()).0.header_value(&site(), SiteAccess::SameSite).unwrap();
+    write(b"\xe9=\x80\xff; Max-Age=3600");
+    write("\u{e9}=\u{65e5}; Max-Age=3600".as_bytes());
+    assert_eq!(read().as_bytes().escape_ascii().to_string(), b"\xe9=\x80\xff; \xc3\xa9=\xe6\x97\xa5".escape_ascii().to_string());
+    write(b"\xe9=; Max-Age=0");
+    assert_eq!(read().as_bytes(), "\u{e9}=\u{65e5}".as_bytes());
 }

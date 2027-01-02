@@ -29,24 +29,38 @@ fn document_all_answers_as_chrome_does() {
         if LEFT_OUT.contains(&name) {
             continue;
         }
-        let literal = serde_json::to_string(case["src"].as_str().unwrap()).unwrap();
-        let script = format!(
-            "(function () {{ try {{ return String((function (s) {{ return eval(s); }})({literal})); }} \
-             catch (e) {{ return 'THREW ' + e.name; }} }})()"
-        );
-        let ours = match b.evaluate(&script).unwrap() {
-            rustkit_js::JsValue::String(s) => s.to_string(),
-            other => format!("{other:?}"),
-        };
+        let expression = case["src"].as_str().unwrap();
+        let literal = serde_json::to_string(expression).unwrap();
         let chrome = case["value"].as_str().unwrap();
         let chrome = match chrome.strip_prefix("THREW ") {
             Some(c) => format!("THREW {}", c.split(':').next().unwrap()),
             None => chrome.to_string(),
         };
-        checked += 1;
-        if ours != chrome {
-            wrong.push(format!("{name}: chrome {chrome}, ours {ours}"));
+        for (mode, script) in [
+            (
+                "eval",
+                format!(
+                    "(function () {{ try {{ return String((function (s) {{ return eval(s); }})({literal})); }} \
+                     catch (e) {{ return 'THREW ' + e.name; }} }})()"
+                ),
+            ),
+            (
+                "expr",
+                format!(
+                    "(function () {{ try {{ return String(({expression})); }} \
+                     catch (e) {{ return 'THREW ' + e.name; }} }})()"
+                ),
+            ),
+        ] {
+            let ours = match b.evaluate(&script).unwrap() {
+                rustkit_js::JsValue::String(s) => s.to_string(),
+                other => format!("{other:?}"),
+            };
+            if ours != chrome {
+                wrong.push(format!("{name} ({mode}): chrome {chrome}, ours {ours}"));
+            }
         }
+        checked += 1;
     }
     assert!(checked >= 25, "only {checked} cases ran");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

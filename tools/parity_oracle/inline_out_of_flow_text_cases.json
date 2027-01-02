@@ -1,0 +1,48 @@
+{
+ "oracle": "148.0.7778.216",
+ "source": "Wrapped text in a box out of the flow, inside an inline box: where the next block starts. chrome is written by declaration_list_log.mjs --write.",
+ "cases": [
+  {
+   "name": "absolute text in an absolute box in an inline",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><div style=\"display:inline\"><nav class=a><div class=a style=\"width:40px\">Find a Store</div></nav></div><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|0|400|9"
+  },
+  {
+   "name": "a flex list between them",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><div style=\"display:inline\"><nav class=a style=\"width:100%\"><ul style=\"display:flex\"><li><div class=a style=\"width:40px\">Find a Store</div></li></ul></nav></div><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|0|400|9"
+  },
+  {
+   "name": "a fixed menu",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><div style=\"display:inline\"><nav class=a style=\"position:fixed;width:100%\"><div class=a style=\"width:40px\">Find a Store</div></nav></div><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|0|400|9"
+  },
+  {
+   "name": "one absolute box",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><div style=\"display:inline\"><nav class=a style=\"width:40px\">Find a Store</nav></div><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|0|400|9"
+  },
+  {
+   "name": "text beside the absolute box",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><span>one <span class=a style=\"width:40px\">Find a Store</span></span><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|25|400|9"
+  },
+  {
+   "name": "a float in an inline",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><span>one <span style=\"float:left;width:40px\">Find a Store</span></span><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|25|400|9"
+  },
+  {
+   "name": "a header under all: unset",
+   "html": "<!doctype html><style>body{margin:0;font:17px/25px Arial}.a{position:absolute;top:0;left:0}ul{margin:0;padding:0}</style><body><style>#h{all:unset}</style><div id=h><nav class=a><div class=a style=\"width:40px\">Find a Store</div></nav></div><p id=t style=\"margin:0;height:9px\"></p></body>",
+   "expr": "(r=>[r.x,r.y,r.width,r.height].map(v=>Math.round(v)).join('|'))(document.getElementById('t').getBoundingClientRect())",
+   "chrome": "0|0|400|9"
+  }
+ ]
+}

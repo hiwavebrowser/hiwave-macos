@@ -327,11 +327,11 @@ pub(crate) fn parse_transform_op(func: &str, args: &str) -> Option<rustkit_css::
     /// A length with no percentage: a depth has no box side to be a part of.
     /// One inside `calc()` refuses it even if it sums to nothing, and a `calc()`
     /// that comes to a number is no length.
-    fn depth(s: &str) -> Option<()> {
+    fn depth(s: &str) -> Option<rustkit_css::Length> {
         if s.contains('%') || matches!(transform_math(s), Some((_, TransformMathKind::Number))) {
             return None;
         }
-        length(s).map(|_| ())
+        length(s)
     }
     fn number(s: &str) -> Option<f32> {
         match transform_math(s) {
@@ -350,13 +350,10 @@ pub(crate) fn parse_transform_op(func: &str, args: &str) -> Option<rustkit_css::
         ("translatex", [x]) => Some(Op::TranslateX(length(x)?)),
         ("translatey", [y]) => Some(Op::TranslateY(length(y)?)),
         ("translatez", [z]) => {
-            depth(z)?;
-            Some(still())
+            let zero = rustkit_css::Length::Zero;
+            Some(Op::Translate3d(Box::new((zero.clone(), zero, depth(z)?))))
         }
-        ("translate3d", [x, y, z]) => {
-            depth(z)?;
-            Some(Op::Translate(length(x)?, length(y)?))
-        }
+        ("translate3d", [x, y, z]) => Some(Op::Translate3d(Box::new((length(x)?, length(y)?, depth(z)?)))),
         ("scale", [s]) => {
             let s = factor(s)?;
             Some(Op::Scale(s, s))
@@ -853,16 +850,13 @@ pub(crate) fn find_matching_paren(s: &str) -> Option<usize> {
 pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     let value = value.trim();
 
-    if value == "auto" {
-        return Some(rustkit_css::TrackSize::Auto);
-    }
-
-    if value == "min-content" {
-        return Some(rustkit_css::TrackSize::MinContent);
-    }
-
-    if value == "max-content" {
-        return Some(rustkit_css::TrackSize::MaxContent);
+    match value {
+        "auto" => return Some(rustkit_css::TrackSize::Auto),
+        "min-content" => return Some(rustkit_css::TrackSize::MinContent),
+        "max-content" => return Some(rustkit_css::TrackSize::MaxContent),
+        // A negative length is not a track size, and drops the template (Chrome 148).
+        _ if value.starts_with('-') => return None,
+        _ => {}
     }
 
     // Check for fr unit
@@ -890,9 +884,9 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
     if value.starts_with("minmax(") {
         if let Some(close) = find_matching_paren(&value[7..]) {
             let content = &value[7..7 + close];
-            if let Some(comma) = content.find(',') {
-                let min_str = content[..comma].trim();
-                let max_str = content[comma + 1..].trim();
+            // The comma between the two, not one inside a `min()` or `clamp()`.
+            if let [min_str, max_str] = split_by_comma(content)[..] {
+                let (min_str, max_str) = (min_str.trim(), max_str.trim());
                 // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
                 // `fit-content()` inside it does not parse (Chrome 148 alike).
                 let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
@@ -928,7 +922,11 @@ pub(crate) fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
         rustkit_css::Length::Px(px) => Some(rustkit_css::TrackSize::Px(px)),
         rustkit_css::Length::Zero => Some(rustkit_css::TrackSize::Px(0.0)),
         rustkit_css::Length::Rem(rem) => Some(rustkit_css::TrackSize::Px(rem * rustkit_css::root_font_px())),
-        _ => None,
+        rustkit_css::Length::Percent(p) => Some(rustkit_css::TrackSize::Percent(p)),
+        rustkit_css::Length::Auto | rustkit_css::Length::FitContent => None,
+        // `minmax(min(100%, 300px), 1fr)`, `calc(100% - 20rem)`, `20vw`: these were dropped, and
+        // the whole template with them. They need the container: layout resolves them.
+        length => Some(rustkit_css::TrackSize::Length(Box::new(length))),
     }
 }
 
@@ -943,14 +941,6 @@ pub(crate) fn is_grid_ident(value: &str) -> bool {
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
         && !matches!(value, "auto" | "span" | "-")
-}
-
-/// A grid line `<integer>` written as `calc()` (`calc(10 - 3 + 1)`, with any
-/// `var()` already substituted), rounded to the nearest integer, halves up
-/// (css-values-4 §10.9).
-pub(crate) fn grid_calc_integer(value: &str) -> Option<i32> {
-    let n = rustkit_css::parse_calc_number(value)?;
-    Some((n + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
 }
 
 /// `value` split at each `/` outside parentheses, so a `calc(22 / 2)` line

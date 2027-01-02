@@ -75,7 +75,7 @@
         if (!parts.length) parts = ['0px'];
         if (parts.length > 4) throw new SyntaxError("Failed to construct 'IntersectionObserver': Failed to parse rootMargin '" + text + "'.");
         var out = parts.map(function (p) {
-            var m = /^(-?\d*\.?\d+)(px|%)$/.exec(p);
+            var m = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|%)$/.exec(p);
             if (!m) {
                 if (p === '0') return { v: 0, pct: false };
                 throw new SyntaxError("Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
@@ -148,15 +148,29 @@
         var top = px(0, base.h), right = px(1, base.w), bottom = px(2, base.h), left = px(3, base.w);
         return { x: base.x - left, y: base.y - top, w: base.w + left + right, h: base.h + top + bottom };
     }
-    function observeIntersections(io) {
+    // The target's rect, or null where it has no box (`observedBox`, one host call). An svg shape has
+    // none in the layout, and another document's element has its own window's: both by their methods.
+    var Element = g.Element, SVGElement = g.SVGElement;
+    function targetRect(target) {
+        var own = target instanceof Element, svg = own && target instanceof SVGElement;
+        if (own && !svg) return __rk.observedBox(target);
+        if (!target.isConnected || !target.getClientRects().length && !(svg && __rk.observedBox(target))) return null;
+        var b = target.getBoundingClientRect();
+        return { x: b.left, y: b.top, w: b.width, h: b.height };
+    }
+    var NO_BOX = { x: 0, y: 0, w: 0, h: 0 };
+    // `fresh`: only the targets that no tick has read yet (`tick`).
+    function unread(o, target) { var st = o._state.get(target); return !!st && !st.read; }
+    function observeIntersections(io, fresh) {
+        var targets = io._targets.filter(function (t) { return !fresh || unread(io, t); });
+        if (!targets.length) return;
         var rb = rootBounds(io), th = io.thresholds, t0 = now();
-        io._targets.slice().forEach(function (target) {
-            var b = target.getBoundingClientRect();
-            var tr = { x: b.left, y: b.top, w: b.width, h: b.height };
+        targets.forEach(function (target) {
+            var box = targetRect(target), boxed = !!box, tr = box || NO_BOX;
             var l = Math.max(tr.x, rb.x), t = Math.max(tr.y, rb.y);
             var r = Math.min(tr.x + tr.w, rb.x + rb.w), bt = Math.min(tr.y + tr.h, rb.y + rb.h);
             // Intersecting, or edge-adjacent, per the spec.
-            var inter = l <= r && t <= bt && target.isConnected;
+            var inter = l <= r && t <= bt && boxed;
             var ir = inter ? { x: l, y: t, w: r - l, h: bt - t } : { x: 0, y: 0, w: 0, h: 0 };
             var ta = area(tr);
             var ratio = ta > 0 ? Math.min(1, area(ir) / ta) : (inter ? 1 : 0);
@@ -164,11 +178,12 @@
             if (inter) { while (index < th.length && th[index] <= ratio) index++; }
             var st = io._state.get(target);
             if (!st) return;
+            st.read = true;
             if (index === st.index && inter === st.inter) return;
             st.index = index; st.inter = inter;
             io._queue.push({
                 time: t0,
-                rootBounds: rect(rb.x, rb.y, rb.w, rb.h),
+                rootBounds: boxed ? rect(rb.x, rb.y, rb.w, rb.h) : rect(0, 0, 0, 0),
                 boundingClientRect: rect(tr.x, tr.y, tr.w, tr.h),
                 intersectionRect: rect(ir.x, ir.y, ir.w, ir.h),
                 isIntersecting: inter,
@@ -191,7 +206,7 @@
         requireElement('ResizeObserver', target);
         if (this._targets.indexOf(target) >= 0) return;
         this._targets.push(target);
-        this._state.set(target, { w: 0, h: 0 });   // nothing reported yet: a sized element reports at once
+        this._state.set(target, { w: -1, h: -1 });   // nothing reported yet: the first entry comes whatever the size
         track(this);
         schedule();
     };
@@ -209,28 +224,48 @@
     define('ResizeObserver', ResizeObserver);
 
     function px(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+    var REPLACED = /^(IMG|VIDEO|CANVAS|IFRAME|INPUT|SELECT|TEXTAREA|BUTTON|OBJECT|EMBED|SVG)$/i;
+    // The content box: 0 by 0 for a target with no box, whose style is not read (a hidden element's
+    // would be made for it), and for inline text, which has no box of its own size. An svg shape's is its
+    // bounding box.
+    function contentBox(target) {
+        var none = { w: 0, h: 0, x: 0, y: 0, none: true };
+        var plain = target instanceof Element && !(target instanceof SVGElement);
+        if (plain ? !__rk.observedBox(target) : !target.getClientRects().length) return none;
+        if (!plain && target.ownerSVGElement && typeof target.getBBox === 'function') {
+            var b = target.getBBox();
+            return { w: b.width, h: b.height, x: 0, y: 0 };
+        }
+        var cs = g.getComputedStyle(target);
+        if (cs.display === 'inline' && !REPLACED.test(target.localName)) return none;
+        return { w: px(cs.width), h: px(cs.height), x: px(cs.paddingLeft), y: px(cs.paddingTop) };
+    }
     // Whether an observer has a size to report: only then is it held for a frame (with nothing
     // to report, a pending frame holds nothing, and the end of a load runs no frame for it).
-    function sizesChanged(ro) {
+    function sizesChanged(ro, fresh) {
         var t = ro._targets;
         for (var i = 0; i < t.length; i++) {
-            var cs = g.getComputedStyle(t[i]), st = ro._state.get(t[i]);
-            if (st && (st.w !== px(cs.width) || st.h !== px(cs.height))) return true;
+            if (fresh && !unread(ro, t[i])) continue;
+            var box = contentBox(t[i]), st = ro._state.get(t[i]);
+            if (st && (st.w !== box.w || st.h !== box.h)) return true;
+            if (st) st.read = true;
         }
         return false;
     }
     function observeSizes(ro) {
         ro._targets.slice().forEach(function (target) {
-            var cs = g.getComputedStyle(target);
-            var w = px(cs.width), h = px(cs.height);
+            var box = contentBox(target), w = box.w, h = box.h;
             var st = ro._state.get(target);
+            if (st) st.read = true;
             if (!st || (st.w === w && st.h === h)) return;
             st.w = w; st.h = h;
-            var bw = target.offsetWidth || 0, bh = target.offsetHeight || 0;
+            // An svg shape has no `offsetWidth`: its bounding box here too.
+            var bw = box.none || target.offsetWidth === undefined ? w : target.offsetWidth;
+            var bh = box.none || target.offsetHeight === undefined ? h : target.offsetHeight;
             var size = function (i, b) { return Object.freeze([Object.freeze({ inlineSize: i, blockSize: b })]); };
             ro._queue.push({
                 target: target,
-                contentRect: rect(px(cs.paddingLeft), px(cs.paddingTop), w, h),
+                contentRect: rect(box.x, box.y, w, h),
                 borderBoxSize: size(bw, bh),
                 contentBoxSize: size(w, h),
                 devicePixelContentBoxSize: size(w, h)
@@ -266,12 +301,12 @@
     var lastKey = null, lastTargets = -1;
     // `key` is what the engine says the tick reads (layout, scroll, sizes): the same key as the
     // last tick's, the same targets and no resize held for a frame means the same readings, so
-    // none are taken (OBSERVER-TICK-SKIP). Without a key every tick reads.
+    // none are taken (OBSERVER-TICK-SKIP). New targets alone are read where only the target set
+    // changed, and by the timer's tick (no key): the engine's own follows it in the same turn.
     function tick(key) {
         if (ticking) return 0;
-        if (typeof key === 'string' && key === lastKey && lastTargets === targetsVersion && resizeWait < 0) {
-            return observers.length;
-        }
+        var keyed = typeof key === 'string', still = resizeWait < 0 && lastKey !== null && (!keyed || key === lastKey);
+        if (keyed && still && lastTargets === targetsVersion) return observers.length;
         var seen = targetsVersion;   // a callback that observes more is read by the next tick
         ticking = true;
         try {
@@ -279,9 +314,9 @@
             // what it changes is seen by the next tick, not this one.
             var sizes = null;
             observers.slice().forEach(function (o) {
-                if (o instanceof IntersectionObserver) { observeIntersections(o); return; }
+                if (o instanceof IntersectionObserver) { observeIntersections(o, still); return; }
                 if (sizes === null) {
-                    if (resizeWait < 0 && !sizesChanged(o)) return;
+                    if (resizeWait < 0 && !sizesChanged(o, still)) return;
                     sizes = resizeDue();
                 }
                 if (sizes) observeSizes(o);
@@ -291,7 +326,7 @@
                 var entries = o._queue.splice(0, o._queue.length);
                 try { o._cb.call(o, entries, o); } catch (e) { report(e); }
             });
-            lastKey = typeof key === 'string' ? key : null;
+            if (keyed) lastKey = key;
             lastTargets = seen;
         } finally {
             ticking = false;

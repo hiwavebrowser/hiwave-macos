@@ -64,6 +64,7 @@ impl Path {
 
     /// An elliptical arc command as cubics (Blink's
     /// `SVGPathNormalizer::DecomposeArcToCubic`).
+    // Adapted from Blink `core/svg/svg_path_parser.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     fn arc_to(&mut self, rx: f64, ry: f64, rotation_deg: f64, large: bool, sweep: bool, end: P) {
         let start = self.at;
         let (mut rx, mut ry) = (rx.abs(), ry.abs());
@@ -448,6 +449,7 @@ struct Chord {
     seg: usize,
 }
 
+// Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn far(a: P, b: P) -> bool {
     (a.0 - b.0).abs().max((a.1 - b.1).abs()) > TOLERANCE
 }
@@ -474,6 +476,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn quad(&mut self, a: P, c: P, b: P, min: u32, max: u32, seg: usize) {
         // Half the control point's offset from the chord's midpoint.
         let middle = (a.0 / 4.0 + b.0 / 4.0, a.1 / 4.0 + b.1 / 4.0);
@@ -488,6 +491,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn conic(&mut self, curve: &Seg, min: u32, from: P, max: u32, to: P, seg: usize) {
         let half = (min + max) >> 1;
         let mid = eval(curve, scalar(half));
@@ -502,6 +506,7 @@ impl Measure {
         }
     }
 
+    // Adapted from Skia `src/core/SkContourMeasure.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn cubic(&mut self, p: [P; 4], min: u32, max: u32, seg: usize) {
         let curvy = far(p[1], lerp(p[0], p[3], 1.0 / 3.0)) || far(p[2], lerp(p[0], p[3], 2.0 / 3.0));
         if span_is_wide(max - min) && curvy {
@@ -522,6 +527,7 @@ impl Measure {
     /// its control polygon. So a path's length is its true length, where a
     /// shape's is Skia's chords: `M10 10 C 20 20, 40 20, 50 10` is 43.81,
     /// and the same cubic cut into chords would be 43.74.
+    // Adapted from Blink `platform/graphics/path_traversal_state.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     fn fine(&mut self, points: &[P], t0: f64, t1: f64, depth: u32, seg: usize) {
         let polygon: f64 = points.windows(2).map(|w| distance(w[0], w[1])).sum();
         let chord = distance(points[0], points[points.len() - 1]);
@@ -1006,7 +1012,8 @@ fn list_shapes<'a>(
 }
 
 struct ShapeList {
-    svg: usize,
+    /// The element itself: its number is another document's too.
+    svg: std::rc::Weak<Node>,
     generation: u64,
     size: (f64, f64),
     shapes: Vec<HitShape>,
@@ -1020,10 +1027,10 @@ thread_local! {
 /// The shape of the outermost `<svg>` element `svg` that `point` is on:
 /// the last one painted there, by its fill and its stroke. `point` is from
 /// the top left of the `<svg>`'s content box, whose size is `size`.
-pub(crate) fn shape_at(svg: &Node, point: P, size: (f64, f64)) -> Option<usize> {
+pub(crate) fn shape_at(svg: &std::rc::Rc<Node>, point: P, size: (f64, f64)) -> Option<usize> {
     let generation = rustkit_dom::mutation_generation();
     let kept = SHAPES.with(|s| {
-        s.borrow().as_ref().filter(|l| l.svg == svg.id.raw() && l.generation == generation && l.size == size).cloned()
+        s.borrow().as_ref().filter(|l| std::ptr::eq(l.svg.as_ptr(), &**svg) && l.generation == generation && l.size == size).cloned()
     });
     let list = kept.unwrap_or_else(|| {
         let mut shapes = Vec::new();
@@ -1032,7 +1039,7 @@ pub(crate) fn shape_at(svg: &Node, point: P, size: (f64, f64)) -> Option<usize> 
             *slot = svg.get_attribute(name).filter(|v| *v != "inherit");
         }
         list_shapes(svg, &view_box_matrix(svg, size), size, inherited, &mut shapes);
-        let list = std::rc::Rc::new(ShapeList { svg: svg.id.raw(), generation, size, shapes });
+        let list = std::rc::Rc::new(ShapeList { svg: std::rc::Rc::downgrade(svg), generation, size, shapes });
         SHAPES.with(|s| *s.borrow_mut() = Some(list.clone()));
         list
     });

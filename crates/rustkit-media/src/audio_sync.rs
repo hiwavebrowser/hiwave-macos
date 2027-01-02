@@ -4,8 +4,8 @@
 //! follows. Start, pause, rate and seek are the synchronizer's; a seek flushes the
 //! renderer and enqueues again from the new time.
 
-use crate::mse::CodedFrame;
-use crate::vt::{block_buffer, cm_time, VtError};
+use crate::page_sound::{Clock, PageSound};
+use crate::vt::{cm_time, VtError};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_audio_toolbox::{
@@ -23,11 +23,12 @@ use objc2_core_audio_types::{
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    CMAudioFormatDescriptionCreate, CMAudioSampleBufferCreateReadyWithPacketDescriptions,
-    CMFormatDescription, CMSampleBuffer,
+    kCMTimeInvalid, CMAudioFormatDescriptionCreate, CMFormatDescription,
 };
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// The sampling frequencies an AudioSpecificConfig indexes (ISO 14496-3 1.6.3.4).
 const RATES: [u32; 13] = [
@@ -223,13 +224,60 @@ pub fn decode_aac(asc: &[u8], packets: &[&[u8]]) -> Result<Vec<f32>, VtError> {
 /// One AAC stream's renderer and the synchronizer that clocks it.
 pub struct AacOutput {
     format: CFRetained<CMFormatDescription>,
+    packet_seconds: f64,
     renderer: Retained<AVSampleBufferAudioRenderer>,
+    clock: Arc<SyncClock>,
+    page: Arc<PageSound>,
+}
+
+struct SyncClock {
     sync: Retained<AVSampleBufferRenderSynchronizer>,
+    /// Stopped by a call or by the window ([`PageSound::stop`]) since the last
+    /// [`AacOutput::take_stopped`].
+    stopped: AtomicBool,
+}
+
+// SAFETY: the synchronizer is declared sendable between threads (`NS_SWIFT_SENDABLE`,
+// AVSampleBufferRenderSynchronizer.h); the flag is atomic. The renderer, which is not, is no part
+// of this.
+unsafe impl Send for SyncClock {}
+unsafe impl Sync for SyncClock {}
+
+impl Clock for SyncClock {
+    fn run(&self, rate: f32, time: f64) {
+        // SAFETY: plain call.
+        unsafe { self.sync.setRate_time(rate, cm_time(time)) };
+    }
+
+    fn stop(&self) {
+        // SAFETY: plain setter. (The pool: a thread of Rust's may have none.)
+        objc2::rc::autoreleasepool(|_| unsafe { self.sync.setRate(0.0) });
+        self.stopped.store(true, Ordering::Release);
+    }
+}
+
+impl crate::mse::Sound for AacOutput {
+    fn stop_now(&self) {
+        self.clock.stop();
+    }
+
+    fn mute_now(&self) {
+        self.set_muted(true);
+    }
+
+    fn clock(&self) -> f64 {
+        self.time()
+    }
 }
 
 impl AacOutput {
     /// An output for the AAC stream `asc` (the AudioSpecificConfig) describes, paused at 0.
     pub fn new(asc: &[u8]) -> Result<AacOutput, VtError> {
+        Self::of_page(asc, &Arc::default())
+    }
+
+    /// [`AacOutput::new`], one of `page`'s sounds.
+    pub fn of_page(asc: &[u8], page: &Arc<PageSound>) -> Result<AacOutput, VtError> {
         let asbd = aac_asbd(asc)?;
         let cookie = esds_cookie(asc);
         let mut format: *const CMFormatDescription = ptr::null();
@@ -258,11 +306,11 @@ impl AacOutput {
             sync.addRenderer(ProtocolObject::from_ref(&*renderer));
             (renderer, sync)
         };
-        Ok(AacOutput {
-            format,
-            renderer,
-            sync,
-        })
+        let clock = Arc::new(SyncClock { sync, stopped: AtomicBool::new(false) });
+        let shared: Arc<dyn Clock> = clock.clone();
+        page.add(&shared);
+        let packet_seconds = f64::from(asbd.mFramesPerPacket) / asbd.mSampleRate;
+        Ok(AacOutput { format, packet_seconds, renderer, clock, page: page.clone() })
     }
 
     /// Silences the output (the element's `muted`); the clock runs the same.
@@ -277,57 +325,50 @@ impl AacOutput {
         unsafe { self.renderer.setVolume(volume) };
     }
 
-    /// Queues one AAC frame (one packet of 1024 samples).
-    pub fn enqueue(&self, frame: &CodedFrame) -> Result<(), VtError> {
-        let block = block_buffer(&frame.data)?;
-        let packet = AudioStreamPacketDescription {
-            mStartOffset: 0,
-            mVariableFramesInPacket: 0,
-            mDataByteSize: frame.data.len() as u32,
-        };
-        let mut sample: *mut CMSampleBuffer = ptr::null_mut();
-        // SAFETY: one packet, described by a local alive for the call.
-        let status = unsafe {
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                None,
-                &block,
-                &self.format,
-                1,
-                cm_time(frame.pts),
-                &packet,
-                NonNull::from(&mut sample),
-            )
-        };
-        let sample = NonNull::new(sample)
-            .filter(|_| status == 0)
-            .ok_or(VtError::Os(
-                "CMAudioSampleBufferCreateReadyWithPacketDescriptions",
-                status,
-            ))?;
-        // SAFETY: as above; the renderer retains what it queues.
-        unsafe {
-            let sample = CFRetained::from_raw(sample);
-            self.renderer.enqueueSampleBuffer(&sample);
-        }
-        Ok(())
+    pub(crate) fn format(&self) -> &CMFormatDescription {
+        &self.format
     }
 
-    /// Plays from `time` at `rate` (0 pauses there).
-    pub fn set_rate_at(&self, rate: f32, time: f64) {
-        // SAFETY: plain call.
-        unsafe { self.sync.setRate_time(rate, cm_time(time)) };
+    pub(crate) fn renderer(&self) -> &AVSampleBufferAudioRenderer {
+        &self.renderer
     }
 
-    /// Changes the rate from the current time (0 pauses).
-    pub fn set_rate(&self, rate: f32) {
+    /// How long one packet plays.
+    pub(crate) fn packet_seconds(&self) -> f64 {
+        self.packet_seconds
+    }
+
+    /// Plays from `time` at `rate` (0 pauses there). False while the window keeps the page
+    /// silent: nothing was started.
+    pub fn set_rate_at(&self, rate: f32, time: f64) -> bool {
+        self.page.run(&*self.clock, rate, time)
+    }
+
+    /// Pauses.
+    pub fn pause(&self) {
         // SAFETY: plain setter.
-        unsafe { self.sync.setRate(rate) };
+        unsafe { self.clock.sync.setRate(0.0) };
+    }
+
+    pub fn take_stopped(&self) -> bool {
+        self.clock.stopped.swap(false, Ordering::AcqRel)
+    }
+
+    /// The rate the clock runs at (0: stopped).
+    pub fn rate(&self) -> f32 {
+        // SAFETY: plain getter.
+        unsafe { self.clock.sync.rate() }
+    }
+
+    pub fn muted(&self) -> bool {
+        // SAFETY: plain getter.
+        unsafe { self.renderer.isMuted() }
     }
 
     /// The media clock, in seconds.
     pub fn time(&self) -> f64 {
         // SAFETY: plain getter.
-        let t = unsafe { self.sync.currentTime() };
+        let t = unsafe { self.clock.sync.currentTime() };
         if t.timescale > 0 {
             t.value as f64 / f64::from(t.timescale)
         } else {
@@ -338,7 +379,7 @@ impl AacOutput {
     /// A seek: pauses at `time` and drops everything queued; the caller enqueues the
     /// frames from `time` on.
     pub fn seek(&self, time: f64) {
-        self.set_rate_at(0.0, time);
+        self.clock.run(0.0, time);
         // SAFETY: plain call.
         unsafe { self.renderer.flush() };
     }
@@ -356,6 +397,24 @@ impl AacOutput {
     pub fn failed(&self) -> bool {
         // SAFETY: plain getter.
         unsafe { self.renderer.status() == AVQueuedSampleBufferRenderingStatus::Failed }
+    }
+}
+
+impl Drop for AacOutput {
+    fn drop(&mut self) {
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: stop the synchronizer clock, flush queued audio buffers, and detach
+            // the audio renderer so AVFoundation breaks internal references immediately.
+            unsafe {
+                self.clock.sync.setRate(0.0);
+                self.renderer.flush();
+                self.clock.sync.removeRenderer_atTime_completionHandler(
+                    ProtocolObject::from_ref(&*self.renderer),
+                    kCMTimeInvalid,
+                    None,
+                );
+            }
+        });
     }
 }
 
@@ -400,7 +459,7 @@ mod tests {
             .iter()
             .filter(|f| f.pts + f.duration > from)
         {
-            out.enqueue(f).unwrap();
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
         }
         out
     }
@@ -545,7 +604,7 @@ mod tests {
         assert_eq!(out.time(), 0.0, "paused at 0 before start");
         out.set_rate_at(1.0, 0.0);
         assert!(until(|| out.time() > 0.2), "clock started: {}", out.time());
-        out.set_rate(0.0);
+        out.pause();
         let paused = out.time();
         sleep(Duration::from_millis(200));
         assert_eq!(out.time(), paused, "paused clock stands");
@@ -564,7 +623,7 @@ mod tests {
         let (t1, wall) = (out.time(), w0.elapsed().as_secs_f64());
         let ratio = (t1 - t0) / wall;
         assert!((1.6..=2.4).contains(&ratio), "media/wall {ratio}");
-        out.set_rate(0.0);
+        out.pause();
     }
 
     #[test]
@@ -577,10 +636,10 @@ mod tests {
         out.seek(2.0);
         assert_eq!(out.time(), 2.0, "paused at the seek target");
         for f in sb.frames(false).iter().filter(|f| f.pts + f.duration > 2.0) {
-            out.enqueue(f).unwrap();
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
         }
         assert!(until(|| out.rendering()));
-        out.set_rate(1.0);
+        out.set_rate_at(1.0, out.time());
         assert!(
             until(|| out.time() > 2.15),
             "plays on from 2: {}",
@@ -591,7 +650,48 @@ mod tests {
             "from the seek target, not the old position: {}",
             out.time()
         );
-        out.set_rate(0.0);
+        out.pause();
         assert!(!out.failed());
+    }
+
+    /// The window's thread stops the output while the page's is busy, or just starting it.
+    #[test]
+    fn another_thread_silences_the_output_until_the_page_got_to_it() {
+        let sb = audio();
+        let Some(Codec::Aac(asc)) = sb.codec(false) else { panic!("no AAC track") };
+        let page = Arc::new(PageSound::default());
+        let out = AacOutput::of_page(asc, &page).unwrap();
+        out.set_muted(true);
+        for f in sb.frames(false) {
+            out.enqueue_all(&[f], |_, _| {}).unwrap();
+        }
+        assert!(until(|| out.rendering()));
+        assert!(out.set_rate_at(1.0, 0.0));
+        assert!(until(|| out.time() > 0.1));
+        let window = page.clone();
+        std::thread::spawn(move || window.stop()).join().unwrap();
+        assert_eq!(out.rate(), 0.0);
+        sleep(Duration::from_millis(50));
+        let stopped = out.time();
+        sleep(Duration::from_millis(200));
+        assert_eq!(out.time(), stopped, "the clock stands");
+        assert!(!out.set_rate_at(1.0, stopped) && out.rate() == 0.0, "started before the page got to it");
+        assert!(out.take_stopped());
+        page.got_to_one();
+        assert!(out.set_rate_at(1.0, stopped));
+        assert!(until(|| out.time() > stopped + 0.1), "plays on");
+        for round in 0..200 {
+            let (window, go) = (page.clone(), Arc::new(std::sync::Barrier::new(2)));
+            let at_once = go.clone();
+            let closing = std::thread::spawn(move || {
+                at_once.wait();
+                window.stop();
+            });
+            go.wait();
+            out.set_rate_at(1.0, 0.0);
+            closing.join().unwrap();
+            assert_eq!(out.rate(), 0.0, "round {round}: it plays on after the stop");
+            page.got_to_one();
+        }
     }
 }

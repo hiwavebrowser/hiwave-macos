@@ -24,7 +24,7 @@
 
 use crate::avf::Feed;
 use crate::host::{
-    bgra_to_rgba, Command, FramePuller, ItemStatus, MediaBackend, PlayerId, RgbaFrame, Snapshot,
+    copy_bgra_tight, Command, FramePuller, ItemStatus, MediaBackend, PlayerId, RgbaFrame, Snapshot,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
@@ -48,8 +48,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// How often the host reads a loading item.
-const POLL: Duration = Duration::from_millis(20);
+/// Fast poll cadence while an item is loading or a seek is in flight.
+const POLL_FAST: Duration = Duration::from_millis(16);
+
+/// Steady-state playback poll cadence: frames are pulled independently at full
+/// refresh via `OutputPuller::pull()`, so 50 ms keeps `currentTime`/`ended`
+/// well ahead of HTML's 250 ms `timeupdate` cadence with 2.5x fewer wakes.
+const POLL_PLAYING: Duration = Duration::from_millis(50);
 
 /// The snapshots waiting for the engine, by player. Shared by the host's main-thread
 /// work (which adds) and the engine (which drains).
@@ -167,6 +172,7 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
                 let Some(host) = players.get_mut(&id) else {
                     return;
                 };
+                teardown_item(host);
                 let asset: Retained<AVURLAsset> = feed.asset("player");
                 let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, mtm) };
                 unsafe {
@@ -179,11 +185,12 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
         }
         Command::Destroy { .. } => {
             let gone = PLAYERS.with(|p| p.borrow_mut().remove(&id));
-            if let Some(host) = gone {
+            if let Some(mut host) = gone {
                 unsafe {
                     host.player.pause();
                     host.player.replaceCurrentItemWithPlayerItem(None);
                 }
+                teardown_item(&mut host);
             }
             outbox.lock().unwrap().remove(&id);
             return;
@@ -261,29 +268,49 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
     report(id, outbox);
 }
 
+/// Detach the video output, cancel asset loading, and fail any pending
+/// resource-loader requests so AVFoundation frees the old item/asset promptly.
+fn teardown_item(host: &mut HostPlayer) {
+    if let Some(feed) = host.feed.take() {
+        feed.cancel();
+    }
+    if let Some(item) = host.item.take() {
+        // SAFETY: called on the main thread where `host.item` and `host.output` live.
+        unsafe {
+            item.removeOutput(&host.output);
+            item.asset().cancelLoading();
+        }
+    }
+}
+
 /// Read `id` and leave its snapshot; while its item is loading, read it again soon.
 fn report(id: PlayerId, outbox: &Outbox) {
     let snapshot = PLAYERS.with(|p| {
         let mut players = p.borrow_mut();
         let host = players.get_mut(&id)?;
         let snapshot = read(id, host);
-        // Read again soon while the item loads, plays, or a seek is out.
-        let live = snapshot.status == ItemStatus::Loading
-            || (host.playing && !snapshot.ended)
-            || host.seeks < host.seeks_sent;
-        let again = live && !host.polling;
-        if again {
+        let fast_needed = snapshot.status == ItemStatus::Loading || host.seeks < host.seeks_sent;
+        let playing_live = host.playing && !snapshot.ended;
+        let delay = if fast_needed {
+            Some(POLL_FAST)
+        } else if playing_live {
+            Some(POLL_PLAYING)
+        } else {
+            None
+        };
+        let next_poll = delay.filter(|_| !host.polling);
+        if next_poll.is_some() {
             host.polling = true;
         }
-        Some((snapshot, again))
+        Some((snapshot, next_poll))
     });
-    let Some((snapshot, again)) = snapshot else {
+    let Some((snapshot, next_poll)) = snapshot else {
         return;
     };
     outbox.lock().unwrap().entry(id).or_default().push(snapshot);
-    if again {
+    if let Some(interval) = next_poll {
         let outbox = outbox.clone();
-        let when = DispatchTime::try_from(POLL).unwrap_or(DispatchTime::NOW);
+        let when = DispatchTime::try_from(interval).unwrap_or(DispatchTime::NOW);
         let _ = DispatchQueue::main().after(when, move || {
             PLAYERS.with(|p| {
                 if let Some(host) = p.borrow_mut().get_mut(&id) {
@@ -356,7 +383,7 @@ struct OutputPuller {
 
 impl FramePuller for OutputPuller {
     fn pull(&self) -> Option<RgbaFrame> {
-        unsafe {
+        objc2::rc::autoreleasepool(|_| unsafe {
             // The item time to show now (the current time while paused).
             let now = self
                 .output
@@ -384,11 +411,12 @@ impl FramePuller for OutputPuller {
                     RgbaFrame {
                         width: width as u32,
                         height: height as u32,
-                        rgba: bgra_to_rgba(bytes, width, height, stride),
+                        rgba: copy_bgra_tight(bytes, width, height, stride),
+                        bgra: true,
                     }
                 });
             CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
             frame
-        }
+        })
     }
 }

@@ -1,9 +1,9 @@
-// crypto.getRandomValues / crypto.randomUUID (Web Crypto §10). The bytes are
-// the OS random source's, reached through one host function that returns
-// them as hex. crypto.subtle is not provided.
+// crypto.getRandomValues / crypto.randomUUID / crypto.subtle.digest (Web Crypto §10, §14).
 (function (g) {
     var randomHex = g.__rustkit_random_bytes;
+    var subtleDigestHex = g.__rustkit_subtle_digest;
     delete g.__rustkit_random_bytes;
+    delete g.__rustkit_subtle_digest;
     if (g.crypto !== undefined) return;
 
     function domError(message, name) {
@@ -11,18 +11,65 @@
         if (typeof D === 'function') return new D(message, name);
         var e = new Error(message); e.name = name; return e;
     }
-    function randomBytes(n) {
-        var hex = randomHex(n);
-        if (typeof hex !== 'string') throw domError('The operating system random source could not be read.', 'OperationError');
+    function hexToBytes(hex) {
+        var n = hex.length >> 1;
         var out = new Uint8Array(n);
         for (var i = 0; i < n; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
         return out;
+    }
+    function bytesToHex(u8) {
+        var parts = new Array(u8.length);
+        for (var i = 0; i < u8.length; i++) {
+            var v = u8[i];
+            parts[i] = (v < 16 ? '0' : '') + v.toString(16);
+        }
+        return parts.join('');
+    }
+    function randomBytes(n) {
+        var hex = randomHex(n);
+        if (typeof hex !== 'string') throw domError('The operating system random source could not be read.', 'OperationError');
+        return hexToBytes(hex);
+    }
+    function toBufferSourceBytes(data) {
+        if (data instanceof ArrayBuffer) return new Uint8Array(data);
+        if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        return null;
     }
     // The integer typed arrays; floats and DataView are TypeMismatchError.
     var INTEGER = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array',
                    'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array'];
 
+    function SubtleCrypto() { throw new TypeError('Illegal constructor'); }
+    SubtleCrypto.prototype.digest = function digest(algorithm, data) {
+        try {
+            var algName = typeof algorithm === 'string'
+                ? algorithm
+                : (algorithm && typeof algorithm === 'object' && algorithm.name != null ? String(algorithm.name) : '');
+            if (!algName) {
+                return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': Algorithm: name: Missing or not a string"));
+            }
+            var bytes = toBufferSourceBytes(data);
+            if (!bytes) {
+                return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': parameter 2 is not of type 'BufferSource'."));
+            }
+            var hex = typeof subtleDigestHex === 'function' ? subtleDigestHex(algName, bytesToHex(bytes)) : null;
+            if (typeof hex !== 'string') {
+                return Promise.reject(domError("Failed to execute 'digest' on 'SubtleCrypto': Unrecognized name.", 'NotSupportedError'));
+            }
+            return Promise.resolve(hexToBytes(hex).buffer);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+    };
+    Object.defineProperty(SubtleCrypto.prototype, Symbol.toStringTag, { value: 'SubtleCrypto', configurable: true });
+    var subtle = Object.create(SubtleCrypto.prototype);
+
     function Crypto() { throw new TypeError('Illegal constructor'); }
+    Object.defineProperty(Crypto.prototype, 'subtle', {
+        get: function () { return subtle; },
+        enumerable: true,
+        configurable: true
+    });
     Crypto.prototype.getRandomValues = function getRandomValues(array) {
         if (!ArrayBuffer.isView(array)) {
             throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
@@ -51,6 +98,7 @@
     Object.defineProperty(Crypto.prototype, Symbol.toStringTag, { value: 'Crypto', configurable: true });
 
     var crypto = Object.create(Crypto.prototype);
+    Object.defineProperty(g, 'SubtleCrypto', { value: SubtleCrypto, writable: true, configurable: true, enumerable: false });
     Object.defineProperty(g, 'Crypto', { value: Crypto, writable: true, configurable: true, enumerable: false });
     Object.defineProperty(g, 'crypto', { value: crypto, writable: true, configurable: true, enumerable: true });
 })(globalThis);

@@ -796,31 +796,18 @@ pub struct TextMetrics {
 
 // ==================== Drawing Commands ====================
 
-/// A recorded drawing command.
+/// A recorded drawing command: text, which the painter draws over the
+/// bitmap, and what cuts text that was drawn before (`Clip`, `ClearRect`).
+/// Shapes and pictures are in the bitmap and are not recorded.
 #[derive(Debug, Clone)]
 pub enum DrawCommand {
-    FillRect { x: f32, y: f32, w: f32, h: f32, style: CanvasStyle, transform: Transform2D },
-    StrokeRect { x: f32, y: f32, w: f32, h: f32, style: CanvasStyle, line_width: f32, dash: LineDash, transform: Transform2D },
     /// A clear of part of the bitmap (a clear of all of it drops the
     /// commands before it instead of being recorded).
     ClearRect { x: f32, y: f32, w: f32, h: f32, transform: Transform2D },
-    /// `even_odd`: the `"evenodd"` fill rule, else non-zero.
-    FillPath { segments: Vec<Vec<(f32, f32)>>, style: CanvasStyle, even_odd: bool, transform: Transform2D },
-    StrokePath { segments: Vec<Vec<(f32, f32)>>, style: CanvasStyle, line_width: f32, dash: LineDash, transform: Transform2D },
     FillText { text: String, x: f32, y: f32, style: CanvasStyle, font: String, align: TextAlign, baseline: TextBaseline, max_width: Option<f32>, transform: Transform2D },
     StrokeText { text: String, x: f32, y: f32, style: CanvasStyle, font: String, line_width: f32, align: TextAlign, baseline: TextBaseline, max_width: Option<f32>, transform: Transform2D },
     /// The clip region from here on, in bitmap pixels (`CanvasState::clip_rect`).
     Clip { rect: Option<[f32; 4]> },
-    DrawImage { image_id: String, sx: f32, sy: f32, sw: f32, sh: f32, dx: f32, dy: f32, dw: f32, dh: f32, transform: Transform2D },
-    PutImageData { data: ImageData, x: i32, y: i32 },
-}
-
-/// The dash pattern a stroke was recorded with (`setLineDash`, already
-/// doubled to an even count) and its offset. Empty is a solid line.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LineDash {
-    pub segments: Vec<f32>,
-    pub offset: f32,
 }
 
 // ==================== Canvas Rendering Context ====================
@@ -887,10 +874,9 @@ impl CanvasRenderingContext2D {
 
     // ==================== The recording ====================
     //
-    // The recording is the canvas's content, so it is kept to what can
-    // still be seen (PR #905 R1): a clear or an opaque fill drops the
-    // commands it wholly covers, a clear of the whole bitmap drops them
-    // all, and past RECORDING_BYTE_BUDGET the oldest commands go.
+    // The recording is the text that can still be seen (PR #905 R1): a
+    // clear or an opaque fill drops the commands it wholly covers, a clear
+    // of the whole bitmap drops them all, and past RECORDING_BYTE_BUDGET the oldest commands go.
 
     fn canvas_rect(&self) -> [f32; 4] {
         [0.0, 0.0, self.width as f32, self.height as f32]
@@ -904,6 +890,13 @@ impl CanvasRenderingContext2D {
             r = intersect4(r, c);
         }
         (r[0] < r[2] && r[1] < r[3]).then_some(r)
+    }
+
+    /// The bitmap changed inside `extent` (bitmap pixels), if any of it can show.
+    fn drew(&mut self, extent: [f32; 4]) {
+        if self.visible(extent).is_some() {
+            self.generation = next_generation();
+        }
     }
 
     fn record(&mut self, command: DrawCommand) {
@@ -1295,8 +1288,8 @@ impl CanvasRenderingContext2D {
             }
         }
         let d = draw_ctx!(self);
-        self.raster.get_mut().push(raster::Op::Fill { d, path: vec![PathCommand::Rect(x, y, w, h)], even_odd: false, style: style.clone() });
-        self.record(DrawCommand::FillRect { x, y, w, h, style, transform: t });
+        self.raster.get_mut().push(raster::Op::Fill { d, path: vec![PathCommand::Rect(x, y, w, h)], even_odd: false, style });
+        self.drew(quad_bounds(&quad(&t, x, y, w, h)));
     }
 
     /// Stroke a rectangle.
@@ -1305,13 +1298,8 @@ impl CanvasRenderingContext2D {
             return;
         }
         self.raster_stroke(vec![PathCommand::Rect(x, y, w, h)]);
-        self.record(DrawCommand::StrokeRect {
-            x, y, w, h,
-            style: self.state.stroke_style.with_alpha(self.state.global_alpha),
-            line_width: self.state.line_width,
-            dash: self.dash(),
-            transform: self.state.transform,
-        });
+        let by = self.state.line_width;
+        self.drew(extent_under(&self.state.transform, grow([x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)], by)));
     }
 
     /// Rasterizes a stroke of `path` with the current line styles.
@@ -1327,10 +1315,6 @@ impl CanvasRenderingContext2D {
         };
         let d = draw_ctx!(self);
         self.raster.get_mut().push(raster::Op::Stroke { d, path, line, style });
-    }
-
-    fn dash(&self) -> LineDash {
-        LineDash { segments: self.state.line_dash.clone(), offset: self.state.line_dash_offset }
     }
 
     /// Clear a rectangle. A clear that covers the whole bitmap in bitmap
@@ -1360,6 +1344,8 @@ impl CanvasRenderingContext2D {
             self.drop_all();
             return;
         }
+        // The bitmap lost what is under it, whether or not text is.
+        self.drew(quad_bounds(&q));
         if !(t.b == 0.0 && t.c == 0.0) {
             return;
         }
@@ -1496,13 +1482,8 @@ impl CanvasRenderingContext2D {
         let style = self.state.fill_style.with_alpha(self.state.global_alpha);
         let d = draw_ctx!(self);
         let path = self.path.commands().to_vec();
-        self.raster.get_mut().push(raster::Op::Fill { d, path, even_odd, style: style.clone() });
-        self.record(DrawCommand::FillPath {
-            segments,
-            style,
-            even_odd,
-            transform: self.state.transform,
-        });
+        self.raster.get_mut().push(raster::Op::Fill { d, path, even_odd, style });
+        self.drew(extent_under(&self.state.transform, points_extent(&segments)));
     }
 
     /// Stroke the current path.
@@ -1512,13 +1493,8 @@ impl CanvasRenderingContext2D {
             return;
         }
         self.raster_stroke(self.path.commands().to_vec());
-        self.record(DrawCommand::StrokePath {
-            segments,
-            style: self.state.stroke_style.with_alpha(self.state.global_alpha),
-            line_width: self.state.line_width,
-            dash: self.dash(),
-            transform: self.state.transform,
-        });
+        let drawn = grow(points_extent(&segments), self.state.line_width);
+        self.drew(extent_under(&self.state.transform, drawn));
     }
 
     /// Clip to current path: the clip becomes its intersection with the
@@ -1625,38 +1601,6 @@ impl CanvasRenderingContext2D {
         }
     }
 
-    // ==================== Images ====================
-
-    /// Draw image.
-    pub fn draw_image(&mut self, image_id: &str, dx: f32, dy: f32) {
-        self.record(DrawCommand::DrawImage {
-            image_id: image_id.to_string(),
-            sx: 0.0, sy: 0.0, sw: 0.0, sh: 0.0,
-            dx, dy, dw: 0.0, dh: 0.0,
-            transform: self.state.transform,
-        });
-    }
-
-    /// Draw image with size.
-    pub fn draw_image_sized(&mut self, image_id: &str, dx: f32, dy: f32, dw: f32, dh: f32) {
-        self.record(DrawCommand::DrawImage {
-            image_id: image_id.to_string(),
-            sx: 0.0, sy: 0.0, sw: 0.0, sh: 0.0,
-            dx, dy, dw, dh,
-            transform: self.state.transform,
-        });
-    }
-
-    /// Draw image with source and destination.
-    pub fn draw_image_full(&mut self, image_id: &str, sx: f32, sy: f32, sw: f32, sh: f32, dx: f32, dy: f32, dw: f32, dh: f32) {
-        self.record(DrawCommand::DrawImage {
-            image_id: image_id.to_string(),
-            sx, sy, sw, sh,
-            dx, dy, dw, dh,
-            transform: self.state.transform,
-        });
-    }
-
     // ==================== Pixel Manipulation ====================
 
     /// Create image data.
@@ -1699,11 +1643,6 @@ impl CanvasRenderingContext2D {
         let op = raster::put_op((self.width, self.height), &data.data, data.width, x, y, dirty);
         self.raster.get_mut().push(op);
         self.generation = next_generation();
-    }
-
-    /// Put image data to canvas.
-    pub fn put_image_data(&mut self, data: ImageData, x: i32, y: i32) {
-        self.record(DrawCommand::PutImageData { data, x, y });
     }
 
     // ==================== The raster recording (GPU canvas A0) ====================
@@ -1797,6 +1736,11 @@ impl CanvasRenderingContext2D {
         &self.commands
     }
 
+    /// Whether the recording holds text.
+    pub fn has_text(&self) -> bool {
+        self.commands.iter().any(|c| matches!(c, DrawCommand::FillText { .. } | DrawCommand::StrokeText { .. }))
+    }
+
     /// Take recorded draw commands.
     pub fn take_commands(&mut self) -> Vec<DrawCommand> {
         self.bounds.clear();
@@ -1856,33 +1800,30 @@ fn in_convex_quad(q: &[(f32, f32); 4], p: (f32, f32)) -> bool {
     true
 }
 
+/// Where `b` of a draw's own space lands in the bitmap under `t`.
+fn extent_under(t: &Transform2D, b: [f32; 4]) -> [f32; 4] {
+    if !(b[0] <= b[2] && b[1] <= b[3]) {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    quad_bounds(&quad(t, b[0], b[1], b[2] - b[0], b[3] - b[1]))
+}
+
+fn grow(b: [f32; 4], by: f32) -> [f32; 4] {
+    [b[0] - by, b[1] - by, b[2] + by, b[3] + by]
+}
+
+fn points_extent(segments: &[Vec<(f32, f32)>]) -> [f32; 4] {
+    quad_bounds(&segments.iter().flatten().copied().collect::<Vec<_>>())
+}
+
 /// Where `command` can paint in bitmap pixels, before the clip: a
 /// conservative box (a stroke's width on every side; text an estimate
 /// two ems per character wide either side of its anchor, two ems above
 /// and below its baseline). `canvas` stands for what has no extent of its own.
 pub fn command_extent(command: &DrawCommand, canvas: [f32; 4]) -> [f32; 4] {
-    fn user(t: &Transform2D, b: [f32; 4]) -> [f32; 4] {
-        if !(b[0] <= b[2] && b[1] <= b[3]) {
-            return [0.0, 0.0, 0.0, 0.0];
-        }
-        quad_bounds(&quad(t, b[0], b[1], b[2] - b[0], b[3] - b[1]))
-    }
-    fn grow(b: [f32; 4], by: f32) -> [f32; 4] {
-        [b[0] - by, b[1] - by, b[2] + by, b[3] + by]
-    }
-    fn points(segments: &[Vec<(f32, f32)>]) -> [f32; 4] {
-        quad_bounds(&segments.iter().flatten().copied().collect::<Vec<_>>())
-    }
-    let rect = |x: f32, y: f32, w: f32, h: f32| [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)];
     match command {
-        DrawCommand::FillRect { x, y, w, h, transform, .. } => user(transform, rect(*x, *y, *w, *h)),
-        DrawCommand::StrokeRect { x, y, w, h, line_width, transform, .. } => {
-            user(transform, grow(rect(*x, *y, *w, *h), *line_width))
-        }
-        DrawCommand::ClearRect { x, y, w, h, transform } => user(transform, rect(*x, *y, *w, *h)),
-        DrawCommand::FillPath { segments, transform, .. } => user(transform, points(segments)),
-        DrawCommand::StrokePath { segments, line_width, transform, .. } => {
-            user(transform, grow(points(segments), *line_width))
+        DrawCommand::ClearRect { x, y, w, h, transform } => {
+            extent_under(transform, [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)])
         }
         DrawCommand::FillText { text, x, y, font, max_width, transform, .. }
         | DrawCommand::StrokeText { text, x, y, font, max_width, transform, .. } => {
@@ -1893,9 +1834,9 @@ pub fn command_extent(command: &DrawCommand, canvas: [f32; 4]) -> [f32; 4] {
                     wide = wide.min(*m);
                 }
             }
-            user(transform, [x - wide - size, y - 2.0 * size, x + wide + size, y + 2.0 * size])
+            extent_under(transform, [x - wide - size, y - 2.0 * size, x + wide + size, y + 2.0 * size])
         }
-        DrawCommand::Clip { .. } | DrawCommand::DrawImage { .. } | DrawCommand::PutImageData { .. } => canvas,
+        DrawCommand::Clip { .. } => canvas,
     }
 }
 
@@ -1908,9 +1849,6 @@ pub const RECORDING_BYTE_BUDGET: usize = 8 << 20;
 
 /// What one recorded command costs: the enum itself plus what it owns.
 pub fn command_bytes(command: &DrawCommand) -> usize {
-    fn points(segments: &[Vec<(f32, f32)>]) -> usize {
-        segments.iter().map(|s| s.len() * std::mem::size_of::<(f32, f32)>() + std::mem::size_of::<Vec<(f32, f32)>>()).sum()
-    }
     fn style(style: &CanvasStyle) -> usize {
         match style {
             CanvasStyle::LinearGradient(g) => g.stops.len() * std::mem::size_of::<ColorStop>(),
@@ -1920,15 +1858,9 @@ pub fn command_bytes(command: &DrawCommand) -> usize {
     }
     std::mem::size_of::<DrawCommand>()
         + match command {
-            DrawCommand::FillRect { style: s, .. } => style(s),
-            DrawCommand::StrokeRect { style: s, dash, .. } => style(s) + dash.segments.len() * 4,
-            DrawCommand::FillPath { segments, style: s, .. } => points(segments) + style(s),
-            DrawCommand::StrokePath { segments, style: s, dash, .. } => points(segments) + style(s) + dash.segments.len() * 4,
             DrawCommand::FillText { text, style: s, font, .. } | DrawCommand::StrokeText { text, style: s, font, .. } => {
                 text.len() + font.len() + style(s)
             }
-            DrawCommand::DrawImage { image_id, .. } => image_id.len(),
-            DrawCommand::PutImageData { data, .. } => data.data.len(),
             DrawCommand::ClearRect { .. } | DrawCommand::Clip { .. } => 0,
         }
 }
@@ -2075,7 +2007,7 @@ impl CanvasFont {
                     if family.is_empty() {
                         return None;
                     }
-                    out.family = family.to_string();
+                    out.family = rustkit_css::font_options::family_text(family).into_owned();
                     return Some(out);
                 }
             }
@@ -2330,7 +2262,7 @@ mod tests {
     fn test_fill_rect() {
         let mut ctx = CanvasRenderingContext2D::new(100, 100);
         ctx.fill_rect(10.0, 10.0, 50.0, 50.0);
-        assert_eq!(ctx.get_commands().len(), 1);
+        assert_eq!(ctx.get_image_data(20, 20, 1, 1).data, [0, 0, 0, 255]);
     }
 
     #[test]
@@ -2339,7 +2271,7 @@ mod tests {
         ctx.begin_path();
         ctx.arc(50.0, 50.0, 40.0, 0.0, 2.0 * PI, false);
         ctx.fill();
-        assert_eq!(ctx.get_commands().len(), 1);
+        assert_eq!(ctx.get_image_data(50, 50, 1, 1).data, [0, 0, 0, 255]);
     }
 
     #[test]
@@ -2405,20 +2337,60 @@ mod tests {
     #[test]
     fn a_full_clear_resets_under_a_covering_clip_or_a_rotation() {
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
-        ctx.fill_rect(0.0, 0.0, 10.0, 10.0);
+        ctx.fill_text("a", 5.0, 20.0);
         ctx.begin_path();
         ctx.rect(-5.0, -5.0, 200.0, 200.0);
         ctx.clip();
-        ctx.fill_rect(20.0, 20.0, 5.0, 5.0);
+        ctx.fill_text("b", 20.0, 20.0);
+        assert_eq!(drawing(&ctx), 2);
         ctx.clear_rect(0.0, 0.0, 100.0, 50.0);
         assert_eq!(drawing(&ctx), 0, "{:?}", ctx.get_commands());
 
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
-        ctx.fill_rect(0.0, 0.0, 10.0, 10.0);
+        ctx.fill_text("a", 5.0, 20.0);
         // (x, y) -> (100 - y, x): user rect 50x100 is the whole bitmap.
         ctx.set_transform(0.0, 1.0, -1.0, 0.0, 100.0, 0.0);
         ctx.clear_rect(0.0, 0.0, 50.0, 100.0);
         assert_eq!(drawing(&ctx), 0, "{:?}", ctx.get_commands());
+    }
+
+    /// Shapes, strokes, pictures and written pixels are in the bitmap: the
+    /// recording does not hold them, however many frames draw over each other.
+    #[test]
+    fn only_text_is_recorded() {
+        let mut ctx = CanvasRenderingContext2D::new(100, 50);
+        ctx.set_fill_style(CanvasStyle::Color(Color::new(0, 0, 20, 0.2)));
+        for frame in 0..1000 {
+            let before = ctx.generation();
+            ctx.fill_rect(0.0, 0.0, 100.0, 50.0);
+            assert_ne!(ctx.generation(), before, "a reader paints the canvas again");
+            ctx.begin_path();
+            ctx.arc((frame % 100) as f32, 25.0, 4.0, 0.0, 2.0 * PI, false);
+            ctx.fill();
+            ctx.stroke();
+            ctx.stroke_rect(1.0, 1.0, 9.0, 9.0);
+            let before = ctx.generation();
+            ctx.clear_rect(0.0, 0.0, 10.0, 10.0);
+            assert_ne!(ctx.generation(), before, "a reader paints the cleared part again");
+        }
+        assert!(!ctx.has_text());
+        assert_eq!((ctx.get_commands().len(), ctx.recorded_bytes()), (0, 0));
+        ctx.fill_text("a", 50.0, 25.0);
+        assert!(ctx.has_text());
+        assert_eq!(drawing(&ctx), 1);
+    }
+
+    /// What lies wholly outside the bitmap or the clip changes nothing.
+    #[test]
+    fn a_shape_that_cannot_show_is_no_change() {
+        let mut ctx = CanvasRenderingContext2D::new(100, 50);
+        let before = ctx.generation();
+        ctx.fill_rect(200.0, 0.0, 10.0, 10.0);
+        ctx.stroke_rect(200.0, 0.0, 10.0, 10.0);
+        assert_eq!(ctx.generation(), before);
+        ctx.set_line_width(250.0);
+        ctx.stroke_rect(200.0, 0.0, 10.0, 10.0);
+        assert_ne!(ctx.generation(), before, "its wide line reaches the bitmap");
     }
 
     /// A partial clear drops what it wholly covers and is recorded only
@@ -2426,14 +2398,15 @@ mod tests {
     #[test]
     fn a_partial_clear_drops_what_it_covers() {
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
-        ctx.fill_rect(10.0, 10.0, 20.0, 20.0);
+        ctx.set_font("4px sans-serif");
+        ctx.fill_text("a", 20.0, 20.0);
         ctx.clear_rect(0.0, 0.0, 50.0, 50.0);
         assert_eq!(ctx.get_commands().len(), 0, "{:?}", ctx.get_commands());
         ctx.clear_rect(60.0, 0.0, 10.0, 10.0);
         assert_eq!(ctx.get_commands().len(), 0, "a clear over nothing");
-        ctx.fill_rect(0.0, 0.0, 100.0, 50.0);
+        ctx.fill_text("across the clear's edge", 20.0, 20.0);
         ctx.clear_rect(0.0, 0.0, 50.0, 50.0);
-        assert!(matches!(ctx.get_commands(), [DrawCommand::FillRect { .. }, DrawCommand::ClearRect { .. }]), "{:?}", ctx.get_commands());
+        assert!(matches!(ctx.get_commands(), [DrawCommand::FillText { .. }, DrawCommand::ClearRect { .. }]), "{:?}", ctx.get_commands());
     }
 
     /// An opaque fillRect hides what is wholly under it; a translucent one
@@ -2441,17 +2414,17 @@ mod tests {
     #[test]
     fn an_opaque_fill_hides_what_it_covers() {
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
-        ctx.fill_rect(10.0, 10.0, 5.0, 5.0);
-        ctx.set_fill_style(CanvasStyle::Color(Color::WHITE));
-        ctx.fill_rect(0.0, 0.0, 100.0, 50.0);
-        assert_eq!(ctx.get_commands().len(), 1);
+        ctx.fill_text("a", 10.0, 20.0);
         ctx.set_fill_style(CanvasStyle::Color(Color::new(0, 0, 0, 0.5)));
         ctx.fill_rect(0.0, 0.0, 100.0, 50.0);
-        assert_eq!(ctx.get_commands().len(), 2);
+        assert_eq!(ctx.get_commands().len(), 1);
+        ctx.set_fill_style(CanvasStyle::Color(Color::WHITE));
+        ctx.fill_rect(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(ctx.get_commands().len(), 0);
     }
 
     /// 10k frames of a chart redrawing its plot area (clip, partial clear,
-    /// three bars) over an axis drawn once: the recording stays one frame.
+    /// three labelled bars) over an axis drawn once: the recording stays one frame.
     #[test]
     fn a_partial_clear_animation_stays_bounded() {
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
@@ -2459,6 +2432,8 @@ mod tests {
         ctx.move_to(0.0, 45.0);
         ctx.line_to(100.0, 45.0);
         ctx.stroke();
+        ctx.set_font("2px sans-serif");
+        ctx.fill_text("axis", 50.0, 47.0);
         for frame in 0..10_000 {
             ctx.save();
             ctx.begin_path();
@@ -2468,26 +2443,26 @@ mod tests {
             for bar in 0..3 {
                 let h = 10.0 + ((frame + bar * 7) % 30) as f32;
                 ctx.fill_rect(10.0 + bar as f32 * 30.0, 40.0 - h, 20.0, h);
+                ctx.fill_text("b", 10.0 + bar as f32 * 30.0, 20.0);
             }
             ctx.restore();
             assert!(ctx.get_commands().len() <= 8, "frame {frame}: {:?}", ctx.get_commands());
         }
-        assert_eq!(drawing(&ctx), 4, "the axis and the last frame's bars");
+        assert_eq!(drawing(&ctx), 4, "the axis's label and the last frame's");
     }
 
-    /// Drawing that is never cleared or covered stops at the byte budget:
+    /// Text that is never cleared or covered stops at the byte budget:
     /// the oldest commands go, the newest stay.
     #[test]
     fn a_recording_stays_within_its_byte_budget() {
         let mut ctx = CanvasRenderingContext2D::new(100, 50);
-        ctx.set_fill_style(CanvasStyle::Color(Color::new(255, 0, 0, 0.5)));
         let n = 2 * RECORDING_BYTE_BUDGET / std::mem::size_of::<DrawCommand>();
         for i in 0..n {
-            ctx.fill_rect((i % 100) as f32, ((i / 100) % 50) as f32, 1.0, 1.0);
+            ctx.fill_text("a", (i % 100) as f32, ((i / 100) % 50) as f32);
         }
         assert!(ctx.recorded_bytes() <= RECORDING_BYTE_BUDGET, "{} bytes", ctx.recorded_bytes());
         let last = (n - 1) as f32;
-        assert!(matches!(ctx.get_commands().last(), Some(DrawCommand::FillRect { x, y, .. })
+        assert!(matches!(ctx.get_commands().last(), Some(DrawCommand::FillText { x, y, .. })
             if *x == last % 100.0 && *y == ((n - 1) / 100 % 50) as f32));
     }
 

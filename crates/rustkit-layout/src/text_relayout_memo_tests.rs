@@ -347,7 +347,8 @@ fn a_new_web_font_set_or_another_size_is_wrapped_and_painted_again() {
     rustkit_text::webfonts::clear();
 }
 
-/// One wrap input (every field of `PassWrapKey` but the generation, which a web-font set moves).
+/// One wrap input (every field of `PassWrapKey` but the generation, which a web-font set moves, and
+/// `stand_ins`: `font_list_tests`).
 #[derive(Clone)]
 struct WrapIn {
     text: String,
@@ -372,6 +373,8 @@ impl WrapIn {
         let chain = crate::text::FontFamilyChain {
             primary: self.primary.clone(),
             fallbacks: self.fallbacks.clone(),
+            stand_ins: 0,
+            options: None,
         };
         let lines = crate::text::TextShaper::new()
             .with_spacing(self.letter_spacing, self.word_spacing)
@@ -579,7 +582,7 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
     rustkit_text::webfonts::clear();
 }
 
-/// Verify mode (RUSTKIT_TEXT_PASS_MEMO=verify) recomputes a hit and names the field that differs.
+/// Verify mode recomputes a hit and names the field that differs.
 #[test]
 #[should_panic(expected = "memo `width: ")]
 fn verify_mode_catches_a_wrong_entry_and_names_the_field() {
@@ -597,7 +600,7 @@ fn verify_mode_catches_a_wrong_entry_and_names_the_field() {
     // A key that missed an input would answer with another input's lines: plant one.
     crate::text::PASS_WRAP_MEMO.with(|m| {
         m.borrow_mut().for_each_value_mut(|lines| {
-            if let Some(l) = lines.first_mut() {
+            if let Some(l) = std::sync::Arc::make_mut(lines).first_mut() {
                 l.width += 3.0;
             }
         })

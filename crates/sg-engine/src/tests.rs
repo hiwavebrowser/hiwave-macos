@@ -1,10 +1,9 @@
 use super::*;
 
 fn run(src: &str) -> String {
-    // Boa's realm wants the script thread (its stack and native-stack budget), as every host runs it.
     let src = src.to_owned();
-    rustkit_js::spawn_script_thread("sg-engine-test", move || {
-        BoaEngine::new().expect("engine").run(&src).render()
+    crate::spawn_script_thread("sg-engine-test", move || {
+        SgEngine::new().try_run(&src).expect("supported program").render()
     })
     .expect("thread")
     .join()
@@ -29,6 +28,43 @@ fn a_syntax_error_is_a_syntax_error() {
 }
 
 #[test]
+fn using_is_an_identifier_when_it_is_not_a_declaration() {
+    assert_eq!(
+        run("var using = [], x = 0; { using[x] = null; } print(using[0]);"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("{\n  using\n  letv = \"x\";\n  print(typeof letv);\n  var using, letv;\n}"),
+        "string\n# ok\n"
+    );
+    assert_eq!(
+        run("var using, of = [[9], [8], [7]], result = []; for (using of of [0, 1, 2]) { result.push(using); } print(result.length, result[0]);"),
+        "1 7\n# ok\n"
+    );
+    assert_eq!(
+        run("for (using x in [1, 2, 3]) {}"),
+        "# throw SyntaxError\n"
+    );
+    assert_eq!(
+        run("for (using of = null; ; ) { break; } print(1);"),
+        "1\n# ok\n"
+    );
+}
+
+#[test]
+fn using_for_head_after_a_line_break_keeps_the_identifier() {
+    assert_eq!(
+        run("var using = 0; for (\nusing of [6]) print(using);"),
+        "6\n# ok\n"
+    );
+}
+
+#[test]
+fn using_declaration_in_a_classic_for_head_needs_an_initializer() {
+    assert_eq!(run("for (using of; ; ) break;"), "# throw SyntaxError\n");
+}
+
+#[test]
 fn object_rest_before_a_comma_is_a_syntax_error() {
     assert_eq!(run("var rest; 0, {...rest,} = {};"), "# throw SyntaxError\n");
     assert_eq!(run("var rest; for ({...rest,} in [{}]) ;"), "# throw SyntaxError\n");
@@ -49,7 +85,7 @@ fn object_rest_before_a_comma_is_a_syntax_error() {
 
 #[test]
 fn regexp_identity_escape_of_slash_keeps_source() {
-    assert_eq!(run("print(/\\//.source); print(eval('/\\\\//').source);"), "\\/\n\\/\n# ok\n");
+    assert_eq!(run("print(/\\//.source); print(new RegExp('\\\\/').source);"), "\\/\n\\/\n# ok\n");
 }
 
 #[test]
@@ -96,7 +132,7 @@ fn global_var_and_function_declarations_are_global_and_lexical_ones_are_local() 
 fn an_empty_entry_and_an_entry_with_a_newline_are_kept_exactly() {
     // Must-fix 1: a lone `print('')` is one empty line (not no lines), and `print('a\nb')` is ONE entry, not two.
     assert_eq!(run("print('')"), "\n# ok\n");
-    let outcome = rustkit_js::spawn_script_thread("sg-engine-test", || BoaEngine::new().expect("engine").run("print('a\\nb'); print('')"))
+    let outcome = crate::spawn_script_thread("sg-engine-test", || SgEngine::new().try_run("print('a\\nb'); print('')").expect("supported program"))
         .expect("thread")
         .join()
         .expect("engine panicked");
@@ -134,9 +170,9 @@ fn lone_surrogates_are_made_well_formed() {
 
 #[test]
 fn the_shells_state_cannot_be_reached_by_the_program_or_its_jobs() {
-    // R2 should-fix (a): a job (or the program) that writes the reserved names, or calls them, cannot change the end or the lines.
+    // The shell keeps its state outside the global object, including during promise jobs.
     assert_eq!(run("Promise.resolve().then(() => { globalThis.__sg_end = 'Hijack'; globalThis.__sg_entry = () => 'x'; });"), "# ok\n");
-    assert_eq!(run("print('a'); __sg_run('print(\"again\"); throw 1'); delete globalThis.__sg_end; print('b');"), "a\nb\n# ok\n");
+    assert_eq!(run("print('a'); if (typeof __sg_run !== 'undefined') throw 1; delete globalThis.__sg_end; print('b');"), "a\nb\n# ok\n");
     assert_eq!(run("throw new RangeError('r'); "), "# throw RangeError\n");
     assert_eq!(run("Promise.resolve().then(() => { __sg_run = 1; }); throw new RangeError('r');"), "# throw RangeError\n");
 }
@@ -267,8 +303,8 @@ fn using_in_a_for_head_stays_an_identifier_when_it_is_not_a_declaration() {
         "0\n# ok\n"
     );
     assert_eq!(
-        run("try { eval('for (await using; false; ) {}'); print('parsed'); } catch (e) { print(e.name); }"),
-        "SyntaxError\n# ok\n"
+        run("for (await using; false; ) {}"),
+        "# throw SyntaxError\n"
     );
     assert_eq!(
         run("async function f() { var using = 1; var n = 0; for (await using; false; ) n++; return n; } f().then(function (v) { print(v); });"),
@@ -355,18 +391,89 @@ fn escaped_get_is_not_the_getter_keyword_and_same_line_method_stays_syntax_error
 }
 
 #[test]
-fn error_prototype_stack_getter_throws_on_non_object_this() {
-    // Spec: get Error.prototype.stack throws TypeError when this is not an Object.
+fn chrome_148_exposes_stack_on_error_instances() {
     assert_eq!(
-        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; function caught(v) { try { get.call(v); return 'no-throw'; } catch (e) { return e.name; } } print(caught(undefined), caught(null), caught(1), caught(''), caught(true));"),
-        "TypeError TypeError TypeError TypeError TypeError\n# ok\n"
+        run("print(typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'), typeof Object.getOwnPropertyDescriptor(new Error(), 'stack').get);"),
+        "undefined function\n# ok\n"
     );
 }
 
 #[test]
-fn error_prototype_stack_getter_returns_undefined_without_error_data() {
+fn sloppy_arguments_callee_caller_is_the_calling_function() {
     assert_eq!(
-        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; print(String(get.call({})), String(get.call(Error.prototype)), typeof get.call(new Error('x')));"),
-        "undefined undefined string\n# ok\n"
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { arguments.callee.caller(true); } test1();"),
+        "called\n# ok\n"
+    );
+    assert_eq!(
+        run("function test1(flag) { if (flag !== true) { test2(); } else { print('called'); } } function test2() { var explicit = arguments.callee.caller; explicit(true); } test1();"),
+        "called\n# ok\n"
+    );
+}
+
+/// As Chrome 148 answers.
+#[test]
+fn function_prototype_has_four_caller_and_arguments_accessors() {
+    assert_eq!(
+        run("var c = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'), a = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); \
+             print([c.get, c.set, a.get, a.set].map(function (f) { return f.name + ' ' + f.length + ' ' + ('prototype' in f); }).join()); \
+             print(c.get === c.set, c.get === a.get, c.enumerable, c.configurable, a.enumerable, a.configurable);"),
+        "get caller 0 false,set caller 1 false,get arguments 0 false,set arguments 1 false\nfalse false false true false true\n# ok\n"
+    );
+    assert_eq!(
+        run("function f() { print(f.caller === g); } function g() { f(); } g();"),
+        "true\n# ok\n"
+    );
+}
+
+#[test]
+fn chrome_148_exposes_the_active_generator_caller() {
+    assert_eq!(
+        run("function g() {} function* gen() { yield g.caller; } function deep(n) { var a, b, c; return n ? deep(n - 1) : gen().next().value; } print(deep(40));"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("function g() { return g.caller; } function* gen() { yield g(); } print(gen().next().value);"),
+        "function* gen() { yield g(); }\n# ok\n"
+    );
+}
+
+/// As Chrome 148 answers.
+#[test]
+fn a_sloppy_function_has_no_caller_or_arguments_of_its_own() {
+    assert_eq!(
+        run("function f(a) {} var made = new Function('return 1'); print(Object.getOwnPropertyNames(f), Object.getOwnPropertyNames(made)); \
+             print('caller' in f, f.caller, f.arguments, made.caller, made.arguments); f.caller = 1; f.arguments = 1; \
+             (function () { 'use strict'; f.caller = 2; f.arguments = 2; })(); print(Object.getOwnPropertyNames(f), f.caller, f.arguments); \
+             Object.defineProperty(f, 'caller', {value: 5}); print(f.caller);"),
+        "length,name,prototype length,name,prototype\ntrue null null null null\nlength,name,prototype null null\n5\n# ok\n"
+    );
+}
+
+#[test]
+fn caller_and_arguments_of_any_other_function_throw() {
+    assert_eq!(
+        run("var others = {strict: function () { 'use strict'; }, cls: class {}, method: {m() {}}.m, arrow: () => 1, gen: function* () {}, as: async function () {}, \
+             bound: (function () {}).bind(null), builtin: Math.max, getter: Object.getOwnPropertyDescriptor({get g() { return 1; }}, 'g').get, proto: Function.prototype}; \
+             function throws(f) { try { f(); return false; } catch (e) { return e instanceof TypeError; } } \
+             Object.keys(others).forEach(function (k) { var f = others[k]; \
+               print(k, throws(function () { f.caller; }), throws(function () { f.arguments; }), throws(function () { f.caller = 1; }), throws(function () { f.arguments = 1; })); });"),
+        "strict true true true true\ncls true true true true\nmethod true true true true\narrow true true true true\ngen true true true true\nas true true true true\n\
+         bound true true true true\nbuiltin true true true true\ngetter true true true true\nproto true true true true\n# ok\n"
+    );
+}
+
+#[test]
+fn function_arguments_of_a_running_call_are_what_it_was_passed() {
+    assert_eq!(
+        run("function f(a, b) { var x = f.arguments; return [Object.prototype.toString.call(x), x.length, Array.from(x).join('-'), x.callee === f, x === arguments].join(); } print(f(1, 2, 3)); print(f()); \
+             function outer(a) { return inner(); } function inner() { return outer.arguments[0]; } print(outer(7)); \
+             function rec(n) { return n ? rec(n - 1) : rec.arguments[0]; } print(rec(2)); print(f.arguments, outer.arguments);"),
+        "[object Arguments],3,1-2-3,true,false\n[object Arguments],0,,true,false\n7\n0\nnull null\n# ok\n"
+    );
+    // Where the call's arguments are not on the stack as they were passed.
+    assert_eq!(
+        run("function rest(a, ...r) { return rest.arguments; } function preset(a, b = 1) { return preset.arguments; } print(rest(1, 2), preset(1)); \
+             function g() {} function* gen() { yield g.arguments; } print(gen().next().value);"),
+        "[object Arguments] [object Arguments]\nnull\n# ok\n"
     );
 }

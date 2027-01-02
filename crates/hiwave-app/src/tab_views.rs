@@ -66,17 +66,37 @@ pub(crate) struct FindState {
     pub(crate) index: i64,
 }
 
+/// Default maximum live content views kept simultaneously under `HIWAVE_VIEW_PER_TAB=1`
+/// (active tab + 7 most recently used background tabs). Older background tabs are
+/// discarded cleanly and reload on next selection to cap memory and thread count.
+pub(crate) const DEFAULT_MAX_LIVE_TABS: usize = 8;
+
+fn configured_max_live_tabs() -> usize {
+    static MAX_LIVE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MAX_LIVE.get_or_init(|| {
+        std::env::var("HIWAVE_MAX_LIVE_TABS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|n| n.max(1))
+            .unwrap_or(DEFAULT_MAX_LIVE_TABS)
+    })
+}
+
 struct Live {
     content: Arc<UnifiedContentWebView>,
     /// Built, never loaded: the first show loads the tab's URL.
     fresh: bool,
     /// The last live turn the window loop gave it in the background.
     last_turn: Option<Instant>,
+    /// Monotonic activation sequence for LRU discard when live tabs exceed cap.
+    last_used: u64,
 }
 
 /// The content views, one per live tab (flag on) or one for all (flag off).
 pub(crate) struct TabViews {
     per_tab: bool,
+    max_live: usize,
+    use_tick: u64,
     live: HashMap<TabId, Live>,
     active: Option<TabId>,
     /// The shown view. Flag off it is the only one. Flag on it is the
@@ -88,7 +108,8 @@ pub(crate) struct TabViews {
     finding: Vec<(TabId, FindState, tokio::sync::oneshot::Receiver<Result<String, String>>)>,
     /// WINDOW-OPEN: forms' POSTs to new tabs, each owned by the tab made for it and waiting for
     /// that tab's first load ([`Self::note_open_request`], [`Self::arm_open_post_for`]).
-    open_posts: Vec<(TabId, String, rustkit_engine::OpenPost)>,
+    /// With each, the page that opened the tab; a tab opened without a POST waits here too.
+    open_posts: Vec<(TabId, String, Option<rustkit_engine::OpenPost>, Option<url::Url>)>,
 }
 
 impl TabViews {
@@ -96,13 +117,17 @@ impl TabViews {
     /// (the restored tab), which the app loads itself.
     pub(crate) fn new(per_tab: bool, active: Option<TabId>, content: Arc<UnifiedContentWebView>) -> Self {
         let mut live = HashMap::new();
+        let mut use_tick = 0u64;
         if per_tab {
             if let Some(tab) = active {
-                live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None });
+                use_tick += 1;
+                live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None, last_used: use_tick });
             }
         }
         Self {
             per_tab,
+            max_live: configured_max_live_tabs(),
+            use_tick,
             live,
             active,
             current: content,
@@ -184,7 +209,7 @@ impl TabViews {
         let Some(UnifiedContentWebView::RustKit(view)) = content.map(|c| &**c) else {
             return false;
         };
-        let _ = view.wry_evaluate_script(&mute_script(muted));
+        view.mute_media(muted);
         true
     }
 
@@ -223,24 +248,32 @@ impl TabViews {
             return Activation::Shown { load: true };
         }
         let previous = self.active;
-        // The startup view before any tab owned it (no restored tab).
-        if previous.is_none() && !self.live.values().any(|l| Arc::ptr_eq(&l.content, &self.current)) {
-            self.live.insert(tab, Live { content: Arc::clone(&self.current), fresh: true, last_turn: None });
+        self.use_tick = self.use_tick.saturating_add(1);
+        let tick = self.use_tick;
+        // The startup view before any tab owned it (no restored tab), or the one the last closed tab left empty.
+        if previous.is_none()
+            && !self.live.contains_key(&tab)
+            && !self.live.values().any(|l| Arc::ptr_eq(&l.content, &self.current))
+        {
+            self.live.insert(tab, Live { content: Arc::clone(&self.current), fresh: true, last_turn: None, last_used: tick });
             self.active = Some(tab);
             return Activation::Shown { load: true };
         }
-        let (content, load) = match self.live.get(&tab) {
-            Some(live) => (Arc::clone(&live.content), live.fresh),
+        let (content, load) = match self.live.get_mut(&tab) {
+            Some(live) => {
+                live.last_used = tick;
+                (Arc::clone(&live.content), live.fresh)
+            }
             None => match make() {
                 Some(content) => {
-                    self.live.insert(tab, Live { content: Arc::clone(&content), fresh: true, last_turn: None });
+                    self.live.insert(tab, Live { content: Arc::clone(&content), fresh: true, last_turn: None, last_used: tick });
                     (content, true)
                 }
                 None => {
                     // No new view: the old tab gives up its view and is
                     // loaded again when it is next shown (the old way).
                     if let Some(old) = previous.and_then(|old| self.live.remove(&old)) {
-                        self.live.insert(tab, Live { content: old.content, fresh: true, last_turn: None });
+                        self.live.insert(tab, Live { content: old.content, fresh: true, last_turn: None, last_used: tick });
                     }
                     self.active = Some(tab);
                     return Activation::Shown { load: true };
@@ -248,14 +281,31 @@ impl TabViews {
             },
         };
         show(&content, true);
-        if let Some(old) = previous.and_then(|old| self.live.get(&old)) {
-            if !Arc::ptr_eq(&old.content, &content) {
-                show(&old.content, false);
-            }
+        if !Arc::ptr_eq(&self.current, &content) {
+            show(&self.current, false);
         }
         self.current = content;
         self.active = Some(tab);
         Activation::Shown { load }
+    }
+
+    /// Discard the least-recently-used background tab views when `live.len() > max_live`.
+    /// Never discards the active tab; discarded tabs reload cleanly on next activation.
+    fn discard_over_cap(&mut self) {
+        let active = self.active;
+        while self.live.len() > self.max_live {
+            let Some(victim) = self
+                .live
+                .iter()
+                .filter(|(tab, _)| Some(**tab) != active)
+                .min_by_key(|(_, live)| live.last_used)
+                .map(|(tab, _)| *tab)
+            else {
+                break;
+            };
+            self.live.remove(&victim);
+            self.find.remove(&victim);
+        }
     }
 
     /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`), and `tab` is the one the app made
@@ -272,16 +322,14 @@ impl TabViews {
         open: &rustkit_engine::OpenRequest,
         tab: Option<TabId>,
     ) {
-        let Some(post) = open.post.as_ref() else {
-            return;
-        };
-        let Some(tab) = tab else {
+        if open.post.is_some() {
             opener.disarm_open_post(&open.url);
+        }
+        let Some(tab) = tab else {
             return;
         };
-        opener.disarm_open_post(&open.url);
-        self.open_posts.retain(|(owner, _, _)| *owner != tab);
-        self.open_posts.push((tab, open.url.clone(), post.clone()));
+        self.open_posts.retain(|(owner, ..)| *owner != tab);
+        self.open_posts.push((tab, open.url.clone(), open.post.clone(), open.from.clone()));
     }
 
     /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` is taken: its first load is the one it was made for, which sends it with its body when the
@@ -290,21 +338,24 @@ impl TabViews {
         let Some(tab) = tab else {
             return;
         };
-        let Some(at) = self.open_posts.iter().position(|(owner, _, _)| *owner == tab) else {
+        let Some(at) = self.open_posts.iter().position(|(owner, ..)| *owner == tab) else {
             return;
         };
-        let (_, waiting, post) = self.open_posts.remove(at);
+        let (_, waiting, post, from) = self.open_posts.remove(at);
         if waiting != url {
             return;
         }
         let UnifiedContentWebView::RustKit(view) = &*self.current;
-        view.arm_open_post(&waiting, post);
+        view.arm_opener(&waiting, from);
+        if let Some(post) = post {
+            view.arm_open_post(&waiting, post);
+        }
     }
 
     /// POSTs waiting for a tab's view (tests).
     #[cfg(test)]
     pub(crate) fn parked_posts(&self) -> usize {
-        self.open_posts.len()
+        self.open_posts.iter().filter(|(_, _, post, _)| post.is_some()).count()
     }
 
     /// The tab's view has a document now: showing it again loads nothing.
@@ -326,7 +377,7 @@ impl TabViews {
         }
     }
 
-    /// Drop the views of tabs that are gone (`open` says which still are).
+    /// Drop the views of tabs that are gone (`open` says which still are), then those over the cap.
     /// The shown view is kept even if its tab is gone, until another tab is
     /// shown. Returns the tabs whose views were dropped.
     pub(crate) fn retain(&mut self, open: impl Fn(TabId) -> bool) -> Vec<TabId> {
@@ -341,15 +392,40 @@ impl TabViews {
             self.live.remove(tab);
             self.find.remove(tab);
         }
+        self.discard_over_cap();
         // A POST waiting for a tab closed before it loaded goes with the tab.
-        self.open_posts.retain(|(owner, _, _)| Some(*owner) == active || open(*owner));
+        self.open_posts.retain(|(owner, ..)| Some(*owner) == active || open(*owner));
         gone
+    }
+
+    /// No tab is shown any more: drop the closed tabs' views, and the first time put an empty view on screen.
+    /// A tab still open (its workspace was left, or it went to another) keeps its page, hidden, as in a tab
+    /// switch, and the empty view is a new one from `make`. A closed tab's view is blanked, so its DOM, JS heap,
+    /// media players, and GPU textures release immediately; so is an open tab's when there is no new view, and
+    /// that tab loads again when it is shown.
+    pub(crate) fn clear_active(
+        &mut self,
+        open: impl Fn(TabId) -> bool,
+        make: impl FnOnce() -> Option<Arc<UnifiedContentWebView>>,
+    ) -> Vec<TabId> {
+        use crate::content_webview_trait::ContentWebViewOps;
+        if let Some(left) = self.active.take() {
+            if let Some(empty) = open(left).then(make).flatten() {
+                show(&empty, true);
+                show(&self.current, false);
+                self.current = empty;
+            } else if let Some(live) = self.live.get_mut(&left) {
+                live.fresh = true;
+            }
+            self.current.unload_to_blank();
+        }
+        self.retain(open)
     }
 
     /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view
     /// this is all `retain` has to do.
     pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {
-        self.open_posts.retain(|(owner, _, _)| open(*owner));
+        self.open_posts.retain(|(owner, ..)| open(*owner));
     }
 
     /// The live views that are not shown.

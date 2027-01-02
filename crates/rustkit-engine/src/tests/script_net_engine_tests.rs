@@ -12,11 +12,7 @@ fn load(config: EngineConfig, routes: Vec<(&'static str, &'static str, String)>)
         .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
         .expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, url);
     (engine, view, server)
 }
 
@@ -34,15 +30,17 @@ setTimeout(function () { ask('/timer', 'timer'); }, 100);
 
 #[test]
 fn requests_from_scripts_handlers_and_timers_are_all_answered_during_the_load() {
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", ORIGIN_PAGE.to_string())],
-    );
-    let log = engine.execute_script(view, "log.join(',')").unwrap();
-    assert_eq!(log, r#"String("script:200,load:200,timer:200")"#);
-    // The page itself, plus the three requests (distinct URLs: the loader
-    // caches a repeated GET).
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", ORIGIN_PAGE.to_string())],
+        );
+        let log = engine.execute_script(view, "log.join(',')").unwrap();
+        assert_eq!(log, r#"String("script:200,load:200,timer:200")"#);
+        // The page itself, plus the three requests (distinct URLs: the loader
+        // caches a repeated GET).
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
 }
 
 /// Off: the bridge does not exist on the page at all.
@@ -94,17 +92,19 @@ xhr('http://127.0.0.2:' + location.port + '/secret', 'denied');
 window.addEventListener('load', function () { xhr('/after-load', 'load'); });
 setTimeout(function () { xhr('/timer', 'timer'); }, 100);
 </script></head><body>hi</body></html>"#;
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", page.to_string())],
-    );
-    let log = engine.execute_script(view, "log.join('|')").unwrap();
-    assert_eq!(
-        log,
-        r#"String("get:200:/hello|post:200:posted body|denied:error|load:200:/after-load|timer:200:/timer")"#
-    );
-    // The page, plus four fetched requests; the refused one never connected.
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", page.to_string())],
+        );
+        let log = engine.execute_script(view, "log.join('|')").unwrap();
+        assert_eq!(
+            log,
+            r#"String("get:200:/hello|post:200:posted body|denied:error|load:200:/after-load|timer:200:/timer")"#
+        );
+        // The page, plus four fetched requests; the refused one never connected.
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    }
 }
 
 /// fetch() through a real page load: a GET, a POST that echoes its JSON
@@ -125,17 +125,19 @@ setTimeout(function () {
     fetch('/timer').then(function (r) { return r.text(); }).then(function (t) { log.push('timer:' + t); });
 }, 100);
 </script></head><body>hi</body></html>"#;
-    let (mut engine, view, server) = load(
-        EngineConfig::default(),
-        vec![("/", "text/html", page.to_string())],
-    );
-    let log = engine.execute_script(view, "log.slice().sort().join('|')").unwrap();
-    assert_eq!(
-        log,
-        r#"String("denied:TypeError:Failed to fetch|get:200:/hello|load:/after-load|post:7|timer:/timer")"#
-    );
-    // The page, plus four fetched requests; the refused one never connected.
-    assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, server) = load(
+            config,
+            vec![("/", "text/html", page.to_string())],
+        );
+        let log = engine.execute_script(view, "log.slice().sort().join('|')").unwrap();
+        assert_eq!(
+            log,
+            r#"String("denied:TypeError:Failed to fetch|get:200:/hello|load:/after-load|post:7|timer:/timer")"#
+        );
+        // The page, plus four fetched requests; the refused one never connected.
+        assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 5);
+    }
 }
 
 /// The live loop (Z lane I0): a request made after the load, here by the
@@ -276,7 +278,7 @@ fn a_slow_request_does_not_hold_the_live_turn() {
 /// The same for an image a script adds after the load (tools/real_window's
 /// `h4_slow`: an image held three seconds stopped the page for three
 /// seconds). The turn that finds the image starts its fetch and returns; a
-/// later turn keeps it and lays the page out again.
+/// later turn keeps it, and the page is laid out again within a frame.
 #[test]
 fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     let page = r#"<html><body style="margin:0"><div style="height:40px">early</div></body></html>"#;
@@ -292,8 +294,9 @@ fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     );
     let images: Vec<String> = (1..=3).map(|n| format!("http://127.0.0.1:{}/gate{n}.svg", server.port)).collect();
     let kept = |engine: &Engine| {
-        let cache = engine.lctx.svg_cache.borrow();
-        images.iter().filter(|image| cache.contains_key(*image)).count()
+        let page = engine.images_of(view);
+        let svgs = page.svgs();
+        images.iter().filter(|image| svgs.contains_key(*image)).count()
     };
     let append = |engine: &mut Engine, what: &str| {
         engine
@@ -331,13 +334,22 @@ fn a_slow_image_added_by_a_script_does_not_hold_the_live_turn() {
     server.release();
     let released = std::time::Instant::now();
     let mut seen = 0;
-    while seen < 3 {
+    // An image kept and not laid out yet: while others still arrive, one layout per frame takes them.
+    let mut owed = false;
+    while seen < 3 || owed {
         assert!(released.elapsed() < std::time::Duration::from_secs(60), "{seen} of 3 slow images arrived");
         std::thread::sleep(std::time::Duration::from_millis(5));
         let turn = rt.block_on(engine.pump_live(view, 5));
         let now = kept(&engine);
-        assert_eq!(turn.relaid_out, now > seen, "a turn lays the page out again when it keeps an image, and only then");
+        owed |= now > seen;
         seen = now;
+        if turn.relaid_out {
+            assert!(owed, "a turn lays the page out again for an image it kept, and only then");
+            owed = false;
+        } else if owed {
+            assert!(seen < 3, "the last image is laid out in the turn that keeps it");
+            assert!(turn.next_timer_ms.is_some_and(|ms| ms <= LIVE_FRAME_MS), "the next turn is a frame away at most");
+        }
     }
     // The page and each image, once.
     assert_eq!(server.hits.load(std::sync::atomic::Ordering::SeqCst), 4);

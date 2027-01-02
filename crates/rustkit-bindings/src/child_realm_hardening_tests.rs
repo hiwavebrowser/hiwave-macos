@@ -205,6 +205,62 @@ fn making_a_frames_realm_calls_no_page_function() {
     );
 }
 
+/// Listeners under what a page puts on `Array.prototype` and `Object.prototype`: heard as in Chrome, and none of the
+/// page's functions run. In the first window, in a frame, and from each on a node of the other.
+#[test]
+fn listeners_are_kept_apart_from_the_pages_prototypes() {
+    let recorded: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tools/parity_oracle/listener_lists.json")).unwrap();
+    let (parent, doc) = parent();
+    parent.scan_frames().unwrap();
+    let node = doc.get_element_by_id("f").unwrap().id.raw();
+    let _ = parent.take_frame_requests();
+    let child = child_of(&parent);
+    assert!(parent.attach_frame(node, &child).unwrap());
+    for window in [&parent, &child] {
+        ev(window, recorded["setup"].as_str().unwrap());
+    }
+    let places = [
+        (&parent, "document"),
+        (&child, "document"),
+        (&child, "parent.document"),
+        (&parent, "document.getElementById('f').contentWindow.document"),
+    ];
+    let mut wrong = Vec::new();
+    for (at, (window, target)) in places.into_iter().enumerate() {
+        ev(window, &format!("var T = {target}; 0"));
+        for case in recorded["cases"].as_array().unwrap() {
+            let (got, chrome) = (ev(window, case["js"].as_str().unwrap()), case["answers"][at].as_str().unwrap());
+            if got != chrome {
+                wrong.push(format!("{}, {}: {got}, Chrome {chrome}", recorded["places"][at], case["name"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A `wheel` listener added through one window and removed through another is counted off where it was counted: the
+/// other window's next listener of its own is still one that can hear and cancel the wheel.
+#[test]
+fn a_wheel_listener_another_window_removes_is_counted_off_where_it_was_added() {
+    let (parent, _doc) = parent();
+    let child = child_of(&parent);
+    parent.expose_window("child", &child).unwrap();
+    for (type_, options) in [("wheel", "{ passive: false }"), ("mousewheel", "{ passive: false }"), ("wheel", "{ passive: true }")] {
+        let says = |window: &DomBindings| (window.wants_wheel(), window.wheel_blocking());
+        let heard = (true, options.contains("false"));
+        ev(&parent, &format!("var f = function () {{}}; document.addEventListener('{type_}', f, {options}); 0"));
+        assert_eq!(says(&parent), heard, "{type_} {options}: added");
+        ev(&parent, &format!("child.EventTarget.prototype.removeEventListener.call(document, '{type_}', f); 0"));
+        ev(&child, &format!("var f = function () {{}}; document.addEventListener('{type_}', f, {options}); 0"));
+        assert_eq!(says(&child), heard, "{type_} {options}: the other window's own");
+        ev(&child, &format!("document.removeEventListener('{type_}', f); 0"));
+        assert_eq!(says(&child), (false, false), "{type_} {options}: and none again");
+        ev(&parent, &format!("document.addEventListener('{type_}', f, {options}); document.removeEventListener('{type_}', f); 0"));
+        assert_eq!(says(&parent), (false, false), "{type_} {options}: none where it was added");
+    }
+}
+
 /// `stopPropagation()`, `stopImmediatePropagation()` and `composedPath()`
 /// work on an event of one window dispatched in the other, and a stop does
 /// not outlive the dispatch.
@@ -242,7 +298,7 @@ fn stopping_and_the_path_work_across_windows() {
 #[test]
 fn a_frames_page_reaches_none_of_the_engines_names() {
     let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-    let page = internal_names_tests::PAGE.replace("<div id=\"host\">", "<iframe id=\"f\"></iframe><div id=\"host\">");
+    let page = internal_names_tests::PAGE.replace("<div id=\"host\">", "<iframe id=\"frame\"></iframe><div id=\"host\">");
     let doc = Rc::new(Document::parse_html(&page).unwrap());
     parent.set_document(doc.clone()).unwrap();
     parent.set_location(&Url::parse("https://example.test/page").unwrap()).unwrap();
@@ -255,7 +311,8 @@ fn a_frames_page_reaches_none_of_the_engines_names() {
     child.set_location(&Url::parse("https://example.test/frame").unwrap()).unwrap();
     child.enable_frames().unwrap();
     child.enable_net_bridge().unwrap();
-    assert!(parent.attach_frame(doc.get_element_by_id("f").unwrap().id.raw(), &child).unwrap());
+    // Not `f`: the page's form has that id, and is first.
+    assert!(parent.attach_frame(doc.get_element_by_id("frame").unwrap().id.raw(), &child).unwrap());
     assert_eq!(ev(&child, internal_names_tests::WALK), "");
     // And from the parent, through the frame's window.
     assert_eq!(ev(&parent, internal_names_tests::WALK), "");

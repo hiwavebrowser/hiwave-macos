@@ -29,13 +29,13 @@ fn ev(bindings: &DomBindings, script: &str) -> String {
     }
 }
 
-fn ok(url: &str, status: u16, body_b64: &str) -> NetDelivery {
+fn ok(url: &str, status: u16, body: &[u8]) -> NetDelivery {
     NetDelivery::Response {
         url: url.to_string(),
         status,
         status_text: "OK".to_string(),
         headers: vec![("content-type".to_string(), "text/plain".to_string())],
-        body_b64: body_b64.to_string(),
+        body: body.to_vec(),
         kind: "basic".to_string(),
         redirected: false,
     }
@@ -49,7 +49,7 @@ fn without_the_bridge_there_is_no_network_entry_point() {
     assert!(!b.net_bridge_enabled());
     assert_eq!(ev(&b, "typeof window.__net + typeof window.__net"), "undefinedundefined");
     assert!(b.take_net_requests().is_empty());
-    assert!(!b.deliver_net_response(1, ok("http://x/", 200, "")).unwrap());
+    assert!(!b.deliver_net_response(1, ok("http://x/", 200, b"")).unwrap());
     assert_eq!(b.pending_net_requests(), 0);
 }
 
@@ -121,10 +121,10 @@ fn a_delivery_reaches_its_callback_once_and_only_its_callback() {
     .unwrap();
     b.take_net_requests();
     assert!(b.deliver_net_response(2, NetDelivery::Error("Denial::Csp".into())).unwrap());
-    assert!(b.deliver_net_response(1, ok("http://a/1", 201, "aGk=")).unwrap());
+    assert!(b.deliver_net_response(1, ok("http://a/1", 201, b"hi")).unwrap());
     assert_eq!(ev(&b, "log.join('|')"), "2:false:Denial::Csp|1:201:aGk=:basic");
     // Settled once: a second delivery finds nothing waiting.
-    assert!(!b.deliver_net_response(1, ok("http://a/1", 200, "")).unwrap());
+    assert!(!b.deliver_net_response(1, ok("http://a/1", 200, b"")).unwrap());
     assert_eq!(b.pending_net_requests(), 0);
 }
 
@@ -145,7 +145,7 @@ fn a_response_with_hostile_text_survives_the_json_hop() {
             status: 200,
             status_text: nasty.into(),
             headers: vec![("x-n".into(), nasty.into())],
-            body_b64: String::new(),
+            body: Vec::new(),
             kind: "basic".into(),
             redirected: true,
         },
@@ -174,7 +174,7 @@ fn cancel_removes_a_queued_request_and_drops_a_late_response() {
     assert_eq!(taken.len(), 1, "the cancelled request never left");
     assert_eq!(taken[0].url, "http://a/flying");
     b.evaluate("window.__net.cancel(c);").unwrap();
-    assert!(!b.deliver_net_response(taken[0].id, ok("http://a/flying", 200, "")).unwrap());
+    assert!(!b.deliver_net_response(taken[0].id, ok("http://a/flying", 200, b"")).unwrap());
     assert_eq!(ev(&b, "fired"), "0");
 }
 
@@ -189,8 +189,8 @@ fn a_throwing_callback_is_reported_and_does_not_block_the_others() {
     )
     .unwrap();
     b.take_net_requests();
-    b.deliver_net_response(1, ok("http://a/1", 200, "")).unwrap();
-    b.deliver_net_response(2, ok("http://a/2", 200, "")).unwrap();
+    b.deliver_net_response(1, ok("http://a/1", 200, b"")).unwrap();
+    b.deliver_net_response(2, ok("http://a/2", 200, b"")).unwrap();
     assert_eq!(ev(&b, "after"), "1");
     let errors = b.take_reported_errors();
     assert_eq!(errors.len(), 1);
@@ -237,7 +237,7 @@ fn a_shelved_request_survives_fail_all_and_delivers_after_unshelve() {
     assert_eq!(b.fail_pending_net_requests("network error"), 1);
     assert_eq!(ev(&b, "log.join('|')"), "2:network error");
     assert_eq!(b.unshelve_net_requests(), 1);
-    b.deliver_net_response(taken[0].id, ok("http://a/1", 200, ""))
+    b.deliver_net_response(taken[0].id, ok("http://a/1", 200, b""))
         .unwrap();
     assert_eq!(ev(&b, "log.join('|')"), "2:network error|true:200");
     assert_eq!(b.pending_net_requests(), 0);

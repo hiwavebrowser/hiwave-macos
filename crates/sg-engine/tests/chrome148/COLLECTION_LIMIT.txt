@@ -1,0 +1,20 @@
+==== sg-case bc5550f735186cf6
+RangeError: Map maximum size exceeded 1 false true kept true
+fewer Map maximum size exceeded false
+fewer Map maximum size exceeded false
+fewer Map maximum size exceeded false
+fewer Map maximum size exceeded false
+half took true
+true true
+# ok
+==== sg-case e1f9d5e74563d27d
+true 3
+true 1
+1
+# ok
+==== sg-case 1858dd66ca34f6ab
+RangeError: Set maximum size exceeded
+1 places lost
+0 places lost
+-1 all places
+# ok

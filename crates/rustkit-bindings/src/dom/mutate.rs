@@ -1,7 +1,7 @@
 use super::dirty_reach::{node_label, trace_dirty, write_kind, write_reach};
 use super::host::{DomHost, SharedDomHost};
 use super::node_info::{node_id, number_arg, string_arg};
-use super::serialize::{is_html_element, is_in_html_content};
+use super::serialize::is_html_element;
 use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType};
 use rustkit_js::JsValue;
@@ -36,7 +36,9 @@ fn is_child_of(node: &Rc<Node>, parent: &Rc<Node>) -> bool {
 /// appends). Returns the DOMException name on a failed validity check,
 /// before anything is touched. `replacing`: the caller takes `child` out
 /// next (replaceChild, replaceWith), so a Document is checked by the
-/// "replace" rules, which do not count `child` itself.
+/// "replace" rules, which do not count `child` itself. `replacing` with
+/// no `child` is `insertAll` filling its own fragment, which may hold a
+/// doctype on its way to a Document, as in Chrome 148.
 fn pre_insert(
     parent: &Rc<Node>,
     node: &Rc<Node>,
@@ -55,7 +57,8 @@ fn pre_insert(
     }
     match node.node_type {
         NodeType::Document => return Err("HierarchyRequestError"),
-        NodeType::DocumentType { .. } if !document => return Err("HierarchyRequestError"),
+        NodeType::DocumentType { .. } if !document && !(replacing && child.is_none()) => return Err("HierarchyRequestError"),
+        NodeType::DocumentFragment if !document && node.children().iter().any(is_doctype) => return Err("HierarchyRequestError"),
         NodeType::Text(_) if document => return Err("HierarchyRequestError"),
         _ => {}
     }
@@ -67,18 +70,16 @@ fn pre_insert(
         Some(c) if c.id == node.id => node.next_sibling(),
         other => other,
     };
-    // Inserting a fragment inserts its children, in order, and empties it.
-    let insert = |node: Rc<Node>| {
-        node.remove_from_parent();
-        match &child {
-            Some(c) => parent.insert_before(node, c.clone()),
-            None => parent.append_child(node),
-        }
+    // Inserting a fragment inserts its children, in order, and empties it in O(K).
+    let insert_detached = |node: Rc<Node>| match &child {
+        Some(c) => parent.insert_before(node, c.clone()),
+        None => parent.append_child(node),
     };
     if is_fragment(node) {
-        node.children().into_iter().for_each(insert);
+        node.take_children_for_move().into_iter().for_each(insert_detached);
     } else {
-        insert(node.clone());
+        node.remove_from_parent();
+        insert_detached(node.clone());
     }
     Ok(())
 }
@@ -92,7 +93,6 @@ fn document_child_check(
     child: Option<&Rc<Node>>,
     replacing: bool,
 ) -> Result<(), &'static str> {
-    let is_doctype = |n: &Rc<Node>| matches!(n.node_type, NodeType::DocumentType { .. });
     let kids = document.children();
     // When replacing, `child` is about to leave and does not count.
     let counted = |n: &&Rc<Node>| !(replacing && child.is_some_and(|c| c.id == n.id));
@@ -105,6 +105,7 @@ fn document_child_check(
     let one_element = |elements: usize| {
         elements == 1 && (has_element || before_doctype || doctype_after)
     };
+    let bad_doctype = has_doctype || element_before || (child.is_none() && has_element);
     let bad = match node.node_type {
         NodeType::DocumentFragment => {
             let inner = node.children();
@@ -112,17 +113,22 @@ fn document_child_check(
             elements > 1
                 || inner.iter().any(|n| matches!(n.node_type, NodeType::Text(_)))
                 || one_element(elements)
+                || inner.iter().position(is_doctype).is_some_and(|i| {
+                    bad_doctype || inner[..i].iter().any(|n| n.is_element()) || inner[i + 1..].iter().any(is_doctype)
+                })
         }
         NodeType::Element { .. } => one_element(1),
-        NodeType::DocumentType { .. } => {
-            has_doctype || element_before || (child.is_none() && has_element)
-        }
+        NodeType::DocumentType { .. } => bad_doctype,
         _ => false,
     };
     match bad {
         true => Err("HierarchyRequestError"),
         false => Ok(()),
     }
+}
+
+fn is_doctype(node: &Rc<Node>) -> bool {
+    matches!(node.node_type, NodeType::DocumentType { .. })
 }
 
 fn is_fragment(node: &Node) -> bool {
@@ -157,25 +163,28 @@ pub(super) fn template_owner(document: &Document, templates: &mut HashMap<usize,
         .raw()
 }
 
+/// The contents of `template`, made if there are none. They are in the inert document that holds every template's contents
+/// (its owner document).
+pub(super) fn template_content(document: &Document, template: &Rc<Node>, templates: &mut HashMap<usize, Rc<Node>>) -> Rc<Node> {
+    let owner = template_owner(document, templates);
+    let make = || {
+        let fragment = document.create_node(NodeType::DocumentFragment);
+        fragment.set_owner(owner);
+        fragment
+    };
+    templates.entry(template.id.raw()).or_insert_with(make).clone()
+}
+
 pub(super) fn adopt_template_contents(
     document: &Document,
     root: &Rc<Node>,
     templates: &mut HashMap<usize, Rc<Node>>,
 ) {
-    let owner = template_owner(document, templates);
+    template_owner(document, templates);
     let mut pending = vec![root.clone()];
     while let Some(node) = pending.pop() {
         if is_template(&node) {
-            let content = templates
-                .entry(node.id.raw())
-                .or_insert_with(|| {
-                    // A template's contents are in the inert document that
-                    // holds every template's contents (its owner document).
-                    let fragment = document.create_node(NodeType::DocumentFragment);
-                    fragment.set_owner(owner);
-                    fragment
-                })
-                .clone();
+            let content = template_content(document, &node, templates);
             for child in node.children() {
                 child.remove_from_parent();
                 content.append_child(child);
@@ -322,7 +331,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 .map_or(0, |n| n.owner_document_id());
             let scripting = document.scripting() && owner == document.root().id.raw();
             let nodes = document
-                .parse_fragment_scripted(html, context, true, false, scripting)
+                .parse_fragment_in(html, rustkit_dom::FragmentContext::new(context), scripting)
                 .map_err(|_| "SyntaxError")?;
             let fragment = document.create_node(NodeType::DocumentFragment);
             fragment.set_owner(owner);
@@ -343,22 +352,6 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 // The parsed tree's NodeIds are its own: clone with an
                 // empty template table, then give its templates content.
                 doc.append_child(clone_node(document, &child, true, &mut HashMap::new()));
-            }
-            // An HTML document always has a body, but rustkit-html drops
-            // it (and the text) for text-only input; supply an empty one.
-            // A frameset document's body element is its frameset (§3.1.3).
-            if let Some(html) = doc
-                .children()
-                .into_iter()
-                .find(|n| n.tag_name() == Some("html"))
-            {
-                if !html.children().iter().any(|n| matches!(n.tag_name(), Some("body") | Some("frameset"))) {
-                    html.append_child(document.create_node(NodeType::Element {
-                        tag_name: String::from("body"),
-                        namespace: String::from("http://www.w3.org/1999/xhtml"),
-                        attributes: Default::default(),
-                    }));
-                }
             }
             adopt_template_contents(document, &doc, templates);
             return Ok((node_id(Some(doc)), DomDirty::Clean));
@@ -400,7 +393,9 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 }
             }
         }
-        adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+        if matches!(&node.node_type, NodeType::Element { tag_name, .. } if tag_name == "template") {
+            adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
+        }
         return Ok((node_id(Some(node)), DomDirty::Clean));
     }
     let node = host.node_at(args, 2).ok_or("NotFoundError")?;
@@ -431,16 +426,22 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                     host.image_loading.borrow_mut().insert(node.id.raw());
                 }
             }
-            let mut attributes = attributes.clone();
-            let changed = if op == "setAttr" {
-                let value = string_arg(args, 4).unwrap_or("").to_string();
-                attributes.insert(name, value.clone()) != Some(value)
+            let attributes = if op == "setAttr" {
+                let value = string_arg(args, 4).unwrap_or("");
+                if attributes.get(&name).map(String::as_str) == Some(value) {
+                    return Ok((JsValue::Null, DomDirty::Clean));
+                }
+                let mut next = attributes.clone();
+                next.insert(name, value.to_string());
+                next
             } else {
-                attributes.remove(&name).is_some()
+                if !attributes.contains_key(&name) {
+                    return Ok((JsValue::Null, DomDirty::Clean));
+                }
+                let mut next = attributes.clone();
+                next.remove(&name);
+                next
             };
-            if !changed {
-                return Ok((JsValue::Null, DomDirty::Clean));
-            }
             document.replace_node_data(
                 node.id,
                 NodeType::Element {
@@ -471,13 +472,13 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
         // DOM §4.4 textContent setter on an element or fragment: replace
         // all children with one Text node (none for the empty string).
         ("setText", NodeType::Element { .. } | NodeType::DocumentFragment) => {
-            let removed: usize = node.children().iter().map(|child| child.subtree_len()).sum();
-            let tag = node.tag_name().unwrap_or("-").to_string();
-            let id = node.get_attribute("id").unwrap_or("").to_string();
-            rustkit_dom::note_large_clear(&tag, &id, removed);
-            for child in node.children() {
-                child.remove_from_parent();
+            if rustkit_dom::removal_armed() {
+                let removed: usize = node.borrow_children().iter().map(|child| child.subtree_len()).sum();
+                let tag = node.tag_name().unwrap_or("-");
+                let id = node.get_attribute("id").unwrap_or("");
+                rustkit_dom::note_large_clear(tag, id, removed);
             }
+            node.clear_children();
             let data = string_arg(args, 3).unwrap_or("");
             if !data.is_empty() {
                 node.append_child(document.create_node(NodeType::Text(data.to_string())));
@@ -527,26 +528,20 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
                 || node.owner_document_id() != document.root().id.raw()
                 || (matches!(top.node_type, NodeType::Document) && !Rc::ptr_eq(&top, document.root()));
             let nodes = document
-                .parse_fragment_scripted(
-                    html,
-                    tag_name,
-                    is_in_html_content(&node),
-                    node.holds_svg_content(),
-                    document.scripting() && !inert,
-                )
+                .parse_fragment_in(html, node.fragment_context(), document.scripting() && !inert)
                 .map_err(|_| "SyntaxError")?;
             let templates = &mut host.templates.borrow_mut();
             let target = templates
                 .get(&node.id.raw())
                 .cloned()
                 .unwrap_or(node.clone());
-            let removed: usize = target.children().iter().map(|child| child.subtree_len()).sum();
-            let tag = target.tag_name().unwrap_or("-").to_string();
-            let id = target.get_attribute("id").unwrap_or("").to_string();
-            rustkit_dom::note_large_clear(&tag, &id, removed);
-            for child in target.children() {
-                child.remove_from_parent();
+            if rustkit_dom::removal_armed() {
+                let removed: usize = target.borrow_children().iter().map(|child| child.subtree_len()).sum();
+                let tag = target.tag_name().unwrap_or("-");
+                let id = target.get_attribute("id").unwrap_or("");
+                rustkit_dom::note_large_clear(tag, id, removed);
             }
+            target.clear_children();
             for child in nodes {
                 adopt_template_contents(document, &child, templates);
                 target.append_child(child);
@@ -563,7 +558,7 @@ pub(super) fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDir
 
 /// Does this node, or anything under it, own a sheet (`<style>`, `<link rel=stylesheet>`).
 fn holds_sheet_owner(node: &Rc<Node>) -> bool {
-    node.is_sheet_owner() || node.children().iter().any(holds_sheet_owner)
+    node.is_sheet_owner() || node.borrow_children().iter().any(holds_sheet_owner)
 }
 
 /// The per-node record a `write` op makes (the `MutationLog`), read before
@@ -600,10 +595,16 @@ pub(super) fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationR
         ("setText", NodeType::Text(_) | NodeType::Comment(_)) => Some(record(MutationKind::Text, None, None)),
         // The element's children are replaced.
         // A write that replaces every child says in `old` when it takes a `<style>` or `<link rel=stylesheet>`
-        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page.
+        // away: the old children are gone by flush time, and a sheet leaving body restyles the whole page. It also
+        // says when it took no element away: no `:has()` argument can have read what is gone.
         ("setText" | "setHTML" | "setInnerText", _) => {
-            let held_sheet = node.children().iter().any(holds_sheet_owner);
-            Some(record(MutationKind::ChildList, None, held_sheet.then(|| "sheet".to_string())))
+            let children = node.borrow_children();
+            let held = if children.iter().any(holds_sheet_owner) {
+                Some(crate::REPLACED_SHEET)
+            } else {
+                (!children.iter().any(|c| c.is_element())).then_some(crate::REPLACED_TEXT)
+            };
+            Some(record(MutationKind::ChildList, None, held.map(str::to_string)))
         }
         _ => None,
     }

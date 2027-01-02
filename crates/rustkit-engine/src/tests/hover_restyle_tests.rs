@@ -611,9 +611,7 @@ fn large_page(miss: bool) -> String {
 }
 
 /// Timing, not a check: `--release -- --ignored --nocapture
-/// zz_timing_of_a_hover_on_a_large_page`, once with the default and once
-/// with `RUSTKIT_RESTYLE_REPAINT=0` (every pointer restyle laid out, as
-/// before the short path). Prints the median milliseconds of a pointer move
+/// zz_timing_of_a_hover_on_a_large_page`. Prints the median milliseconds of a pointer move
 /// onto a card and off it, of the same on the page whose hover changes a
 /// height, and of a relayout nobody named.
 #[test]
@@ -1335,4 +1333,66 @@ fn an_unplaced_hover_names_its_shape_in_the_miss() {
     hover(&mut engine, view, at);
     assert_eq!(last_miss(), format!("{ANYWHERE_MISS} (has)"));
     assert_eq!(skipped(&engine, view), 0, "the full path");
+}
+
+/// `inherit` on a property that does not inherit by itself follows the hovered
+/// parent, on the short path too.
+#[test]
+fn a_child_that_inherits_a_hovered_property_follows_it() {
+    for (hover_css, inherit) in [
+        ("background:#eee", "background:inherit"),
+        ("opacity:.5", "opacity:inherit"),
+        ("border-color:red", "border:inherit"),
+        ("box-shadow:0 2px 4px red", "box-shadow:inherit"),
+    ] {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 600 })
+            .expect("view");
+        let html = format!(
+            "<!doctype html><style>body{{margin:0}} #p{{height:60px;border:2px solid gray;background:white}}\
+             #p:hover{{{hover_css}}} b{{display:block;height:20px;{inherit}}}</style><div id=p><b></b></div>"
+        );
+        engine.load_html(view, &html).expect("load_html");
+        for at in [(20.0, 45.0), NOWHERE] {
+            let skipped_before = skipped(&engine, view);
+            hover(&mut engine, view, at);
+            assert_eq!(skipped(&engine, view), skipped_before + 1, "{inherit}: a paint-only hover");
+            let got = painted(&engine, view);
+            let want = painted_by_a_full_relayout(&mut engine, view);
+            assert_same(&got, &want, inherit);
+        }
+    }
+}
+
+#[test]
+fn direct_child_has_hover_only_restyles_the_parent() {
+    let (mut engine, view) = feed_page(20,
+        "body:has(> .btn:hover){background:red} .actions:has(> .btn:hover){background:#fee}");
+    let button = "document.getElementById('p3').querySelector('.btn')";
+    let actions = "document.getElementById('p3').querySelector('.actions')";
+    let at = centre(&mut engine, view, button);
+    clear_miss();
+    hover(&mut engine, view, at);
+    assert_eq!(last_miss(), "");
+    assert_eq!(skipped(&engine, view), 1);
+    assert_eq!(computed(&mut engine, view, actions, "background-color"), "rgb(255, 238, 238)");
+    assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), "over child");
+
+    hover(&mut engine, view, BESIDE);
+    assert_eq!(skipped(&engine, view), 2);
+    assert_eq!(computed(&mut engine, view, actions, "background-color"), "rgba(0, 0, 0, 0)");
+    assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), "off child");
+}
+
+#[test]
+fn direct_child_has_hover_keeps_deeper_and_mixed_arguments() {
+    for selector in [".post:has(> .actions .btn:hover)", ".post:has(> .title:hover, .btn:hover)"] {
+        let (mut engine, view) = feed_page(6, &format!("{selector}{{background:#fee}}"));
+        let at = centre(&mut engine, view, "document.getElementById('p3').querySelector('.btn')");
+        hover(&mut engine, view, at);
+        assert_eq!(computed(&mut engine, view, "document.getElementById('p3')", "background-color"),
+            "rgb(255, 238, 238)", "{selector}");
+        assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), selector);
+    }
 }

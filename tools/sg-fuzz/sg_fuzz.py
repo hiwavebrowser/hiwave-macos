@@ -23,6 +23,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 NODE_SHELL = REPO / "tools" / "sg" / "node_shell.js"
 REPRO_MAX = 10 * 1024
+CORPUS_CAP_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB cap on saved fuzz corpus inputs
+
+
+def check_corpus_cap(out_path: Path, new_bytes: int, cap_bytes: int = CORPUS_CAP_BYTES) -> str | None:
+    """Return a refusal reason when adding `new_bytes` to corpus files under `out_path.parent` would exceed `cap_bytes`."""
+    directory = out_path.parent
+    used = 0
+    if directory.is_dir():
+        for entry in directory.rglob("*.json"):
+            if entry.is_file() and not entry.is_symlink():
+                try:
+                    used += entry.stat().st_size
+                except OSError:
+                    continue
+    if used + new_bytes > cap_bytes:
+        return f"refusing to write corpus: {used + new_bytes} bytes exceeds {cap_bytes} byte cap in {directory}"
+    return None
 
 
 def shell_program(src: str) -> str:
@@ -503,6 +520,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_shell(src, timeout, args.node)
 
     kept, dropped = evaluate(programs, run, args.timeout)
+    payload_bytes = len(json.dumps({"cases": [{"name": f"fuzz-{i:03d}", "js": js} for i, js in enumerate(kept)]}, indent=2).encode("utf-8"))
+    refusal = check_corpus_cap(args.out, payload_bytes)
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
+        return 2
     write_corpus(args.out, kept)
     summary = {"seed": args.seed, "count": args.count, "kept": len(kept)}
     if args.stats:

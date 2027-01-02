@@ -345,7 +345,11 @@ fn viewport_unit_and_calc_offsets_position_an_abspos_box() {
         let mut badge = LayoutBox::new(BoxType::Block, badge_style);
         badge.position = Position::Absolute;
 
-        let mut root = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        // The boxes' containing block: a static root would leave them to the initial one, at the
+        // page's origin and not at this root's, which the containing block's height stacks lower.
+        let mut root_style = ComputedStyle::new();
+        root_style.position = rustkit_css::Position::Relative;
+        let mut root = LayoutBox::new(BoxType::Block, root_style);
         root.children.push(link);
         root.children.push(badge);
         root.set_viewport(1280.0, 800.0);

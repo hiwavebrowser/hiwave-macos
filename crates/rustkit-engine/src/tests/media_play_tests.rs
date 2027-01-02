@@ -27,6 +27,7 @@
 
 use super::*;
 use crate::media_fetch_tests::{needs_decoder, serve_media};
+use rustkit_bindings::MediaCall;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, Snapshot};
 use std::sync::Mutex;
 
@@ -239,12 +240,24 @@ impl Page {
     /// [`Page::open`] for a test that ends before any media is decoded: every build runs it.
     fn open_without_decoder(host: bool) -> Page {
         let html = format!("<!doctype html><body><script>{RECORDER}</script></body>");
-        let server = serve_media(vec![
-            ("/", "text/html", html.into_bytes()),
-            ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
-        ]);
+        Self::open_with(host, EngineConfig::default(), vec![("/", "text/html", html.into_bytes())])
+    }
+
+    /// The recorder in a same-origin iframe (`f`) of a blank page, with frames on.
+    fn open_framed(host: bool) -> Page {
+        needs_decoder();
+        let frame = format!("<!doctype html><body><script>{RECORDER}</script></body>");
+        let top = "<!doctype html><body><iframe id=f src=/frame.html></iframe></body>";
+        let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+        let routes = vec![("/", "text/html", top.as_bytes().to_vec()), ("/frame.html", "text/html", frame.into_bytes())];
+        Self::open_with(host, config, routes)
+    }
+
+    fn open_with(host: bool, config: EngineConfig, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>) -> Page {
+        routes.push(("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()));
+        let server = serve_media(routes);
         let host = host.then(|| Arc::new(PlayHost::default()));
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let mut engine = Engine::new(config).expect("engine");
         engine.set_media_backend(host.clone().map(|h| h as Arc<dyn MediaBackend>));
         let view = engine
             .create_headless_view(Bounds {
@@ -671,6 +684,40 @@ fn current_time_moves_between_events() {
     );
 }
 
+/// An element that plays on tells its position and no state. Where an event of the turn carries an older one,
+/// or the page has none to put it in, it tells the whole state.
+#[test]
+fn a_position_that_moved_is_told_without_the_state() {
+    use crate::media::Quiet;
+    let mut page = playing();
+    page.at(0.32);
+    let host = page.host.clone().unwrap();
+    let media = &mut page.engine.views.get_mut(&page.view).unwrap().media;
+    let told = |media: &mut crate::media::MediaElements, times: &[f64]| {
+        for t in times {
+            host.at(*t);
+            media.tick_host();
+        }
+        let mut quiet = media.take_quiet_updates();
+        let events = media.take_events();
+        assert_eq!(quiet.len(), 1, "one element plays");
+        (quiet.remove(0), events.last().map(|e| e.state.clone()))
+    };
+    let position = |state: &str| serde_json::from_str::<serde_json::Value>(state).unwrap()["t"].as_f64().unwrap();
+    for t in [0.34, 0.36] {
+        let ((node, change), _) = told(media, &[t]);
+        assert!(matches!(change, Quiet::Position(at) if at == t), "{t}");
+        media.untold(node);
+        let (_, change) = media.take_quiet_updates().remove(0);
+        assert!(matches!(change, Quiet::State(state) if position(&state) == t), "untold at {t}");
+    }
+    let ((_, change), event) = told(media, &[0.7, 0.72]);
+    assert_eq!(event.as_deref().map(position), Some(0.7), "a timeupdate");
+    assert!(matches!(change, Quiet::State(state) if position(&state) == 0.72), "after the event");
+    let ((_, change), _) = told(media, &[0.74]);
+    assert!(matches!(change, Quiet::Position(at) if at == 0.74), "after the state");
+}
+
 /// With no player host (the headless `EngineBuilder` default), play() rejects as before
 /// step 4 and nothing fires.
 #[test]
@@ -800,6 +847,128 @@ fn removal_aborts_a_pending_play() {
         page.read("v.paused"),
         chrome("pending_play_removed", "paused").to_string()
     );
+}
+
+/// A playing element that leaves in the task that gave it something to load and called play(): that load's
+/// events, then the pause steps, and its player is never told to play. RustKit loads no further then.
+#[test]
+fn a_load_a_play_and_a_removal_in_one_task_leave_it_paused() {
+    for (case, script) in [
+        ("playing_new_src_play_removed", "log.mark('src=again'); v.src = '/color-steps.mp4?2';"),
+        ("playing_load_play_removed", "log.mark('load()'); v.load();"),
+    ] {
+        let mut page = playing();
+        let before = page.host().commands().len();
+        page.run(&format!("{script} log.play(); v.remove();"));
+        page.settle();
+        let upto_pause = |events: Vec<String>| {
+            let all = kinds(&events);
+            let mark = all.iter().rposition(|e| e.starts_with('<') && e != "<play()>").expect("a mark");
+            let end = all.iter().rposition(|e| e == "pause").expect("a pause");
+            all[mark..=end].to_vec()
+        };
+        assert_eq!(upto_pause(page.events()), upto_pause(chrome_events(case)), "{case}");
+        assert_eq!(kinds(&page.events()).last().map(String::as_str), Some("pause"), "{case}");
+        assert_eq!(page.promises(), chrome_promises(case), "{case}");
+        assert_eq!(page.read("[v.paused, v.currentTime]"), "true,0", "{case}");
+        assert_eq!(page.host().commands()[before..], ["destroy"], "{case}");
+    }
+}
+
+/// The new source is taken back in that task: the source is loaded again, and the play() does not reach the player.
+#[test]
+fn a_source_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    let before = page.host().commands().len();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.volume = 0.5; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
+    let commands = page.host().commands()[before..].to_vec();
+    assert_eq!(commands, ["destroy"]);
+    // Put back, it is loaded and stays paused.
+    page.run("document.body.appendChild(v)");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.volume]"), "true,0.5");
+}
+
+/// The same with a seek after the play(): the seek reads as made, and the element still says it is paused.
+#[test]
+fn a_seek_before_the_source_is_taken_back_and_a_removal_leave_it_paused() {
+    let mut page = playing();
+    page.run("var was = v.src; v.src = '/color-steps.mp4?2'; log.play(); v.currentTime = 1; v.src = was; v.remove();");
+    page.settle();
+    assert_eq!(page.read("[v.paused, v.seeking, v.ended]"), "true,false,false");
+    assert_eq!(page.promises(), ["resolved", "AbortError"]);
+}
+
+/// The same with an element whose node was freed: its calls go with it and make no new record of it.
+#[test]
+fn calls_that_wait_for_a_load_go_with_a_freed_element() {
+    let mut page = playing();
+    let view = page.engine.views.get_mut(&page.view).unwrap();
+    let node = view.document.as_ref().unwrap().get_elements_by_tag_name("video")[0].id.raw();
+    let host = page.host.as_ref().unwrap();
+    let before = host.commands().len();
+    let media = &mut view.media;
+    media.apply_calls(vec![(node, MediaCall::Load { again: true, unheard: None }), (node, MediaCall::Play(true))], true);
+    assert!(media.awaits_load());
+    let gone = Document::new();
+    media.sync(&gone, &[node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
+    assert!(!media.awaits_load(), "its calls are left");
+    media.apply_left_calls();
+    assert!(!media.knows(node), "it has a new record");
+    assert!(!media.audible());
+    let commands = &host.commands()[before..];
+    assert!(!commands.iter().any(|c| c == "play") && commands.ends_with(&["destroy".into()]), "{commands:?}");
+}
+
+/// Two loads of an element that never had a source: nothing of them waits, and the play() after them has run.
+#[test]
+fn loads_with_no_source_do_not_wait() {
+    let mut page = Page::open(true);
+    page.run("document.body.appendChild(document.createElement('video'));");
+    page.settle();
+    let view = page.engine.views.get_mut(&page.view).unwrap();
+    let document = view.document.clone().unwrap();
+    let node = document.get_elements_by_tag_name("video")[0].id.raw();
+    let mut media = crate::media::MediaElements::default();
+    let load = |again| (node, MediaCall::Load { again, unheard: None });
+    media.apply_calls(vec![load(false), load(true), (node, MediaCall::Play(true))], true);
+    assert!(media.awaits_load());
+    media.sync(&document, &[node, node], &|_| None, &crate::media::can_play_type, &|_, _| crate::media::MseAttach::NotMse);
+    assert!(!media.awaits_load());
+    let kinds: Vec<&str> = media.take_events().iter().map(|e| e.kind).collect();
+    let at = |kind| kinds.iter().position(|k| *k == kind);
+    assert!(at("emptied").is_some() && at("emptied") < at("play"), "{kinds:?}");
+}
+
+/// Script's calls stay counted while many other videos come and go: another source after that is played.
+#[test]
+fn a_removed_video_is_played_again_after_many_others() {
+    let mut page = playing();
+    page.run("v.remove(); var others = []; for (var i = 0; i < 300; i++) { others.push(document.createElement('video')); document.body.appendChild(others[i]); }");
+    page.settle();
+    page.run("others.forEach(function (o) { o.remove(); });");
+    page.settle();
+    page.run("v.src = '/color-steps.mp4#2'; document.body.appendChild(v); log.play();");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+    assert_eq!(page.promises(), ["resolved", "resolved"]);
+}
+
+/// A page whose video plays, at 0.3 s.
+fn playing() -> Page {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page
 }
 
 /// (3) A playing element taken out pauses (`timeupdate`, `pause`) and keeps its
@@ -1089,4 +1258,84 @@ fn a_never_inserted_element_plays() {
         chrome("detached_play", "paused").to_string()
     );
     assert!(page.host().commands().iter().any(|c| c == "play"));
+}
+
+/// VIEW-PER-TAB VT2: a hidden page playing sound keeps its timers at full rate, as Chrome 148's
+/// does (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`, "audible": a 10 ms interval ran
+/// 100 times a second while hidden; silent, about once; no rAF either way). Paused, the page is
+/// throttled again.
+#[test]
+fn a_hidden_page_playing_sound_keeps_its_timers() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.engine.views[&page.view]
+        .bindings
+        .as_ref()
+        .unwrap()
+        .notify_user_activation();
+    page.run(
+        "log.play(); window.ticks = 0; setInterval(function () { ticks++; }, 10);\
+         window.frames = 0; (function f() { frames++; requestAnimationFrame(f); })();",
+    );
+    page.settle();
+    page.at(0.3);
+    assert_eq!(page.read("v.paused"), "false");
+    page.engine.set_page_hidden(page.view, true);
+    let ticks_over_2s = |page: &mut Page| {
+        let before: u64 = page.read("ticks").parse().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            page.pump();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        page.read("ticks").parse::<u64>().unwrap() - before
+    };
+    let frames: u64 = page.read("frames").parse().unwrap();
+    let audible = ticks_over_2s(&mut page);
+    // The count follows how many turns the machine runs in 2 s (about 50 on a hosted runner);
+    // throttled, it is at most 3 (the 1 s wakes), as the paused half pins.
+    assert!(audible >= 20, "hidden and playing sound, a 10 ms interval ran only {audible} times in 2 s");
+    // Only the timers: animation frames stay held (R2 on #2128).
+    assert_eq!(page.read("frames").parse::<u64>().unwrap(), frames, "an animation frame ran while hidden");
+    page.run("v.pause()");
+    page.settle();
+    let silent = ticks_over_2s(&mut page);
+    assert!(silent <= 5, "hidden and paused, a 10 ms interval ran {silent} times in 2 s");
+}
+
+/// VT2 (R2 on #2128): a tab whose sound comes from an iframe is audible too: hidden, its page's
+/// timers keep the full rate (Chrome counts a tab's sound, not one document's).
+#[test]
+fn a_hidden_page_whose_iframe_plays_sound_keeps_its_timers() {
+    let mut page = Page::open_framed(true);
+    page.until("!!(document.getElementById('f').contentWindow && document.getElementById('f').contentWindow.rec)");
+    let frame = page.engine.views[&page.view].frames.values().next().expect("a frame view").view;
+    for view in [page.view, frame] {
+        page.engine.views[&view].bindings.as_ref().unwrap().notify_user_activation();
+    }
+    page.run(
+        "var w = document.getElementById('f').contentWindow; w.v = w.video({preload:'auto'});\
+         w.log = w.rec(w.v); w.v.src = '/color-steps.mp4'; w.document.body.appendChild(w.v);",
+    );
+    page.until("document.getElementById('f').contentWindow.v.readyState === 4");
+    page.settle();
+    page.run(
+        "document.getElementById('f').contentWindow.log.play();\
+         window.ticks = 0; setInterval(function () { ticks++; }, 10);",
+    );
+    page.settle();
+    page.at(0.3);
+    assert_eq!(page.read("document.getElementById('f').contentWindow.v.paused"), "false");
+    page.engine.set_page_hidden(page.view, true);
+    let before: u64 = page.read("ticks").parse().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        page.pump();
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    let ran = page.read("ticks").parse::<u64>().unwrap() - before;
+    // As above: the count follows the turn rate; throttled, it is at most 3.
+    assert!(ran >= 20, "hidden, its iframe playing sound, a 10 ms interval ran only {ran} times in 2 s");
 }

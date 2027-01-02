@@ -129,12 +129,17 @@ pub(crate) fn set_mode_for_test(mode: Option<Mode>) {
     TEST_MODE.with(|m| m.set(mode));
 }
 
-/// Whether forced layouts keep their tree at all: reuse on or checked, and
-/// no other path that keeps trees of its own.
+/// Whether forced layouts keep their laid-out tree for end-of-task reuse.
+/// Safe alongside `RetainedStyles::Boxes` (the forced build already saved its
+/// unlaid tree, and `ForcedTree::reuse_outcome` checks every build input).
+pub(crate) fn keeps_end_of_task_tree() -> bool {
+    mode() != Mode::Off && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
+}
+
+/// Whether forced layouts keep their tree for forced-splice seeding/root restyle
+/// (used when `RUSTKIT_RETAINED_STYLES=off`; `Boxes` runs its own `spliced_build`).
 pub(crate) fn keeps_trees() -> bool {
-    mode() != Mode::Off
-        && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
-        && crate::retained_styles_off()
+    keeps_end_of_task_tree() && crate::retained_styles_off()
 }
 
 /// Whether a relayout that may reuse builds in full beside it and compares.
@@ -175,7 +180,7 @@ pub(crate) fn differences() -> u32 {
 pub(crate) struct Stamp {
     document: Same<Document>,
     dom: u64,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
     url: Option<url::Url>,
     viewport: Option<(u32, u32)>,
     dpr: u32,
@@ -208,7 +213,7 @@ impl Stamp {
         lay: &ViewLayout,
         document: &Rc<Document>,
         building: &BuildView,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> Stamp {
         let anims = lay.animations.borrow();
         Stamp {
@@ -222,7 +227,7 @@ impl Stamp {
             sheets: SameList(building.external_sheets.clone()),
             sheet_owners: SameList(building.external_sheet_owners.clone()),
             fonts: rustkit_layout::webfonts::generation(),
-            images: lctx.image_generation(),
+            images: lctx.image_generation(lay),
             hover: lay.hover_chain.borrow().clone(),
             active: lay.active_chain.borrow().clone(),
             focused: lay.focused_node.get().map(|n| n.raw()),
@@ -369,14 +374,17 @@ impl<T> std::fmt::Debug for SameList<T> {
 /// Control state a build reads: `:checked`, values (`:placeholder-shown`,
 /// the text drawn) and selections.
 fn controls_fingerprint(lay: &ViewLayout) -> u64 {
+    let checked_ref = lay.checked_states.borrow();
+    let edit_ref = lay.edit_states.borrow();
+    if checked_ref.is_empty() && edit_ref.is_empty() {
+        return 0;
+    }
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut checked: Vec<(usize, bool)> = lay.checked_states.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+    let mut h = rustkit_layout::hashers::fingerprint_hasher();
+    let mut checked: Vec<(usize, bool)> = checked_ref.iter().map(|(k, v)| (*k, *v)).collect();
     checked.sort_unstable();
     checked.hash(&mut h);
-    let mut values: Vec<(usize, String, usize, usize)> = lay
-        .edit_states
-        .borrow()
+    let mut values: Vec<(usize, String, usize, usize)> = edit_ref
         .iter()
         .map(|(k, v)| {
             let selection = v.selection();
@@ -397,7 +405,7 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
     if anims.has_css_animations() {
         return Some("miss:css_animations");
     }
-    if !anims.svg_lane_empty() {
+    if anims.has_svg_transitions() {
         return Some("miss:svg_transitions");
     }
     if !anims.captured.is_empty() {
@@ -428,7 +436,7 @@ impl ForcedTree {
         lay: &ViewLayout,
         document: &Rc<Document>,
         building: &BuildView,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> &'static str {
         animations_refuse(lay).unwrap_or_else(|| {
             let now = Stamp::take(lctx, lay, document, building, bounds);

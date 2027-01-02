@@ -132,6 +132,34 @@ pub(crate) fn html_legacy_color(value: &str) -> String {
     }
 }
 
+/// The presentational hints of an `<iframe>` (`width`, `height`, and `frameborder` when it reads as 0, as
+/// any non-number does in Chrome) and of a frame's `<body>`, which the engine gives the iframe's
+/// `marginwidth` and `marginheight`.
+pub(crate) fn frame_presentational_hints(tag: &str, attributes: &rustkit_dom::AttrMap) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    match tag {
+        "iframe" => {
+            for name in ["width", "height"] {
+                if let Some(v) = attributes.get(name).and_then(|v| html_dimension(v, false)) {
+                    out.push((name, v));
+                }
+            }
+            if attributes.get("frameborder").is_some_and(|v| parse_html_non_negative_integer(v).unwrap_or(0) == 0) {
+                out.push(("border-width", "0px".to_string()));
+            }
+        }
+        "body" => {
+            for (name, sides) in [("marginwidth", ["margin-left", "margin-right"]), ("marginheight", ["margin-top", "margin-bottom"])] {
+                if let Some(n) = attributes.get(name).and_then(|v| parse_html_non_negative_integer(v)) {
+                    out.extend(sides.map(|side| (side, format!("{n}px"))));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The presentational hints (HTML §15.3.8, "Tables") of a table element, as
 /// CSS declarations. Only the attributes real tables use are mapped:
 /// `width`, `height`, `border`, `cellpadding`, `cellspacing`, `align` on
@@ -240,8 +268,8 @@ pub(crate) fn table_span_of(tag: &str, attributes: &rustkit_dom::AttrMap) -> Opt
 pub(crate) enum StyleShared {
     /// No sharing in this build, or the parent's style has no share id.
     Untracked,
-    /// An earlier element's style, to use as is.
-    Hit(Box<ComputedStyle>),
+    /// An earlier element's style, shared as an `Arc` without deep-cloning.
+    Hit(rustkit_layout::LayoutStyle),
     /// Nothing stored under this key yet: compute, then store.
     Miss(StyleShareKey),
     /// Verify mode: compute anyway and compare with the style under this key.
@@ -288,7 +316,7 @@ pub(crate) struct StyleShare {
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
     /// (C2X-STYLE-SHARE: 8% of elements-load-2x's style build, in `reserve_rehash`).
-    pub(crate) styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, Box<ComputedStyle>)>,
+    pub(crate) styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, rustkit_layout::LayoutStyle)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
@@ -304,7 +332,7 @@ pub(crate) struct StyleShare {
     pub(crate) untracked: usize,
     pub(crate) mismatches: usize,
     pub(crate) parent_mismatches: usize,
-    /// Match sharing; `None` under `RUSTKIT_STYLE_SHARE=style`.
+    /// Match sharing; `None` in `StyleShareMode::StyleOnly`.
     pub(crate) matches: Option<MatchShare>,
 }
 
@@ -369,12 +397,12 @@ pub(crate) struct MatchShare {
     pub(crate) window: ShareWindow,
     /// `RuleIndex::source` of the index the entries' rule numbers belong to.
     pub(crate) source: Option<(usize, usize, usize)>,
-    pub(crate) entries: HashMap<MatchShareKey, Rc<MatchShareEntry>>,
+    pub(crate) entries: rustkit_layout::hashers::SeededMap<MatchShareKey, Rc<MatchShareEntry>>,
     /// Chain ids by content: the rest of the chain's id, then the nearest
     /// ancestor's tag, classes and id (the id only when a selector names
     /// it) and the attributes an ancestor compound reads. The empty chain
     /// is 0.
-    pub(crate) chain_ids: HashMap<(u64, String, Vec<String>, Option<String>, Vec<(String, MatchKeyValue)>), u64>,
+    pub(crate) chain_ids: rustkit_layout::hashers::SeededMap<(u64, String, Vec<String>, Option<String>, Vec<(String, MatchKeyValue)>), u64>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address and length of the ancestor slice their children
     /// are matched against, and its chain id.
@@ -483,6 +511,8 @@ pub(crate) struct HasPointer {
     pub(crate) subject: AncestorCompound,
     /// The argument's compounds that carry the pseudo-class, marks left out.
     pub(crate) inner: Vec<AncestorCompound>,
+    /// Every relevant member tests the state directly on a single child.
+    pub(crate) child_only: bool,
     /// How many later siblings of a subject the rule can style.
     pub(crate) reach: usize,
 }
@@ -649,7 +679,7 @@ impl PointerReads {
             found += self.note_compound(inner, Some(&merged), mark, reach);
         }
         for alts in &compound.any_of {
-            for inner in &alts.compounds {
+            for inner in alts.compounds.iter().chain(&alts.placed) {
                 found += self.note_compound(inner, Some(&merged), mark, reach);
             }
             // A complex member is matched with the element as its subject:
@@ -669,6 +699,7 @@ impl PointerReads {
     pub(crate) fn note_has(&mut self, arg: &str, subject: &AncestorCompound, mark: &str, reach: usize) -> usize {
         let name = pointer_mark_name(mark);
         let mut inner = PointerReads::default();
+        let mut child_only = true;
         let mut found = 0;
         for member in SelectorMatcher::split_top_level_commas(arg) {
             let member = member.trim();
@@ -681,6 +712,11 @@ impl PointerReads {
                 continue;
             }
             let prepared = SelectorMatcher.prepared_selector(relative);
+            // A combinator or a state nested in a functional pseudo can
+            // read the state on another node. Keep the ancestor walk then.
+            child_only &= member.starts_with('>') && matches!(&*prepared,
+                PreparedSelector::Complex { compounds, .. } if compounds.len() == 1
+                    && compounds[0].classes.iter().filter(|c| *c == mark).count() == named);
             let filed = inner.note_prepared(&prepared, mark, 0);
             if filed == named && inner.has.is_empty() {
                 found += filed;
@@ -689,6 +725,7 @@ impl PointerReads {
         if found > 0 {
             self.has.push(HasPointer {
                 subject: Self::merged(None, subject),
+                child_only,
                 inner: inner.compounds.into_iter().map(|c| c.compound).collect(),
                 reach,
             });
@@ -794,7 +831,7 @@ impl SelectorReads {
                         // alike in every key can differ in it.
                         " " | ">" => {
                             self.note_ancestor(compound);
-                            positional |= compound.relational || compound.has_structural();
+                            positional |= compound.relational || compound.placed;
                         }
                         _ => positional = true,
                     }
@@ -816,7 +853,8 @@ impl SelectorReads {
             }
             self.ancestor_attributes.insert(name);
         }
-        for inner in compound.any_of.iter().flat_map(|alts| &alts.compounds).chain(&compound.none_of) {
+        let members = compound.any_of.iter().flat_map(|alts| alts.compounds.iter().chain(&alts.placed));
+        for inner in members.chain(&compound.none_of).chain(&compound.not_placed) {
             self.note_ancestor(inner);
         }
         // A complex `:is()` member is matched against the ancestor's chain
@@ -1141,7 +1179,7 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
-    /// Overrides `RUSTKIT_STYLE_SHARE` for the builds of one test.
+    /// Overrides style sharing for the builds of one test.
     pub(crate) static STYLE_SHARE_TEST_MODE: Cell<Option<StyleShareMode>> = const { Cell::new(None) };
     /// The last build's (hits, misses, mismatches, parent mismatches).
     pub(crate) static STYLE_SHARE_LAST: Cell<(usize, usize, usize, usize)> = const { Cell::new((0, 0, 0, 0)) };
@@ -1182,8 +1220,8 @@ impl StyleShareScope {
                 verify: mode == StyleShareMode::Verify,
                 window: ShareWindow::default(),
                 source: None,
-                entries: HashMap::new(),
-                chain_ids: HashMap::new(),
+                entries: Default::default(),
+                chain_ids: Default::default(),
                 chains: Vec::new(),
                 next_chain: 0,
                 hits: 0,
@@ -1348,7 +1386,7 @@ pub(crate) fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> S
 }
 
 /// The cascade finished for an element `style_share_lookup` did not answer.
-pub(crate) fn style_share_store(found: StyleShared, style: &ComputedStyle) {
+pub(crate) fn style_share_store(found: StyleShared, style: &rustkit_layout::LayoutStyle) {
     STYLE_SHARE.with(|s| {
         let mut slot = s.borrow_mut();
         let Some(share) = slot.as_mut() else {
@@ -1358,7 +1396,7 @@ pub(crate) fn style_share_store(found: StyleShared, style: &ComputedStyle) {
             StyleShared::Miss(key) => {
                 let id = share.fresh_id();
                 share.last_id = Some(id);
-                share.styles.insert(key, (id, Box::new(style.clone())));
+                share.styles.insert(key, (id, style.clone()));
             }
             StyleShared::Check(key) => {
                 let differs = share

@@ -117,6 +117,84 @@ Element.prototype.getBoundingClientRect=function(){reads++;return r0.apply(this,
 var c0=window.getComputedStyle;window.getComputedStyle=function(){reads++;return c0.apply(this,arguments)};1",
         )
         .unwrap();
+    rustkit_js::set_host_call_timing(true);
+    let before = observed();
     pump(&mut engine, view, 320, 16);
+    assert_eq!(observed() - before, 0, "nothing moved: no target is read");
+    rustkit_js::set_host_call_timing(false);
     assert_eq!(read(&mut engine, view, "reads"), "0", "nothing moved: no target is read");
+}
+
+/// The observers' reads of a target so far (`__rk.observedBox`), one host call each.
+fn observed() -> u64 {
+    rustkit_js::host_call_rows().iter().filter(|r| r.op == "observed").map(|r| r.calls).sum()
+}
+
+/// The host calls of a scroll on a page that observes 200 elements in a hidden part, each `depth`
+/// elements below its top: all of them, and the observer's reads.
+fn calls_of_a_scroll(depth: usize) -> (u64, u64) {
+    let page = format!(
+        "<!doctype html><style>{BASE}</style><div id=t></div><div id=h style='display:none'></div>{OBSERVE}<script>\
+var io=new IntersectionObserver(function(){{}});for(var i=0;i<200;i++){{var p=document.getElementById('h');\
+for(var d=0;d<{depth};d++)p=p.appendChild(document.createElement('div'));io.observe(p)}}</script>"
+    );
+    let (mut engine, view, _server) = load(&page);
+    pump(&mut engine, view, 200, 16);
+    rustkit_js::set_host_call_timing(true);
+    let (before, reads) = (rustkit_js::host_call_totals(), observed());
+    engine.execute_script(view, "scrollTo(0,500);1").unwrap();
+    pump(&mut engine, view, 100, 16);
+    let calls = (rustkit_js::host_call_totals().since(&before).calls, observed() - reads);
+    rustkit_js::set_host_call_timing(false);
+    assert_eq!(read(&mut engine, view, "log.join()"), "true:1,false:0", "the scroll was reported");
+    calls
+}
+
+/// OBSERVER-ONE-CALL: a page with many hidden targets (a page kept in the document under another) pays
+/// for each of them at every layout and scroll.
+#[test]
+fn a_target_costs_a_tick_one_host_call_however_deep_it_is_hidden() {
+    let (shallow, reads) = calls_of_a_scroll(1);
+    assert_eq!(reads, 201, "one read of each target");
+    let (deep, deep_reads) = calls_of_a_scroll(40);
+    assert_eq!(deep_reads, 201);
+    assert!(deep <= shallow + 10, "{deep} host calls for targets 40 deep, {shallow} for targets 1 deep");
+    assert!(shallow <= 201 + 100, "{shallow} host calls for 201 targets");
+}
+
+/// Of a page with 50 targets, script observes one more: the timer's tick and the engine's after it
+/// read that one, not the 51 twice.
+#[test]
+fn one_more_target_is_one_read() {
+    let page = format!(
+        "<!doctype html><style>{BASE}</style><div id=t></div>{OBSERVE}<script>window.seen=0;\
+var io=new IntersectionObserver(function(es){{seen+=es.length}});for(var i=0;i<50;i++)\
+io.observe(document.body.appendChild(document.createElement('i')));\
+var last=document.body.appendChild(document.createElement('b'));</script>"
+    );
+    let (mut engine, view, _server) = load(&page);
+    pump(&mut engine, view, 200, 16);
+    assert_eq!(read(&mut engine, view, "seen"), "50");
+    rustkit_js::set_host_call_timing(true);
+    let before = observed();
+    engine.execute_script(view, "io.observe(last);1").unwrap();
+    pump(&mut engine, view, 100, 16);
+    let reads = observed() - before;
+    rustkit_js::set_host_call_timing(false);
+    assert_eq!(read(&mut engine, view, "seen"), "51", "the new target is reported");
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn a_resize_target_observed_on_a_still_page_is_reported() {
+    let page = format!(
+        "<!doctype html><style>{BASE}</style><div id=t></div>{OBSERVE}<script>window.ro=[];\
+var r=new ResizeObserver(function(es){{es.forEach(function(e){{ro.push(e.target.id+e.contentRect.width)}})}});\
+r.observe(document.getElementById('t'));</script><p id=p style='width:70px'></p>"
+    );
+    let (mut engine, view, _server) = load(&page);
+    pump(&mut engine, view, 200, 16);
+    engine.execute_script(view, "r.observe(document.getElementById('p'));1").unwrap();
+    pump(&mut engine, view, 100, 16);
+    assert_eq!(read(&mut engine, view, "ro.join()"), "t100,p70");
 }

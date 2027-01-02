@@ -11,7 +11,8 @@ pub struct Rect {
 
 /// Trait for content webview operations
 pub trait ContentWebViewOps {
-    fn load_url(&self, url: &str) -> Result<(), String>;
+    /// `by`: who started the load.
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String>;
     fn load_html(&self, html: &str) -> Result<(), String>;
     /// One of the app's own pages that reads app data (the report page).
     /// A RustKit view gives it the internal page's `window.ipc`; any other
@@ -34,13 +35,22 @@ pub trait ContentWebViewOps {
     fn set_storage_tab(&self, _tab: u64) -> bool {
         false
     }
+    /// WINDOW-CLOSE: what this tab's page may do with `window.close()`
+    /// ([`super::webview_rustkit::RustKitView::set_close_rights`]). A view that is not RustKit: nothing.
+    fn set_close_rights(&self, _opened_by_page: bool) {}
+    /// Unload the current page to a clean blank surface (closing the last open tab).
+    fn unload_to_blank(&self) {}
+
+    /// Who asked for `url`, right before it is loaded here ([`rustkit_engine::AskedBy`]).
+    #[cfg(target_os = "macos")]
+    fn load_asked_by(&self, _url: &str, _by: rustkit_engine::AskedBy) {}
 }
 
 // Implement for RustKitView
 #[cfg(target_os = "macos")]
 impl ContentWebViewOps for super::webview_rustkit::RustKitView {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        self.wry_load_url(url)
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
+        self.wry_load_url_by(url, by)
     }
 
     fn load_html(&self, html: &str) -> Result<(), String> {
@@ -69,14 +79,26 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
+
+    fn set_close_rights(&self, opened_by_page: bool) {
+        super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
+    }
+
+    fn unload_to_blank(&self) {
+        super::webview_rustkit::RustKitView::unload_to_blank(self);
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
     }
 }
 
 // Implement for Arc<RustKitView>
 #[cfg(target_os = "macos")]
 impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        self.wry_load_url(url)
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
+        self.wry_load_url_by(url, by)
     }
 
     fn load_html(&self, html: &str) -> Result<(), String> {
@@ -106,13 +128,25 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
+
+    fn set_close_rights(&self, opened_by_page: bool) {
+        super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
+    }
+
+    fn unload_to_blank(&self) {
+        super::webview_rustkit::RustKitView::unload_to_blank(self);
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
+    }
 }
 
 // Implement for Arc<ContentWebView>
 #[cfg(target_os = "macos")]
 impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
-    fn load_url(&self, url: &str) -> Result<(), String> {
-        (**self).load_url(url)
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
+        (**self).load_url(url, by)
     }
 
     fn load_html(&self, html: &str) -> Result<(), String> {
@@ -141,5 +175,17 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         (**self).set_storage_tab(tab)
+    }
+
+    fn set_close_rights(&self, opened_by_page: bool) {
+        (**self).set_close_rights(opened_by_page)
+    }
+
+    fn unload_to_blank(&self) {
+        (**self).unload_to_blank();
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        (**self).load_asked_by(url, by)
     }
 }

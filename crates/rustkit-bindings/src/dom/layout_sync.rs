@@ -8,6 +8,20 @@ use rustkit_js::JsValue;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// Why an element has no published style, though a build can give it one.
+enum Unstyled {
+    /// It is in the hidden part of the page whose topmost element (raw NodeId) is `root`.
+    Hidden { root: usize },
+    /// It is content of the inline `<svg>` element `svg` (raw NodeId).
+    SvgContent { svg: usize },
+}
+
+/// Metadata elements, which are not styled in a hidden part of the page, nor is anything in them.
+fn never_styled_hidden(node: &Node) -> bool {
+    const TAGS: [&str; 8] = ["script", "style", "meta", "link", "title", "base", "template", "noscript"];
+    node.tag_name().is_some_and(|t| TAGS.iter().any(|tag| t.eq_ignore_ascii_case(tag)))
+}
+
 impl DomHost {
     /// Build the geometry and computed styles from the pending source, if
     /// the layout changed since script last read them.
@@ -33,6 +47,76 @@ impl DomHost {
         let lines = (self.computed_lines.as_ref()?)(node)?;
         self.computed.borrow_mut().insert(node, lines.clone());
         Some(lines)
+    }
+
+    /// OBSERVER-ONE-CALL: what an IntersectionObserver reads of a target, in one host call: `x y width
+    /// height` as `getBoundingClientRect` has them before the window's scroll comes off, then that
+    /// scroll. Empty where the target has no box: it is out of the document, or not rendered.
+    pub(super) fn observed_box(&self, node: &Rc<Node>) -> String {
+        if !self.in_bound_document(node) {
+            return String::new();
+        }
+        let Some(g) = self.geometry.get(&node.id.raw()) else {
+            return if self.boxed_unpublished(node) { "0 0 0 0 0 0".into() } else { String::new() };
+        };
+        let ((x, y, w, h), scroll) = self.page_rect(g);
+        format!("{x} {y} {w} {h} {} {}", f64::from(scroll.0), f64::from(scroll.1))
+    }
+
+    /// Where the scrollers, sticky boxes and transforms put a box, from the page's corner, and the window's
+    /// scroll. Every number is finite.
+    fn page_rect(&self, g: &BoxGeometry) -> ((f32, f32, f32, f32), (f32, f32)) {
+        let moved = self.moved_by(g);
+        let (x, y, w, h) = self.transformed_rect(g).unwrap_or((
+            g.x + moved.stuck.0 - moved.scrolled.0,
+            g.y + moved.stuck.1 - moved.scrolled.1,
+            g.width,
+            g.height,
+        ));
+        let scroll = self.window_scroll();
+        let page = if g.held { scroll } else { (0.0, 0.0) };
+        let n = |v: f32| if v.is_finite() { v } else { 0.0 };
+        ((n(x + page.0), n(y + page.1), n(w), n(h)), scroll)
+    }
+
+    /// `getBoundingClientRect()` as "x y width height"; empty where the element has no box.
+    pub(super) fn client_rect(&self, node: &Rc<Node>) -> String {
+        let Some(g) = self.geometry.get(&node.id.raw()) else {
+            return String::new();
+        };
+        let ((x, y, w, h), scroll) = self.page_rect(g);
+        // As script takes the window's scroll off a number it reads.
+        let less = |v: f32, scroll: f32| match scroll == 0.0 {
+            true => v.to_string(),
+            false => (v.to_string().parse::<f64>().unwrap_or(0.0) - f64::from(scroll)).to_string(),
+        };
+        format!("{} {} {w} {h}", less(x, scroll.0), less(y, scroll.1))
+    }
+
+    /// Whether an element the layout published no box for has one in Chrome: an inline element of no
+    /// text has, an element that is not rendered (`display: none`, its own or above it, or `contents`)
+    /// has not. The display of each element from the nearest ancestor with a box down to it says.
+    fn boxed_unpublished(&self, node: &Rc<Node>) -> bool {
+        let mut path = Vec::new();
+        let mut at = node.clone();
+        while !self.geometry.contains_key(&at.id.raw()) {
+            let up = at.assigned_slot().or_else(|| at.parent());
+            path.push(at);
+            at = match up {
+                Some(up) if up.is_element() && up.shadow_root().is_none() => up,
+                // A shadow root's parent is its host. A host's own child that no slot takes has no box.
+                Some(up) => match up.shadow_host() {
+                    Some(host) => host,
+                    None => return false,
+                },
+                None => return false,
+            };
+        }
+        path.iter().rev().enumerate().all(|(i, el)| {
+            let lines = self.computed_of(el.id.raw());
+            let display = lines.as_deref().and_then(|l| l.lines().find_map(|l| l.strip_prefix("display\t")));
+            display.is_some_and(|d| d.starts_with("inline") || d == "contents" && i + 1 < path.len())
+        })
     }
 
     /// Whether the page's sheets have an `@container` rule (see `container_rules`).
@@ -287,6 +371,7 @@ impl DomHost {
                 // A read for hidden styles wants a build, not a frame over the published boxes.
                 layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 style_only: false,
+                hidden_only: false,
                 log_since: h
                     .mutation_log
                     .as_ref()
@@ -294,6 +379,7 @@ impl DomHost {
                 probe: ForcedReadProbe {
                     read,
                     cause,
+                    unlogged: dirty.unlogged_since(h.forced_unlogged_epoch),
                     read_node: h.forced_read_node.take(),
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
@@ -315,7 +401,7 @@ impl DomHost {
         };
         h.geometry.clear();
         h.computed.borrow_mut().clear();
-        h.hidden_retried = false;
+        h.hidden_refused.clear();
         h.computed_lines = laid.computed_lines;
         h.geometry_source = Some(PendingGeometry { source: laid.source, offset_size: laid.offset_size });
         // A new layout the observer tick has not read: its key moves here, not at the task's republish.
@@ -421,10 +507,12 @@ impl DomHost {
                 checked: std::mem::take(&mut h.checked_writes),
                 layer_only: false,
                 style_only: true,
+                hidden_only: false,
                 log_since: None,
                 probe: ForcedReadProbe {
                     read,
                     cause,
+                    unlogged: None,
                     read_node: h.forced_read_node.take(),
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
@@ -455,89 +543,144 @@ impl DomHost {
             Self::force_layout(host, dirty, read, cause);
             return;
         }
-        h.hidden_retried = false;
+        h.hidden_refused.clear();
         h.forced_in_task += 1;
         h.forced_report.styled += 1;
         h.forced_report.styled_ms += ms;
         dirty.styled();
     }
 
-    /// YAHOO-Y1: before a computed read of an element no build styled,
-    /// under a `display: none` element or in `<head>`, ask the engine to
-    /// style hidden subtrees and lay the page out again, once per
-    /// published layout. A page that never reads such an element never
-    /// pays for styling them.
-    /// `style_only`: the read needs style alone, and the build is a style-only one
-    /// (`force_style`); the element's style is looked up as such a read looks it up.
+    /// YAHOO-Y1: before a computed read of an element no build styled, under a `display: none`
+    /// element or in `<head>`, have the engine style it: beside the styles there are when they are up
+    /// to date (`style_hidden_in_place`), else in a build. `style_only`: the read needs style alone
+    /// (`force_style`), and looks the element's style up as such a read does.
     pub(super) fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue], style_only: bool) {
         let fresh = style_only && dirty.style_fresh();
-        let flags = {
+        let (node, hidden) = {
             let mut h = host.borrow_mut();
-            if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
+            if h.geometry.is_empty() && h.geometry_source.is_none() {
                 return;
             }
-            let Some(flags) = h.hidden_styles.clone() else {
+            let Some((shared, _)) = h.hidden_styles.clone() else {
                 return;
             };
             let Some(node) = h.node(args) else {
                 return;
             };
-            // Metadata elements are never styled under a hidden ancestor.
-            let metadata = node.tag_name().is_some_and(|t| {
-                matches!(
-                    t.to_ascii_lowercase().as_str(),
-                    "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
-                )
-            });
-            if !node.is_element() || metadata || h.style_of(fresh, node.id.raw()).is_some_and(|l| !svg_paint_rows_only(&l)) {
+            let raw = node.id.raw();
+            if !node.is_element()
+                || h.hidden_refused.contains(&raw)
+                || never_styled_hidden(&node)
+                || h.style_of(fresh, raw).is_some_and(|l| !svg_paint_rows_only(&l))
+            {
                 return;
             }
-            match h.under_unstyled_hidden(&node, fresh) {
+            let hidden = match h.under_unstyled_hidden(&node, fresh) {
                 None => return,
-                // The published layout styled the hidden subtrees: what it left
-                // unstyled (a `<script>` in `<head>`, a detached tree) no build
-                // styles. A forced build per read would buy nothing (#1670: 127
-                // forced builds a run on yahoo).
-                Some(None) if flags.walked.get() => return,
-                Some(None) => flags.wanted.set(true),
+                Some(Unstyled::Hidden { root }) => {
+                    shared.wanted.borrow_mut().push(crate::HiddenRead { root, node: raw });
+                    true
+                }
                 // SVG-CHILD-COMPUTED-STYLE: this svg's content alone.
-                Some(Some(svg)) => flags.svg_wanted.borrow_mut().push(svg),
-            }
-            h.hidden_retried = true;
-            (flags, node)
+                Some(Unstyled::SvgContent { svg }) => {
+                    shared.svg_wanted.borrow_mut().push(svg);
+                    false
+                }
+            };
+            // Svg content reads its paint rows until it is styled.
+            h.computed.borrow_mut().remove(&raw);
+            h.style_computed.borrow_mut().remove(&raw);
+            (node, hidden)
         };
-        let (_flags, node) = flags;
-        match style_only {
-            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
+        let raw = node.id.raw();
+        let current = fresh || !dirty.written_since_layout() && host.borrow().computed_lines.is_some();
+        if hidden && current && Self::style_hidden_in_place(host) {
+            Self::note_hidden_refused(host, dirty, raw, style_only);
+            return;
+        }
+        // Nothing is laid out for a hidden element while the layout is up to date.
+        match style_only || hidden && current {
+            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node.clone()), subtree: false }),
             false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
+        }
+        // Where the read took a style build and then a layout (a query container came with the write),
+        // the first took the element asked for and the second forgot it.
+        let taken = |h: &DomHost| h.hidden_styles.as_ref().is_some_and(|(shared, _)| shared.wanted.borrow().is_empty());
+        if hidden && !dirty.written_since_layout() && Self::unstyled(host, dirty, raw, style_only) && taken(&host.borrow()) {
+            let h = host.borrow();
+            if let (Some((shared, _)), Some(Unstyled::Hidden { root })) = (h.hidden_styles.clone(), h.under_unstyled_hidden(&node, false)) {
+                shared.wanted.borrow_mut().push(crate::HiddenRead { root, node: raw });
+                drop(h);
+                Self::style_hidden_in_place(host);
+            }
+        }
+        Self::note_hidden_refused(host, dirty, raw, style_only);
+    }
+
+    /// Whether `raw` (a NodeId) has no style for the read `style_hidden_if_unstyled` is for.
+    fn unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, raw: usize, style_only: bool) -> bool {
+        host.borrow().style_of(style_only && dirty.style_fresh(), raw).is_none_or(|l| svg_paint_rows_only(&l))
+    }
+
+    /// An element that still has no style is not asked for again before the next build.
+    fn note_hidden_refused(host: &SharedDomHost, dirty: &crate::DirtyMark, raw: usize, style_only: bool) {
+        if Self::unstyled(host, dirty, raw, style_only) {
+            host.borrow_mut().hidden_refused.insert(raw);
         }
     }
 
-    /// Whether `node` (an element with no published style) is in `<head>`,
-    /// under an element whose published style is `display: none`, or under an
-    /// inline `<svg>` (SVG-CHILD-COMPUTED-STYLE): the first ancestor with a
-    /// published style, other than svg content's paint rows, decides. Elements
-    /// of no document, or of another document's tree, are not.
-    /// `Some(None)` for a hidden subtree's element, `Some(Some(svg))` for an inline svg's content
-    /// (the svg's raw NodeId), `None` otherwise.
-    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> Option<Option<usize>> {
-        let Some(document) = self.document.as_ref() else {
-            return None;
-        };
-        let in_document = |n: &Rc<Node>| {
-            let mut top = n.clone();
-            while let Some(p) = top.parent() {
-                top = p;
+    /// Have the engine style the hidden elements asked for without a build of the page. Whether it did.
+    fn style_hidden_in_place(host: &SharedDomHost) -> bool {
+        let forced = {
+            let h = host.borrow();
+            if !h.value_writes.is_empty() || !h.checked_writes.is_empty() {
+                return false;
             }
-            Rc::ptr_eq(document.root(), &top)
+            h.forced_layout.clone()
         };
+        let Some(forced) = forced else {
+            return false;
+        };
+        let started = std::time::Instant::now();
+        let done = forced(&mut ControlWrites { hidden_only: true, ..Default::default() }).is_some();
+        let mut h = host.borrow_mut();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        h.forced_ms += ms;
+        if done {
+            h.forced_report.hidden += 1;
+            h.forced_report.hidden_ms += ms;
+        }
+        done
+    }
+
+    /// Whether `node` (an element with no published style) is `<head>` or in it, under an element
+    /// whose published style is `display: none`, or under an inline `<svg>`
+    /// (SVG-CHILD-COMPUTED-STYLE). The first ancestor with a style of its own decides: not svg
+    /// content's paint rows, and not a style an earlier read of a hidden element left. `None` for
+    /// anything else, an element of no document and one of another document's tree among them.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> Option<Unstyled> {
+        let document = self.document.as_ref()?;
+        let is_head = |n: &Rc<Node>| {
+            n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head"))
+                && n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)))
+        };
+        if is_head(node) {
+            return Some(Unstyled::Hidden { root: node.id.raw() });
+        }
         let mut up = node.parent();
         while let Some(n) = up {
+            let raw = n.id.raw();
             if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
-                let head = n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
-                return head.then_some(None);
+                return is_head(&n).then_some(Unstyled::Hidden { root: raw });
             }
-            if let Some(lines) = self.style_of(fresh, n.id.raw()) {
+            if n.is_element() && never_styled_hidden(&n) {
+                return None;
+            }
+            if self.hidden_styles.as_ref().is_some_and(|(_, styled)| styled(raw)) {
+                up = n.parent();
+                continue;
+            }
+            if let Some(lines) = self.style_of(fresh, raw) {
                 // SVG-CHILD-COMPUTED-STYLE: svg content not styled yet reads its paint rows alone;
                 // look past it. The inline `<svg>` above it (a replaced box: its descendants have no
                 // boxes) has its content styled the way a hidden subtree is, on demand.
@@ -545,12 +688,13 @@ impl DomHost {
                     up = n.parent();
                     continue;
                 }
+                // And in this document's tree.
+                let connected = || super::dirty_reach::rendered_connected(&n, document);
                 if lines.lines().any(|l| l == "display\tnone") {
-                    // Hidden: and in this document's tree.
-                    return in_document(&n).then_some(None);
+                    return connected().then_some(Unstyled::Hidden { root: raw });
                 }
                 let svg = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("svg"));
-                return (svg && in_document(&n)).then_some(Some(n.id.raw()));
+                return (svg && connected()).then_some(Unstyled::SvgContent { svg: raw });
             }
             up = n.parent();
         }

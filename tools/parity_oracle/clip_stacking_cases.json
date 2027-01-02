@@ -128,6 +128,128 @@
    "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"position:relative;width:100px;height:100px;overflow:hidden;background:#00f\"><div id=t style=\"position:absolute;left:0;top:0;width:100px;height:100px;z-index:-1\"></div></div>",
    "hit": "box",
    "red": false
+  },
+  {
+   "name": "drop-down, relative row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, overflow: clip",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:clip\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, sticky row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:sticky;top:0\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, z-index row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative;z-index:2\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, opacity row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;opacity:.99\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, absolute row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:absolute;left:0;top:0;width:100px\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, fixed row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:fixed;left:0;top:30px;width:100px\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, clipping relative row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div style=\"position:relative;overflow:hidden;height:70px\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row two boxes down",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div><div style=\"position:relative\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down in a drop-down, relative row",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div style=\"position:absolute;left:0;top:0;width:100px\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, faded clipping box",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;opacity:.99\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, clipping box that contains it",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;position:relative\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div>",
+   "hit": "html",
+   "red": false
+  },
+  {
+   "name": "drop-down, z-index row, clipping box that contains it",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden;position:relative\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative;z-index:2\"></div></div></div>",
+   "hit": "html",
+   "red": false
+  },
+  {
+   "name": "drop-down, relative row, relative box in the clipping box",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div style=\"position:relative\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div>",
+   "hit": "html",
+   "red": false
+  },
+  {
+   "name": "drop-down, relative row, two static clipping boxes",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div style=\"overflow:hidden;width:100px;height:30px\"><div style=\"\"><div id=box style=\"overflow:hidden;width:100px;height:30px\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, contained between two clipping boxes, outside the outer",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div style=\"overflow:hidden;width:100px;height:40px\"><div style=\"position:relative\"><div id=box style=\"overflow:hidden;width:100px;height:30px\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div></div>",
+   "hit": "html",
+   "red": false
+  },
+  {
+   "name": "drop-down, relative row, contained between two clipping boxes, inside the outer",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div style=\"overflow:hidden;width:100px;height:100px\"><div style=\"position:relative\"><div id=box style=\"overflow:hidden;width:100px;height:30px\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div></div></div>",
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, scrolled bar",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"width:100px;height:30px;overflow:hidden\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div><div style=\"height:300px\"></div></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "sticky in an absolute box past a scrolled clip",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:100px\"><div style=\"position:absolute;height:400px\"><div id=t style=\"position:sticky;top:0;width:100px;height:100px\"></div></div><div id=n style=\"height:1000px\"></div></div>",
+   "scroll": 125,
+   "hit": "t",
+   "red": true
+  },
+  {
+   "name": "drop-down, relative row, over later content",
+   "html": "<!doctype html><style>#text,#t{background:#f00}#pic,#over,#n,#f{background:#00f}</style><body style=\"margin:0\"><div id=box style=\"overflow:hidden;width:100px;height:30px\"><div id=pic style=\"position:absolute;left:0;top:30px;width:100px;height:70px;\"><div id=t style=\"height:70px;position:relative\"></div></div></div><div id=n style=\"height:100px\"></div>",
+   "hit": "t",
+   "red": true
   }
  ]
 }

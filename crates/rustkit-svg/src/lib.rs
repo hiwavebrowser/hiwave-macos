@@ -23,7 +23,8 @@
 //! ```
 
 use rustkit_css::Color;
-use rustkit_layout::{DisplayCommand, Rect};
+use rustkit_layout::path_data::{self, Segment};
+use rustkit_layout::{DisplayCommand, PathPaint, PathShape, Rect};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -66,6 +67,8 @@ pub struct SvgDocument {
     /// (`preserveAspectRatio="none"`) instead of uniformly. Set by the
     /// engine for an SVG image whose viewBox it synthesized, as Blink does.
     pub stretch: bool,
+    /// The root's `preserveAspectRatio`: how the viewBox goes into a render rect of another shape.
+    pub aspect: Option<String>,
     /// The markup and the viewport it was read for, kept when the paint
     /// depends on that viewport: a root with no viewBox that holds a
     /// `<use>`. See `for_viewport`.
@@ -87,6 +90,7 @@ impl SvgDocument {
             height: None,
             defs: HashMap::new(),
             stretch: false,
+            aspect: None,
             viewport_source: None,
             sized: Default::default(),
         }
@@ -119,6 +123,7 @@ impl SvgDocument {
                 if let Some(vb) = extract_attr(attrs, "viewBox") {
                     doc.view_box = ViewBox::parse(&vb);
                 }
+                doc.aspect = extract_attr(attrs, "preserveAspectRatio");
 
                 // Parse width/height
                 if let Some(w) = extract_attr(attrs, "width") {
@@ -278,43 +283,58 @@ impl SvgDocument {
         height: f32,
         current_color: Color,
     ) -> Vec<DisplayCommand> {
+        self.render_onto((width, height), Rect { x, y, width, height }, current_color)
+    }
+
+    /// The document at `size`, its picture then stretched onto `to`: an image's rectangle is moved to whole
+    /// pixels, which can change its width and height by different shares.
+    pub fn render_onto(&self, size: (f32, f32), to: Rect, current_color: Color) -> Vec<DisplayCommand> {
+        let (width, height) = size;
         // SVG 2 §8.2: a zero width or height disables rendering. A 0-wide
         // viewport also has no user units for a root without a viewBox, and
         // `for_viewport` fell back to the 300x150 default: eBay's header
         // chevron (`<svg><use href="#icon"/></svg>` flexed to 0 wide) drew
         // its 12-unit symbol at x12.5 across the header.
-        if !(width > 0.0 && height > 0.0) {
+        if !(width > 0.0 && height > 0.0 && to.width > 0.0 && to.height > 0.0) {
             return Vec::new();
         }
         if let Some(sized) = self.for_viewport(width, height) {
-            return sized.render_with_color(x, y, width, height, current_color);
+            return sized.render_onto(size, to, current_color);
         }
+        let placed = Transform2D::identity().translate(to.x, to.y).scale(to.width / width, to.height / height);
         let mut commands = Vec::new();
-        // Apply viewBox transform if present
-        let transform = if let Some(vb) = &self.view_box {
-            let scale_x = width / vb.width;
-            let scale_y = height / vb.height;
-            let (scale_x, scale_y) = if self.stretch {
-                (scale_x, scale_y)
-            } else {
-                let scale = scale_x.min(scale_y);
-                (scale, scale)
-            };
-
-            Transform2D::identity()
-                .translate(x - vb.min_x * scale_x, y - vb.min_y * scale_y)
-                .scale(scale_x, scale_y)
-        } else {
-            Transform2D::identity().translate(x, y)
+        let Some(fit) = self.view_box_fit(width, height) else {
+            return commands;
         };
+        let transform = placed.multiply(&fit);
 
         let base = SvgStyle {
             current_color,
             ..SvgStyle::default()
         };
         self.root.render(&transform, &base, &mut commands);
-
+        // `slice` covers the render rect and goes past it: what is outside is not seen.
+        if self.view_box.is_some() && self.aspect().is_some_and(|a| a.to_ascii_lowercase().contains("slice")) {
+            let mut clipped = Vec::with_capacity(commands.len());
+            for command in commands {
+                rustkit_layout::clip_vector_command(command, to, &mut clipped);
+            }
+            return clipped;
+        }
         commands
+    }
+
+    fn aspect(&self) -> Option<&str> {
+        if self.stretch { Some("none") } else { self.aspect.as_deref() }
+    }
+
+    /// The transform from user units into a `width` x `height` render rect at 0, 0 (SVG 2 §8.2).
+    /// `None` for an empty viewBox: nothing is drawn.
+    pub fn view_box_fit(&self, width: f32, height: f32) -> Option<Transform2D> {
+        match &self.view_box {
+            Some(vb) => viewbox_transform(vb, width, height, self.aspect()),
+            None => Some(Transform2D::identity()),
+        }
     }
 }
 
@@ -1150,9 +1170,6 @@ fn fill_gradient(
     opacity: f32,
     commands: &mut Vec<DisplayCommand>,
 ) {
-    if gradient.stops.is_empty() {
-        return;
-    }
     let mut pieces = Vec::new();
     fill_contours(contours, rule, Color::BLACK, &mut pieces);
     let pieces: Vec<Vec<(f32, f32)>> = pieces
@@ -1162,8 +1179,23 @@ fn fill_gradient(
             _ => None,
         })
         .collect();
-    if pieces.is_empty() {
-        return;
+    gradient_over(&pieces, gradient, bbox, transform, opacity, commands);
+}
+
+/// Convex device-space `pieces` painted with a gradient; the rest as [`fill_gradient`]. The direction in which a
+/// piece's polygons follow one another is returned.
+fn gradient_over(
+    pieces: &[Vec<(f32, f32)>],
+    gradient: &Gradient,
+    bbox: (f32, f32, f32, f32),
+    transform: &Transform2D,
+    opacity: f32,
+    commands: &mut Vec<DisplayCommand>,
+) -> (f32, f32) {
+    // The grid's columns, each from the top.
+    let down = (0.0, 1.0);
+    if pieces.is_empty() || gradient.stops.is_empty() {
+        return down;
     }
 
     // Gradient space -> device space, then its inverse. The bounding-box
@@ -1172,7 +1204,7 @@ fn fill_gradient(
     let mut to_device = *transform;
     if !gradient.user_space {
         if !(bbox.2 > 0.0 && bbox.3 > 0.0) {
-            return;
+            return down;
         }
         to_device = to_device.translate(bbox.0, bbox.1).scale(bbox.2, bbox.3);
     }
@@ -1182,15 +1214,15 @@ fn fill_gradient(
     let (a, b, c, d, e, f) = (m.a as f64, m.b as f64, m.c as f64, m.d as f64, m.e as f64, m.f as f64);
     let det = a * d - b * c;
     if det == 0.0 || !det.is_finite() {
-        return;
+        return down;
     }
     // A linear gradient's colour is linear between two stops, so each piece
     // is cut where the colour's slope changes and painted with a colour per
     // point (SVG-GRADIENT-SHADED). The grid below stays for radial ones.
     if let GradientGeometry::Linear { x1, y1, x2, y2 } = gradient.geometry {
-        if let Some(bands) = linear_gradient_bands(&pieces, gradient, (a, b, c, d, e, f), det, (x1, y1, x2, y2), opacity) {
+        if let Some((along, bands)) = linear_gradient_bands(pieces, gradient, (a, b, c, d, e, f), det, (x1, y1, x2, y2), opacity) {
             commands.extend(bands);
-            return;
+            return along;
         }
     }
     let position = |x: f32, y: f32| -> f32 {
@@ -1219,7 +1251,7 @@ fn fill_gradient(
     let (min_x, min_y, width, height) = bounds_of(pieces.iter().flatten());
     let cell = (width.max(height) / GRADIENT_CELLS).max(1.0);
     let (origin_x, origin_y) = (min_x.floor(), min_y.floor());
-    for piece in &pieces {
+    for piece in pieces {
         let (x, y, w, h) = bounds_of(piece.iter());
         let cols = ((x - origin_x) / cell).floor() as i32..=((x + w - origin_x) / cell).floor() as i32;
         for col in cols {
@@ -1243,38 +1275,105 @@ fn fill_gradient(
             }
         }
     }
+    down
 }
 
-/// Fill one user-space outline with the style's fill, if that is a gradient.
-fn fill_outline_with_gradient(
-    outline: &[(f32, f32)],
+/// How far past a shape its gradient is painted: a pixel its edge crosses can have its centre outside it.
+const GRADIENT_REACH_PX: f32 = 2.0;
+
+/// Fill user-space `outlines` with the style's fill, as one command: the shape, whose edges the renderer
+/// antialiases, and its paint. `exact`: see [`PathShape::new`].
+fn fill_outlines(
+    outlines: Vec<Vec<Segment>>,
+    exact: bool,
     style: &SvgStyle,
     transform: &Transform2D,
     commands: &mut Vec<DisplayCommand>,
 ) {
-    if let Paint::Gradient(gradient) = &style.fill {
-        let device: Vec<(f32, f32)> = outline.iter().map(|&(x, y)| transform.apply(x, y)).collect();
-        fill_gradient(
-            &[device],
-            style.fill_rule,
-            gradient,
-            bounds_of(outline.iter()),
-            transform,
-            style.fill_opacity * style.opacity,
-            commands,
-        );
+    let opacity = style.fill_opacity * style.opacity;
+    let solid = style.fill_color();
+    let gradient = match &style.fill {
+        Paint::Gradient(gradient) => Some(gradient),
+        _ => None,
+    };
+    if solid.is_none() && gradient.is_none() {
+        return;
     }
+    // A gradient in the shape's own box needs that box, which a curve's control points can lie outside.
+    let bbox = gradient.map_or((0.0, 0.0, 0.0, 0.0), |_| bounds_of(corners(&outlines).iter()));
+    let device = outlines
+        .into_iter()
+        .map(|outline| outline.into_iter().map(|segment| segment.map(|(x, y)| transform.apply(x, y))).collect())
+        .collect();
+    let Some(shape) = PathShape::new(device, style.fill_rule == FillRule::EvenOdd, exact) else {
+        return;
+    };
+    let paint = if let Some(color) = solid {
+        PathPaint::Color(Color { a: (color.a * opacity).clamp(0.0, 1.0), ..color })
+    } else if let Some(gradient) = gradient {
+        let b = shape.bounds();
+        let (x0, y0) = (b.x - GRADIENT_REACH_PX, b.y - GRADIENT_REACH_PX);
+        let (x1, y1) = (b.x + b.width + GRADIENT_REACH_PX, b.y + b.height + GRADIENT_REACH_PX);
+        let around = [vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]];
+        let mut painted = Vec::new();
+        let along = gradient_over(&around, gradient, bbox, transform, opacity, &mut painted);
+        let bands: Vec<_> = painted
+            .into_iter()
+            .filter_map(|command| match command {
+                DisplayCommand::FillPolygon { points, color } => Some((vec![color; points.len()], points)),
+                DisplayCommand::GradientPolygon { points, colors } => Some((colors, points)),
+                _ => None,
+            })
+            .map(|(colors, points)| (points, colors))
+            .collect();
+        let mut colors = bands.iter().flat_map(|(_, colors)| colors);
+        let Some(&first) = colors.next() else {
+            return;
+        };
+        // Stops of one colour paint that colour.
+        if colors.all(|c| *c == first) {
+            PathPaint::Color(first)
+        } else {
+            PathPaint::Bands { along, bands }
+        }
+    } else {
+        return;
+    };
+    commands.push(DisplayCommand::FillPath { shape: Arc::new(shape), paint });
 }
 
-/// A circle or ellipse as a closed outline.
-fn ellipse_outline(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
-    const SEGMENTS: usize = 64;
-    (0..SEGMENTS)
-        .map(|i| {
-            let angle = i as f32 / SEGMENTS as f32 * 2.0 * PI;
-            (cx + rx * angle.cos(), cy + ry * angle.sin())
-        })
-        .collect()
+/// Points of `outlines` whose box is the outlines' own: every end, and 32 points along each curve.
+fn corners(outlines: &[Vec<Segment>]) -> Vec<(f32, f32)> {
+    let mut points = Vec::new();
+    for outline in outlines {
+        let mut from = (0.0, 0.0);
+        for segment in outline {
+            let to = match *segment {
+                Segment::Line(p) | Segment::Quad(_, p) | Segment::Cubic(_, _, p) => p,
+            };
+            if !matches!(segment, Segment::Line(_)) {
+                points.extend((1..32).map(|i| {
+                    let (t, u) = (i as f32 / 32.0, 1.0 - i as f32 / 32.0);
+                    let at = |a: f32, c1: f32, c2: f32, b: f32| u * u * u * a + 3.0 * u * u * t * c1 + 3.0 * u * t * t * c2 + t * t * t * b;
+                    match *segment {
+                        Segment::Quad(c, p) => {
+                            let up = |a: f32, c: f32| a + (c - a) * 2.0 / 3.0;
+                            (at(from.0, up(from.0, c.0), up(p.0, c.0), p.0), at(from.1, up(from.1, c.1), up(p.1, c.1), p.1))
+                        }
+                        Segment::Cubic(c1, c2, p) => (at(from.0, c1.0, c2.0, p.0), at(from.1, c1.1, c2.1, p.1)),
+                        Segment::Line(p) => p,
+                    }
+                }));
+            }
+            points.push(to);
+            from = to;
+        }
+    }
+    points
+}
+
+fn polygon(points: &[(f32, f32)]) -> Vec<Segment> {
+    points.iter().map(|&p| Segment::Line(p)).collect()
 }
 
 /// The most bands a linear gradient fill is cut into; past it (a repeating
@@ -1291,7 +1390,8 @@ const MAX_GRADIENT_BANDS: usize = 512;
 ///
 /// `m` is gradient space -> device space (`a b c d e f`, `det` its
 /// determinant, non-zero), `line` the gradient vector in gradient space.
-/// `None` when the fill would need more than `MAX_GRADIENT_BANDS` bands.
+/// `None` when the fill would need more than `MAX_GRADIENT_BANDS` bands. Before them, the direction in which `t`
+/// grows and a piece's bands follow one another.
 fn linear_gradient_bands(
     pieces: &[Vec<(f32, f32)>],
     gradient: &Gradient,
@@ -1299,7 +1399,7 @@ fn linear_gradient_bands(
     det: f64,
     line: (f32, f32, f32, f32),
     opacity: f32,
-) -> Option<Vec<DisplayCommand>> {
+) -> Option<((f32, f32), Vec<DisplayCommand>)> {
     let (a, b, c, d, e, f) = m;
     let (x1, y1) = (line.0 as f64, line.1 as f64);
     let (vx, vy) = (line.2 as f64 - x1, line.3 as f64 - y1);
@@ -1373,7 +1473,8 @@ fn linear_gradient_bands(
             from = to;
         }
     }
-    Some(out)
+    let long = tx.hypot(ty).max(f64::MIN_POSITIVE);
+    Some((((tx / long) as f32, (ty / long) as f32), out))
 }
 
 /// A convex polygon split along the line `t_at(p) == at`: the part below,
@@ -1691,19 +1792,20 @@ impl SvgRect {
             height: (y2 - y1).abs(),
         };
 
-        // Fill
-        if let Some(color) = style.fill_color() {
-            let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
-            let fill_color = Color { a: alpha, ..color };
-            commands.push(DisplayCommand::FillRect { rect, color: fill_color });
+        // Fill: a plain rect when it is one of whole device pixels, which has no edge to antialias.
+        let whole = |v: f32| (v - rustkit_css::device_scale::round(v)).abs() < 1.0 / 256.0;
+        let upright = transform.b == 0.0 && transform.c == 0.0;
+        match style.fill_color() {
+            Some(color) if upright && [x1, y1, x2, y2].into_iter().all(whole) => {
+                let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
+                commands.push(DisplayCommand::FillRect { rect, color: Color { a: alpha, ..color } });
+            }
+            _ => {
+                let (right, bottom) = (self.x + self.width, self.y + self.height);
+                let outline = polygon(&[(self.x, self.y), (right, self.y), (right, bottom), (self.x, bottom)]);
+                fill_outlines(vec![outline], true, &style, &transform, commands);
+            }
         }
-        let (right, bottom) = (self.x + self.width, self.y + self.height);
-        fill_outline_with_gradient(
-            &[(self.x, self.y), (right, self.y), (right, bottom), (self.x, bottom)],
-            &style,
-            &transform,
-            commands,
-        );
 
         // Stroke
         if let Some(color) = style.stroke_color() {
@@ -1757,18 +1859,7 @@ impl SvgCircle {
             + (transform.c * transform.c + transform.d * transform.d).sqrt()) / 2.0;
         let r = self.r * scale;
 
-        // Fill
-        if let Some(color) = style.fill_color() {
-            let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
-            let fill_color = Color { a: alpha, ..color };
-            commands.push(DisplayCommand::FillCircle {
-                cx,
-                cy,
-                radius: r,
-                color: fill_color,
-            });
-        }
-        fill_outline_with_gradient(&ellipse_outline(self.cx, self.cy, self.r, self.r), &style, &transform, commands);
+        fill_outlines(vec![path_data::ellipse(self.cx, self.cy, self.r, self.r)], true, &style, &transform, commands);
 
         // Stroke
         if let Some(color) = style.stroke_color() {
@@ -1820,25 +1911,7 @@ impl SvgEllipse {
             return;
         }
 
-        let (cx, cy) = transform.apply(self.cx, self.cy);
-
-        // For now, render as bounding rect (proper ellipse would need path or special command)
-        let rect = Rect {
-            x: cx - self.rx,
-            y: cy - self.ry,
-            width: self.rx * 2.0,
-            height: self.ry * 2.0,
-        };
-
-        if let Some(color) = style.fill_color() {
-            let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
-            let fill_color = Color { a: alpha, ..color };
-            commands.push(DisplayCommand::FillEllipse {
-                rect,
-                color: fill_color,
-            });
-        }
-        fill_outline_with_gradient(&ellipse_outline(self.cx, self.cy, self.rx, self.ry), &style, &transform, commands);
+        fill_outlines(vec![path_data::ellipse(self.cx, self.cy, self.rx, self.ry)], true, &style, &transform, commands);
     }
 }
 
@@ -1955,12 +2028,7 @@ impl SvgPolygon {
             .map(|(x, y)| transform.apply(*x, *y))
             .collect();
 
-        if let Some(color) = style.fill_color() {
-            let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
-            let fill_color = Color { a: alpha, ..color };
-            fill_contours(std::slice::from_ref(&points), style.fill_rule, fill_color, commands);
-        }
-        fill_outline_with_gradient(&self.points, &style, &transform, commands);
+        fill_outlines(vec![polygon(&self.points)], false, &style, &transform, commands);
 
         if let Some(color) = style.stroke_color() {
             let alpha = (color.a * style.stroke_opacity * style.opacity).clamp(0.0, 1.0);
@@ -2017,6 +2085,14 @@ impl SvgPath {
             return;
         }
 
+        // Fill: every subpath is one contour of a single fill, so a hole
+        // (a reversed inner subpath, or any inner one under evenodd) stays
+        // empty and overlapping subpaths don't double their alpha.
+        fill_outlines(path_data::outline(&self.commands), false, &style, &transform, commands);
+
+        if style.stroke_color().is_none() {
+            return;
+        }
         // Flatten to a device-pixel tolerance: a path authored in a big
         // viewBox and drawn small needs few steps per curve.
         let outlines = self.to_line_segments_within(FLATTEN_TOLERANCE_PX / transform.max_scale());
@@ -2024,25 +2100,6 @@ impl SvgPath {
             .iter()
             .map(|segment| segment.iter().map(|(x, y)| transform.apply(*x, *y)).collect())
             .collect();
-
-        // Fill: every subpath is one contour of a single fill, so a hole
-        // (a reversed inner subpath, or any inner one under evenodd) stays
-        // empty and overlapping subpaths don't double their alpha.
-        if let Some(color) = style.fill_color() {
-            let alpha = (color.a * style.fill_opacity * style.opacity).clamp(0.0, 1.0);
-            let fill_color = Color { a: alpha, ..color };
-            fill_contours(&subpaths, style.fill_rule, fill_color, commands);
-        } else if let Paint::Gradient(gradient) = &style.fill {
-            fill_gradient(
-                &subpaths,
-                style.fill_rule,
-                gradient,
-                bounds_of(outlines.iter().flatten()),
-                &transform,
-                style.fill_opacity * style.opacity,
-                commands,
-            );
-        }
 
         for points in subpaths {
             if points.len() < 2 {
@@ -2286,8 +2343,13 @@ fn viewbox_transform(vb: &ViewBox, width: f32, height: f32, par: Option<&str>) -
         return None;
     }
     let par = par.unwrap_or("").to_ascii_lowercase();
-    let mut tokens = par.split_whitespace().filter(|t| *t != "defer");
-    let align = tokens.next().unwrap_or("xmidymid");
+    let mut tokens = par.split_whitespace();
+    // Not an alignment (SVG 1.1's `defer` too): the whole attribute counts as not written.
+    let known = |a: &&str| *a == "none" || matches!(a.as_bytes(), [b'x', b'm', _, _, b'y', b'm', _, _]);
+    let align = tokens.next().filter(known).unwrap_or_else(|| {
+        tokens = "".split_whitespace();
+        "xmidymid"
+    });
     let (sx, sy) = (width / vb.width, height / vb.height);
     if align == "none" {
         return Some(Transform2D::identity().translate(-vb.min_x * sx, -vb.min_y * sy).scale(sx, sy));
@@ -2317,11 +2379,15 @@ fn viewbox_transform(vb: &ViewBox, width: f32, height: f32, par: Option<&str>) -
 fn resolve_uses(element: &mut SvgElement, ctx: &mut UseContext, viewport: (f32, f32)) {
     match element {
         SvgElement::Group(g) => {
+            // A level of the one depth budget: what a `use` below brings in is read from here down, not from
+            // the top again. At the bound the uses below are left without an instance.
+            let Some(_level) = ContainerLevel::enter() else { return };
             for child in &mut g.children {
                 resolve_uses(child, ctx, viewport);
             }
         }
         SvgElement::Use(u) => {
+            let Some(_level) = ContainerLevel::enter() else { return };
             let instance = instantiate_use(u, ctx, viewport);
             u.instance = instance.map(Box::new);
         }
@@ -2435,8 +2501,11 @@ fn parse_svg_color(s: &str) -> Option<Color> {
     }
     let s = s.to_lowercase();
 
-    // Hex colors
+    // Hex colors. The digits are taken by byte, so text that is not ASCII is no colour.
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
@@ -2494,6 +2563,38 @@ fn parse_svg_color(s: &str) -> Option<Color> {
     }
 }
 
+/// How deep containers (`g`, `a`, `svg`, `defs`, `symbol`) may nest, the instances of `use` and what they hold
+/// included: one budget for the whole tree. The reader takes a container's content with a call of its own, and
+/// so do the passes over the tree it builds; images are read on threads with a small stack. Content nested
+/// deeper is left out.
+const MAX_CONTAINER_DEPTH: u32 = 64;
+
+thread_local! {
+    static CONTAINER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One level of container nesting, given back when dropped.
+struct ContainerLevel;
+
+impl ContainerLevel {
+    /// `None` at the bound.
+    fn enter() -> Option<Self> {
+        CONTAINER_DEPTH.with(|d| {
+            if d.get() >= MAX_CONTAINER_DEPTH {
+                return None;
+            }
+            d.set(d.get() + 1);
+            Some(ContainerLevel)
+        })
+    }
+}
+
+impl Drop for ContainerLevel {
+    fn drop(&mut self) {
+        CONTAINER_DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
 /// Parse SVG content into elements.
 fn parse_svg_content(
     xml: &str,
@@ -2502,6 +2603,9 @@ fn parse_svg_content(
     viewport: (f32, f32),
 ) -> Result<SvgElement, SvgError> {
     let mut group = SvgGroup::new();
+    let Some(_level) = ContainerLevel::enter() else {
+        return Ok(SvgElement::Group(group));
+    };
     let lower = xml.to_ascii_lowercase();
 
     // Simple element parsing
@@ -2933,7 +3037,7 @@ fn parse_text_element(tag: &str, content: &str, base_style: &SvgStyle) -> Option
         x: attrs.get("x").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         y: attrs.get("y").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         content: text,
-        font_family: attrs.get("font-family").cloned().unwrap_or_default(),
+        font_family: attrs.get("font-family").map(|f| rustkit_css::font_options::family_text(f).into_owned()).unwrap_or_default(),
         font_size: attrs
             .get("font-size")
             .and_then(|s| SvgLength::parse(s))
@@ -3091,15 +3195,14 @@ mod tests {
         assert!(doc.view_box.is_some(), "lowercased viewbox must still parse");
 
         let commands = doc.render(0.0, 0.0, 48.0, 48.0);
-        let points = commands
+        let bounds = commands
             .iter()
             .find_map(|c| match c {
-                DisplayCommand::FillPolygon { points, .. } => Some(points.clone()),
+                DisplayCommand::FillPath { shape, .. } => Some(shape.bounds()),
                 _ => None,
             })
             .expect("path fill");
-        let max_x = points.iter().map(|p| p.0).fold(f32::MIN, f32::max);
-        let min_x = points.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        let (min_x, max_x) = (bounds.x, bounds.x + bounds.width);
         // Path x spans 2..22 in a 24-unit viewBox mapped to 48px: 4..44.
         assert!((min_x - 4.0).abs() < 0.01 && (max_x - 44.0).abs() < 0.01,
             "viewBox scale must reach path points: {min_x}..{max_x}");
@@ -3139,7 +3242,27 @@ mod tests {
         }
     }
 
-    /// How many times the renderer's triangle fans paint the point `p`.
+    /// A `FillPath`'s inside as convex polygons that do not overlap, its curves cut finely.
+    fn pieces(command: &DisplayCommand) -> Vec<Vec<(f32, f32)>> {
+        let DisplayCommand::FillPath { shape, .. } = command else { return Vec::new() };
+        let (x, y) = shape.origin();
+        let outlines: Vec<Vec<(f32, f32)>> = shape
+            .contours()
+            .iter()
+            .map(|contour| corners(std::slice::from_ref(contour)).into_iter().map(|p| (p.0 + x, p.1 + y)).collect())
+            .collect();
+        let rule = if shape.even_odd() { FillRule::EvenOdd } else { FillRule::NonZero };
+        let mut out = Vec::new();
+        fill_contours(&outlines, rule, Color::BLACK, &mut out);
+        out.into_iter()
+            .filter_map(|c| match c {
+                DisplayCommand::FillPolygon { points, .. } => Some(points),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many commands paint the point `p`.
     fn fan_coverage(commands: &[DisplayCommand], p: (f32, f32)) -> usize {
         let in_tri = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
             let side = |u: (f32, f32), v: (f32, f32)| (v.0 - u.0) * (p.1 - u.1) - (v.1 - u.1) * (p.0 - u.0);
@@ -3148,11 +3271,9 @@ mod tests {
         };
         commands
             .iter()
-            .filter_map(|c| match c {
-                DisplayCommand::FillPolygon { points, .. } | DisplayCommand::GradientPolygon { points, .. } => {
-                    Some(points)
-                }
-                _ => None,
+            .flat_map(|c| match c {
+                DisplayCommand::GradientPolygon { points, .. } => vec![points.clone()],
+                _ => pieces(c),
             })
             .map(|pts| (1..pts.len() - 1).filter(|&i| in_tri(pts[0], pts[i], pts[i + 1])).count().min(1))
             .sum()
@@ -3196,9 +3317,8 @@ mod tests {
         let commands = render_path("M0 0L10 5L0 10L5 5Z", "");
         assert_eq!(fan_coverage(&commands, (2.0, 4.5)), 0, "the notch is outside the dart");
         assert_eq!(fan_coverage(&commands, (7.0, 4.5)), 1);
-        // A convex shape still goes through as one polygon.
-        let tri = render_path("M0 0L10 0L5 10Z", "");
-        assert_eq!(tri.iter().filter(|c| matches!(c, DisplayCommand::FillPolygon { .. })).count(), 1);
+        // One command, whatever its shape.
+        assert_eq!(commands.len(), 1, "{commands:?}");
     }
 
     #[test]
@@ -3242,7 +3362,7 @@ mod tests {
 
         let commands = doc.render(0.0, 0.0, 14.0, 14.0);
         assert!(
-            !commands.iter().any(|c| matches!(c, DisplayCommand::FillPolygon { .. })),
+            !commands.iter().any(|c| matches!(c, DisplayCommand::FillPath { .. })),
             "fill=none on the root must reach the shapes (no fills)"
         );
         assert!(
@@ -3276,7 +3396,7 @@ mod tests {
             let color = match c {
                 DisplayCommand::Polyline { color, .. } => *color,
                 DisplayCommand::StrokeCircle { color, .. } => *color,
-                DisplayCommand::FillRect { color, .. } => *color,
+                DisplayCommand::FillPath { paint: PathPaint::Color(color), .. } => *color,
                 other => panic!("unexpected command for the icon: {other:?}"),
             };
             assert_eq!(
@@ -3306,7 +3426,14 @@ mod tests {
             .iter()
             .filter(|c| fan_coverage(std::slice::from_ref(*c), p) == 1)
             .filter_map(|c| match c {
-                DisplayCommand::FillPolygon { color, .. } => Some(*color),
+                DisplayCommand::FillPath { paint: PathPaint::Color(color), .. } => Some(*color),
+                DisplayCommand::FillPath { paint: PathPaint::Bands { bands, .. }, .. } => {
+                    let bands: Vec<DisplayCommand> = bands
+                        .iter()
+                        .map(|(points, colors)| DisplayCommand::GradientPolygon { points: points.clone(), colors: colors.clone() })
+                        .collect();
+                    fan_colors(&bands, p).into_iter().next()
+                }
                 DisplayCommand::GradientPolygon { points, colors } => (1..points.len() - 1).find_map(|i| {
                     let (a, b, c) = (points[0], points[i], points[i + 1]);
                     let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
@@ -3354,6 +3481,38 @@ mod tests {
         assert!(right.b > 220 && right.r < 35, "right end is the last stop: {right:?}");
         assert!((mid.r as i32 - 127).abs() < 12 && (mid.b as i32 - 127).abs() < 12, "midpoint blends: {mid:?}");
         assert_eq!(left.a, 1.0);
+    }
+
+    #[test]
+    fn test_the_bands_of_a_gradient_follow_one_another_in_the_direction_they_say() {
+        let bands_of = |gradient: &str| {
+            let doc = SvgDocument::parse(&format!(
+                r##"<svg width="60" height="40"><defs>{gradient}</defs><path fill="url(#g)" d="M3 2H55L48 37H9Z"/></svg>"##
+            ))
+            .expect("parse");
+            match doc.render(0.0, 0.0, 60.0, 40.0).into_iter().next() {
+                Some(DisplayCommand::FillPath { paint: PathPaint::Bands { along, bands }, .. }) => (along, bands),
+                other => panic!("no bands: {other:?}"),
+            }
+        };
+        let stops = r##"<stop stop-color="red"/><stop offset=".3" stop-color="blue"/><stop offset="1" stop-color="lime"/>"##;
+        // From one band to the next: how often it goes back, and by how much it goes on otherwise.
+        let backwards = |along: (f32, f32), bands: &[rustkit_layout::Band]| {
+            let start = |(points, _): &rustkit_layout::Band| points.iter().map(|p| p.0 * along.0 + p.1 * along.1).fold(f32::MAX, f32::min);
+            bands.windows(2).filter(|w| start(&w[1]) < start(&w[0]) - 1e-3).count()
+        };
+        for turn in ["", "rotate(37)", "scale(-1 1) rotate(20)", "matrix(1 .4 -.8 .5 3 1)"] {
+            let (along, bands) = bands_of(&format!(
+                r##"<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="3" spreadMethod="repeat" gradientTransform="{turn}">{stops}</linearGradient>"##
+            ));
+            assert!(bands.len() > 8, "{turn}: {} bands", bands.len());
+            assert!((along.0.hypot(along.1) - 1.0).abs() < 1e-5, "{turn}: {along:?}");
+            assert_eq!(backwards(along, &bands), 0, "{turn}: {along:?}");
+        }
+        // A radial one's go back once a column.
+        let (along, bands) = bands_of(&format!(r##"<radialGradient id="g">{stops}</radialGradient>"##));
+        assert_eq!(along, (0.0, 1.0));
+        assert!(bands.len() > 1000 && backwards(along, &bands) < 64, "{} bands", bands.len());
     }
 
     #[test]
@@ -3913,36 +4072,20 @@ mod tests {
         )
     }
 
-    fn fill_polygons(commands: &[DisplayCommand]) -> Vec<&Vec<(f32, f32)>> {
-        commands
-            .iter()
-            .filter_map(|c| match c {
-                DisplayCommand::FillPolygon { points, .. } => Some(points),
-                _ => None,
-            })
-            .collect()
+    fn fill_polygons(commands: &[DisplayCommand]) -> Vec<Vec<(f32, f32)>> {
+        commands.iter().flat_map(pieces).collect()
     }
 
     #[test]
     fn test_large_viewbox_path_drawn_small_stays_cheap() {
         // Wikipedia's tagline: text converted to paths in a big viewBox,
-        // drawn about 139 x 9 CSS px. Curves must be flattened to a device
-        // tolerance, not 20 steps each in user units, and glyphs that don't
-        // share any x must not cut each other's fill into bands.
-        //
-        // The bound: 139 x 9 is 1,251 device pixels. A fill needs at most a
-        // handful of pieces per pixel row per glyph; 2,000 primitives (about
-        // 1.6 per device pixel, ~70 per 9 px glyph) is generous for that
-        // and still two orders of magnitude under the old output.
+        // drawn about 139 x 9 CSS px. The fill is one command with its curves
+        // kept, for the renderer to cut to the size they are drawn at.
         let doc = SvgDocument::parse(&glyph_line_svg()).expect("parse");
         let commands = doc.render(0.0, 0.0, 139.0, 9.0);
-        let polys = fill_polygons(&commands);
-        assert!(!polys.is_empty(), "the glyphs must still paint");
-        assert!(
-            polys.len() <= 2_000,
-            "{} fill polygons for a 139 x 9 px shape",
-            polys.len()
-        );
+        let [DisplayCommand::FillPath { shape, .. }] = commands.as_slice() else { panic!("{} commands", commands.len()) };
+        let segments: usize = shape.contours().iter().map(Vec::len).sum();
+        assert_eq!(segments, shape.contours().len() * 5, "a start and 4 curves each");
     }
 
     /// The most any point of `points`' chords (closing one included) sits
@@ -4015,7 +4158,8 @@ mod tests {
         // leaves the counters and the gaps empty, and covers the rings' area.
         let scale = 9.0 / 400.0;
         let doc = SvgDocument::parse(&glyph_line_svg()).expect("parse");
-        let commands = doc.render(0.0, 0.0, 139.0, 9.0);
+        // As wide as the drawing: in a wider box it is in the middle.
+        let commands = doc.render(0.0, 0.0, doc.view_box.expect("a viewBox").width * scale, 9.0);
         let polys = fill_polygons(&commands);
 
         // Area: every piece is convex and they don't overlap, so their sum
@@ -4147,13 +4291,10 @@ impl SvgDocument {
         if let Some(sized) = self.for_viewport(width, height) {
             return sized.path_list(x, y, width, height, current_color);
         }
-        let transform = if let Some(vb) = &self.view_box {
-            let (sx, sy) = (width / vb.width, height / vb.height);
-            let (sx, sy) = if self.stretch { (sx, sy) } else { (sx.min(sy), sx.min(sy)) };
-            Transform2D::identity().translate(x - vb.min_x * sx, y - vb.min_y * sy).scale(sx, sy)
-        } else {
-            Transform2D::identity().translate(x, y)
+        let Some(fit) = self.view_box_fit(width, height) else {
+            return Vec::new();
         };
+        let transform = Transform2D::identity().translate(x, y).multiply(&fit);
         let base = SvgStyle { current_color, ..SvgStyle::default() };
         let mut out = Vec::new();
         self.root.path_list(&transform, &base, &mut out);

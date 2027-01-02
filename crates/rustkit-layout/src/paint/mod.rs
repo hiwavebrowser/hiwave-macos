@@ -3,17 +3,21 @@ mod border_outline;
 mod clip;
 mod command;
 mod form;
+mod path_shape;
+mod scale;
 mod text;
 
-pub use background::background_tiles;
+pub use background::{background_tiles, MAX_BACKGROUND_TILES};
 pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_contains};
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use border_outline::border_dash_pattern;
+pub use scale::{scale_command, scale_commands};
 pub use command::{
     BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius, DisplayCommand, ImageDrawRect,
     ObjectFit, TextDecorationStyleValue, tint_mask_commands,
 };
+pub use path_shape::{Band, PathPaint, PathShape};
 use border_outline::{
     at_least, inset, outline_box, outline_dashes, outline_ring, shrunk, three_d_colors,
 };
@@ -21,7 +25,7 @@ use crate::{
     filter_color_matrix, filter_steps, panel, retained_text, scroll, BoxType, LayoutBox,
     PaintCommands, Position, Rect,
 };
-use rustkit_css::{Color, Float, Length};
+use rustkit_css::{device_scale as device, Color, Float, Length};
 use std::collections::HashMap;
 
 /// One box's outline, built and waiting to be painted.
@@ -97,6 +101,9 @@ pub struct DisplayList {
     /// The next box `render_stacking_context` paints was lifted past the box that holds it
     /// (`StackEntry::held_on_path`): an absolute one keeps the clips above instead of escaping them.
     next_keeps_clips: bool,
+    /// The next box `render_stacking_context` paints escapes the clips above, whatever its position
+    /// (`StackEntry::escapes`).
+    next_escapes: bool,
     /// The generation of the layout root this list is built from (`LayoutBox::stack_gen`): each box's
     /// paint order is kept for the hit test under it. 0: not kept.
     stack_gen: ListGen,
@@ -129,8 +136,9 @@ struct ClipTextScope {
     /// The topmost gradient; the colour below it is not drawn under one.
     gradient: Option<rustkit_css::Gradient>,
     color: Color,
-    /// The box the gradient fills (`background-origin: padding-box`).
-    rect: Rect,
+    /// Where the gradient is drawn: each tile, and the clip that keeps it to
+    /// its own part when there is more than one.
+    tiles: Vec<(Rect, Option<Rect>)>,
 }
 
 /// One block container's `text-overflow: ellipsis` state while its subtree
@@ -239,6 +247,7 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(0),
             transformed_ancestors: 0,
             ellipsis: None,
@@ -268,6 +277,7 @@ impl DisplayList {
             in_viewport_fixed: false,
             next_stacking: (true, false),
             next_keeps_clips: false,
+            next_escapes: false,
             stack_gen: ListGen(root.tree_gen()),
             transformed_ancestors: 0,
             ellipsis: None,
@@ -366,6 +376,7 @@ impl DisplayList {
     fn render_stacking_context(&mut self, layout_box: &LayoutBox, parent_z: i32, layer: &mut u32) {
         let (lifts, reached) = std::mem::replace(&mut self.next_stacking, (true, false));
         let keeps_clips = std::mem::take(&mut self.next_keeps_clips);
+        let carried_out = std::mem::take(&mut self.next_escapes);
         // `opacity` fades the box and its whole subtree as one group, and
         // at 0 the group paints nothing (it still takes its space and its
         // hits). Until 2026-10-08 only the image command carried it, so a
@@ -412,12 +423,12 @@ impl DisplayList {
         let escapes = match layout_box.position {
             Position::Absolute => !keeps_clips,
             Position::Fixed => true,
-            _ => false,
+            _ => carried_out,
         };
         // A held box (lifted past the box that holds the absolute boxes under it) scopes them out too,
         // whatever it is: an opacity layer lifted from under a relative box keeps that box's absolute
         // children inside the context's clips (R3 HIGH 7 on #1151).
-        let outer_escapable = if positioned || keeps_clips {
+        let outer_escapable = if positioned || keeps_clips || carried_out {
             let outer = std::mem::take(&mut self.escapable_clips);
             if escapes {
                 for &(_, _, scroll) in outer.iter().rev() {
@@ -612,7 +623,9 @@ impl DisplayList {
         // An element scroller's scroll is a translate just inside its clip:
         // the clip stays with the box and everything under it moves, as the
         // page's own scroll is one translate around the list.
-        let overflow_clip = self.overflow_clip(layout_box);
+        // An image has no children to clip: its own picture is clipped where it is painted.
+        let has_content = !(matches!(layout_box.box_type, BoxType::Image { .. }) && layout_box.children.is_empty());
+        let overflow_clip = self.overflow_clip(layout_box).filter(|_| has_content);
         let element_scroll = layout_box.element_scroll.get();
         let mut panel_start = None;
         if let Some((rect, radius)) = overflow_clip {
@@ -674,6 +687,7 @@ impl DisplayList {
         for entry in &negative_z {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -682,6 +696,7 @@ impl DisplayList {
         for entry in &normal_flow {
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -693,6 +708,7 @@ impl DisplayList {
             }
             self.next_stacking = entry.child_flags(passes_lift);
             self.next_keeps_clips = entry.held_on_path;
+            self.next_escapes = entry.escapes;
             self.painting_item = items_paint_as_units && !entry.lifted;
             self.render_stacking_context(entry.b, z_index, layer);
         }
@@ -865,7 +881,7 @@ impl DisplayList {
         }
     }
 
-    fn push_clip(&mut self, rect: Rect, radius: BorderRadius) {
+    pub(crate) fn push_clip(&mut self, rect: Rect, radius: BorderRadius) {
         if radius.is_zero() {
             self.commands.push(DisplayCommand::PushClip(rect));
         } else {
@@ -939,10 +955,10 @@ impl DisplayList {
         let span = |start: f32, end: f32| {
             let (from, to) = (start - reach, end + reach);
             if to - from >= 2.0 * width {
-                (from.round(), to.round())
+                (device::round(from), device::round(to))
             } else {
                 let middle = (start + end) / 2.0;
-                ((middle - width).round(), (middle + width).round())
+                (device::round(middle - width), device::round(middle + width))
             }
         };
         let (left, right) = span(border_box.x, border_box.right());
@@ -979,7 +995,7 @@ impl DisplayList {
                 outline_ring(&mut out, outer, width, [color; 4], radius)
             }
             Style::Double => {
-                let stroke = (width / 3.0).round();
+                let stroke = device::round(width / 3.0);
                 outline_ring(&mut out, outer, stroke, [color; 4], radius);
                 let inner = width - stroke;
                 outline_ring(&mut out, inset(outer, inner), stroke, [color; 4], shrunk(radius, inner));
@@ -989,7 +1005,7 @@ impl DisplayList {
             }
             Style::Groove | Style::Ridge => {
                 let (near, far) = if s.outline.style == Style::Groove { (dark, light) } else { (light, dark) };
-                let outer_part = (width / 2.0).ceil();
+                let outer_part = device::ceil(width / 2.0);
                 outline_ring(&mut out, outer, outer_part, [near, far, far, near], radius);
                 outline_ring(
                     &mut out,
@@ -1134,15 +1150,17 @@ impl DisplayList {
         }
         let d = &layout_box.dimensions;
         let b = d.border_box();
+        // `background-origin: padding-box`.
+        let area = Rect::new(
+            b.x + d.border.left,
+            b.y + d.border.top,
+            b.width - d.border.left - d.border.right,
+            b.height - d.border.top - d.border.bottom,
+        );
         let scope = ClipTextScope {
             gradient: s.background_gradient.clone(),
             color: s.background_color,
-            rect: Rect::new(
-                b.x + d.border.left,
-                b.y + d.border.top,
-                b.width - d.border.left - d.border.right,
-                b.height - d.border.top - d.border.bottom,
-            ),
+            tiles: self.clip_text_tiles(s, area),
         };
         Some(self.clip_text.replace(std::sync::Arc::new(scope)))
     }
@@ -1195,6 +1213,7 @@ impl DisplayList {
         self.render_text(layout_box);
         // Then images (replaced content)
         self.render_replaced_content(layout_box);
+        self.render_list_marker(layout_box);
     }
 
     /// Render a layout box and its children (legacy method).

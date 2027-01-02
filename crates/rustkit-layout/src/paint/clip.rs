@@ -82,6 +82,16 @@ pub fn clip_vector_command(
                 out.push(C::GradientPolygon { points, colors });
             }
         }
+        // The renderer clips these against its stack: one across the edge keeps its outline, and with it
+        // the coverage already worked out for it.
+        C::FillPath { ref shape, .. } => {
+            let b = shape.bounds();
+            match place((b.x, b.y, b.x + b.width, b.y + b.height)) {
+                Some(true) => out.push(command),
+                Some(false) => out.extend([C::PushClip(clip), command, C::PopClip]),
+                None => {}
+            }
+        }
         C::FillRect { rect, color } => {
             let (x0, y0) = (rect.x.max(left), rect.y.max(top));
             let (x1, y1) = ((rect.x + rect.width).min(right), (rect.y + rect.height).min(bottom));
@@ -949,7 +959,7 @@ impl DisplayList {
     /// and neither does `body` while the root's overflow is `visible`, because
     /// then body's is what propagates (CSS 2.1 §11.1.1). Clipping either to its
     /// own padding box would cut the page at the first screen of content.
-    pub(super) fn overflow_clip(&self, layout_box: &LayoutBox) -> Option<(Rect, BorderRadius)> {
+    pub(crate) fn overflow_clip(&self, layout_box: &LayoutBox) -> Option<(Rect, BorderRadius)> {
         let s = &layout_box.style;
         let clips = s.overflow_x != rustkit_css::Overflow::Visible
             || s.overflow_y != rustkit_css::Overflow::Visible;

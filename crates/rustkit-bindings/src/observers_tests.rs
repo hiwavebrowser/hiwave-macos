@@ -174,12 +174,12 @@ fn a_resize_observer_reports_a_sized_element_and_then_a_change() {
     )
     .unwrap();
     b.run_timers(100, 10).unwrap();
-    assert_eq!(ev(&b, "log.join()"), "a:100x50:106:3", "the zero-size element reports nothing");
+    assert_eq!(ev(&b, "log.join()"), "a:100x50:106:3,b:0x0:0:0", "the first entry comes whatever the size (Chrome 148)");
     sized(&b, &doc, "a", "120px", "50px");
     b.tick_observers();
-    assert_eq!(ev(&b, "log.length"), "2");
+    assert_eq!(ev(&b, "log.length"), "3");
     b.tick_observers();
-    assert_eq!(ev(&b, "log.length"), "2", "unchanged: nothing");
+    assert_eq!(ev(&b, "log.length"), "3", "unchanged: nothing");
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn a_callback_that_throws_is_reported_and_does_not_stop_the_others() {
 fn a_user_scroll_fires_the_scroll_event_at_once() {
     let (b, _) = bound();
     b.evaluate("document.addEventListener('scroll', function () { log.push('scroll'); });").unwrap();
-    b.notify_scrolled();
+    b.notify_scrolled().unwrap();
     assert_eq!(ev(&b, "log.join()"), "scroll");
 }
 

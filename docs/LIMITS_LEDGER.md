@@ -63,10 +63,10 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | CSSOM | The engine does not apply adoptedStyleSheets or constructed sheets. | #492 | Feed constructed and adopted sheets into the engine cascade. | yes |
 | CSSOM | A sheet's disabled flag is recorded but not honoured by the engine. | #492 | Honour sheet disabled in the cascade. | yes |
 | CSSOM | A link element's sheet has no rules because the bindings never see the fetched text. | #492 | Pass fetched stylesheet text to the bindings. | yes |
-| CSSOM | At-rules are generic CSSRule objects with no subclasses, no nested cssRules and no insertRule into them. | #492 | CSSMediaRule and other grouping-rule subclasses. | yes |
+| CSSOM | At-rules are generic CSSRule objects with no subclasses, no nested cssRules and no insertRule into them. | #492 | Partly retired: `@media`, `@supports`, `@container`, `@layer`, `@scope` and `@starting-style` have their classes, `cssRules`, `insertRule` and `deleteRule`. Left: `@font-face`, `@keyframes`, `@page`, `@property` and `@counter-style` are still generic. | yes |
 | CSSOM | Editing any rule rewrites the style element's whole text and comments between rules are lost. | #492 | Preserve comments on rule rewrites. | yes |
 | CSSOM | CSS.supports checks values only for display and position; any balanced value is accepted for other properties. | #492 | Per-property value validation in CSS.supports. | yes |
-| CSSOM | sheet.media is a plain object, not a live MediaList. | #492 | A live MediaList. | yes |
+| CSSOM | sheet.media is a plain object, not a live MediaList. | #492 | Partly retired: it is a MediaList. Left: a write to the list of a `<style>` or `<link>` sheet is ignored. | yes |
 | CSSOM | link rel=stylesheet reflection, getComputedStyle, matchMedia evaluation and DOMMatrix remain missing. | #492 | Partly retired: getComputedStyle by #501, DOMMatrix by #513. `matchMedia` evaluation retired by #818 (window.matchMedia shares the `@media` evaluator; `change` after a resize). Still open in the 2026-10-05 census: `link` `.sheet`. | yes |
 | CSSOM | getComputedStyle is not provided by this slice. | #494 | Retired by #501 (getComputedStyle reads the cascade). | yes |
 | CSSOM | getComputedStyle values come from the last layout plus inline overrides, so a class-toggled rule change shows only after the next layout. | #501 | Slice 1b (layout on a dirty read). | yes |
@@ -162,7 +162,8 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | events and input | Focus moves at the release, not at the press, and a cancelled mousedown does not keep it from moving. | #517 | Press half retired by #525. | yes |
 | events and input | Only input, textarea and select take the engine's focus; links, buttons and tabindex elements get no focus ring and no keys. | #517 | Engine focus for links, buttons and tabindex elements | yes |
 | events and input | Focus events are not isTrusted and relatedTarget on a click-away blur is null. | #517 | Trusted focus events with relatedTarget | yes |
-| events and input | autofocus and Tab navigation are not handled, and :focus in matches/querySelector is unchanged. | #517 | Implement autofocus, Tab navigation and :focus matching | yes |
+| events and input | :focus in matches/querySelector is unchanged, and `autofocus` in a frame is not followed. | #517 | Implement :focus matching; ask frames for `autofocus` | yes |
+| events and input | A document keeps at most 1,000 `autofocus` elements until one can take the focus; later ones are not asked. | #2334 | Raise the cap. | yes |
 | events and input | A window losing or gaining keyboard focus does not blur or focus the page. | #517 | Forward window focus changes to the page | yes |
 | events and input | unhandledrejection and rejectionhandled are never fired, and form submits do not dispatch SubmitEvent. | #518 | Dispatch rejection events and use SubmitEvent for submit. | yes |
 | events and input | :checked on a compound left of a descendant or child combinator is not decided and stays permissive. | #520 | Ancestor state in the selector matcher. | yes |
@@ -299,6 +300,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | rendering and images | A Linux build of this tree has no FreeType shaper and uses the 0.5em stub text shaper. | #503 | A FreeType shaper in this tree (hiwave-linux has one). | yes |
 | rendering and images | No disclosure triangle is drawn before a summary, so a default summary differs from Chrome by the marker and its indent. | #508 | Z2-D2 list markers | yes |
 | rendering and images | document.fonts never loads a font; FontFace.load() resolves but nothing is installed in the engine. | #513 | Install FontFace fonts in the engine. | yes |
+| rendering and images | `font-variation-settings` keeps the first 64 axes in tag order and drops the rest; a font's axes past the first 64 stay at their defaults. | #2318 | Raise `MAX_FONT_AXES` if a real font needs more. | yes |
 | rendering and images | The cursor does not change, so there is no pointer hand for cursor: pointer. | #523 | Apply the CSS cursor property to the native cursor. | yes |
 | DOM and parsing | Custom elements support autonomous elements only; customized built-ins via extends or is= are refused or absent. | #465 | Implement customized built-in elements (extends / is=). | yes |
 | DOM and parsing | adoptedCallback is not provided because there is only one document. | #465 | Multi-document support with adoptedCallback. | yes |

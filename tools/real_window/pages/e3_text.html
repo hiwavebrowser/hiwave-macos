@@ -14,7 +14,7 @@
 <input id="b" value="">
 <script>
   // CH2.E3. The page reports what it hears as beacons the driver reads:
-  // composition events, every input's value, and Cmd chords' keydowns.
+  // composition events, every input's value and caret, and Cmd chords' keydowns.
   // With ?prevent it cancels the keydown of every Cmd chord except the
   // editing ones (Cmd+A/C/V/X/Z), as a page with its own Cmd+F does.
   var prevent = location.search.indexOf('prevent') >= 0;
@@ -25,7 +25,7 @@
       el.addEventListener(t, function (e) { beacon('e3-' + id + '-' + t + '=' + encodeURIComponent(e.data)); });
     });
     el.addEventListener('input', function (e) {
-      beacon('e3-' + id + '-v=' + encodeURIComponent(el.value) + '-c=' + e.isComposing);
+      beacon('e3-' + id + '-v=' + encodeURIComponent(el.value) + '-c=' + e.isComposing + '-at=' + el.selectionStart);
     });
     el.addEventListener('focus', function () { beacon('e3-' + id + '-focus'); });
   });

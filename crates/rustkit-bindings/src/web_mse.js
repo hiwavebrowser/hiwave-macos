@@ -5,8 +5,9 @@
 // only to what RustKit demuxes and decodes. A MediaSource opens when the engine attaches
 // it (`__rk.mseOpen`). Its SourceBuffers' coded frames live in rustkit_media::mse
 // (`mse*` ops), freed with the MediaSource's native handle. Every event the MSE spec
-// queues runs from its own setTimeout(0) task, in Chrome 148's order
-// (docs/diagnostics/2026-12-07/media_mse_cft148.json).
+// queues runs as its own task, in Chrome 148's order
+// (docs/diagnostics/2026-12-07/media_mse_cft148.json); a task, not a timer, so a hidden
+// page's timer alignment never holds a player's buffering (VT2).
 (function (g) {
     'use strict';
     var call = __rk.mediaCall;
@@ -14,8 +15,8 @@
     delete g.__rustkit_mse_handle;
     var timeRanges = __rk.timeRanges;
     var binary = __rk.binaryDecode;
-    var post = g.setTimeout;
-    function task(f) { post(f, 0); }
+    var stashBytes = __rk.stashBytes;
+    function task(f) { __rk.queueTask(f); }
     var ET = g.EventTarget;
     var KEY = {};
     var STATE = new WeakMap();
@@ -52,7 +53,7 @@
     function fire(target, type) { target.dispatchEvent(new g.Event(type)); }
     function fireLater(target, type) { task(function () { fire(target, type); }); }
     function tag(C, name) {
-        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
         hide(g, name, C);
     }
 
@@ -83,12 +84,18 @@
     }
     var GONE = 'This SourceBuffer has been removed from the parent media source.';
     var BUSY = 'This SourceBuffer is still processing an \'appendBuffer\' or \'remove\' operation.';
+    // What of a MediaSource its element reads and is held here (readyState, duration, init, video): written
+    // with this, as the element asks again only after a change that was told (web_media.rs, MediaStore::mse_at).
+    function tell(m, values) {
+        for (var k in values) m[k] = values[k];
+        call(0, 0, 'mseChanged', m.id);
+    }
     // MSE §3.5.4 prepare append and the setters' shared steps: an ended MediaSource
     // opens again.
     function reopen(ms) {
         var m = STATE.get(ms);
         if (m.readyState === 'ended') {
-            m.readyState = 'open';
+            tell(m, { readyState: 'open' });
             fireLater(ms, 'sourceopen');
         }
     }
@@ -178,47 +185,48 @@
             if (m.errored) throw sbError('appendBuffer', 'The HTMLMediaElement.error attribute is not null.', 'InvalidStateError');
             reopen(st.ms);
             // MSE §3.5.13 coded frame eviction, at the attached element's playback
-            // position (0 until the attach supplies one).
-            var size = data.byteLength;
-            if (!call(0, 0, 'mseEvict', m.id, st.index, m.now || 0, size)) {
+            // position.
+            if (!call(0, 0, 'mseEvict', m.id, st.index, data.byteLength)) {
                 throw sbError('appendBuffer', 'The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
             }
-            var bytes = binary(data);
+            var payload = stashBytes ? stashBytes(data) : binary(data);
+            var isKey = typeof payload === 'number';
             st.updating = true;
             var run = ++st.run;
+            fireLater(sb, 'updatestart');
             task(function () {
-                fire(sb, 'updatestart');
-                task(function () {
-                    if (st.run !== run || st.removed) return;
-                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, bytes);
-                    if (out === null || out === undefined) {
-                        // MSE §3.5.3 append error, then end of stream with "decode".
-                        st.updating = false;
-                        fire(sb, 'error');
-                        fire(sb, 'updateend');
-                        m.errored = true;
-                        endStream(st.ms);
-                        return;
+                if (st.run !== run || st.removed) {
+                    if (isKey) call(0, 0, 'mseDropBytes', payload);
+                    return;
+                }
+                var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, payload);
+                if (out === null || out === undefined) {
+                    // MSE §3.5.3 append error, then end of stream with "decode".
+                    st.updating = false;
+                    fire(sb, 'error');
+                    fire(sb, 'updateend');
+                    m.errored = true;
+                    endStream(st.ms);
+                    return;
+                }
+                var got = JSON.parse(out);
+                st.offset = got.offset;
+                if (got.init) {
+                    // MSE §3.5.7 initialization segment received. The attached element
+                    // reads it (and the video size) through __rk.mseStatus.
+                    if (got.video) tell(m, { video: got.video });
+                    if (m.duration !== m.duration) tell(m, { duration: got.duration === null ? Infinity : got.duration });
+                    if (!st.active) {
+                        st.active = true;
+                        var active = state(m.active);
+                        active.items.push(sb);
+                        active.items.sort(function (x, y) { return state(x).index - state(y).index; });
+                        fireLater(m.active, 'addsourcebuffer');
                     }
-                    var got = JSON.parse(out);
-                    st.offset = got.offset;
-                    if (got.init) {
-                        // MSE §3.5.7 initialization segment received. The attached element
-                        // reads it (and the video size) through __rk.mseStatus.
-                        if (got.video) m.video = got.video;
-                        if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
-                        if (!st.active) {
-                            st.active = true;
-                            var active = state(m.active);
-                            active.items.push(sb);
-                            active.items.sort(function (x, y) { return state(x).index - state(y).index; });
-                            fireLater(m.active, 'addsourcebuffer');
-                        }
-                        // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
-                        m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
-                    }
-                    done(sb, st);
-                });
+                    // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
+                    tell(m, { init: m.init || state(m.buffers).items.every(function (x) { return state(x).active; }) });
+                }
+                done(sb, st);
             });
         }
         abort() {
@@ -299,9 +307,9 @@
         if (highest) {
             // Ended, the MediaSource's last range runs to the highest end of any track.
             var list = JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, true) || '[]');
-            if (list.length) m.duration = list[list.length - 1][1];
+            if (list.length) tell(m, { duration: list[list.length - 1][1], told: true });
         }
-        m.readyState = 'ended';
+        tell(m, { readyState: 'ended' });
         fireLater(ms, 'sourceended');
     }
     class MediaSource extends ET {
@@ -310,7 +318,9 @@
             var id = call(0, 0, 'mseNew');
             var st = {
                 readyState: 'closed', duration: NaN, buffers: new SourceBufferList(KEY), active: new SourceBufferList(KEY),
-                id: id, handle: makeHandle(id), errored: false
+                id: id, handle: makeHandle(id), errored: false,
+                // Script gave it a duration, or ended it: the element reads that before the metadata too.
+                told: false
             };
             STATE.set(this, st);
             wire(this, st, MS_EVENTS);
@@ -335,7 +345,7 @@
             if (v < call(0, 0, 'mseHighestPts', st.id)) {
                 throw dom("Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.", 'InvalidStateError');
             }
-            st.duration = v;
+            tell(st, { duration: v, told: true });
         }
         addSourceBuffer(type) {
             var st = state(this);
@@ -414,16 +424,26 @@
     __rk.mseOpen = function (ms) {
         var st = STATE.get(ms);
         if (!st || st.readyState !== 'closed') return false;
-        st.readyState = 'open';
+        tell(st, { readyState: 'open' });
         fireLater(ms, 'sourceopen');
         return true;
     };
 
     // ---- The element attach (MSE §2.4.1 attaching to a media element). An object URL
     // made for a MediaSource names it until revoked (the URL holds it, as in Chrome);
-    // the engine's load of a blob: URL asks here first. Attached MediaSources are held by
-    // id while their element keeps them.
-    var URLS = new Map(), ATTACHED = new Map();
+    // the engine's load of a blob: URL asks here first.
+    // An attached MediaSource is its element's (OWNED): it lives while script can reach the
+    // element, in the document or out of it. ATTACHED holds it as well only while the engine
+    // says so (`mseStatus`): listeners on a MediaSource mostly name their element, and one
+    // held from here for good would keep an element nothing else holds, and its bytes.
+    var URLS = new Map(), ATTACHED = new Map(), OWNED = new WeakMap();
+    function attached(id) {
+        var a = ATTACHED.get(id);
+        if (!a) return null;
+        var ms = a.held || a.ref.deref();
+        if (!ms) ATTACHED.delete(id);
+        return ms || null;
+    }
     var makeObjectURL = URL.createObjectURL, revokeURL = URL.revokeObjectURL;
     URL.createObjectURL = function createObjectURL(object) {
         var url = makeObjectURL.apply(this, arguments);
@@ -438,12 +458,14 @@
     };
     // -1: no MediaSource's URL (the load fetches it as any URL); -2: that MediaSource is
     // not closed (attached elsewhere): the load fails; else its id, opened.
-    __rk.mseAttach = function (url) {
+    __rk.mseAttach = function (node, url) {
         var ms = URLS.get(String(url).split('#')[0]);
         if (!ms) return -1;
         var m = STATE.get(ms);
         if (m.readyState !== 'closed') return -2;
-        ATTACHED.set(m.id, ms);
+        ATTACHED.set(m.id, { ref: new WeakRef(ms), held: ms });
+        var el = __rk.mediaElement(node);
+        if (el) OWNED.set(el, ms);
         __rk.mseOpen(ms);
         return m.id;
     };
@@ -451,14 +473,11 @@
     // its `abort` and `emptied`, as Chrome 148 orders them): closed, duration NaN, every
     // SourceBuffer removed, then sourceclose.
     __rk.mseDetach = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (!ms) return;
         ATTACHED.delete(id);
         var m = STATE.get(ms);
-        m.readyState = 'closed';
-        m.duration = NaN;
-        m.init = false;
-        m.video = null;
+        tell(m, { readyState: 'closed', duration: NaN, told: false, init: false, video: null });
         var active = state(m.active).items;
         while (active.length) {
             active.pop();
@@ -481,25 +500,41 @@
     // The attached MediaSource's buffered ranges, for its element's `buffered` getter
     // (dom.rs); null once it is detached.
     __rk.mseRanges = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (!ms) return null;
         var m = STATE.get(ms);
         return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
+    // Its duration, for the element's `duration`; null once it is detached. `metadata`: the element has it.
+    // Before that it is not known, unless script gave it (Chrome 148, a_duration_before_the_data).
+    __rk.mseDuration = function (id, metadata) {
+        var ms = attached(id), m = ms && STATE.get(ms);
+        return !m ? null : metadata || m.told ? m.duration : NaN;
+    };
+    // The element's `seekable` (MSE §2.4.4): the whole of it, or with no end as far as there is data.
+    __rk.mseSeekable = function (id, metadata) {
+        var d = __rk.mseDuration(id, metadata);
+        if (d === null) return null;
+        if (d === Infinity) {
+            var list = __rk.mseRanges(id);
+            return list.length ? [[0, list[list.length - 1][1]]] : [];
+        }
+        return d === d ? [[0, d]] : [];
+    };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
-        var ms = ATTACHED.get(id);
+        var ms = attached(id);
         if (ms) STATE.get(ms).errored = true;
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
     // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
-    // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
-    // playback position, where coded frame eviction keeps data.
-    __rk.mseStatus = function (id, now) {
-        var ms = ATTACHED.get(id);
+    // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `held`: the element is in
+    // the document or in use outside it, so the MediaSource is kept whoever holds it.
+    __rk.mseStatus = function (id, held) {
+        var ms = attached(id);
         if (!ms) return null;
+        ATTACHED.get(id).held = held ? ms : null;
         var m = STATE.get(ms);
-        if (typeof now === 'number' && now === now) m.now = now;
         var ended = m.readyState === 'ended';
         var list = m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, ended) || '[]') : [];
         var d = m.duration;
@@ -544,7 +579,7 @@
             return Promise.reject(e);
         }
     };
-    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities' });
+    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities', configurable: true });
     hide(g, 'MediaCapabilities', MediaCapabilities);
     var capabilities = new MediaCapabilities(KEY);
     var nav = g.navigator;

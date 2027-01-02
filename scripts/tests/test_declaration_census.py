@@ -37,9 +37,11 @@ from declaration_census import (  # noqa: E402
     custom_property_pass_exists,
     declarations_in_html,
     extract_fn_body,
+    guard_names,
     handled_properties,
     load_ledger,
     load_registry,
+    read_css_source,
     read_engine_source,
     run_census,
 )
@@ -181,6 +183,44 @@ def test_missing_arm_is_reported_as_a_gap():
     check("and the census fails on it", not census_passes(report))
 
 
+def test_guard_arms_count_as_handled():
+    """`property if Longhands::records(property) =>` takes names no string arm shows (background-size, #2627)."""
+    guard = "            property if css::Longhands::records(property) => {}\n            _ => {}\n"
+    engine = fake_engine().replace("            _ => {}\n        }\n    }\n", guard + "        }\n    }\n")
+    check("the fixture has its guard arm", guard in engine)
+    helpers = (
+        "    pub fn records(property: &str) -> bool {\n        matches!(\n            property,\n"
+        '            "background-size" | "background-origin"\n                | "background-repeat"\n        )\n    }\n'
+    )
+    page = [case("c", "<style>a{background-size:4px;background-repeat:x;background-clip:text}</style>")]
+    report = run_census(engine, page, {}, read_case=reader, helpers=helpers)
+    check(
+        "names the guard's function lists are handled, one it lacks is still a gap",
+        report["unledgered_gaps"] == ["background-clip"],
+        report["unledgered_gaps"],
+    )
+    arms = (
+        "fn canonical(name: &str) -> Option<&str> {\n"
+        '    let name = name.strip_prefix("-webkit-").unwrap_or(name);\n'
+        '    Some(match name {\n        "mask" => "m",\n        "mask-size" => "s",\n        _ => return None,\n    })\n}\n'
+    )
+    check(
+        "match arms behind a stripped prefix are read, their values are not",
+        guard_names("css::canonical(property).is_some() => {", arms)
+        == {"mask", "mask-size", "-webkit-mask", "-webkit-mask-size"},
+    )
+    expect_refusal(
+        "a guard whose function is not found refuses",
+        lambda: run_census(engine, page, {}, read_case=reader),
+        because="fn records(",
+    )
+    expect_refusal(
+        "a guard whose function names nothing refuses",
+        lambda: run_census(engine, page, {}, read_case=reader, helpers="fn records(p: &str) -> bool { ask(p) }"),
+        because="no property names",
+    )
+
+
 def test_unreadable_engine_refuses():
     expect_refusal(
         "a source with no apply_style_property refuses",
@@ -303,7 +343,7 @@ def test_committed_ledger_holds_on_the_real_trees():
     check("the ledger is committed and non-empty", bool(ledger))
 
     working = run_census(
-        read_engine_source(), load_registry(False), ledger
+        read_engine_source(), load_registry(False), ledger, helpers=read_css_source()
     )
     check(
         "the committed ledger holds on this working tree",
@@ -316,16 +356,25 @@ def test_committed_ledger_holds_on_the_real_trees():
         working["cases_unreadable"],
     )
 
-    master = subprocess.run(
-        ["git", "show", "origin/master:crates/rustkit-engine/src/lib.rs"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if master.returncode != 0:
+    def on_master_branch(folder):
+        """The Rust sources of `folder` on origin/master, style_apply.rs first; None without that branch."""
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True)
+
+        listed = git("ls-tree", "--name-only", "origin/master", folder)
+        if listed.returncode != 0:
+            return None
+        files = [f for f in listed.stdout.split() if f.endswith(".rs")]
+        files.sort(key=lambda f: (not f.endswith("/style_apply.rs"), f))
+        return "\n".join(git("show", f"origin/master:{f}").stdout for f in files)
+
+    engine = on_master_branch("crates/rustkit-engine/src/")
+    if engine is None:
         print("  SKIP origin/master not fetched on this seat")
         return
-    on_master = run_census(master.stdout, load_registry(False), ledger)
+    on_master = run_census(
+        engine, load_registry(False), ledger, helpers=on_master_branch("crates/rustkit-css/src/")
+    )
     check(
         "the committed ledger holds on origin/master's engine too",
         census_passes(on_master),
@@ -366,16 +415,19 @@ def test_top_three_buckets_with_owners():
         read_engine_source(),
         load_registry(include_holdout=False),
         load_ledger(),
+        helpers=read_css_source(),
     )
     gaps = report["gaps"]
-    # 12 to 7 as the engine began to parse properties the corpus uses:
+    # 12 to 6 as the engine began to parse properties the corpus uses:
     # outline and outline-offset (#867, C5), scrollbar-color and
-    # scrollbar-width (#900, CH2.E7), cursor (#917, CH2.E4). The list, so
+    # scrollbar-width (#900, CH2.E7), cursor (#917, CH2.E4), list-style
+    # (#2148), backdrop-filter (painted by the renderer). color-scheme came
+    # with the pages of #2632. The list, so
     # a regression that re-opens one names it rather than a count.
     check(
         "census measured gaps",
         sorted(g["property"] for g in gaps)
-        == ["accent-color", "backdrop-filter", "font-variant", "list-style", "resize", "text-shadow", "user-select"],
+        == ["accent-color", "color-scheme", "font-variant", "resize", "text-shadow", "user-select"],
         str(sorted(g["property"] for g in gaps)),
     )
 
@@ -395,21 +447,22 @@ def test_top_three_buckets_with_owners():
         f"{top_decls} vs {total_gap_decls}",
     )
 
-    # 4. Check bucket ranking: paint (4) > interactive (2) = structure (2),
-    # ties by key. Was interactive (26) > paint (12) > structure (4):
+    # 4. Check bucket ranking: paint (6) > interactive (2) > structure (1).
+    # Was interactive (26) > paint (12) > structure (4):
     # outline and outline-offset (8 declarations) left paint with #867,
-    # scrollbar-color and scrollbar-width (2) left structure with #900, and
+    # scrollbar-color and scrollbar-width (2) left structure with #900,
+    # `list-style` (1) with #2148, and
     # `cursor` (24, the chrome pages) left interactive with #917, each when
     # the engine began to parse it. Earlier, `pointer-events` left
     # interactive (3 declarations) when the engine began to parse it.
-    # `backdrop-filter` stays in paint: its arm only tells a stacking context
-    # (`STACKING_ONLY_ARMS`), and the effect is still not painted.
+    # `backdrop-filter` (1) left paint when its arm began to feed a paint
+    # command; `color-scheme` (3, the chrome pages) joined it.
     b_order = [b["key"] for b in top_buckets]
     check("bucket ranking order is paint, interactive, structure", b_order == ["paint", "interactive", "structure"], str(b_order))
     by_key = {b["key"]: b["declarations"] for b in top_buckets}
-    check("bucket paint has 4 declarations", by_key.get("paint") == 4, str(by_key))
+    check("bucket paint has 6 declarations", by_key.get("paint") == 6, str(by_key))
     check("bucket interactive has 2 declarations", by_key.get("interactive") == 2, str(by_key))
-    check("bucket structure has 2 declarations", by_key.get("structure") == 2, str(by_key))
+    check("bucket structure has 1 declaration", by_key.get("structure") == 1, str(by_key))
 
 
 def main():
@@ -417,6 +470,7 @@ def main():
     for fn in (
         test_arm_extraction,
         test_missing_arm_is_reported_as_a_gap,
+        test_guard_arms_count_as_handled,
         test_unreadable_engine_refuses,
         test_custom_property_pass_is_checked_not_assumed,
         test_declaration_parsing,

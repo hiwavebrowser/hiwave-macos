@@ -86,7 +86,9 @@
             rest = rest.slice(1);
             if (rest.indexOf(quote) >= 0) rest = rest.slice(0, rest.indexOf(quote));
         }
-        return { seconds: m[1] === '' ? 0 : parseInt(m[1], 10), url: rest.replace(/[\t\n\f\r ]+$/, '') };
+        var end = rest.length;
+        while (end > 0 && '\t\n\f\r '.indexOf(rest[end - 1]) >= 0) end--;
+        return { seconds: m[1] === '' ? 0 : parseInt(m[1], 10), url: rest.slice(0, end) };
     }
     function refreshOnLoad() {
         var metas = g.document && g.document.getElementsByTagName ? g.document.getElementsByTagName('meta') : [];
@@ -210,11 +212,12 @@
         }
         setLocation(url);
     }
-    // Traversal is queued, so the delta is applied when the task runs.
+    // Traversal is queued, so the delta is applied when the task runs: a task, not the page's
+    // setTimeout, which a hidden page's timer alignment holds (VT2) and a page may replace.
     function traverse(delta) {
         delta = Number(delta) || 0;
         if (delta === 0) return;
-        setTimeout(function () {
+        __rk.queueTask(function () {
             var to = index + delta;
             if (to < 0 || to >= entries.length) return;
             var oldURL = loc.href;
@@ -224,7 +227,7 @@
             if (new URL(oldURL).hash !== loc.hash) {
                 g.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: oldURL, newURL: loc.href }));
             }
-        }, 0);
+        });
     }
 
     // The engine followed a link to a fragment of this document (HTML
@@ -253,7 +256,7 @@
     // What script's `link.click()` does once no listener cancelled it: the
     // nearest link up from the target is followed. A fragment of this
     // document is the same navigation the engine makes for the user's
-    // click; anything that opens elsewhere (target, download) is left. A
+    // click. A
     // form control between the target and the link has the click's
     // activation itself, so the link is not followed.
     var OWN_ACTIVATION = /^(button|input|select|textarea)$/;
@@ -263,7 +266,14 @@
             if (a.nodeType === 1 && OWN_ACTIVATION.test(a.localName)) return;
             a = a.parentNode;
         }
-        if (!a || a.hasAttribute('download')) return;
+        if (!a) return;
+        // `download`: the link's file is saved. A cross-origin link ignores the attribute and is
+        // followed, and its answer may still be an attachment (Chrome 148).
+        if (a.hasAttribute('download')) {
+            var file;
+            try { file = new URL(a.getAttribute('href'), openBase()).href; } catch (e) { return; }
+            if (!DOWNLOAD || DOWNLOAD(file, a.getAttribute('download'))) return;
+        }
         var where = (a.getAttribute('target') || '').toLowerCase();
         // Another target is a new tab, which needs a user activation (WINDOW-OPEN).
         // A `_blank` link gives no opener unless `rel=opener`; a named target does,
@@ -305,6 +315,8 @@
         var b = g.document && g.document.baseURI;
         return typeof b === 'string' && b ? b : hrefValue;
     }
+    var DOWNLOAD = g.__rustkit_download_request;
+    delete g.__rustkit_download_request;
     // `_self`, `_top` and `_parent` are this page (a top-level document's parent and
     // top are itself).
     function isSelfTarget(t) {
@@ -382,6 +394,23 @@
         });
         var id = openTab(href, !noopener, 'open');
         return id === null || noopener ? null : openedWindow(id, href, name.toLowerCase() === '_blank' ? '' : name);
+    };
+
+    // ---- WINDOW-CLOSE: a page may close its tab when a page opened it, or while the tab's history
+    // has one entry (Chrome 148, tools/parity_oracle/window_close_cases.json); a frame never.
+    // The app may still keep it (its window's last tab): `__rk.closeRefused` opens the page again.
+    // The console as installed: a page's own console.warn does not hear (or silence) these lines.
+    var CLOSE = g.__rustkit_close_request, closing = false, warn = g.console.warn.bind(g.console);
+    delete g.__rustkit_close_request;
+    g.close = function close() {
+        if (closing || g.top !== g) return;
+        if (CLOSE && CLOSE(entries.length)) { closing = true; return; }
+        warn('Scripts may close only the windows that were opened by them.');
+    };
+    Object.defineProperty(g, 'closed', { get: function () { return closing; }, enumerable: true, configurable: true });
+    __rk.closeRefused = function (why) {
+        closing = false;
+        if (why) warn(why);
     };
 
     function History() { throw new TypeError('Illegal constructor'); }

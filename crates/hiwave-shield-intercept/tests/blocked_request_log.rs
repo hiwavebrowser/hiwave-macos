@@ -50,7 +50,11 @@ fn request(url: &str, destination: RequestDestination, referrer: Option<&str>) -
         mode: None,
         container: Default::default(),
         image_set: false,
+        blob: None,
         is_replay_proxied: false,
+        cache_site: None,
+        frame_src: None,
+        cookie_site: Default::default(),
         user_activation: false,
     }
 }
