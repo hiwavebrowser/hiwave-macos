@@ -219,3 +219,22 @@ fn two_rules_of_a_page_that_share_their_first_source_each_get_their_own_font() {
         assert_eq!((files.join(" ").as_str(), failed), (SHARED_SOURCE_ASKED_PER_RULE, 0), "live {live}: asked in the order [{asked}]");
     }
 }
+
+/// A source is told from a `data:` URL by its text, which need not be ASCII: a key is made for a name in any
+/// script, and a relative one is joined to its document like any other.
+#[test]
+fn a_key_is_made_for_a_source_whose_name_is_not_ascii() {
+    let site = rustkit_layout::TopLevelSite::from_host("a.test");
+    let base = Url::parse("http://a.test/dir/page.html").unwrap();
+    let key = |src: &str| {
+        let css = format!("@font-face {{ font-family: T; src: url(\"{src}\"); }}");
+        let rule = Stylesheet::parse(&css).expect("a sheet").font_face_rules().remove(0);
+        Engine::font_key(&site, Some(&base), &rule)
+    };
+    // Two-byte letters, so that the fifth byte is inside one.
+    assert_eq!(key("\u{e9}\u{e9}\u{e9}.ttf").src, "http://a.test/dir/%C3%A9%C3%A9%C3%A9.ttf");
+    assert_eq!(key("\u{65e5}\u{672c}.woff2").src, "http://a.test/dir/%E6%97%A5%E6%9C%AC.woff2");
+    assert_eq!(key("\u{e9}").src, "http://a.test/dir/%C3%A9");
+    assert_eq!(key("DATA:font/ttf;base64,AAAA").src, "DATA:font/ttf;base64,AAAA");
+    assert_eq!(key("data").src, "http://a.test/dir/data");
+}
