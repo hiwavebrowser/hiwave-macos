@@ -223,11 +223,17 @@ impl<'de> Deserialize<'de> for PortablePath {
     }
 }
 
-/// User-defined blocklist for popup domains
+/// The domains the user blocked from a tab. Each stands for itself and its subdomains.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserBlocklist {
     /// Set of blocked domains
     pub domains: HashSet<String>,
+    /// The same list, as the content views' interceptors ask it.
+    #[serde(skip)]
+    shared: hiwave_shield::BlockedDomains,
+    /// The last save failed: the file does not say what this list does.
+    #[serde(skip)]
+    pub unsaved: bool,
 }
 
 impl UserBlocklist {
@@ -239,7 +245,9 @@ impl UserBlocklist {
     /// Like `load`, and whether saving over the file must be refused (see `load_json_keep_aside`).
     pub(crate) fn load_checked(path: &PathBuf) -> (Self, bool) {
         let (value, blocked) = load_json_keep_aside(path, "The blocklist");
-        (value.unwrap_or_default(), blocked)
+        let list: Self = value.unwrap_or_default();
+        list.shared.replace(&list.domains);
+        (list, blocked)
     }
 
     /// Save blocklist to file
@@ -253,41 +261,26 @@ impl UserBlocklist {
 
     /// Add a domain to the blocklist
     pub fn add_domain(&mut self, domain: String) -> bool {
-        self.domains.insert(domain)
+        let added = self.domains.insert(domain);
+        self.shared.replace(&self.domains);
+        added
     }
 
     /// Remove a domain from the blocklist
     pub fn remove_domain(&mut self, domain: &str) -> bool {
-        self.domains.remove(domain)
+        let removed = self.domains.remove(domain);
+        self.shared.replace(&self.domains);
+        removed
     }
 
-    /// Check if a URL should be blocked based on its domain
-    #[allow(dead_code)]
-    pub fn should_block(&self, url: &str) -> bool {
-        if let Ok(parsed) = Url::parse(url) {
-            if let Some(host) = parsed.host_str() {
-                // Check exact domain match
-                if self.domains.contains(host) {
-                    return true;
-                }
-                // Check if any blocked domain is a suffix (e.g., block example.com also blocks sub.example.com)
-                for blocked in &self.domains {
-                    if host.ends_with(blocked)
-                        && (host == blocked.as_str() || host.ends_with(&format!(".{}", blocked)))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+    /// The list the content views' interceptors ask. Clones share it.
+    pub fn shared(&self) -> hiwave_shield::BlockedDomains {
+        self.shared.clone()
     }
 
-    /// Extract domain from a URL
+    /// What blocking a tab at `url` adds to the list.
     pub fn extract_domain(url: &str) -> Option<String> {
-        Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_string()))
+        Url::parse(url).ok().and_then(|url| hiwave_shield::domain_to_block(&url))
     }
 }
 
@@ -917,24 +910,39 @@ impl AppState {
 
     /// Add a domain to the user blocklist and save
     pub fn block_domain(&mut self, domain: String) -> HiWaveResult<bool> {
-        self.refuse_if_blocked("user-blocklist.json")?;
-        let added = self.user_blocklist.add_domain(domain.clone());
+        let added = self.user_blocklist.add_domain(domain);
         if added {
             tracing::info!("Added a domain to the user blocklist");
-            self.user_blocklist.save(&self.blocklist_path())?;
         }
-        Ok(added)
+        self.save_blocklist(added)
     }
 
     /// Remove a domain from the user blocklist and save
     pub fn unblock_domain(&mut self, domain: &str) -> HiWaveResult<bool> {
-        self.refuse_if_blocked("user-blocklist.json")?;
         let removed = self.user_blocklist.remove_domain(domain);
         if removed {
             tracing::info!("Removed a domain from the user blocklist");
-            self.user_blocklist.save(&self.blocklist_path())?;
         }
-        Ok(removed)
+        self.save_blocklist(removed)
+    }
+
+    /// At exit: a list that could not be saved gets one more try.
+    pub fn save_blocklist_on_exit(&mut self) {
+        if let Err(e) = self.save_blocklist(false) {
+            tracing::warn!("The blocklist is not saved: {}", e);
+        }
+    }
+
+    /// Save the list when it `changed`, or when the last save failed. A change counts for this run also when it
+    /// cannot be saved.
+    fn save_blocklist(&mut self, changed: bool) -> HiWaveResult<bool> {
+        if changed || self.user_blocklist.unsaved {
+            self.user_blocklist.unsaved = true;
+            self.refuse_if_blocked("user-blocklist.json")?;
+            self.user_blocklist.save(&self.blocklist_path())?;
+            self.user_blocklist.unsaved = false;
+        }
+        Ok(changed)
     }
 
     /// Get the path to the settings file
@@ -2737,6 +2745,50 @@ mod other_state_files_tests {
         std::fs::write(config.data_dir.join("focus_mode.json"), "{ not json").unwrap();
         let _ = AppState::new(config.clone()).unwrap();
         assert_kept_aside(&config, "focus_mode.json");
+    }
+
+    /// A view asks the list live, and entries of an earlier run count as they stand.
+    #[test]
+    fn blocking_and_unblocking_a_domain_reaches_the_views_and_the_file() {
+        let config = config("blocklist-domains");
+        std::fs::write(config.data_dir.join("user-blocklist.json"), r#"{"domains":["www.old.co.uk"]}"#).unwrap();
+        let mut s = AppState::new(config.clone()).unwrap();
+        let view = s.user_blocklist.shared();
+        let blocks = |host: &str| view.entry_for(&Url::parse(&format!("https://{host}/a")).unwrap()).is_some();
+        assert!(blocks("www.old.co.uk") && !blocks("old.co.uk"), "as it stands");
+        let domain = UserBlocklist::extract_domain("https://www.news.test/a").unwrap();
+        assert!(s.block_domain(domain.clone()).unwrap());
+        assert!(!s.block_domain(domain).unwrap(), "there already");
+        assert!(blocks("news.test") && blocks("cdn.news.test"));
+        assert!(s.unblock_domain("www.old.co.uk").unwrap());
+        assert!(!blocks("www.old.co.uk") && blocks("news.test"));
+        let again = AppState::new(config).unwrap();
+        assert_eq!(again.user_blocklist.domains, HashSet::from(["news.test".to_string()]));
+        assert!(again.user_blocklist.shared().entry_for(&Url::parse("wss://news.test/").unwrap()).is_some());
+    }
+
+    /// A list that could not be saved counts for the run, and the next change or the same one again saves all of it.
+    #[test]
+    fn a_blocklist_that_could_not_be_saved_is_saved_later() {
+        let config = config("blocklist-unsaved");
+        let path = config.data_dir.join("user-blocklist.json");
+        let mut s = AppState::new(config.clone()).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(s.block_domain("news.test".into()).is_err());
+        assert!(s.user_blocklist.unsaved && s.user_blocklist.domains.contains("news.test"));
+        assert!(s.block_domain("news.test".into()).is_err(), "nor is it saved now");
+        std::fs::remove_dir(&path).unwrap();
+        assert!(!s.block_domain("news.test".into()).unwrap(), "there already");
+        assert!(!s.user_blocklist.unsaved);
+        assert!(AppState::new(config.clone()).unwrap().user_blocklist.domains.contains("news.test"));
+
+        // An unblocking that could not be saved, tried again at exit.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(s.unblock_domain("news.test").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        s.save_blocklist_on_exit();
+        assert!(path.is_file() && AppState::new(config).unwrap().user_blocklist.domains.is_empty());
     }
 
     #[test]

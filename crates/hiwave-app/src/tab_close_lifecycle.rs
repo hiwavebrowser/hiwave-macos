@@ -92,6 +92,13 @@ pub(crate) fn run_tab_mutation_ipc(
     response
 }
 
+/// After a change to the list of blocked sites: the list again, and the notice that it could not be saved, or its end.
+pub(crate) fn blocklist_events(state: &Arc<Mutex<AppState>>) -> [UserEvent; 2] {
+    let unsaved = state.lock().is_ok_and(|s| s.user_blocklist.unsaved);
+    let notice = format!("hiwaveChrome.showBlocklistUnsaved({unsaved});");
+    [UserEvent::SyncBlocklist, UserEvent::EvaluateScript(notice)]
+}
+
 /// Import an export from the settings page, whose tabs may take the shown one's place: what the page is
 /// answered. The new tabs have new ids (`TabId::new` counts up, and an export carries none).
 pub(crate) fn import_state_data(

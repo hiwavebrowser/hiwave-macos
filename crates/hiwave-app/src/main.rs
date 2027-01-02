@@ -1759,7 +1759,10 @@ fn handle_chrome_ipc(
                 info!("Remove from focus blocklist response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::BlockAndClose { .. } => {
-                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncBlocklist]);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs]);
+                for event in tab_close_lifecycle::blocklist_events(&chrome_state) {
+                    let _ = chrome_proxy.send_event(event);
+                }
             }
             IpcMessage::GetBlocklist => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1769,7 +1772,9 @@ fn handle_chrome_ipc(
             IpcMessage::UnblockDomain { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Unblock domain response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
+                for event in tab_close_lifecycle::blocklist_events(&chrome_state) {
+                    let _ = chrome_proxy.send_event(event);
+                }
             }
             IpcMessage::SetShieldSiteException { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -2484,7 +2489,7 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 /// [`show_selected_tab`], where `live(url)` shows the tab's own live view as
 /// it was and says so (MULTI-VIEW-TABS); otherwise the tab's URL is loaded.
 /// The shield every content view shares: the blocked-request counter, the Settings switch and the
-/// user's per-site exceptions, read from `state` at startup.
+/// user's per-site exceptions and blocked domains, read from `state` at startup.
 #[cfg(target_os = "macos")]
 pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::ContentShield {
     // One guard: two `state.lock()` in one expression deadlock (the first guard lives to the end
@@ -2493,6 +2498,7 @@ pub(crate) fn content_shield_of(state: &Mutex<AppState>) -> webview_rustkit::Con
     webview_rustkit::ContentShield {
         switch: s.shield_switch(),
         exceptions: s.shield_exceptions(),
+        blocked_domains: s.user_blocklist.shared(),
     }
 }
 
@@ -7173,6 +7179,9 @@ fn main() {
             // frame log's last lines, waiting at most 200 ms (SCROLL-LAG), and flush the
             // persistent cookie writer (PROFILE-PERSISTENCE, bounded to 2 s).
             Event::LoopDestroyed => {
+                if let Ok(mut s) = state_for_events.try_lock() {
+                    s.save_blocklist_on_exit();
+                }
                 rustkit_engine::flush_frame_log_on_exit();
                 // A file half arrived is not left behind.
                 #[cfg(target_os = "macos")]
