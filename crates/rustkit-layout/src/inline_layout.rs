@@ -112,11 +112,7 @@ impl LayoutBox {
         // them, and so do the replaced elements built as inline boxes here
         // (`<iframe>` with nested contexts off, `<object>`, `<embed>`; #1444
         // R1: they kept their CSS size in Chrome and on develop).
-        let replaced = self
-            .identity
-            .as_ref()
-            .is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"));
-        let sized = self.style.display != rustkit_css::Display::Inline || replaced;
+        let sized = self.style.display != rustkit_css::Display::Inline || self.is_replaced_inline();
         // Check for explicit CSS width first
         let explicit_width = if !sized {
             None
