@@ -14,6 +14,7 @@
 use crate::waiting::{Op, Waiting};
 use crate::Partition;
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -157,10 +158,11 @@ impl LocalStore {
         !matches!(done.recv_timeout(timeout), Err(mpsc::RecvTimeoutError::Timeout))
     }
 
-    /// Wait up to `timeout` for every queued write to reach the file. True when they did.
+    /// Wait up to `timeout` for every queued write to reach the file. True when every write since the store was
+    /// opened did.
     pub fn flush(&self, timeout: Duration) -> bool {
         let (reply, done) = mpsc::channel();
-        self.send(Op::Flush(reply)) && done.recv_timeout(timeout).is_ok()
+        self.send(Op::Flush(reply)) && done.recv_timeout(timeout) == Ok(true)
     }
 }
 
@@ -256,6 +258,7 @@ impl Drop for Ends<'_> {
 
 fn run(mut conn: Connection, waiting: &Waiting, healthy: Arc<AtomicBool>) {
     let _ends = Ends(waiting);
+    let mut places = Places::default();
     while let Some(taken) = waiting.take() {
         let mut taken = taken.peekable();
         let mut closing = None;
@@ -269,7 +272,7 @@ fn run(mut conn: Connection, waiting: &Waiting, healthy: Arc<AtomicBool>) {
                 op => Some(op),
             });
             let piece: Vec<Op> = until_close.take(PIECE).collect();
-            write(&mut conn, piece, &healthy);
+            write(&mut conn, &piece, &mut places, &healthy);
         }
         if let Some(reply) = closing {
             if let Err((_, error)) = conn.close() {
@@ -281,86 +284,120 @@ fn run(mut conn: Connection, waiting: &Waiting, healthy: Arc<AtomicBool>) {
     }
 }
 
-/// Do `piece` in one transaction, then answer who asked for something in it.
-fn write(conn: &mut Connection, piece: Vec<Op>, healthy: &AtomicBool) {
-    let mut replies = Vec::new();
-    let mut cleared = false;
-    let result = (|| -> rusqlite::Result<()> {
-        let tx = conn.transaction()?;
-        for op in piece {
-            match op {
-                Op::Load(partition, reply) => {
-                    let mut statement = tx.prepare_cached(
-                        "SELECT key, value FROM items WHERE top_site = ?1 AND origin = ?2 ORDER BY seq",
-                    )?;
-                    let rows = statement
-                        .query_map(params![partition.top_site, partition.origin], |r| Ok((r.get(0)?, r.get(1)?)))
-                        .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-                        .map_err(classify);
-                    replies.push(Reply::Load(reply, rows));
-                }
-                Op::Set(partition, set) => {
-                    if set.removed_first {
-                        remove(&tx, &partition, &set.key)?;
-                    }
-                    tx.execute(
-                        "INSERT INTO items (top_site, origin, seq, key, value)
-                         VALUES (?1, ?2, (SELECT coalesce(max(seq), 0) + 1 FROM items WHERE top_site = ?1 AND origin = ?2), ?3, ?4)
-                         ON CONFLICT (top_site, origin, key) DO UPDATE SET value = excluded.value",
-                        params![partition.top_site, partition.origin, &*set.key, &*set.value],
-                    )?;
-                }
-                Op::Remove(partition, key) => remove(&tx, &partition, &key)?,
-                Op::Clear(partition) => {
-                    cleared = true;
-                    tx.execute(
-                        "DELETE FROM items WHERE top_site = ?1 AND origin = ?2",
-                        params![partition.top_site, partition.origin],
-                    )?;
-                }
-                Op::ClearAll(reply) => {
-                    cleared = true;
-                    tx.execute("DELETE FROM items", [])?;
-                    replies.push(Reply::Cleared(reply));
-                }
-                Op::Flush(reply) => replies.push(Reply::Flush(reply)),
-                // `run` has taken it out.
-                Op::Close(_) => {}
-            }
-        }
-        tx.commit()?;
-        if cleared {
-            // Move the cleared pages into the main file (where secure_delete zeroed the rows)
-            // and cut the log to nothing, so no old copy of a value is left in it.
-            let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-            if busy != 0 {
-                return Err(rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                    Some("the write-ahead log could not be truncated".into()),
-                ));
-            }
-        }
-        Ok(())
-    })();
-    let failed = result.as_ref().err().map(|e| StorageError::Unavailable(e.to_string()));
-    if let Err(error) = result {
+/// The last place given to an item, by area. One that is too high does no harm.
+type Places = HashMap<Partition, i64>;
+
+/// Do `piece` in one transaction, then answer who asked for something in it. When that fails, everything but its new
+/// values is done once more: a value that cannot be written does not keep in the file what was removed or cleared.
+fn write(conn: &mut Connection, piece: &[Op], places: &mut Places, healthy: &AtomicBool) {
+    let fails = |error: &rusqlite::Error| {
         if healthy.swap(false, Ordering::Relaxed) {
-            tracing::error!(error = %error, "site storage: a localStorage write failed; changes stay in memory for this run");
+            tracing::error!(%error, "site storage: a localStorage write failed; changes stay in memory for this run");
         }
+    };
+    let mut replies = Vec::new();
+    let mut result = transact(conn, piece, places, true, &mut replies);
+    if let Err(error) = &result {
+        fails(error);
+        places.clear();
+        replies.clear();
+        result = transact(conn, piece, places, false, &mut replies);
     }
+    if result.is_ok() && piece.iter().any(|op| matches!(op, Op::Clear(_) | Op::ClearAll(_))) {
+        result = truncate_log(conn).inspect_err(fails);
+    }
+    let failed = result.err().map(|e| StorageError::Unavailable(e.to_string()));
     for reply in replies {
         match reply {
             Reply::Load(reply, rows) => {
                 let _ = reply.send(rows);
             }
             Reply::Flush(reply) => {
-                let _ = reply.send(());
+                let _ = reply.send(healthy.load(Ordering::Relaxed));
             }
             Reply::Cleared(reply) => {
                 let _ = reply.send(failed.clone().map_or(Ok(()), Err));
             }
         }
     }
+}
+
+/// `values`: new ones are written too.
+fn transact(conn: &mut Connection, piece: &[Op], places: &mut Places, values: bool, replies: &mut Vec<Reply>) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    for op in piece {
+        match op {
+            Op::Load(partition, reply) => {
+                let mut statement =
+                    tx.prepare_cached("SELECT key, value FROM items WHERE top_site = ?1 AND origin = ?2 ORDER BY seq")?;
+                let rows = statement
+                    .query_map(params![partition.top_site, partition.origin], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                    .map_err(classify);
+                replies.push(Reply::Load(reply.clone(), rows));
+            }
+            Op::Set(partition, set) => {
+                if set.removed_first {
+                    remove(&tx, partition, &set.key)?;
+                }
+                if !values {
+                    continue;
+                }
+                let place = next_place(&tx, places, partition)?;
+                tx.execute(
+                    "INSERT INTO items (top_site, origin, seq, key, value) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (top_site, origin, key) DO UPDATE SET value = excluded.value",
+                    params![partition.top_site, partition.origin, place, &*set.key, &*set.value],
+                )?;
+            }
+            Op::Remove(partition, key) => remove(&tx, partition, key)?,
+            Op::Clear(partition) => {
+                places.remove(partition);
+                tx.execute(
+                    "DELETE FROM items WHERE top_site = ?1 AND origin = ?2",
+                    params![partition.top_site, partition.origin],
+                )?;
+            }
+            Op::ClearAll(reply) => {
+                places.clear();
+                tx.execute("DELETE FROM items", [])?;
+                replies.push(Reply::Cleared(reply.clone()));
+            }
+            Op::Flush(reply) => replies.push(Reply::Flush(reply.clone())),
+            // `run` has taken it out.
+            Op::Close(_) => {}
+        }
+    }
+    tx.commit()
+}
+
+/// The place after the last item of `partition`. The file is asked once, so that many new keys do not each read the
+/// whole area.
+fn next_place(conn: &Connection, places: &mut Places, partition: &Partition) -> rusqlite::Result<i64> {
+    if let Some(place) = places.get_mut(partition) {
+        *place += 1;
+        return Ok(*place);
+    }
+    let place: i64 = conn.query_row(
+        "SELECT coalesce(max(seq), 0) + 1 FROM items WHERE top_site = ?1 AND origin = ?2",
+        params![partition.top_site, partition.origin],
+        |r| r.get(0),
+    )?;
+    places.insert(partition.clone(), place);
+    Ok(place)
+}
+
+/// Move the cleared pages into the main file (where secure_delete zeroed the rows) and cut the log to nothing, so no
+/// old copy of a value is left in it.
+fn truncate_log(conn: &Connection) -> rusqlite::Result<()> {
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy == 0 {
+        return Ok(());
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        Some("the write-ahead log could not be truncated".into()),
+    ))
 }
 
 fn remove(conn: &Connection, partition: &Partition, key: &str) -> rusqlite::Result<()> {
@@ -373,7 +410,7 @@ fn remove(conn: &Connection, partition: &Partition, key: &str) -> rusqlite::Resu
 
 enum Reply {
     Load(mpsc::Sender<Result<Vec<(String, String)>, StorageError>>, Result<Vec<(String, String)>, StorageError>),
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<bool>),
     Cleared(mpsc::Sender<Result<(), StorageError>>),
 }
 
@@ -440,7 +477,7 @@ mod tests {
                     cleared.wait(FLUSH).unwrap();
                 }
                 (2, _) => assert_eq!(store.load(site).unwrap(), *area, "after {n} writes"),
-                (3, _) => assert!(store.flush(FLUSH)),
+                (3, _) => assert_eq!(store.flush(FLUSH), store.healthy()),
                 (4, _) => {
                     drop(store);
                     store = LocalStore::open(dir.path()).unwrap();
@@ -477,12 +514,11 @@ mod tests {
         Connection::open(dir.join(FILE)).unwrap().execute_batch(trigger).unwrap();
     }
 
-    /// A write that fails, alone in its piece. A flush in that piece has no answer, the next one comes after it.
+    /// A write that fails, alone in its piece. No flush from then on says that every write reached the file.
     fn fails(store: &LocalStore, site: &Partition) {
         store.flush(FLUSH);
         store.add(site, "bad", "v");
-        store.flush(FLUSH);
-        assert!(store.flush(FLUSH) && !store.healthy());
+        assert!(!store.flush(FLUSH) && !store.flush(FLUSH) && !store.healthy());
     }
 
     /// Have a writer do what `fill` leaves waiting and then close.
@@ -511,6 +547,40 @@ mod tests {
         let store = LocalStore::open(dir.path()).expect("the lock is free");
         let kept: Vec<String> = store.load(&p).unwrap().into_iter().map(|(key, _)| key).collect();
         assert!(kept.into_iter().eq(keys(0..PIECE)), "the piece before the one that failed");
+    }
+
+    /// What is removed and cleared is gone from the file whatever becomes of the values written in the same piece.
+    #[test]
+    fn a_value_that_cannot_be_written_keeps_nothing_that_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (partition("https://a.test", "https://a.test"), partition("https://b.test", "https://b.test"));
+        refuses_bad(dir.path());
+        let saved = || {
+            let store = LocalStore::open(dir.path()).unwrap();
+            [&a, &b].map(|p| store.load(p).unwrap().into_iter().map(|(key, _)| key).collect::<Vec<_>>().join(" "))
+        };
+        assert!(write_and_close(dir.path(), |waiting| {
+            ["k", "l", "m"].iter().for_each(|key| waiting.set(&a, key, "old".into(), true));
+            waiting.set(&b, "k", "old".into(), true);
+        }));
+        assert_eq!(saved(), ["k l m", "k"]);
+        assert!(write_and_close(dir.path(), |waiting| {
+            waiting.remove(&a, "k", true);
+            waiting.remove(&a, "l", true);
+            waiting.set(&a, "l", "new".into(), false);
+            waiting.clear(&b);
+            waiting.set(&a, "bad", "v".into(), true);
+        }));
+        assert_eq!(saved(), ["m", ""]);
+
+        let ((flush, flushed), (clear, cleared)) = (mpsc::channel(), mpsc::channel());
+        assert!(write_and_close(dir.path(), |waiting| {
+            waiting.set(&b, "bad", "v".into(), true);
+            waiting.push(Op::Flush(flush));
+            waiting.push(Op::ClearAll(clear));
+        }));
+        assert_eq!((flushed.recv(), cleared.recv()), (Ok(false), Ok(Ok(()))));
+        assert_eq!(saved(), ["", ""]);
     }
 
     /// Once a write has failed the file may hold what was removed: a key new to the area is not new to the file.
