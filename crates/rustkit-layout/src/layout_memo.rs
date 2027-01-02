@@ -164,6 +164,9 @@ pub(crate) struct MemoKey {
     /// FLEX-REMEASURE: the box shares its parent's float context, which is empty (a box whose shared
     /// context holds floats is not memoised): a restore writes the empty context back.
     shares_floats: bool,
+    /// The box is laid out inside a grid item's measurement, where a grid leaves its second pass to
+    /// the layout at the final size (`grid::measuring`): such a result is not the final one.
+    measuring: bool,
 }
 
 struct MemoEntry {
@@ -341,6 +344,7 @@ fn key_for_with_inputs(b: &LayoutBox, definite_height: Option<f32>, margin: &Mar
         margin: margin.clone(),
         inputs,
         shares_floats: b.context_floats.is_some(),
+        measuring: crate::grid::measuring(),
     }
 }
 
@@ -874,6 +878,7 @@ fn flex_key_with_inputs(
         margin: MarginCollapseContext::new(),
         inputs,
         shares_floats: false,
+        measuring: crate::grid::measuring(),
     }
 }
 
