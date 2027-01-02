@@ -641,13 +641,6 @@ impl LayoutBox {
         );
     }
 
-    /// Layout a replaced element (image). `percent_height_base` is the
-    /// containing block's DEFINITE content height; `None` means it has none.
-    /// On the flow path `containing_block.content.height` is the parent's
-    /// cursor, not its height, so a percentage read from it resolved against
-    /// the line position: google's logo (`max-height: 100%`, first in its
-    /// block) came out 0x0. A percentage of an indefinite height is `auto`
-    /// for `height` and `none` for `max-height` (CSS 2.1 §10.5, §10.7).
     /// The free width of a block-level replaced box or form control in the flow goes to its `auto` margins, as a block's
     /// does (CSS 2.1 §10.3.4): `img { display: block; margin: 0 auto }` is centred. Its layout took them as 0.
     pub(crate) fn take_auto_margins_of_block_level_atomic(&mut self, containing_block: &Dimensions) {
@@ -675,6 +668,13 @@ impl LayoutBox {
         }
     }
 
+    /// Layout a replaced element (image). `percent_height_base` is the
+    /// containing block's DEFINITE content height; `None` means it has none.
+    /// On the flow path `containing_block.content.height` is the parent's
+    /// cursor, not its height, so a percentage read from it resolved against
+    /// the line position: google's logo (`max-height: 100%`, first in its
+    /// block) came out 0x0. A percentage of an indefinite height is `auto`
+    /// for `height` and `none` for `max-height` (CSS 2.1 §10.5, §10.7).
     pub(crate) fn layout_image_in(
         &mut self,
         natural_width: f32,
