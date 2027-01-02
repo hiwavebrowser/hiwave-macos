@@ -4707,6 +4707,24 @@ pub(crate) fn measuring() -> bool {
     MEASURING.with(|m| m.get() > 0)
 }
 
+/// Runs a layout that the memo records, and says whether a grid in it left its second pass to the grid around it.
+pub(crate) fn noting_deferred<T>(run: impl FnOnce() -> T) -> (T, bool) {
+    let before = DEFERRED.with(|d| d.replace(false));
+    let out = run();
+    let inside = DEFERRED.with(|d| d.get());
+    defer_if(before);
+    (out, inside)
+}
+
+/// A recorded layout is written back in which a grid had left its second pass to the grid around it.
+pub(crate) fn defer_second_pass() {
+    defer_if(true);
+}
+
+fn defer_if(on: bool) {
+    DEFERRED.with(|d| d.set(d.get() || on));
+}
+
 /// One grid pass's view of `DEFERRED`: it starts clear, and on drop (every
 /// return) what the pass saw is added back to its caller's.
 struct DeferredScope(bool);
