@@ -174,7 +174,7 @@ impl LayoutBox {
             let leads = !seen;
             seen |= child.is_in_flow_child();
             // Cross-node shaping inside the inline (`seam_kern`), and across an empty one in it.
-            let kern = if child.is_off_the_line() {
+            let kern = if child.is_empty_inline() {
                 0.0
             } else {
                 let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
@@ -567,7 +567,7 @@ impl LayoutBox {
                 BoxType::Text(text) => {
                     b.style.white_space.preserves_breaks() && text.ends_with('\n')
                 }
-                BoxType::Inline => b.children.last().is_some_and(ends),
+                BoxType::Inline => b.children.iter().rev().find(|c| !c.is_empty_inline()).is_some_and(ends),
                 _ => false,
             }
         }
@@ -627,7 +627,8 @@ impl LayoutBox {
                 if !(is_zero_length(m) && is_zero_length(p) && no_border) {
                     return None;
                 }
-                let child = if last { b.children.last() } else { b.children.first() }?;
+                let mut held = b.children.iter().filter(|c| !c.is_empty_inline());
+                let child = if last { held.next_back() } else { held.next() }?;
                 Self::seam_edge(child, last)
             }
             _ => None,

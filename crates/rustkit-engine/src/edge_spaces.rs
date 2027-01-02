@@ -204,7 +204,7 @@ pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
     for i in 0..boxes.len() {
         let b = &boxes[i];
         let BoxType::Text(text) = &b.box_type else {
-            if !b.is_off_the_line() {
+            if !b.is_empty_inline() {
                 word = None;
             }
             continue;
@@ -212,8 +212,10 @@ pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
         let parted = |&w: &usize| {
             w + 1 < i && boxes[w].link_href == b.link_href && boxes[w].style == b.style
         };
-        // What parts two runs: a space where text wraps, else only a line break.
-        let parts = |c: char| if b.style.white_space.wraps() { c.is_whitespace() } else { c == '\n' };
+        // What parts two runs: a space where text wraps, but no no-break space; else only a line break.
+        let parts = |c: char| {
+            c == '\n' || b.style.white_space.wraps() && c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
+        };
         let (ends_in_word, parted) = (
             !text.is_empty() && !text.ends_with(parts),
             word.filter(|_| !text.starts_with(parts)).filter(parted),
@@ -246,6 +248,10 @@ pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> Option<Vec<L
         (false, false) => return Some(dropped),
         (true, true) => {}
         _ => return None,
+    }
+    // Its neighbours on the line, and where it stands among them, hang on this.
+    if (fresh.is_off_the_line(), fresh.is_empty_inline()) != (kept.is_off_the_line(), kept.is_empty_inline()) {
+        return None;
     }
     let (f, k) = (raw_edges(fresh), raw_edges(kept));
     if (f.0, f.1) != (k.0, k.1) || (!f.1 && (f.2, f.3) != (k.2, k.3)) {

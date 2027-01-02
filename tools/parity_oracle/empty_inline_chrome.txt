@@ -60,6 +60,19 @@ pre: 0,21,0,17 rects 1 offset 0,21,0,17,t-pre block 60 seen true texts a@0:1 b@0
 nowrap: 31.1,1,0,17 rects 1 offset 31,1,0,17,t-nowrap block 20 seen true texts one@0:1 two@31:1
 image: 0,16,0,17 rects 1 offset 0,16,0,17,t-image block 35 seen true texts 
 background: 0,0,0,0 rects 1 offset 0,0,0,0,t-background block 0 seen true texts 
+absaftertext: 25.8,1,0,17 rects 1 offset 26,1,0,17,t-absaftertext block 20 seen true texts text@0:1 x@0:21
+absaftertextline: 25.8,1,0,17 rects 1 offset 26,1,0,17,t-absaftertextline block 20 seen true texts text@0:1 x@26:1 more@26:1
+abscenter: 100,0,0,0 rects 1 offset 100,0,0,0,t-abscenter block 0 seen true texts x@0:1
+abscentertext: 112.9,1,0,17 rects 1 offset 113,1,0,17,t-abscentertext block 20 seen true texts text@87:1 x@0:21
+absinword: 17.8,1,0,17 rects 1 offset 18,1,0,17,t-absinword block 20 seen true texts ab@0:1 x@18:1 cd@18:1
+relabsinword: 17.8,1,0,17 rects 1 offset 18,1,0,17,t-relabsinword block 20 seen true texts ab@0:1 x@18:1 cd@18:1
+absandempty: 25.8,1,0,17 rects 1 offset 26,1,0,17,t-absandempty block 20 seen true texts text@0:1 x@26:1
+nbsp: 22.3,21,0,17 rects 1 offset 22,21,0,17,t-nbsp block 40 seen true texts one@0:1/0:21 cdefg@22:21
+nlinside: 0,21,0,17 rects 1 offset 0,21,0,17,t-nlinside block 40 seen true texts one@0:1 two@0:21
+seam: 10.4,1,0,17 rects 1 offset 10,1,0,17,t-seam block 20 seen true texts A@0:1 V@10:1
+seamfront: 10.4,1,0,17 rects 1 offset 10,1,0,17,t-seamfront block 20 seen true texts A@0:1 V@10:1
+many: 0,1,0,17 rects 1 offset 0,1,0,17,t-many block 20 seen true texts x@0:1
+manylast: 8,1,0,17 rects 1 offset 8,1,0,17,t-manylast block 20 seen true texts x@0:1
 custom: 0,0,0,0 rects 1 offset 0,0,0,0,t-custom block 0 seen true texts 
 link: 0,0,0,0 rects 1 offset 0,0,0,0,t-link block 20 seen true texts x@0:1
 fragment: 0
