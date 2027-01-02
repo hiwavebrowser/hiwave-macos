@@ -46,13 +46,14 @@
     }
 
     // ---- Lexing: comments out; split at a top-level character, skipping
-    // strings and anything nested in (), [] or {}.
+    // strings, escapes and anything nested in (), [] or {}.
     function stripComments(s) {
         if (s.indexOf('/*') < 0) return s;
         var out = [], from = 0, q = null;   // whole pieces: `out += c` copies all of `out` each time
         for (var i = 0; i < s.length; i++) {
             var c = s[i];
-            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '\\') { i++; continue; }
+            if (q) { if (c === q) q = null; continue; }
             if (c === '"' || c === "'") { q = c; continue; }
             if (c === '/' && s[i + 1] === '*') {
                 out.push(s.slice(from, i));
@@ -68,7 +69,8 @@
         var parts = [], depth = 0, q = null, start = 0;
         for (var i = 0; i < s.length; i++) {
             var c = s[i];
-            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '\\') { i++; continue; }
+            if (q) { if (c === q) q = null; continue; }
             if (c === '"' || c === "'") q = c;
             else if (c === '(' || c === '[' || c === '{') depth++;
             else if (c === ')' || c === ']' || c === '}') depth--;
@@ -77,19 +79,46 @@
         parts.push(s.slice(start));
         return parts;
     }
-    // Top-level rules as raw text: `prelude { block }` or `@statement;`.
-    function splitRules(css) {
-        var s = stripComments(css), rules = [], depth = 0, q = null, start = 0;
-        for (var i = 0; i < s.length; i++) {
+    // Top-level rules as raw text: `prelude { block }` or `@statement;`. What the end of the text leaves open (a block,
+    // a bracket, a string, a statement) ends with it, as the parser has it: each rule stands for itself and may be
+    // followed by another. `open` on the list: the text as it is may not. With `all`, a lone `;` is kept.
+    var CLOSES = { '(': ')', '[': ']', '{': '}' };
+    function splitRules(css, all) {
+        var s = stripComments(css), rules = [], open = [], q = null, start = 0, i = 0;
+        for (; i < s.length; i++) {
             var c = s[i];
-            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '\\') { i++; continue; }
+            if (q) { if (c === q) q = null; continue; }
             if (c === '"' || c === "'") q = c;
-            else if (c === '{') depth++;
-            else if (c === '}' && depth > 0 && --depth === 0) { rules.push(s.slice(start, i + 1)); start = i + 1; }
-            else if (c === ';' && depth === 0) { rules.push(s.slice(start, i + 1)); start = i + 1; }
+            else if (c === '{' || c === '(' || c === '[') open.push(CLOSES[c]);
+            else if (open.length && c === open[open.length - 1]) {
+                open.pop();
+                if (c === '}' && !open.length) { rules.push(s.slice(start, i + 1)); start = i + 1; }
+            } else if (c === ';' && !open.length) { rules.push(s.slice(start, i + 1)); start = i + 1; }
         }
-        if (s.slice(start).trim()) rules.push(s.slice(start));
-        return rules.map(function (r) { return r.trim(); }).filter(function (r) { return r && r !== ';'; });
+        var rest = s.slice(start), left = rest.trim();
+        if (left) {
+            rest = (i > s.length ? rest + '\\' : rest) + (q || '') + open.reverse().join('');
+            rules.push(open.length || left[0] !== '@' ? rest : rest + ';');
+        }
+        rules = rules.map(function (r) { return r.trim(); }).filter(function (r) { return r && (all || r !== ';'); });
+        rules.open = !!left || (s !== css && css.lastIndexOf('/*') > css.lastIndexOf('*/'));
+        return rules;
+    }
+    // A style rule's block: the text of its own declarations, and the rest from its first nested rule on.
+    function splitBlock(text) {
+        var depth = 0, q = null, start = 0;
+        for (var i = 0; i < text.length; i++) {
+            var c = text[i];
+            if (c === '\\') { i++; continue; }
+            if (q) { if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") q = c;
+            else if (c === '{' && depth === 0 && !/^\s*--[^:{]*:/.test(text.slice(start, i))) return [text.slice(0, start), text.slice(start)];
+            else if (c === '(' || c === '[' || c === '{') depth++;
+            else if (c === ')' || c === ']' || c === '}') depth--;
+            else if (c === ';' && depth === 0) start = i + 1;
+        }
+        return [text, ''];
     }
     function parseDecls(text) {
         var out = [];
@@ -216,8 +245,12 @@
         var body = this._style.cssText;
         return this._selector + ' {' + (body ? ' ' + body + ' ' : ' ') + '}';
     });
-    // The text a rule writes back to its <style>: its source until edited.
-    function sourceOf(r) { return r._raw === null ? r.cssText : r._src; }
+    // The text a rule writes back to its <style>: its source until edited. An edited style rule keeps the rules
+    // nested in it as they were written.
+    function sourceOf(r) {
+        if (r._raw !== null) return r._src;
+        return r._nested ? r._selector + ' {' + r._style.cssText + ' ' + r._nested + '}' : r.cssText;
+    }
 
     // The sheet a rule is in, through the rules around it.
     function sheetOf(r) { while (r._parent) r = r._parent; return r._sheet || null; }
@@ -227,6 +260,10 @@
         changed(sheetOf(r));
     }
 
+    // Whether script may insert the rule: at-rules by the names there are (a sheet's own text keeps any).
+    var KNOWN = /^@(-\w+-)?(import|namespace|media|supports|container|layer|scope|starting-style|font-face|page|keyframes|property|counter-style|font-feature-values|font-palette-values|view-transition|position-try|function)(?![-\w])/i;
+    function knownRule(raw) { return raw[0] !== '@' || KNOWN.test(raw); }
+
     // One raw rule -> a rule object, or null when it is not a rule.
     function parseRule(raw, sheet, parent) {
         var r;
@@ -234,13 +271,13 @@
             var name = (/^@([-\w]+)/.exec(raw) || [])[1];
             if (!name) return null;
             name = name.toLowerCase().replace(/^-\w+-(?=keyframes)/, '');
-            var block = raw.indexOf('{') >= 0, group = GROUPS[name];
-            if (group && !block && name !== 'layer') return null;
-            r = Object.create((group ? block ? group : CSSLayerStatementRule : CSSRule).prototype);
+            var blocked = raw[raw.length - 1] === '}', group = GROUPS[name];
+            if (group && !blocked && name !== 'layer') return null;
+            r = Object.create((group ? blocked ? group : CSSLayerStatementRule : CSSRule).prototype);
             r._type = AT_TYPES[name] || 0;
             r._raw = raw;
         } else {
-            var open = raw.indexOf('{');
+            var open = bracket(raw, 0, '{');
             if (open <= 0 || raw[raw.length - 1] !== '}') return null;
             var sel = raw.slice(0, open).trim().replace(/\s+/g, ' ');
             if (!sel) return null;
@@ -248,7 +285,9 @@
             r._type = 1;
             r._selector = sel;
             r._raw = undefined;
-            r._style = makeStyle(r, parseDecls(raw.slice(open + 1, -1)));
+            var block = splitBlock(raw.slice(open + 1, -1));
+            r._nested = block[1];
+            r._style = makeStyle(r, parseDecls(block[0]));
         }
         r._src = raw;
         r._sheet = sheet;
@@ -256,8 +295,9 @@
         return r;
     }
     function parseSheet(text, sheet, skipImport) {
-        var out = [];
-        splitRules(text).forEach(function (raw) {
+        var out = [], raws = splitRules(text);
+        sheet._open = raws.open;
+        raws.forEach(function (raw) {
             var r = parseRule(raw, sheet);
             if (r && !(skipImport && r._type === 3)) out.push(r);
         });
@@ -271,8 +311,8 @@
         C.prototype.item = function (i) { return this[i >>> 0] || null; };
         C.prototype[Symbol.iterator] = Array.prototype.values;
     });
-    function fill(list, items) {
-        for (var i = 0; i < Math.max(list.length || 0, items.length); i++) {
+    function fill(list, items, from) {
+        for (var i = from || 0; i < Math.max(list.length || 0, items.length); i++) {
             if (i < items.length && list[i] === items[i]) continue;
             if (i < items.length) Object.defineProperty(list, i, { value: items[i], configurable: true, enumerable: true });
             else delete list[i];
@@ -324,28 +364,28 @@
         'starting-style': iface('CSSStartingStyleRule', null, CSSGroupingRule)
     }, null);
     // Where the bracket at or after `from` is, or ends: `find` is '{' for a block's start, null for the end of the
-    // bracket open at `from`. The end of the text when there is none, with how many brackets are left open.
+    // bracket open at `from`. -1 when there is none.
     function bracket(s, from, find) {
         var depth = 0, q = null;
         for (var i = from; i < s.length; i++) {
             var c = s[i];
-            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '\\') { i++; continue; }
+            if (q) { if (c === q) q = null; continue; }
             if (c === '"' || c === "'") q = c;
-            else if (c === find && depth === 0) return { at: i, open: 0 };
+            else if (c === find && depth === 0) return i;
             else if (c === '(' || c === '[' || c === '{') depth++;
-            else if ((c === ')' || c === ']' || c === '}') && --depth === 0 && !find) return { at: i, open: 0 };
+            else if ((c === ')' || c === ']' || c === '}') && --depth === 0 && !find) return i;
         }
-        return { at: s.length, open: depth };
+        return -1;
     }
-    // A group with `_prelude`, `_rules` and `_list`. A block that the text leaves open ends with it.
+    // A group with `_prelude`, `_rules` and `_list`. Reading changes no text.
     function opened(r) {
         if (r._rules) return r;
-        var src = r._src, start = bracket(src, 0, '{').at, end = bracket(src, start, null);
-        if (end.open) src = r._src = src + '}'.repeat(end.open);
+        var src = r._src, start = bracket(src, 0, '{');
         r._name = /^@([-\w]+)/.exec(src)[1].toLowerCase();
         r._prelude = src.slice(r._name.length + 1, start).trim();
         r._rules = [];
-        splitRules(src.slice(start + 1, src.lastIndexOf('}'))).forEach(function (raw) {
+        splitRules(src.slice(start + 1, -1)).forEach(function (raw) {
             var inner = parseRule(raw, null, r);
             if (inner && !/^@(import|charset|namespace)\b/i.test(raw)) r._rules.push(inner);
         });
@@ -354,6 +394,7 @@
     }
     function rewrite(r) {
         r._src = '@' + r._name + ' ' + r._prelude + ' {\n' + r._rules.map(sourceOf).join('\n') + '\n}';
+        r._rewritten = true;
         fill(r._list, r._rules);
     }
     function groupError(method, text, name) {
@@ -368,15 +409,15 @@
         if (index > all.length) {
             throw groupError('insertRule', 'the index ' + index + ' must be less than or equal to the length of the rule list.', 'IndexSizeError');
         }
-        var raws = splitRules(String(rule)), at = raws.length === 1 && /^@(import|namespace)\b/i.exec(raws[0]);
+        var raws = splitRules(String(rule), true), at = raws.length === 1 && /^@(import|namespace)\b/i.exec(raws[0]);
         if (at) throw groupError('insertRule', "'@" + at[1].toLowerCase() + "' rules cannot be inserted inside a group rule.", 'HierarchyRequestError');
-        var r = raws.length === 1 ? parseRule(raws[0], null, this) : null;
+        var r = raws.length === 1 && knownRule(raws[0]) ? parseRule(raws[0], null, this) : null;
         if (!r) throw groupError('insertRule', "the rule '" + rule + "' is invalid and cannot be parsed.", 'SyntaxError');
         all.splice(index, 0, r);
-        if (index === all.length - 1) {
-            // The CSS-in-JS path: the rule goes behind the others in this rule's text.
-            this._src = this._src.slice(0, this._src.lastIndexOf('}')) + r._src + '\n}';
-            fill(this._list, all);
+        if (index === all.length - 1 && this._rewritten) {
+            // The CSS-in-JS path: the rule goes behind the others in this rule's text, which was written from them.
+            this._src = this._src.slice(0, -1) + r._src + '\n}';
+            fill(this._list, all, index);
         } else {
             rewrite(this);
         }
@@ -426,7 +467,7 @@
     getter(CSSLayerStatementRule.prototype, 'cssText', function () { return '@layer ' + layerNames(this).join(', ') + ';'; });
     // `(start) to (end)`, either of them absent: the selector without its brackets, or null.
     function scopePart(r, end) {
-        var text = opened(r)._prelude, close = text[0] === '(' ? bracket(text, 0, null).at : -1;
+        var text = opened(r)._prelude, close = text[0] === '(' ? bracket(text, 0, null) : -1;
         if (!end) return close < 0 ? null : text.slice(1, close).trim();
         var m = /^\s*to\s*\(([\s\S]*)\)$/i.exec(text.slice(close + 1));
         return m ? m[1].trim() : null;
@@ -488,7 +529,7 @@
     function sync(sheet, deferLinkRules) {
         if (isStyle(sheet) && !stale(sheet)) {
             var text = sheet._owner.textContent || '';
-            if (text !== sheet._text) { sheet._text = text; sheet._rules = parseSheet(text, sheet, false); }
+            if (text !== sheet._text) { sheet._text = text; sheet._rules = parseSheet(text, sheet, false); fill(sheet._list, sheet._rules); }
         } else if (isLink(sheet) && !stale(sheet) && typeof __rk.linkSheet === 'function') {
             // A <link>'s rules follow the sheet it loaded: reparse when the
             // engine published another (a new href, a late arrival).
@@ -506,15 +547,15 @@
         if (sheet._parsePending && !deferLinkRules) {
             sheet._rules = sheet._text ? parseSheet(sheet._text, sheet, false) : [];
             sheet._parsePending = false;
+            fill(sheet._list, sheet._rules);
         }
-        fill(sheet._list, sheet._rules);
         return sheet;
     }
     // After a rule edit: write the rules back into the <style>'s text. A
     // stale wrapper's edit stays in the wrapper.
     function changed(sheet) {
         if (!sheet) return;
-        if (isStyle(sheet) && !stale(sheet)) write(sheet, sheet._rules.map(sourceOf).join('\n'));
+        if (isStyle(sheet) && !stale(sheet)) { write(sheet, sheet._rules.map(sourceOf).join('\n')); sheet._open = false; }
         fill(sheet._list, sheet._rules);
         refreshAdopted(sheet);
     }
@@ -549,15 +590,15 @@
             readable(sync(this), 'insertRule');
             index = index === undefined ? 0 : index >>> 0;
             checkIndex(this, index, this._rules.length);
-            var raws = splitRules(String(rule)), r = raws.length === 1 ? parseRule(raws[0], this) : null;
-            if (!r) throw domError("Failed to parse the rule '" + rule + "'.", 'SyntaxError');
+            var raws = splitRules(String(rule), true), r = raws.length === 1 && knownRule(raws[0]) ? parseRule(raws[0], this) : null;
+            if (!r) throw domError("Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '" + rule + "'.", 'SyntaxError');
             if (r._type === 3 && this._constructed) throw domError("Can't insert @import rules into a constructed stylesheet.", 'SyntaxError');
             var atEnd = index === this._rules.length;
             this._rules.splice(index, 0, r);
-            if (isStyle(this) && atEnd && !stale(this)) {
-                // The CSS-in-JS path: append the rule to the element's text.
+            if (isStyle(this) && atEnd && !this._open && !stale(this)) {
+                // The CSS-in-JS path: append the rule to the element's text, which leaves nothing open.
                 write(this, this._text + (this._text ? '\n' : '') + r._src);
-                fill(this._list, this._rules);
+                fill(this._list, this._rules, index);
             } else {
                 changed(this);
             }
