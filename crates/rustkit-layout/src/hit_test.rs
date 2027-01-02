@@ -396,6 +396,7 @@ impl LayoutBox {
     pub(crate) fn clips_for_stacking(&self) -> bool {
         use rustkit_css::Overflow;
         let overflow = (self.style.overflow_x != Overflow::Visible || self.style.overflow_y != Overflow::Visible)
+            && self.overflow_applies()
             && !matches!(self.box_type, BoxType::Text(_) | BoxType::LineBreak)
             && !self.identity.as_ref().is_some_and(|id| id.tag == "body" || id.tag == "html");
         overflow || self.style.clip.is_some() || !self.style.clip_path.is_empty()
@@ -1001,6 +1002,7 @@ impl LayoutBox {
     fn clips_hit_overflow(&self) -> bool {
         use rustkit_css::Overflow;
         (self.style.overflow_x != Overflow::Visible || self.style.overflow_y != Overflow::Visible)
+            && self.overflow_applies()
             && !matches!(self.box_type, BoxType::Text(_) | BoxType::LineBreak)
             && !self.identity.as_ref().is_some_and(|id| id.tag == "body" || id.tag == "html")
     }
@@ -1319,7 +1321,7 @@ impl LayoutBox {
         let has_overflow_style = matches!(self.style.overflow_x, Overflow::Scroll | Overflow::Auto)
             || matches!(self.style.overflow_y, Overflow::Scroll | Overflow::Auto);
 
-        if !has_overflow_style {
+        if !has_overflow_style || !self.overflow_applies() {
             return false;
         }
 

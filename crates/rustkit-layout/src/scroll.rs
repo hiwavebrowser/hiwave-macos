@@ -976,6 +976,16 @@ fn axis_bar(
 }
 
 impl LayoutBox {
+    /// Whether `overflow` has an effect on this box: an inline box that is no replaced element neither clips nor scrolls
+    /// (css-overflow-3 §3), so an image in a link with `overflow: hidden` shows whole.
+    pub fn overflow_applies(&self) -> bool {
+        !matches!(self.box_type, BoxType::Inline)
+            || self.style.display != rustkit_css::Display::Inline
+            || self.float != Float::None
+            || matches!(self.position, Position::Absolute | Position::Fixed)
+            || self.identity.as_ref().is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"))
+    }
+
     /// This box's classic scrollbar look, if it is a scroller that has one.
     pub fn scrollbar_look(&self) -> Option<ScrollbarLook<'_>> {
         if !self.is_element_scroller() {
