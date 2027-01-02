@@ -91,20 +91,6 @@ fn cases(log: &[String]) -> Vec<Vec<String>> {
     cases
 }
 
-/// The one case the engine answers otherwise: a rule is fetched from its first source that can be fetched, and
-/// the ones after it are not tried when that fails (`FontFaceRule::src`), so the face fails where Chrome's
-/// loads from the second. What the engine says of it, so that the repair shows here.
-const FIRST_SOURCE_ONLY: (&str, [&str; 5]) = (
-    "load first source missing",
-    [
-        "load first source missing: called, set=loading",
-        "  event loading [] set=loading",
-        "load first source missing: rejected NetworkError set=loading",
-        "  event loadingdone [] set=loaded",
-        "  event loadingerror [Second/normal/normal/U+0-10FFFF/error] set=loaded",
-    ],
-);
-
 /// The whole of the probe: the set before and after script adds a sheet with six rules, its faces and their
 /// states, `check`, `load` with its promise and the `loading`, `loadingdone` and `loadingerror` events in
 /// Chrome's order, the set after the sheet is removed, and the fonts fetched for it, none of them before script
@@ -126,16 +112,13 @@ fn document_fonts_answers_for_the_pages_font_face_rules_as_chrome_does() {
     let mut differs = Vec::new();
     for i in 0..engine.len().max(chrome.len()) {
         let (ours, theirs) = (engine.get(i), chrome.get(i));
-        let known = theirs.is_some_and(|case| case[0].starts_with(FIRST_SOURCE_ONLY.0));
-        let same = if known { ours.is_some_and(|case| case[..] == FIRST_SOURCE_ONLY.1) } else { ours == theirs };
-        if !same {
-            differs.push(format!("case {i}{}\n  chrome: {theirs:?}\n  engine: {ours:?}", if known { " (the known difference changed)" } else { "" }));
+        if ours != theirs {
+            differs.push(format!("case {i}\n  chrome: {theirs:?}\n  engine: {ours:?}"));
         }
     }
     assert!(differs.is_empty(), "{} of {} cases differ from Chrome 148:\n{}", differs.len(), chrome.len(), differs.join("\n"));
-    // The fonts fetched, in order; the second source of `Second` is the known difference again.
-    let asked: Vec<String> = recorded("requests").into_iter().filter(|path| path != "/ahem.ttf?second").collect();
-    assert_eq!(page.font_requests(), asked);
+    // The fonts fetched, in order: a rule whose first source fails is fetched from its second.
+    assert_eq!(page.font_requests(), recorded("requests"));
 }
 
 /// A page that starts with its sheet and asks as its load runs (`page_static.html`): `load()` answers with the

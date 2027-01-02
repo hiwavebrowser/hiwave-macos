@@ -207,6 +207,7 @@ impl Engine {
     fn refresh_font_face_rules(&mut self, id: EngineViewId) -> bool {
         let partition = self.font_site(id);
         let Some(view) = self.views.get_mut(&id) else { return false };
+        let base = view.url.clone();
         let Some(sheets) = view.lay.prepared_sheets.borrow().as_ref().map(|p| p.sheets.clone()) else {
             return false;
         };
@@ -218,7 +219,8 @@ impl Engine {
         set.faces.clear();
         let mut seen = HashSet::new();
         for rule in sheets.iter().flat_map(Stylesheet::font_face_rules) {
-            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(&rule));
+            // The key the fetch and the cache use (`font_key`): the descriptors and every source.
+            let key = Self::font_key(&partition, base.as_ref(), &rule);
             // Two rules that say the same are one face.
             if !seen.insert(key.clone()) {
                 continue;
