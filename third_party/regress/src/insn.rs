@@ -203,6 +203,10 @@ pub struct CompiledRegex {
     // Predicate to rapidly find the first potential match.
     pub start_pred: StartPredicate,
 
+    // HIWAVE PATCH (regex-first-unit): the same for UTF-16 units, see `firstunit.rs`.
+    #[cfg(feature = "utf16")]
+    pub first_unit: crate::firstunit::FirstUnit,
+
     // HIWAVE PATCH (regex-memory): for each loop the index of its `EnterLoop`; upstream has only their number.
     pub loops: Vec<u32>,
 

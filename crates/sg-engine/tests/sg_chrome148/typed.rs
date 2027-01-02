@@ -204,3 +204,84 @@ fn json_and_array_methods_take_them_as_in_chrome() {
 fn what_changes_midway_is_seen_as_in_chrome() {
     check("TYPED_MIDWAY", MIDWAY);
 }
+
+/// Before [`HOT`] and the random programs: one function that reads and one that writes, called often enough to run as
+/// machine code with every kind of array in one place.
+const HOT_HELP: &str = r#"function rd(a, i) { return a[i]; } function wr(a, i, v) { a[i] = v; } function strict(a, i, v) { 'use strict'; a[i] = v; return a[i]; }
+function E(f) { T(function () { try { return f(); } catch (e) { return e.name; } }); }
+var BK = [BigInt64Array, BigUint64Array]; function all(a) { var s = []; for (var i = 0; i < a.length + 1; i++) s.push(show(rd(a, i))); return s.join(); }
+for (var n = 0; n < 60; n++) { var w = new Uint8Array(2); wr(w, n % 3, n); rd(w, n % 3); strict([1, 2], 1, 2); strict(w, 0, 1); }
+"#;
+
+/// Elements read and written over and over at one place of the program.
+const HOT: &[&str] = &[
+    // Every kind of array with every kind of value.
+    r#"var V = [0, -0, 1, -1, 1.5, 2.5, -1.5, 0.5, 254.5, 255.5, 127, 128, 255, 256, 257, -128, -129, 32767, 32768, 65535, 65536, 2147483647, 2147483648, -2147483648, -2147483649, 4294967295, 4294967296, 1e10, -1e10, 1e300, -1e300, 5e-324, 1e-7, 65504, 65519.99, 65520, 16777217, 0.1, 9007199254740993, NaN, Infinity, -Infinity, true, false, null, undefined, '7', ' 0x10 ', 'x', '', '-0'];
+K.forEach(function (k) { var a = new k(1), s = []; V.forEach(function (v) { wr(a, 0, v); s.push(show(rd(a, 0))); }); print(k.name, s.join()); });
+BK.forEach(function (k) { var a = new k(2), s = []; [0n, 1n, -1n, 2n ** 63n, 2n ** 64n + 5n, '7', true].forEach(function (v) { wr(a, 0, v); s.push(typeof rd(a, 0) + rd(a, 0)); }); print(k.name, s.join(), rd(a, 1), rd(a, 2)); E(function () { wr(a, 0, 1); }); E(function () { wr(a, 5, 1); }); E(function () { wr(a, 5, undefined); }); });
+K.forEach(function (k) { var a = new k(1); wr(a, 0, 1); T(function () { wr(a, 0, 1n); }); T(function () { wr(a, 9, Symbol()); }); T(function () { wr(a, 0, Symbol('q')); }); T(function () { return rd(a, 0); }); });"#,
+    // A value whose conversion runs code, which takes the buffer away or changes its length.
+    r#"K.slice(0, 3).concat(Float64Array).forEach(function (k) { var b = new ArrayBuffer(16, {maxByteLength: 32}), a = new k(b), f = new k(b, 0, 2), all2 = function () { return [a.length, f.length, rd(a, 0), rd(a, 1), rd(f, 0), rd(f, 1)].map(show).join(); };
+T(function () { wr(a, 0, N('plain', 5)); return all2(); }); T(function () { wr(a, 1, N('shrink', function () { b.resize(k.BYTES_PER_ELEMENT); return 6; })); return all2(); }); T(function () { wr(f, 0, N('grow', function () { b.resize(32); return 7; })); return all2(); }); T(function () { wr(a, 1, {toString: function () { L.push('text'); return '8'; }}); return all2(); }); T(function () { wr(a, 99, N('beyond', 1)); return all2(); }); T(function () { wr(a, 0, N('throws', function () { throw new RangeError('stop'); })); }); T(function () { wr(a, 0, N('gone', function () { b.transfer(); return 9; })); return all2(); }); T(function () { wr(a, 0, N('after', 1)); return all2(); }); T(function () { return strict(a, 0, 1); }); });"#,
+    // Buffers that change under arrays the place has seen: detached, shorter, longer, shared and growable.
+    r#"function state(as) { return as.map(function (a) { return a.length + ':' + show(rd(a, 0)) + ',' + show(rd(a, 1)) + ',' + show(rd(a, 2)) + ',' + (1 in a); }).join(' '); } K.concat(BK).forEach(function (k) { var z = k.BYTES_PER_ELEMENT, one = BK.includes(k) ? 1n : 1, b = new ArrayBuffer(4 * z, {maxByteLength: 8 * z}), as = [new k(b), new k(b, z), new k(b, z, 1), new k(b, 0, 4)], r = [];
+as.forEach(function (a, i) { wr(a, 1, one); wr(a, i, one); }); r.push(state(as)); b.resize(3 * z); r.push(state(as)); as.forEach(function (a) { wr(a, 0, one); wr(a, 3, one); }); b.resize(z); r.push(state(as)); as.forEach(function (a) { wr(a, 0, one); wr(a, 1, one); }); b.resize(2 * z - 1); r.push(state(as)); b.resize(0); r.push(state(as)); as.forEach(function (a) { wr(a, 0, one); }); b.resize(8 * z); r.push(state(as)); wr(as[0], 7, one); r.push(show(rd(as[0], 7)), show(rd(as[1], 6)), show(rd(as[0], 8))); b.transfer(); r.push(state(as)); as.forEach(function (a) { wr(a, 0, one); }); r.push(state(as)); print(k.name, r.join(' / ')); });
+if (typeof SharedArrayBuffer === 'function') { var sb = new SharedArrayBuffer(4, {maxByteLength: 8}), u = new Uint16Array(sb), v = new Uint16Array(sb, 0, 2); wr(u, 1, 700); wr(u, 2, 5); print(rd(v, 1), rd(u, 2), u.length); sb.grow(8); wr(u, 2, 6); print(rd(u, 2), rd(v, 2), u.length, v.length); }"#,
+    // Keys that are not indices, and what the prototype has: a typed array never looks there.
+    r#"Object.prototype[5] = 'up'; Uint8Array.prototype[6] = 'proto'; Object.defineProperty(TA.prototype, 7, {get: function () { print('asked'); }, set: function () { print('told'); }, configurable: true}); var a = new Uint8Array([1, 2, 3]), o = Object.create(a);
+[0, 2, 3, 5, 6, 7, -1, -0, 1.5, 2.0, '1', '01', '-0', '1.5', '3', 4294967294, 4294967295, 4294967296, 1e21, NaN, 'NaN', Infinity, 'x', null, undefined, true, Symbol.iterator].forEach(function (k) { T(function () { wr(a, k, 9); var r = rd(a, k); return typeof r === 'function' ? 'f' : r; }); }); print(Reflect.ownKeys(a).map(String).join(), all(a)); wr(o, 1, 77); print(rd(o, 1), rd(a, 1), Object.keys(o).join()); wr(o, 5, 4); print(rd(o, 5), Object.keys(o).join()); delete Object.prototype[5]; delete Uint8Array.prototype[6]; delete TA.prototype[7];
+T(function () { return strict(a, 9, 1); }); T(function () { return strict(a, -1, 1); }); T(function () { return strict(a, 'NaN', 1); }); a.length = 1; a.extra = 4; T(function () { return strict(a, 2, 200); }); Object.preventExtensions(a); T(function () { return strict(a, 2, 201); }); T(function () { return strict(a, 7, 201); }); var bare = Object.setPrototypeOf(new Int8Array([5, 6, 7]), null); T(function () { return [rd(bare, 2), rd(bare, 3)].join('|'); }); T(function () { return Object.freeze(new Uint8Array(1)); });
+print(Reflect.set({}, 5, 1, new Uint8Array(2)), Reflect.set({}, 1, 1, new Uint8Array(2)), Reflect.set(new Uint8Array(2), 5, 1), Reflect.set(new Uint8Array(2), 5, 1, {}), Reflect.defineProperty(new Uint8Array(2), 5, {value: 1}));
+T(function () { return Array.prototype.push.call(new Uint8Array(2), 1); }); T(function () { var p = new Uint8Array(3); Object.defineProperty(p, 'length', {value: 1, writable: true}); return [Array.prototype.push.call(p, 5, 6, 7), p.length, Array.prototype.join.call(p)].join('|'); }); T(function () { return Array.from.call(Uint8Array, [1, 2, 300]); }); T(function () { return Array.prototype.concat.call([], new Uint8Array(2)).length; }); class Short extends Array { constructor() { return new Uint8Array(1); } } T(function () { return Short.from([1, 2]); }); T(function () { return Short.of(1, 2); });"#,
+    // One place, many kinds: more shapes than it remembers, subclasses, arrays of another make, and what is no array.
+    r#"class Sub extends Float32Array { get 9() { return 'nine'; } } var things = K.map(function (k) { return new k([1, 2, 3]); }).concat([new Sub([1.5, 2.5]), [7, 8, 9], {1: 'one', 2: 'two'}, 'str', Object('str'), [1, , 3], new BigInt64Array(3), new Proxy(new Uint8Array([4, 5]), {get: function (t, k) { return 'p' + String(k); }}), function () { return arguments; }(5, 6), 12, new DataView(new ArrayBuffer(4))]); for (var round = 0; round < 30; round++) { var s = []; for (var i = 0; i < things.length; i++) { s.push(show(rd(things[i], round % 4))); } if (round < 4 || round > 27) print(s.join()); } E(function () { return rd(null, 0); }); E(function () { return rd(undefined, 1); });
+var m = [new Float64Array([1, 2]), new Uint8Array([3, 4])]; function cell(m, i, j) { return m[i][j]; } function bump(m, i, j) { m[i][j] += 1.5; return m[i][j]++; } for (n = 0; n < 50; n++) { cell(m, n & 1, n % 3); bump(m, n & 1, n & 1); } print(all(m[0]), all(m[1]), cell(m, 0, 2)); var self = new Array(3); function own(a, i) { a = a[i]; return a; } for (n = 0; n < 40; n++) own(new Uint8Array([n]), 0); print(own(new Uint8Array([8]), 0), own(new Float32Array([0.1]), 0)); function keyed(a, k) { k = a[k]; return k; } for (n = 0; n < 40; n++) keyed(new Uint16Array([n, 1]), n & 1); print(keyed(new Uint16Array([513]), 0));
+function sum(a) { var t = 0; for (var i = 0; i < a.length; i++) t += a[i]; return t; } var big = new Float64Array(3000); for (n = 0; n < 3000; n++) big[n] = n / 2; print(sum(big), sum(big.subarray(2990)), sum(new Int16Array(big)));"#,
+    // Any bits that are a NaN come out as NaN.
+    r#"var b = new ArrayBuffer(16), d = new DataView(b), f8 = new Float64Array(b), f4 = new Float32Array(b), f2 = new Float16Array(b), u4 = new Uint32Array(b); [[0x7ff80000, 1], [0xfff80000, 5], [0x7ff00000, 1], [0xfff8dead, 0xbeef], [0xfffe0000, 7], [0x80000000, 0], [0x7ff00000, 0], [1, 0]].forEach(function (p) { wr(u4, 1, p[0]); wr(u4, 0, p[1]); print(show(rd(f8, 0)), typeof rd(f8, 0), show(rd(f4, 0)), show(rd(f4, 1)), show(rd(f2, 3)), rd(u4, 1)); wr(f8, 1, rd(f8, 0)); var c = rd(f8, 1); print(c !== c ? 'a NaN again' : rd(u4, 3) + ' ' + rd(u4, 2)); });"#,
+];
+
+/// Arrays over a few buffers, read, written, resized and given away at random, all at the same places. A NaN is read
+/// back and written over: which bits it has is the engine's choice, and another array over the buffer would show them.
+fn hot_random_programs() -> Vec<String> {
+    let body = r#"function dice(n) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; } var V = [0, -0, 1, 255, 256, -1, 1.5, -2.5, 65536, 4294967296, NaN, Infinity, true, null, undefined, '12', 0.1], B = [], A = [], out = [];
+function size(b, n) { if (b.resizable && !b.detached) b.resize(n); }
+function buffer() { return [new ArrayBuffer(32), new ArrayBuffer(16, {maxByteLength: 48}), new ArrayBuffer(3000), new ArrayBuffer(3000, {maxByteLength: 5000})][dice(4)]; } function array() { var b = B[dice(3)], k = K[dice(K.length)], z = k.BYTES_PER_ELEMENT; try { return dice(2) ? new k(b, z * dice(4)) : dice(3) ? new k(b, z * dice(2), dice(5)) : new k(dice(6)); } catch (e) { return new k(3); } }
+for (var i = 0; i < 3; i++) B.push(buffer()); for (i = 0; i < 6; i++) A.push(array());
+for (var step = 0; step < 900; step++) { var a = A[dice(6)], at = dice(8) ? dice(7) : dice(3000); switch (dice(16)) { case 0: A[dice(6)] = array(); break; case 1: B[dice(3)] = buffer(); break; case 2: i = dice(3); size(B[i], dice(4) ? dice(49) : 3000 > B[i].maxByteLength ? 0 : 3000 + dice(2000)); break; case 3: if (!dice(12)) { try { B[dice(3)].transfer(); } catch (e) {} } break; case 4: case 5: case 6: case 7: case 8: var v = V[dice(V.length)]; wr(a, at, v); if (v === undefined || v !== v) { out.push(show(rd(a, at))); wr(a, at, 0); } break; case 9: wr(a, at, {valueOf: function () { size(B[dice(3)], dice(33)); return 3.5; }}); break; default: out.push(a.length, show(rd(a, at))); } }
+print(out.join()); A.forEach(function (a) { print(a[Symbol.toStringTag], a.length, a.length < 60 ? all(a) : ''); });"#;
+    (1..=24).map(|n| format!("var seed = {};\n{body}", n * 15_485_863)).collect()
+}
+
+fn hot(list: &[impl AsRef<str>]) -> Vec<String> {
+    list.iter().map(|program| format!("{PRELUDE}{HOT_HELP}{}", program.as_ref())).collect()
+}
+
+#[test]
+fn elements_read_and_written_often_are_chromes() {
+    as_chrome("TYPED_HOT", hot(HOT));
+}
+
+#[test]
+fn random_reads_and_writes_while_buffers_change_are_chromes() {
+    as_chrome("TYPED_HOT_RANDOM", hot(&hot_random_programs()));
+}
+
+/// Answers that were not Chrome's before elements had a way of their own in machine code, and have nothing to do with it.
+const TYPED_GAPS: &[Gap] = &[
+    Gap {
+        program: "BK.forEach(function (k) { var a = new k(2); T(function () { wr(a, 0, 1); }); T(function () { wr(a, 5, 1); }); T(function () { wr(a, 5, undefined); }); });",
+        engine: Ok("TypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \nTypeError: Cannot convert value to a BigInt | \n# ok\n"),
+        why: "the error does not name the value",
+    },
+    Gap {
+        program: "T(function () { return rd(null, 0); }); T(function () { return rd(undefined, 1); });",
+        engine: Err("a built-in that is not there yet"),
+        why: "the words of this error come from the browser's side, which these tests run without",
+    },
+];
+
+#[test]
+fn what_differed_before_is_a_known_gap() {
+    known_gaps("TYPED_GAPS", &format!("{PRELUDE}{HOT_HELP}"), TYPED_GAPS);
+}

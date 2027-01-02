@@ -264,6 +264,10 @@ impl crate::mse::Sound for AacOutput {
     fn mute_now(&self) {
         self.set_muted(true);
     }
+
+    fn clock(&self) -> f64 {
+        self.time()
+    }
 }
 
 impl AacOutput {

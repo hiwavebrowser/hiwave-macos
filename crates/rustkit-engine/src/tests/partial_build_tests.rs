@@ -9,7 +9,7 @@
 //! only some kinds of write. A kind of write may use the kept box tree when this finds nothing for it.
 
 use super::*;
-use crate::restyle_plan::splices_for_test;
+use crate::restyle_plan::{set_retained_styles_for_test, splices_for_test, RetainedStyles};
 use std::path::PathBuf;
 
 /// Computed values that some build has got wrong before, or that place and size boxes.
@@ -92,7 +92,8 @@ fn write(random: &mut Random, kind: &str) -> String {
         "text" => format!("e.lastChild && e.lastChild.nodeType === 3 ? e.lastChild.data = T({m}) : e.append(T({m}));"),
         "insert" => format!("var x = document.createElement(G({m})); x.className = C({n}); x.textContent = T({n}); e.insertBefore(x, e.firstChild);"),
         "remove" => "if (e.children.length < 4) e.remove();".to_string(),
-        "move" => "if (o && !e.contains(o)) o.appendChild(e);".to_string(),
+        // Refused, as it should be, where `o` is in a shadow tree of `e`.
+        "move" => "if (o && !e.contains(o)) try { o.appendChild(e); } catch (x) {}".to_string(),
         "html" => format!("if (e.children.length < 4) e.innerHTML = '<span class=\"' + C({m}) + '\">' + T({n}) + '</span><b>b</b>';"),
         "rule" => format!(
             "var s = document.getElementById('late') || document.head.appendChild(document.createElement('style')); s.id = 'late';
@@ -100,11 +101,19 @@ fn write(random: &mut Random, kind: &str) -> String {
         ),
         // Of values that stand still: the two runs do not read at one time.
         "motion" => match random.below(5) {
+            0 if m % 3 == 0 => format!("e.animate([{{ backgroundColor: 'rgb({0}, 9, 3)' }}, {{ backgroundColor: 'rgb({0}, 9, 3)' }}], {{ duration: 1e7 }});", m % 200),
+            0 if m % 3 == 1 => format!("e.animate([{{ opacity: 0.{0} }}, {{ opacity: 0.{0} }}], {{ duration: 1e7 }});", 1 + m % 9),
             0 | 1 => format!("e.animate([{{ color: 'rgb({0}, 90, 3)' }}, {{ color: 'rgb({0}, 90, 3)' }}], {{ duration: 1e7 }});", m % 200),
             2 => format!("e.animate([{{ fontSize: '{0}px' }}, {{ fontSize: '{0}px' }}], {{ duration: 1e7 }});", 15 + m % 9),
             3 => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].cancel();"),
             _ => format!("var a = document.getAnimations(); if (a.length) a[{m} % a.length].finish();"),
         },
+        // Most of these are restyled without a layout.
+        "paint" => {
+            let name = random.of(&["color", "background-color", "border-top-color", "outline-color", "opacity"]);
+            let value = if name == "opacity" { format!("0.{}", 1 + m % 9) } else { format!("rgb({}, 9, 9)", m % 256) };
+            format!("e.style.setProperty('{name}', '{value}');")
+        }
         "part" => {
             let (target, change) = random
                 .of(&[
@@ -129,6 +138,7 @@ fn write(random: &mut Random, kind: &str) -> String {
                 .expect("a target and a change");
             format!("var q = S('{target}', {n}), v = {m}; try {{ {change}; }} catch (x) {{}}")
         }
+        "focus" => format!("var q = S('input, button, [tabindex], textarea, select', {n}); if ({m} % 3) q.focus(); else document.activeElement.blur();"),
         other => unreachable!("{other}"),
     };
     format!("{on}{body}}}")
@@ -149,6 +159,22 @@ const NAMES: &str = "window.S = function (s, n) { var all = document.body, a = [
 /// No motion: it is compared at its own times, not here.
 const STILL: &str = "<style>*, *::before, *::after { transition: none !important; animation: none !important; }</style>";
 
+/// In place of [`STILL`]: what the random writes change moves over 100 ms. The time is the page's own, which stands while
+/// script runs and builds are made, so both runs read at the same times. An inherited property moves on leaves alone: a
+/// child that follows its moving parent would depend on how many frames there were.
+const MOVING: &str = "<style>div, .f, .g, .q { transition: opacity .1s linear, background-color .1s linear, width .1s linear, margin-top .1s linear; }\
+    .q { transition: opacity .1s linear, color .1s linear, padding-left .1s linear; }</style>";
+
+/// On the pages that get turns of the pointer: the pointer and the focus change only what is painted, of the element
+/// under it, of one beside it and of what is in it.
+const POINTED: &str = "<style>.q:hover{background-color:rgb(0,90,90)}.f:hover ~ *{border-top-color:rgb(90,0,90)}div:hover{color:rgb(9,9,200)}\
+    .c:active{background-color:rgb(200,200,0)}:focus{background-color:rgb(0,200,0)}</style>";
+
+/// Few places, so that the pointer comes back to one.
+fn turn_of_the_pointer(random: &mut Random) -> (usize, f32, f32) {
+    (random.below(7), [20.0, 60.0, 140.0, 700.0][random.below(4)], [10.0, 30.0, 60.0, 110.0, 500.0][random.below(5)])
+}
+
 struct Page {
     engine: Engine,
     view: EngineViewId,
@@ -158,7 +184,8 @@ impl Page {
     fn new(html: &str) -> Page {
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
         let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
-        engine.load_html(view, &format!("{html}{STILL}")).expect("load");
+        let still = if html.contains(MOVING) { "" } else { STILL };
+        engine.load_html(view, &format!("{html}{still}")).expect("load");
         let mut page = Page { engine, view };
         page.run(NAMES);
         page
@@ -180,6 +207,30 @@ impl Page {
         let reused = forced_reuse::take_outcomes().iter().filter(|o| **o == "hit").count();
         *partly += splices_for_test().0 - spliced + (patches(self) - patched) as usize + reused;
         answer
+    }
+
+    /// Moves the pointer, takes it out of the view, presses, or lets go where nothing is clicked.
+    fn point(&mut self, (what, x, y): (usize, f32, f32)) {
+        match what {
+            0..=3 => self.engine.mouse_move_at_point(self.view, x, y),
+            4 => self.engine.mouse_leave(self.view),
+            5 => {
+                self.engine.mouse_move_at_point(self.view, x, y);
+                self.engine.mouse_down_at_point(self.view, x, y);
+            }
+            _ => {
+                self.engine.mouse_move_at_point(self.view, 790.0, 590.0);
+                self.engine.release_at_point(self.view, 790.0, 590.0);
+            }
+        }
+    }
+
+    /// Lets time pass, in frames.
+    fn wait(&mut self, ms: u64) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        for _ in 0..ms.div_ceil(16) {
+            runtime.block_on(self.engine.pump_live(self.view, 16));
+        }
     }
 
     fn painted(&self) -> Vec<String> {
@@ -221,13 +272,20 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
             script += &format!("(function () {{ {} }})();", write(&mut random, kind));
             done.push(kind);
         }
+        let pointed = html.contains(POINTED);
+        if pointed {
+            let turn = turn_of_the_pointer(&mut random);
+            partial.point(turn);
+            whole.point(turn);
+        }
         whole.run(&script);
         whole.engine.relayout(whole.view).expect("relayout");
         let want = whole.run(&ask);
         let made = if lost == Some(step) { "" } else { script.as_str() };
         // A write that its own task reads is laid out there, one that it does not after the task. In every mode `:focus`
-        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it.
-        let in_task = if random.below(2) == 0 && !made.contains(".focus()") {
+        // follows a script's `focus()` after the task, so one with a `focus()` is not read in it. Nor with the pointer
+        // there: what is under it is found after the task.
+        let in_task = if random.below(2) == 0 && !made.contains(".focus()") && !pointed {
             partial.run_partly(&format!("{made}{ask}"), partly)
         } else {
             partial.run_partly(made, partly);
@@ -241,6 +299,10 @@ fn compare(html: &str, seed: u64, steps: usize, kinds: &[&str], lost: Option<usi
                 let at = a.iter().zip(&b).position(|(x, y)| x != y).or((a.len() != b.len()).then(|| a.len().min(b.len())))?;
                 Some(format!("painted: command {at}: {:?} whole {:?}", a.get(at), b.get(at)))
             });
+        // In the middle of what moves, or past its end; what the frames paint is not compared, only what comes after.
+        let ms = if html.contains(MOVING) { [0, 48, 160][random.below(3)] } else { 0 };
+        partial.wait(ms);
+        whole.wait(ms);
         if let Some(found) = found {
             return Some(format!("seed {seed}, step {step}, writes {done:?}\n    {found}\n    last script: {script}"));
         }
@@ -364,21 +426,32 @@ fn check_parts(page: usize, seeds: u64) {
     let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
     let (html, seeds, mut partial) = (with_parts(WITH_PARTS[page]), asked.unwrap_or(seeds), 0);
     let found = |seed| {
+        // Half of the seeds with the pointer, and half of those with transitions.
+        let pointed = matches!(seed % 4, 1 | 2);
         let kinds = match seed % 3 {
+            _ if pointed => &["paint", "paint", "part", "focus", "style", "class"][..],
             0 => kinds.as_slice(),
             1 => &["part"][..],
             _ => &["part", "motion", "motion", "style", "text"][..],
         };
+        // Every other seed with transitions.
+        let mut html = if seed % 2 == 0 { format!("{html}{MOVING}") } else { html.clone() };
+        if pointed {
+            html += POINTED;
+        }
         compare(&html, seed, 9, kinds, None, &mut partial)
     };
+    let elsewhere = || crate::kept_records::PATCHED_ELSEWHERE.with(std::cell::Cell::get);
+    let before = elsewhere();
     let wrong: Vec<String> = (1..=seeds).filter_map(found).collect();
-    eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {} runs differ", wrong.len());
+    let elsewhere = elsewhere() - before;
+    eprintln!("PARTS page {page}: {seeds} seeds, {partial} layouts of a part, {elsewhere} restyles in other surroundings, {} runs differ", wrong.len());
     assert!(wrong.is_empty(), "{} differ:\n{}", wrong.len(), wrong.join("\n"));
     assert!(partial > seeds as usize, "only {partial} layouts were of a part");
 }
 
 /// For one of [`WITH_PARTS`].
-const SEEDS: u64 = 15;
+const SEEDS: u64 = 18;
 
 /// `cargo test -p rustkit-engine --features headless --lib partial_build_tests::sixty -- --ignored`
 #[test]

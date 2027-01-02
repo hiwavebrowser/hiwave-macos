@@ -20,6 +20,7 @@
 use crate::fmp4::{self, Codec, TrackKind};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// A time range, in seconds.
 pub type Span = (f64, f64);
@@ -37,9 +38,35 @@ pub struct CodedFrame {
     /// Which append's frame it is: no other frame of the process has this number, one put in its place at
     /// the same time neither. By it a decoder knows the frames it was fed.
     pub nr: u64,
-    /// The frame's bytes (boxed: a frame record is 56 bytes, within
-    /// [`FRAME_OVERHEAD`] with its allocation).
-    pub data: Box<[u8]>,
+    /// The frame's bytes. Shared: a copy of the record for another thread copies none of them, and
+    /// they live until the last one goes. (The record is 56 bytes, within [`FRAME_OVERHEAD`] with
+    /// its allocation.)
+    pub data: Arc<[u8]>,
+}
+
+/// Where a playing element was at the last step, for a `pause()` before the next one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moving {
+    pub at: f64,
+    /// The page's clock then, in seconds.
+    pub since: f64,
+    pub rate: f64,
+    /// The data (the sound queued, where that is heard) ends here.
+    pub end: f64,
+    /// It goes by the sound output's clock, not the page's.
+    pub by_sound: bool,
+}
+
+impl Moving {
+    /// Where it is by now: `now` on the page's clock, `heard` on the output's.
+    pub fn position(&self, now: f64, heard: Option<f64>) -> f64 {
+        let position = match heard.filter(|_| self.by_sound) {
+            Some(heard) => heard,
+            None if self.by_sound => self.at,
+            None => self.at + (now - self.since) * self.rate,
+        };
+        if position.is_finite() { position.min(self.end).max(self.at) } else { self.at }
+    }
 }
 
 /// The output that plays a MediaSource's audio, for the calls that act on it at once, before the
@@ -48,6 +75,8 @@ pub trait Sound {
     /// `pause()` or a seek: silent until it is started again.
     fn stop_now(&self);
     fn mute_now(&self);
+    /// Its clock.
+    fn clock(&self) -> f64;
 }
 
 /// The next [`CodedFrame::nr`].
@@ -1273,7 +1302,7 @@ mod tests {
             sync,
             config: 0,
             nr: 0,
-            data: Box::default(),
+            data: Arc::default(),
         };
         let mut sb = SourceBuffer::new();
         sb.tracks.push(TrackBuffer {
@@ -1316,7 +1345,7 @@ mod tests {
             sync: n < 2,
             config: 0,
             nr: n as u64,
-            data: Box::default(),
+            data: Arc::default(),
         };
         let decoded = [0.0, 8.0, 4.0, 2.0, 6.0, 10.0];
         for (start, end, left) in [

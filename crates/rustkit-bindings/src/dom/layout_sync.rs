@@ -59,6 +59,13 @@ impl DomHost {
         let Some(g) = self.geometry.get(&node.id.raw()) else {
             return if self.boxed_unpublished(node) { "0 0 0 0 0 0".into() } else { String::new() };
         };
+        let ((x, y, w, h), scroll) = self.page_rect(g);
+        format!("{x} {y} {w} {h} {} {}", f64::from(scroll.0), f64::from(scroll.1))
+    }
+
+    /// Where the scrollers, sticky boxes and transforms put a box, from the page's corner, and the window's
+    /// scroll. Every number is finite.
+    fn page_rect(&self, g: &BoxGeometry) -> ((f32, f32, f32, f32), (f32, f32)) {
         let moved = self.moved_by(g);
         let (x, y, w, h) = self.transformed_rect(g).unwrap_or((
             g.x + moved.stuck.0 - moved.scrolled.0,
@@ -69,7 +76,21 @@ impl DomHost {
         let scroll = self.window_scroll();
         let page = if g.held { scroll } else { (0.0, 0.0) };
         let n = |v: f32| if v.is_finite() { v } else { 0.0 };
-        format!("{} {} {} {} {} {}", n(x + page.0), n(y + page.1), n(w), n(h), f64::from(scroll.0), f64::from(scroll.1))
+        ((n(x + page.0), n(y + page.1), n(w), n(h)), scroll)
+    }
+
+    /// `getBoundingClientRect()` as "x y width height"; empty where the element has no box.
+    pub(super) fn client_rect(&self, node: &Rc<Node>) -> String {
+        let Some(g) = self.geometry.get(&node.id.raw()) else {
+            return String::new();
+        };
+        let ((x, y, w, h), scroll) = self.page_rect(g);
+        // As script takes the window's scroll off a number it reads.
+        let less = |v: f32, scroll: f32| match scroll == 0.0 {
+            true => v.to_string(),
+            false => (v.to_string().parse::<f64>().unwrap_or(0.0) - f64::from(scroll)).to_string(),
+        };
+        format!("{} {} {w} {h}", less(x, scroll.0), less(y, scroll.1))
     }
 
     /// Whether an element the layout published no box for has one in Chrome: an inline element of no

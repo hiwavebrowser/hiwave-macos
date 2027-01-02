@@ -242,7 +242,7 @@ const MUST_STOP: &[&str] = &[
 
 /// The engine with the store lending its rows of elements.
 fn lending(stress: u32) -> SgEngine {
-    SgEngine::with_stress(stress).lending_elements()
+    in_simple_store(stress).lending_elements()
 }
 
 /// The same, and writing plain elements in one step.

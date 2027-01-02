@@ -969,6 +969,7 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "text-transform"
             | "letter-spacing"
             | "word-spacing"
+            | "text-indent"
             | "white-space"
             | "white-space-collapse"
             | "text-wrap"

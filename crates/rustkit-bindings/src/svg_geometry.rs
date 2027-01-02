@@ -1012,7 +1012,8 @@ fn list_shapes<'a>(
 }
 
 struct ShapeList {
-    svg: usize,
+    /// The element itself: its number is another document's too.
+    svg: std::rc::Weak<Node>,
     generation: u64,
     size: (f64, f64),
     shapes: Vec<HitShape>,
@@ -1026,10 +1027,10 @@ thread_local! {
 /// The shape of the outermost `<svg>` element `svg` that `point` is on:
 /// the last one painted there, by its fill and its stroke. `point` is from
 /// the top left of the `<svg>`'s content box, whose size is `size`.
-pub(crate) fn shape_at(svg: &Node, point: P, size: (f64, f64)) -> Option<usize> {
+pub(crate) fn shape_at(svg: &std::rc::Rc<Node>, point: P, size: (f64, f64)) -> Option<usize> {
     let generation = rustkit_dom::mutation_generation();
     let kept = SHAPES.with(|s| {
-        s.borrow().as_ref().filter(|l| l.svg == svg.id.raw() && l.generation == generation && l.size == size).cloned()
+        s.borrow().as_ref().filter(|l| std::ptr::eq(l.svg.as_ptr(), &**svg) && l.generation == generation && l.size == size).cloned()
     });
     let list = kept.unwrap_or_else(|| {
         let mut shapes = Vec::new();
@@ -1038,7 +1039,7 @@ pub(crate) fn shape_at(svg: &Node, point: P, size: (f64, f64)) -> Option<usize> 
             *slot = svg.get_attribute(name).filter(|v| *v != "inherit");
         }
         list_shapes(svg, &view_box_matrix(svg, size), size, inherited, &mut shapes);
-        let list = std::rc::Rc::new(ShapeList { svg: svg.id.raw(), generation, size, shapes });
+        let list = std::rc::Rc::new(ShapeList { svg: std::rc::Rc::downgrade(svg), generation, size, shapes });
         SHAPES.with(|s| *s.borrow_mut() = Some(list.clone()));
         list
     });

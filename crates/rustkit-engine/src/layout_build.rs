@@ -645,6 +645,7 @@ impl layout_ctx::LayoutCtx {
                 }
                 if pass == 2 {
                     lay.container_unsettled.set(lay.container_unsettled.get() + 1);
+                    lay.script_unlaid_unsettled.set(true);
                     debug!("container query sizes still moving after the pass cap");
                     break;
                 }
@@ -722,10 +723,6 @@ impl layout_ctx::LayoutCtx {
         };
         if let Some(why) = kept_records::outdated(lay, around) {
             return miss(why);
-        }
-        // An svg's moving paint is in its raster, not in a box that could be built alone.
-        if lay.animations.borrow().svg_moving() || lay.script_unlaid_svg_moved.get() {
-            return miss("an svg's paint moves");
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
@@ -1013,6 +1010,7 @@ impl layout_ctx::LayoutCtx {
             *lay.script_unlaid_around.borrow_mut() = around;
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
+            lay.script_unlaid_unsettled.set(false);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
                 && !lay.container_rules.get() && !lay.cq_units_seen.get()
                 && incremental_layout::mode() == incremental_layout::Mode::Off

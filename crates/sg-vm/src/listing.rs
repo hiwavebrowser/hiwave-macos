@@ -81,14 +81,13 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 }
 
-/// The slots of a `for-in` loop's state: the object, the array of names, how many of those were taken, whether a
-/// proxy was asked for some, and the object's `ShapeNow` when all of them are its own, `undefined` twice otherwise.
+/// The slots of a `for-in` loop's state: the object, the array of names, how many of those were taken, and the
+/// object's `ShapeNow` when all of them are its own, `undefined` twice otherwise.
 const OBJECT: u8 = 0;
 const NAMES: u8 = 1;
 const TAKEN: u8 = 2;
-const HAS_PROXY: u8 = 3;
-const SHAPE: u8 = 4;
-const SWEEPS: u8 = 5;
+const SHAPE: u8 = 3;
+const SWEEPS: u8 = 4;
 
 impl<S: Store> Vm<S> {
     /// The state of a loop over an object that lists its own names and inherits none; `undefined` if it has none.
@@ -101,17 +100,16 @@ impl<S: Store> Vm<S> {
             return Ok(Some(S::V::undefined()));
         }
         let names = cx.array_of_names(&listing)?;
-        self.for_in_state(cx, object, names, false, Some(listing.seen)).map(Some)
+        self.for_in_state(cx, object, names, Some(listing.seen)).map(Some)
     }
 
-    pub(crate) fn for_in_state(&self, cx: &Scope<'_, S>, object: Local, names: Local, has_proxy: bool, seen: Option<ShapeNow>) -> R<S::V> {
-        let state = cx.object_with(cx.null(), Class::Ordinary, 6)?;
+    pub(crate) fn for_in_state(&self, cx: &Scope<'_, S>, object: Local, names: Local, seen: Option<ShapeNow>) -> R<S::V> {
+        let state = cx.object_with(cx.null(), Class::Ordinary, 5)?;
         let state = cx.peek(state);
         let number = |n: Option<i32>| n.map_or(S::V::undefined(), S::V::int32);
         self.store.set_slot(state, OBJECT, cx.peek(object));
         self.store.set_slot(state, NAMES, cx.peek(names));
         self.store.set_slot(state, TAKEN, S::V::int32(0));
-        self.store.set_slot(state, HAS_PROXY, S::V::bool(has_proxy));
         self.store.set_slot(state, SHAPE, number(seen.map(|seen| seen.shape)));
         self.store.set_slot(state, SWEEPS, number(seen.map(|seen| seen.sweeps)));
         Ok(state)

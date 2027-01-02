@@ -237,7 +237,9 @@ impl layout_ctx::LayoutCtx {
         // What animates, now or when the kept tree was built, moved with no write and maybe in frames no build saw: it
         // is built again as a written element is.
         let mut animated = lay.animated_now();
-        animated.extend(lay.script_unlaid_animated.borrow().iter());
+        if kept_records::counts(kept_records::MOVED) {
+            animated.extend(lay.script_unlaid_animated.borrow().iter());
+        }
         animated.retain(|raw| Engine::node_connected(document, *raw));
         let mut known = std::collections::HashSet::new();
         for raw in nodes.iter().chain(&animated) {
@@ -296,7 +298,7 @@ impl layout_ctx::LayoutCtx {
         let Some(build) = RESTYLE_BUILD.with(|build| build.borrow_mut().take()) else {
             return Err("no restyle build");
         };
-        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED)) {
+        if let Some(why) = build.refused.or(container_query::floats_moved().then_some(kept_records::FLOATS_MOVED).filter(|why| kept_records::counts(why))) {
             return Err(why);
         }
         let lost = unstyled_since(&lay.animations.borrow(), document, &plan.roots);

@@ -28,8 +28,9 @@ fn shown(picture: Option<RgbaFrame>) -> Option<usize> {
 }
 
 /// Show the first GOP of `dir`, its frames retimed so that the n-th decoded is the `times[n]`-th
-/// shown. Which decoded frame each time shows, and how many frames were decoded.
-fn played(dir: &str, times: [usize; 10]) -> (Vec<Option<usize>>, usize) {
+/// shown, while the page's other videos hold `held` bytes. Which decoded frame each time shows, and how many
+/// frames were decoded.
+fn played(dir: &str, times: [usize; 10], held: usize) -> (Vec<Option<usize>>, usize) {
     let buffer = stream(dir);
     let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
     let drawn: Vec<usize> = gop.iter().map(|f| (f.pts * 10.0).round() as usize).collect();
@@ -42,7 +43,7 @@ fn played(dir: &str, times: [usize; 10]) -> (Vec<Option<usize>>, usize) {
     let mut decoder = None;
     let pictures = (0..10).map(|time| {
         let at = times.iter().position(|t| *t == time).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, at, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts, held).expect("decodes");
         shown(picture).and_then(|colour| drawn.iter().position(|d| *d == colour))
     });
     let pictures = pictures.collect();
@@ -61,8 +62,8 @@ fn a_stream_with_b_frames_shows_each_frame_at_its_time() {
         let mut decoder = None;
         let mut pictures = Vec::new();
         for n in 0..20 {
-            let (codec, gop, at, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
-            let picture = decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes");
+            let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
+            let picture = decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes");
             pictures.push(shown(picture));
         }
         let expected: Vec<_> = (0..20).map(|n| Some(n % 10)).collect();
@@ -75,16 +76,16 @@ fn a_stream_with_b_frames_shows_each_frame_at_its_time() {
 fn a_deeply_reordered_stream_is_decoded_once() {
     let times = [0, 9, 8, 6, 4, 2, 1, 3, 5, 7];
     for dir in ["b1080", "b2160"] {
-        assert_eq!((dir, played(dir, times)), (dir, (asked(times), 10)));
+        assert_eq!((dir, played(dir, times, 0)), (dir, (asked(times), 10)));
     }
 }
 
-/// Eight 4K pictures are out before the one shown second, more than are kept: those let go are
-/// decoded again, not replaced by another picture.
+/// Eight 4K pictures are out before the one shown second, more than are kept when other videos leave no room:
+/// those let go are decoded again, not replaced by another picture.
 #[test]
 fn a_picture_let_go_is_decoded_again() {
     let times = [0, 9, 8, 7, 6, 5, 4, 3, 2, 1];
-    let (pictures, decoded) = played("b2160", times);
+    let (pictures, decoded) = played("b2160", times, MOST_BYTES);
     assert_eq!(pictures, asked(times));
     assert!((11..=20).contains(&decoded), "{decoded} frames decoded for 10 shown");
 }
@@ -100,15 +101,16 @@ fn asked_in_turn(dir: &str, times: &[usize], asks: &[usize]) -> Vec<(usize, Opti
     }
     frames.truncate(times.len());
     let drawn: Vec<usize> = frames.iter().map(|f| (f.pts * 10.0).round() as usize % 10).collect();
-    for (frame, time) in frames.iter_mut().zip(times) {
+    for (n, (frame, time)) in frames.iter_mut().zip(times).enumerate() {
         frame.pts = *time as f64 / 10.0;
+        frame.sync = n == 0;
     }
     let gop: Vec<&CodedFrame> = frames.iter().collect();
     let mut decoder = None;
     let mut seen = Vec::new();
     for ask in asks {
         let at = times.iter().position(|t| t == ask).unwrap();
-        let picture = decode_shown(&mut decoder, codec, &gop, at, gop[at].pts).expect("decodes");
+        let picture = decode_shown(&mut decoder, codec, &gop, gop[at].pts, 0).expect("decodes");
         seen.push((*ask, shown(picture), Some(drawn[at]), decoder.as_ref().unwrap().decoded));
     }
     seen
@@ -135,17 +137,27 @@ fn a_jump_past_the_pictures_that_are_out_shows_the_asked_frame() {
     }
 }
 
-/// The frames passed over on the way to a time that shows nothing are there after a seek back.
+/// The frames passed over on the way to a later one are there after a seek back.
 #[test]
-fn a_seek_back_from_a_time_without_a_picture_shows_the_asked_frame() {
+fn a_seek_back_shows_the_asked_frame() {
     let buffer = stream("b1080");
     let (codec, gop, _, _) = buffer.video_gop(0.05).expect("a GOP");
     let mut decoder = None;
-    let mut show = |at: usize, pts: f64| shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
-    let index = |n: usize| gop.iter().position(|f| (f.pts * 10.0).round() as usize == n).unwrap();
-    assert_eq!(show(index(0), gop[index(0)].pts), Some(0));
-    assert_eq!(show(gop.len() - 1, 0.95), None);
-    assert_eq!(show(index(4), gop[index(4)].pts), Some(4));
+    let mut show = |t: f64| shown(decode_shown(&mut decoder, codec, &gop, t, 0).expect("decodes"));
+    assert_eq!([0.0, 0.9, 0.4, 0.4, 0.5].map(&mut show), [Some(0), Some(9), Some(4), None, Some(5)]);
+}
+
+/// The frames that are not decoded belong to the page's buffer alone, which may remove them.
+#[test]
+fn a_decoder_keeps_no_frame_it_has_not_decoded() {
+    let buffer = stream("b1080");
+    let (codec, gop, _, pts) = buffer.video_gop(0.05).expect("a GOP");
+    let mut decoder = None;
+    decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes").expect("a picture");
+    let decoded = decoder.as_ref().unwrap().decoded;
+    assert!(decoded < gop.len());
+    let holders: Vec<usize> = gop[decoded..].iter().map(|f| std::sync::Arc::strong_count(&f.data)).collect();
+    assert_eq!(holders, vec![1; gop.len() - decoded]);
 }
 
 /// The same bytes appended again, and what a removal leaves: other frames, or fewer than were fed.
@@ -154,14 +166,13 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
     let mut buffer = stream("b1080");
     let mut decoder = None;
     let mut show = |buffer: &SourceBuffer, t: f64| {
-        let (codec, gop, at, pts) = buffer.video_gop(t).expect("a frame");
-        let picture = shown(decode_shown(&mut decoder, codec, &gop, at, pts).expect("decodes"));
-        (picture, at + 1, decoder.as_ref().unwrap().fed)
+        let (codec, gop, _, pts) = buffer.video_gop(t).expect("a frame");
+        shown(decode_shown(&mut decoder, codec, &gop, pts, 0).expect("decodes"))
     };
-    assert_eq!(show(&buffer, 0.55).0, Some(5));
+    assert_eq!(show(&buffer, 0.55), Some(5));
     let path = format!("{}/../../fixtures/media/mse/b1080/seg1.m4s", env!("CARGO_MANIFEST_DIR"));
     buffer.append(&std::fs::read(&path).expect("fixture")).expect("append");
-    assert_eq!(show(&buffer, 0.65).0, Some(6));
+    assert_eq!(show(&buffer, 0.65), Some(6));
     let decoded = decoder.as_ref().unwrap().decoded;
     assert!(decoded > 10, "{decoded} frames decoded: the run went on over the new frames");
 }
@@ -172,9 +183,9 @@ fn an_append_over_the_frames_fed_and_a_removal_end_the_run() {
 fn what_a_removal_leaves_is_shown_whole() {
     let whole = stream("m128");
     let picture = |buffer: &SourceBuffer, n: usize| {
-        let (codec, gop, at, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05)?;
+        let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05)?;
         assert_eq!((pts * 10.0).round() as usize, n);
-        decode_shown(&mut None, codec, &gop, at, pts).unwrap_or_else(|e| panic!("frame {n}: {e:?}"))
+        decode_shown(&mut None, codec, &gop, pts, 0).unwrap_or_else(|e| panic!("frame {n}: {e:?}"))
     };
     for from in 0..10 {
         let mut buffer = stream("m128");
@@ -184,6 +195,30 @@ fn what_a_removal_leaves_is_shown_whole() {
         for n in left {
             let (got, want) = (picture(&buffer, n).expect("a picture"), picture(&whole, n).expect("a picture"));
             assert!(got.rgba == want.rgba, "without frame {from}, frame {n} is another picture");
+        }
+    }
+}
+
+/// Other data in the place of the group being shown, with the same times: a picture the decoder still
+/// held back of the old one does not come out in the new run.
+#[test]
+fn a_picture_held_back_of_the_old_data_is_not_shown_in_the_new() {
+    let show = |decoder: &mut Option<MseDecoder>, buffer: &SourceBuffer, n: usize| {
+        let (codec, gop, _, pts) = buffer.video_gop(n as f64 / 10.0 + 0.05).expect("a frame");
+        decode_shown(decoder, codec, &gop, pts, 0).expect("decodes")
+    };
+    let path = format!("{}/../../fixtures/media/mse/m128/seg3.m4s", env!("CARGO_MANIFEST_DIR"));
+    let third = std::fs::read(path).expect("fixture");
+    for until in 0..9 {
+        let mut buffer = stream("m128");
+        let mut decoder = None;
+        let old: Vec<_> = (0..=until).map(|n| show(&mut decoder, &buffer, n).expect("a picture")).collect();
+        buffer.timestamp_offset = -2.0;
+        buffer.append(&third).expect("append");
+        assert!(old[until].rgba != show(&mut None, &buffer, until).expect("a picture").rgba, "the data differs");
+        for n in until + 1..10 {
+            let want = show(&mut None, &buffer, n).expect("a picture");
+            assert!(show(&mut decoder, &buffer, n).expect("a picture").rgba == want.rgba, "{n} after {until}");
         }
     }
 }

@@ -464,7 +464,8 @@ pub(crate) fn split_top_level(value: &str, sep: char) -> Vec<&str> {
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+    // At the end the value itself: the sum rounds.
+    if t == 1.0 { b } else { a + (b - a) * t }
 }
 
 /// `a` and `b` interpolated at `t`; `None` when they are not interpolable

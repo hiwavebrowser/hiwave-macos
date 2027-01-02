@@ -6,8 +6,9 @@ use super::{
     OFF_PROTO, OFF_SHAPE_ID, OFF_STRING_LEN, T_HOLE, T_STRING_HI16, T_UNDEFINED,
 };
 use crate::arm64::*;
+use crate::trampolines::ELEM_SLOW;
 use crate::{
-    JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
+    JitHelpers, PropIc, PropIcSlot, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_ELEM_TYPED, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
     IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_PROTO_GETTER,
     IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW, IC_WAYS,
 };
@@ -446,12 +447,28 @@ fn emit_define_prop(a: &mut Asm, pc: usize, o: u8, name: u16, ra: u8, fb: u16, e
     a.bind(done);
 }
 
+/// Has a typed array's element read or written by a helper that neither runs code nor collects, so the frame is not
+/// noted and the registers this code keeps its state in are not read again.
+fn emit_typed_elem(a: &mut Asm, helper: usize, registers: [u8; 3], slow: Label, done: Label, epilogue: Label) {
+    a.mov_x(X0, X20);
+    for (to, register) in [W1, W2, W3].into_iter().zip(registers) {
+        a.mov_imm32(to, u32::from(register));
+    }
+    a.ldr_x(X16, X26, helper as u32);
+    a.blr(X16);
+    a.cbz_w(W0, done);
+    a.cmp_w_imm(W0, ELEM_SLOW as u16);
+    a.b_cond(Cond::Ne, epilogue);
+    a.b(slow);
+}
+
 fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue: Label) {
     let slow = a.label();
     let check_str = a.label();
     let dense_probe = a.label();
     let dense_next = a.label();
-    let dense_hit = a.label();
+    let shape_hit = a.label();
+    let typed_probe = a.label();
     let str_probe = a.label();
     let str_next = a.label();
     let str_hit = a.label();
@@ -477,18 +494,24 @@ fn emit_get_elem(a: &mut Asm, pc: usize, d: u8, o: u8, k: u8, fb: u16, epilogue:
     a.bind(dense_probe);
     a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
     a.cbz_w(W13, slow);
-    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
-    a.b_cond(Cond::Ne, dense_next);
     a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
     a.cmp_w(W12, W11);
-    a.b_cond(Cond::Eq, dense_hit);
+    a.b_cond(Cond::Eq, shape_hit);
     a.bind(dense_next);
     a.subs_w_imm(W8, W8, 1);
     a.b_cond(Cond::Eq, slow);
     a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
     a.b(dense_probe);
 
-    a.bind(dense_hit);
+    a.bind(typed_probe);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_TYPED));
+    a.b_cond(Cond::Ne, dense_next);
+    emit_typed_elem(a, offset_of!(JitHelpers, get_typed_elem), [d, o, k], slow, done, epilogue);
+
+    // The shape of an entry for a text key is no answer here.
+    a.bind(shape_hit);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
+    a.b_cond(Cond::Ne, typed_probe);
     a.ldr_x(X11, X9, OFF_ELEMENTS);
     a.eor_x(X11, X11, X24);
     a.tst_x_hi16(X11);
@@ -574,7 +597,8 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     let check_str = a.label();
     let dense_probe = a.label();
     let dense_next = a.label();
-    let dense_hit = a.label();
+    let shape_hit = a.label();
+    let typed_probe = a.label();
     let str_probe = a.label();
     let str_next = a.label();
     let str_hit = a.label();
@@ -600,18 +624,24 @@ fn emit_set_elem(a: &mut Asm, pc: usize, o: u8, k: u8, ra: u8, fb: u16, strict: 
     a.bind(dense_probe);
     a.ldrb(W13, X10, offset_of!(PropIc, kind) as u32);
     a.cbz_w(W13, slow);
-    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
-    a.b_cond(Cond::Ne, dense_next);
     a.ldr_w(W11, X10, offset_of!(PropIc, shape) as u32);
     a.cmp_w(W12, W11);
-    a.b_cond(Cond::Eq, dense_hit);
+    a.b_cond(Cond::Eq, shape_hit);
     a.bind(dense_next);
     a.subs_w_imm(W8, W8, 1);
     a.b_cond(Cond::Eq, slow);
     a.add_x_imm(X10, X10, std::mem::size_of::<PropIc>() as u16);
     a.b(dense_probe);
 
-    a.bind(dense_hit);
+    a.bind(typed_probe);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_TYPED));
+    a.b_cond(Cond::Ne, dense_next);
+    emit_typed_elem(a, offset_of!(JitHelpers, set_typed_elem), [o, k, ra], slow, done, epilogue);
+
+    // The shape of an entry for a text key is no answer here.
+    a.bind(shape_hit);
+    a.cmp_w_imm(W13, u16::from(IC_ELEM_DENSE));
+    a.b_cond(Cond::Ne, typed_probe);
     a.ldr_x(X0, X9, OFF_ELEMENTS);
     a.eor_x(X11, X0, X24);
     a.tst_x_hi16(X11);
