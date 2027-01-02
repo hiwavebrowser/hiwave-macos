@@ -178,6 +178,12 @@ impl GoingOn {
 /// How often a script that is being stopped may refuel in its `finally` blocks.
 const STOP_GRACE: u32 = 64;
 
+/// A stop's allowance, shared by every run of the VM while the stop stands: a refuel costs [`STOP_REFUEL`] of these
+/// units, a run that begins or an interrupt a `finally` block takes costs one. So the blocks get the work they got
+/// before (`STOP_GRACE` refuels) or some hundreds of short calls, and a loop of either kind ends.
+const STOP_UNITS: u32 = STOP_GRACE * STOP_REFUEL;
+const STOP_REFUEL: u32 = 16;
+
 pub(super) struct Frame<'a> {
     pub(super) remaining: u64,
     pub(super) at: &'a Loaded,
@@ -231,6 +237,10 @@ pub struct Vm<S: Store> {
     calls: Cell<u64>,
     ops: Box<[Cell<u64>]>,
     counting: Cell<bool>,
+    /// What is left of a stop's allowance, in units ([`STOP_UNITS`]), once a run has begun to unwind for a stop: one amount for
+    /// every run of this VM until the stop is withdrawn, so a run started from a `finally` block draws on it too.
+    /// `None` while no stop is being unwound.
+    stop_left: Cell<Option<u32>>,
     /// Whether the embedder's own code (an origin with no `withheld`) is kept from `Function.prototype.caller` and
     /// `.arguments`: see [`Vm::set_host_code_private`].
     host_code_private: Cell<bool>,
@@ -310,6 +320,7 @@ impl<S: Store> Vm<S> {
             calls: Cell::new(0),
             ops: (0..Op::NAMES.len()).map(|_| Cell::new(0)).collect(),
             counting: Cell::new(false),
+            stop_left: Cell::new(None),
             host_code_private: Cell::new(false),
             natives: RefCell::new(Vec::new()),
             functions: Functions::new(),
@@ -1170,6 +1181,13 @@ impl<S: Store> Vm<S> {
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
         let mut stop_grace: Option<u32> = resumed.and_then(|on| on.stop_grace);
+        if stop_grace.is_some() {
+            self.begin_stop();
+        }
+        if !self.draw_on_stop() {
+            // The stop's allowance is gone: nothing more of the program runs until the stop is withdrawn.
+            return Err(Halt::Interrupted);
+        }
         let jit_regs = if !COUNT && self.jit_enabled.get() { store.value_registers() } else { None };
         let mut try_jit_entry = jit_regs.is_some() && resumed.is_none();
 
@@ -1591,7 +1609,7 @@ impl<S: Store> Vm<S> {
 
             self.origin.aside.set(None);
             let interrupted = halt == Halt::Interrupted;
-            if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
+            if (!interrupted && halt != Halt::Throw) || (interrupted && (stop_grace == Some(0) || self.stop_left.get() == Some(0))) {
                 leave!();
                 return Err(halt);
             }
@@ -1638,6 +1656,9 @@ impl<S: Store> Vm<S> {
     fn unwind_value(&self, interrupted: bool, stop_grace: &mut Option<u32>) -> S::V {
         if interrupted {
             stop_grace.get_or_insert(STOP_GRACE);
+            // An interrupt taken by a `finally` block while a stop stands is one unit of the stop's allowance.
+            self.begin_stop();
+            self.draw_on_stop();
             S::V::hole()
         } else {
             self.store.take_pending()
@@ -1647,14 +1668,57 @@ impl<S: Store> Vm<S> {
     #[cold]
     #[inline(never)]
     fn check_stop(&self, stop_grace: &mut Option<u32>) -> bool {
-        if let Some(left) = stop_grace {
-            if *left == 0 {
-                return true;
+        if !stopped(self.interrupt.as_ref()) {
+            // No stop stands (one that did was withdrawn: its allowance goes with it). A run unwinding for its
+            // loop limit keeps a bound of its own.
+            self.stop_left.set(None);
+            return match stop_grace {
+                Some(0) => true,
+                Some(left) => {
+                    *left -= 1;
+                    false
+                }
+                None => false,
+            };
+        }
+        // A stop stands. Until a run has begun to unwind for it, every run ends here; after that, every run of
+        // this VM, begun before the stop or from one of its `finally` blocks, draws on the one allowance.
+        match self.stop_left.get() {
+            None => true,
+            Some(left) if left < STOP_REFUEL => {
+                // Not a refuel's worth left: the allowance is spent.
+                self.stop_left.set(Some(0));
+                true
             }
-            *left -= 1;
+            Some(left) => {
+                self.stop_left.set(Some(left - STOP_REFUEL));
+                false
+            }
+        }
+    }
+
+    /// A run has begun to unwind for a stop that stands: the allowance starts, once.
+    fn begin_stop(&self) {
+        if self.stop_left.get().is_none() && stopped(self.interrupt.as_ref()) {
+            self.stop_left.set(Some(STOP_UNITS));
+        }
+    }
+
+    /// While a stop is being unwound, takes one unit of its allowance: for a run that begins (of the interpreter
+    /// or of compiled code, however short) and for an interrupt a `finally` block takes. `false` when the
+    /// allowance is spent and the stop still stands: the run is not to begin. One cell read while no stop is
+    /// being unwound.
+    pub(crate) fn draw_on_stop(&self) -> bool {
+        let Some(left) = self.stop_left.get() else { return true };
+        if !stopped(self.interrupt.as_ref()) {
+            self.stop_left.set(None);
+            return true;
+        }
+        if left == 0 {
             return false;
         }
-        stopped(self.interrupt.as_ref())
+        self.stop_left.set(Some(left - 1));
+        true
     }
 
     /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a
