@@ -44,6 +44,7 @@ pub(crate) struct SgModuleHost {
     waiting_realms: HashMap<WantedModule, Vec<usize>>,
     cache: ModuleCache,
     blobs: Blobs,
+    diag: Option<Rc<SgDiag>>,
 }
 
 struct Evaluating {
@@ -101,8 +102,8 @@ enum RootEntry {
 }
 
 impl SgModuleHost {
-    pub(crate) fn with_blobs(blobs: Blobs) -> Self {
-        SgModuleHost { blobs, ..Self::default() }
+    pub(crate) fn with_blobs(blobs: Blobs, diag: Rc<SgDiag>) -> Self {
+        SgModuleHost { blobs, diag: Some(diag), ..Self::default() }
     }
 
     pub(crate) fn drop_realm(&mut self, vm: &Vm<HeapStore>, realm: usize) {
@@ -279,8 +280,10 @@ impl SgModuleHost {
     fn blob_behind(&self, realm: usize, url: &str) -> Option<BlobBody> {
         let name = url.split('#').next().filter(|name| name.starts_with("blob:"))?;
         let store = self.blobs.borrow();
+        // The store goes by the runtime's numbers of its realms, not the engine's.
+        let realm = self.diag.as_ref().and_then(|diag| diag.realm_index_for_sg(u16::try_from(realm).ok()?))?;
         let record = store.get(realm, name)?;
-        Some(BlobBody { bytes: record.bytes.as_slice().into(), mime: record.mime.as_str().into() })
+        Some(BlobBody { bytes: record.bytes.clone(), mime: record.mime.clone() })
     }
 
     fn wire_newly_loaded(&mut self, vm: &Vm<HeapStore>, realm: usize, dep_url: &str, dep_id: ModuleId) {

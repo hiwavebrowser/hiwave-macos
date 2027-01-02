@@ -1048,3 +1048,16 @@ fn a_full_module_cache_keeps_what_it_has() {
     long.push(("https://site.test/long.js".into(), format!("export const n = 1; '{}'", "x".repeat(9 << 20))));
     assert_eq!(parsed_by_realms(&[&long, &long]), [5, 1]);
 }
+
+/// What is behind a `blob:` URL goes with each request for it, and is the store's own bytes, not a copy for each.
+#[test]
+fn the_requests_for_one_blob_share_its_bytes() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_blob_random(|n| Some(vec![7; n]));
+    let (url, kept) = rt.sg.blobs.borrow_mut().make(0, Some((vec![b' '; 1000], "text/javascript".to_string())));
+    assert!(kept);
+    rt.evaluate_script(&format!("import('{url}#1').catch(() => 0); import('{url}#2').catch(() => 0);")).unwrap();
+    let blobs: Vec<_> = rt.take_module_requests().into_iter().map(|wanted| wanted.blob.expect("its bytes").bytes).collect();
+    assert_eq!(blobs.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(&blobs[0], &blobs[1]));
+}
