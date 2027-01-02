@@ -17,6 +17,6 @@ link:'<a class=s href="#x" style="padding:8px 12px;border:1px solid">link</a> an
 const out=[],r=v=>Math.round(v*10)/10+0;
 for(const k in T){const d=document.createElement('div');d.innerHTML=T[k];d.id='t-'+k;h.append(d)}
 for(const k in T){const d=document.getElementById('t-'+k),b=d.getBoundingClientRect(),s=d.querySelector('.s'),w=document.createTreeWalker(d,4),g=document.createRange(),t=[];for(let n;n=w.nextNode();){g.selectNodeContents(n);const c=g.getClientRects()[0];if(c&&n.data.trim())t.push(r(c.x-b.x)+':'+r(c.y-b.y))}
- out.push(k+': '+[].map.call(s.getClientRects(),c=>[r(c.x-b.x),r(c.y-b.y),r(c.width),r(c.height)]).join(' ')+' block '+r(b.height)+' scrolls '+[...d.querySelectorAll('div')].map(e=>e.scrollWidth+','+e.scrollHeight)+' texts '+t.join(' ')+' offset '+[s.offsetLeft,s.offsetTop,s.offsetWidth,s.offsetHeight])}
+ out.push(k+': '+[].map.call(s.getClientRects(),c=>[r(c.x-b.x),r(c.y-b.y),r(c.width),r(c.height)]).join(' ')+' block '+r(b.height)+' scrolls '+[...d.querySelectorAll('div')].map(e=>e.scrollWidth+','+e.scrollHeight)+' texts '+t.join(' ')+' offset '+[s.offsetLeft,s.offsetTop-(s.offsetParent===document.body?d.offsetTop:0),s.offsetWidth,s.offsetHeight])}
 o.textContent=out.join('\n')
 </script></body></html>
