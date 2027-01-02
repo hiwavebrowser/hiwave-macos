@@ -367,7 +367,7 @@
             }
 
             container.innerHTML = commandResults.map((cmd, i) => `
-                <div class="command-item${i === selectedIndex ? ' selected' : ''}" data-id="${cmd.id}">
+                <div class="command-item${i === selectedIndex ? ' selected' : ''}" data-id="${escapeHtml(cmd.id)}">
                     <div class="command-item-left">
                         <span class="command-item-name">${escapeHtml(cmd.label)}</span>
                         <span class="command-item-category">${escapeHtml(cmd.category)}</span>

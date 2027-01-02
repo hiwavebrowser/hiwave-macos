@@ -1,0 +1,193 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "@media (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:100px)and (max-width:200px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:200px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and (max-width:200px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media (min-width:5000px)or (min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:5000px)or (min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:5000px)or (min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media screen and (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media screen and (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"screen and (min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media not screen and (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media not screen and (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"not screen and (min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media ((min-width:100px)and (max-width:5000px))or (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media ((min-width:100px)and (max-width:5000px))or (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"((min-width:100px)and (max-width:5000px))or (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:100px)and(max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and(max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and(max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media screen and(min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media screen and(min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"screen and(min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media not (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media not (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"not (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (100px<=width)and (width<=5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (100px<=width)and (width<=5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(100px<=width)and (width<=5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media all)and(min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media all)and(min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"all)and(min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media (not (width:1px))and (min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (not (width:1px))and (min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(not (width:1px))and (min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media print,(min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media print,(min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"print,(min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:5000px)and (width:1px),screen and (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:5000px)and (width:1px),screen and (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:5000px)and (width:1px),screen and (min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media only screen and (min-width:100px)and (orientation:landscape)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media only screen and (min-width:100px)and (orientation:landscape){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"only screen and (min-width:100px)and (orientation:landscape)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:100px)AND (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)AND (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)AND (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:calc(50px*2))and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:calc(50px*2))and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:calc(50px*2))and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@media (min-width:100px)or (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)or (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)or (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "@supports",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@supports (display:grid)and (display:flex){p{height:9px}}</style><p></p>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "@supports or",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@supports (display:nope)or (display:flex){p{height:9px}}</style><p></p>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "@supports not",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@supports (not (display:nope))and (display:flex){p{height:9px}}</style><p></p>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "@supports selector",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@supports selector(:is(a))and (display:flex){p{height:9px}}</style><p></p>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "CSS.supports()",
+   "html": "<!doctype html><style>p{margin:0;height:5px}</style><p></p>",
+   "js": "String(CSS.supports(\"(display:grid)and (display:flex)\"))",
+   "chrome": "true"
+  },
+  {
+   "name": "@container",
+   "html": "<!doctype html><style>p{margin:0;height:5px}div{container-type:inline-size;width:300px}@container (min-width:100px)and (max-width:500px){p{height:9px}}</style><div><p></p></div>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "a named @container",
+   "html": "<!doctype html><style>p{margin:0;height:5px}div{container:c/inline-size;width:300px}@container c (min-width:100px)and (max-width:500px){p{height:9px}}</style><div><p></p></div>",
+   "js": "document.querySelector('p').offsetHeight",
+   "chrome": "9"
+  },
+  {
+   "name": "mediaText and conditionText",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "(function(){var r=document.styleSheets[0].cssRules[1];return r.media.mediaText+'|'+r.conditionText})()",
+   "chrome": "(min-width: 100px) and (max-width: 5000px)|(min-width: 100px) and (max-width: 5000px)"
+  },
+  {
+   "name": "matchMedia().media",
+   "html": "<!doctype html><style>p{margin:0;height:5px}</style><p></p>",
+   "js": "matchMedia('(min-width:100px)and (max-width:5000px)').media",
+   "chrome": "(min-width: 100px) and (max-width: 5000px)"
+  },
+  {
+   "name": "style media",
+   "html": "<!doctype html><style>p{margin:0;height:5px}</style><style media=\"(min-width:100px)and (max-width:5000px)\">p{height:9px}</style><p></p>",
+   "js": "String(document.querySelector('p').offsetHeight)",
+   "chrome": "9"
+  }
+ ],
+ "gaps": [
+  {
+   "name": "@media (min-width:100px)and  not (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and  not (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and  not (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media not (width:1px)and (min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media not (width:1px)and (min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"not (width:1px)and (min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "@media (min-width:100px)and (max-width:5000px)or (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:5000px)or (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and (max-width:5000px)or (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  }
+ ]
+}

@@ -291,10 +291,10 @@ mod tests {
     fn response(url: &str, status: u16, mime: &str, body: &[u8], chain: Vec<(&str, u16)>) -> Response {
         let mut headers = HeaderMap::new();
         headers.insert("content-type", HeaderValue::from_str(mime).unwrap());
-        headers.insert("set-cookie", HeaderValue::from_static("sid=secret"));
+        headers.insert("set-cookie", HeaderValue::from_bytes(b"sid=secret\xe9").unwrap());
         headers.insert("set-cookie2", HeaderValue::from_static("sid2=secret"));
         headers.insert("content-encoding", HeaderValue::from_static("gzip"));
-        headers.insert("x-kept", HeaderValue::from_static("yes"));
+        headers.insert("x-kept", HeaderValue::from_bytes(b"yes\xe9").unwrap());
         Response::for_test(
             url::Url::parse(url).unwrap(),
             StatusCode::from_u16(status).unwrap(),
@@ -401,7 +401,7 @@ mod tests {
         let text = Value::Array(entries.clone()).to_string();
         assert!(!text.contains("secret"), "no cookie value is recorded");
         assert!(!text.to_ascii_lowercase().contains("content-encoding"));
-        assert!(text.contains("x-kept"));
+        assert!(text.contains("x-kept") && text.contains("yes\u{fffd}"), "a value that is not text is shown as far as it is");
         let date = entries[0]["startedDateTime"].as_str().unwrap();
         assert!(date.len() == 24 && date.ends_with('Z') && date.as_bytes()[10] == b'T', "{date}");
 

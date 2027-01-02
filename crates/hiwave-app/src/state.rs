@@ -1181,12 +1181,14 @@ impl AppState {
             }
         }
 
-        // Import shelf items
+        // Import shelf items. An id in the file is kept when the app could have given it and no item has it.
+        let mut taken: HashSet<String> = self.shelves.values().flatten().map(|item| item.id.clone()).collect();
         for (workspace_name, items) in &data.shelf {
-            self.shelves
-                .entry(workspace_name.clone())
-                .or_default()
-                .extend(items.clone());
+            let shelf = self.shelves.entry(workspace_name.clone()).or_default();
+            for mut item in items.iter().cloned() {
+                own_id("shelf", &mut item.id, &mut taken);
+                shelf.push(item);
+            }
         }
 
         // Save state
@@ -1211,7 +1213,7 @@ impl AppState {
     #[allow(dead_code)]
     pub fn shelve_to_cellar(&mut self, workspace: &str, shelf_item: &ShelfItem) {
         let cellar_item = CellarItem {
-            id: format!("cellar-{}", Self::current_timestamp_secs()),
+            id: new_item_id("cellar"),
             url: shelf_item.url.clone(),
             title: shelf_item.title.clone(),
             workspace: workspace.to_string(),
@@ -1232,7 +1234,7 @@ impl AppState {
         let cellar_item = self.cellar.remove(idx);
 
         let shelf_item = ShelfItem {
-            id: format!("shelf-{}", Self::current_timestamp_secs()),
+            id: new_item_id("shelf"),
             url: cellar_item.url,
             title: cellar_item.title,
             workspace: cellar_item.workspace.clone(),
@@ -1441,6 +1443,10 @@ impl AppState {
             self.shell.load_snapshot(snapshot.shell)?;
             self.shelves = snapshot.shelves.into_owned();
             self.cellar = snapshot.cellar.into_owned();
+            // Two items of one id could not be told apart.
+            let mut taken = HashSet::new();
+            self.shelves.values_mut().flatten().for_each(|item| own_id("shelf", &mut item.id, &mut taken));
+            self.cellar.iter_mut().for_each(|item| own_id("cellar", &mut item.id, &mut taken));
             self.downloads = snapshot.downloads.into_owned();
             self.next_download_id = self
                 .downloads
@@ -1811,7 +1817,7 @@ impl AppState {
             .unwrap_or_default()
             .as_secs();
         let item = ShelfItem {
-            id: format!("shelf-{}-{}", tab.id.0, timestamp),
+            id: new_item_id("shelf"),
             url: tab.url.to_string(),
             title: tab.title.clone(),
             workspace: workspace_name.clone(),
@@ -1963,6 +1969,28 @@ pub struct ShelfItem {
     pub title: Option<String>,
     pub workspace: String,
     pub added_at: u64,
+}
+
+/// An id for a new item of the shelf or the cellar (`kind`), which no other item has: the time tells this run from the
+/// others, the count its items.
+pub(crate) fn new_item_id(kind: &str) -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{kind}-{}-n{n}", AppState::current_timestamp_secs())
+}
+
+/// Whether `id` has the form of the ids the app gives its items of `kind`.
+fn is_item_id(kind: &str, id: &str) -> bool {
+    id.len() <= 64
+        && id.strip_prefix(kind).is_some_and(|rest| rest.starts_with('-'))
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Keep `id` when it has the app's form and is not `taken`; give a new one otherwise.
+fn own_id(kind: &str, id: &mut String, taken: &mut HashSet<String>) {
+    while !is_item_id(kind, id) || !taken.insert(id.clone()) {
+        *id = new_item_id(kind);
+    }
 }
 
 /// An item that has aged out of the shelf (stored in the cellar for recovery)
@@ -2737,6 +2765,50 @@ mod other_state_files_tests {
         std::fs::write(config.data_dir.join("focus_mode.json"), "{ not json").unwrap();
         let _ = AppState::new(config.clone()).unwrap();
         assert_kept_aside(&config, "focus_mode.json");
+    }
+
+    /// Every imported shelf item has an id of the app's form that no other item has: a second import of the same
+    /// file included.
+    #[test]
+    fn imported_shelf_items_have_ids_of_their_own() {
+        let mut s = AppState::new(config("shelf-ids")).unwrap();
+        let item = |id: &str| ShelfItem { id: id.into(), url: "https://a.test/".into(), title: None, workspace: "W".into(), added_at: 1 };
+        let mut data = HiWaveExport::new();
+        data.shelf.insert("W".into(), ["shelf-1-2", "shelf-1-2", "", "a \"b\" <c>", "shelf-\u{e9}", "other"].map(item).into());
+        for round in 1..=2 {
+            assert!(s.import_data(&data, false).unwrap().success);
+            let ids: Vec<String> = s.shelf_items_all().into_iter().map(|item| item.id).collect();
+            assert_eq!(ids.len(), 6 * round);
+            assert!(ids.iter().all(|id| is_item_id("shelf", id)), "{ids:?}");
+            assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len(), "{ids:?}");
+            assert!(ids.contains(&"shelf-1-2".to_string()), "a good one is kept");
+        }
+    }
+
+    /// Items shelved, aged out and restored within one second, and ones saved with the same id, each have their own.
+    #[test]
+    fn items_of_the_same_second_have_ids_of_their_own() {
+        let config = config("item-ids");
+        let mut s = AppState::new(config.clone()).unwrap();
+        // A shelf is kept for a workspace that is there.
+        let name = s.shell.get_active_workspace().unwrap().name.clone();
+        let item = |id: &str, url: &str| ShelfItem { id: id.into(), url: url.into(), title: None, workspace: name.clone(), added_at: 1 };
+        (0..3).for_each(|n| s.shelve_to_cellar(&name, &item("shelf-1", &format!("https://{n}.test/"))));
+        let ids: Vec<String> = s.cellar.iter().map(|item| item.id.clone()).collect();
+        assert_eq!(s.restore_from_cellar(&ids[2]).unwrap().url, "https://2.test/");
+        assert_eq!(s.restore_from_cellar(&ids[1]).unwrap().url, "https://1.test/");
+        let shelved: Vec<String> = s.shelf_items_all().into_iter().map(|item| item.id).collect();
+        assert!(shelved.len() == 2 && shelved[0] != shelved[1], "{shelved:?}");
+
+        s.shelves.get_mut(&name).unwrap().extend(["a", "b"].map(|host| item("shelf-7", &format!("https://{host}.test/"))));
+        s.save_workspace_state().unwrap();
+        let mut again = AppState::new(config).unwrap();
+        again.load_workspace_state().unwrap();
+        let mut ids: Vec<String> = again.shelf_items_all().into_iter().map(|item| item.id).collect();
+        assert!(ids.contains(&"shelf-7".to_string()) && shelved.iter().all(|id| ids.contains(id)), "good ones are kept: {ids:?}");
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
     }
 
     #[test]

@@ -8,11 +8,14 @@
 //! (`co.uk`, `github.io`) is refused, so one site cannot set cookies for its
 //! siblings. A `__Host-`, `__Secure-` or `__Http-` name is kept only as those promise
 //! ([`keeps_prefix`]). `SameSite` is held on every read and write ([`SiteAccess`]).
+//!
+//! A name and a value are bytes: a server gets back what it sent, in whatever encoding, as in Chrome 148.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
+use http::HeaderValue;
 use url::Url;
 
 use crate::same_site::SiteAccess;
@@ -42,8 +45,8 @@ pub enum SameSite {
 
 #[derive(Debug, Clone)]
 struct Cookie {
-    name: String,
-    value: String,
+    name: Vec<u8>,
+    value: Vec<u8>,
     /// Lowercase, without a leading dot.
     domain: String,
     host_only: bool,
@@ -72,8 +75,8 @@ pub enum CookieSource {
 /// keeps it on disk (PROFILE-PERSISTENCE). A session cookie is never one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistentCookie {
-    pub name: String,
-    pub value: String,
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
     /// Lowercase, without a leading dot.
     pub domain: String,
     pub host_only: bool,
@@ -90,7 +93,7 @@ pub struct PersistentCookie {
 /// A cookie's identity in the jar (RFC 6265 §5.3 step 11).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CookieKey {
-    pub name: String,
+    pub name: Vec<u8>,
     pub domain: String,
     pub path: String,
 }
@@ -244,8 +247,8 @@ impl CookieJar {
     /// PROFILE-PERSISTENCE: put back the persistent cookies kept from an
     /// earlier run, before any page uses the jar. Expired ones are skipped.
     /// Not reported to the observer. Returns the keys of the ones left out,
-    /// for the owner to drop too: past the 3,000 cap (the oldest), or with a
-    /// name whose promise they do not keep.
+    /// for the owner to drop too: past the 3,000 cap (the oldest), with a
+    /// name whose promise they do not keep, or with a control character.
     pub fn restore(&self, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         Self::put_back(&mut guard, cookies)
@@ -256,7 +259,8 @@ impl CookieJar {
         let mut dropped = Vec::new();
         let mut touched_sites = std::collections::HashSet::new();
         for kept in cookies.into_iter().filter(|c| c.expires > now) {
-            if !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
+            let refused = kept.name.iter().chain(&kept.value).any(u8::is_ascii_control);
+            if refused || !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
                 dropped.push(CookieKey { name: kept.name, domain: kept.domain, path: kept.path });
                 continue;
             }
@@ -359,9 +363,9 @@ impl CookieJar {
     /// Store one `Set-Cookie` value (or a `document.cookie` assignment)
     /// received for `url` by who `access` says. One that is malformed or not
     /// allowed there changes nothing.
-    pub fn set(&self, url: &Url, header: &str, source: CookieSource, access: SiteAccess) {
+    pub fn set(&self, url: &Url, header: impl AsRef<[u8]>, source: CookieSource, access: SiteAccess) {
         let now = SystemTime::now();
-        let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
+        let Some(cookie) = parse(url, header.as_ref(), source).filter(|c| c.may_be_set(access)) else { return };
         let mut set_at = Some(now);
         let site = cookie_site(&cookie.domain).to_owned();
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
@@ -473,10 +477,20 @@ impl CookieJar {
         notify(observer, changes);
     }
 
-    /// The `Cookie` header for a request to `url`, or `None` with nothing
-    /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`);
-    /// `access` is who asks.
+    /// The `Cookie` header as text, for `document.cookie`: `None` too when one of the cookies is not UTF-8, as Chrome 148
+    /// then shows a script none of them.
     pub fn header_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<String> {
+        String::from_utf8(self.bytes_for(url, for_script, access)?).ok()
+    }
+
+    /// The `Cookie` header of a request to `url` by who `access` says, or `None` with nothing to send. It gets into a
+    /// request only as this type, which holds no line end.
+    pub fn header_value(&self, url: &Url, access: SiteAccess) -> Option<HeaderValue> {
+        HeaderValue::try_from(self.bytes_for(url, false, access)?).ok()
+    }
+
+    /// The cookies for `url`, or `None` with none. `for_script` leaves out `HttpOnly` ones.
+    fn bytes_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<Vec<u8>> {
         let host = url.host_str()?.to_ascii_lowercase();
         let site = cookie_site(&host);
         let secure = is_secure(url);
@@ -497,13 +511,18 @@ impl CookieJar {
         }
         // Longer paths first, then the earlier set (§5.4 step 2).
         matching.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then(a.created.cmp(&b.created)));
-        Some(
-            matching
-                .iter()
-                .map(|c| if c.name.is_empty() { c.value.clone() } else { format!("{}={}", c.name, c.value) })
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
+        let mut header = Vec::new();
+        for (i, c) in matching.iter().enumerate() {
+            if i > 0 {
+                header.extend_from_slice(b"; ");
+            }
+            if !c.name.is_empty() {
+                header.extend_from_slice(&c.name);
+                header.push(b'=');
+            }
+            header.extend_from_slice(&c.value);
+        }
+        Some(header)
     }
 }
 
@@ -619,8 +638,16 @@ fn stands_in(new: &CookieKey, old: &CookieKey) -> bool {
 /// case): `__Secure-` is Secure; `__Host-` is Secure and `of_host` (no
 /// `Domain`, and `Path=/`); `__Http-` is Secure and HttpOnly, and
 /// `__Host-Http-` all of these. A cookie without a name may not look like one.
-fn keeps_prefix(name: &str, value: &str, secure: bool, http_only: bool, of_host: bool) -> bool {
-    let lower = if name.is_empty() { value } else { name }.to_ascii_lowercase();
+/// White space beyond ASCII before a name does not make it another one here,
+/// which is stricter than Chrome 148.
+fn keeps_prefix(name: &[u8], value: &[u8], secure: bool, http_only: bool, of_host: bool) -> bool {
+    // What is not UTF-8 reads as U+FFFD and is skipped too.
+    let after_spaces = |text: &[u8]| {
+        let space = |c: char| c.is_whitespace() || matches!(c, '\u{FEFF}' | '\u{FFFD}');
+        String::from_utf8_lossy(text).trim_start_matches(space).to_ascii_lowercase()
+    };
+    let name = after_spaces(name);
+    let lower = if name.is_empty() { after_spaces(value) } else { name.clone() };
     let is = |prefix: &str| lower.starts_with(prefix);
     let (host_http, host) = (is("__host-http-"), is("__host-"));
     let http = host_http || is("__http-");
@@ -647,24 +674,30 @@ fn default_path(url: &Url) -> String {
 }
 
 /// RFC 6265 §5.2, for `url`.
-fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
-    let host = url.host_str()?.to_ascii_lowercase();
-    let mut parts = header.split(';');
-    let pair = parts.next()?;
-    let (name, value) = match pair.split_once('=') {
-        Some((n, v)) => (n.trim(), v.trim()),
-        None => ("", pair.trim()),
-    };
-    // Without a name, a `=` in the value would read back as a name (Chrome 148 refuses it).
-    if (name.is_empty() && (value.is_empty() || value.contains('='))) || name.len() + value.len() > MAX_COOKIE_BYTES {
+///
+/// An ASCII control character anywhere in the line refuses the cookie, a tab only inside a part (Chrome 148,
+/// docs/diagnostics/2027-01-01/header_bytes/controls148.json).
+fn parse(url: &Url, header: &[u8], source: CookieSource) -> Option<Cookie> {
+    if header.iter().any(|b| b.is_ascii_control() && *b != b'\t')
+        || header.split(|b| *b == b';').flat_map(|part| part.splitn(2, |b| *b == b'=')).any(|half| half.trim_ascii().contains(&b'\t'))
+    {
         return None;
     }
-    if name.chars().chain(value.chars()).any(|c| c.is_control()) {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let mut parts = header.split(|b| *b == b';');
+    let pair = parts.next()?;
+    let mut halves = pair.splitn(2, |b| *b == b'=').map(<[u8]>::trim_ascii);
+    let (name, value) = match (halves.next(), halves.next()) {
+        (Some(name), Some(value)) => (name, value),
+        (value, _) => (&b""[..], value.unwrap_or_default()),
+    };
+    // Without a name, a `=` in the value would read back as a name (Chrome 148 refuses it).
+    if (name.is_empty() && (value.is_empty() || value.contains(&b'='))) || name.len() + value.len() > MAX_COOKIE_BYTES {
         return None;
     }
     let mut cookie = Cookie {
-        name: name.into(),
-        value: value.into(),
+        name: name.to_vec(),
+        value: value.to_vec(),
         domain: host.clone(),
         host_only: true,
         path: default_path(url),
@@ -677,14 +710,16 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
     };
     let mut max_age = None;
     let (mut domain, mut root_given) = (None, false);
-    for attr in parts {
-        let (key, val) = match attr.split_once('=') {
-            Some((k, v)) => (k.trim(), v.trim()),
-            None => (attr.trim(), ""),
-        };
+    // None of them means anything with a character beyond ASCII, so what is not text may become U+FFFD. Only spaces and
+    // tabs are trimmed: with another space beside it an attribute is an unknown one, as in Chrome 148 (spaces148.json).
+    let attrs: Vec<_> = parts.map(String::from_utf8_lossy).collect();
+    for attr in &attrs {
+        let (key, val) = attr.split_once('=').unwrap_or((attr, ""));
+        let (key, val) = (key.trim_matches([' ', '\t']), val.trim_matches([' ', '\t']));
         match key.to_ascii_lowercase().as_str() {
             "expires" => {
-                if let Ok(when) = httpdate::parse_http_date(val) {
+                // The one that Chrome reads with any space around it.
+                if let Ok(when) = httpdate::parse_http_date(val.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')) {
                     cookie.expires = Some(when);
                 }
             }
@@ -984,6 +1019,6 @@ mod tests {
             MAX_COOKIES_PER_SITE + 1 - PURGE_COOKIES_PER_SITE,
             "observer notified for every evicted persistent cookie"
         );
-        assert_eq!(evicted[0].name, "c0");
+        assert_eq!(evicted[0].name, b"c0");
     }
 }
