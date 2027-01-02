@@ -196,8 +196,9 @@ pub(crate) fn holds_a_space(b: &LayoutBox) -> bool {
     shares_lines(b) && first_on_the_line(&b.children).is_some()
 }
 
-/// A word that goes on behind an empty inline stays in one run of text, so that no line breaks inside it: the empty
-/// inline goes in front of the run. (Chrome has it where the word is parted; its place on the line differs by that.)
+/// A word that goes on behind an empty inline stays in one run of text, so that no line breaks inside it, and so does
+/// text that does not wrap: the empty inline goes in front of the run. (Chrome has it where the text is parted; its
+/// place on the line differs by that.)
 pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
     let mut word = None;
     for i in 0..boxes.len() {
@@ -209,9 +210,13 @@ pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
             continue;
         };
         let parted = |&w: &usize| {
-            w + 1 < i && !text.starts_with(char::is_whitespace) && boxes[w].link_href == b.link_href && boxes[w].style == b.style
+            w + 1 < i && boxes[w].link_href == b.link_href && boxes[w].style == b.style
         };
-        let (ends_in_word, parted) = (text.chars().next_back().is_some_and(|c| !c.is_whitespace()), word.filter(parted));
+        let whole = !b.style.white_space.wraps();
+        let (ends_in_word, parted) = (
+            !text.is_empty() && (whole || !text.ends_with(char::is_whitespace)),
+            word.filter(|_| whole || !text.starts_with(char::is_whitespace)).filter(parted),
+        );
         if let Some(w) = parted {
             boxes[w..i].rotate_left(1);
         }

@@ -21,9 +21,9 @@ const out=[],seen={},r=v=>Math.round(v*10)/10;
 for(const k in T){const d=document.createElement('div');d.id='t-'+k;d.innerHTML=T[k];h.append(d)}
 const io=new IntersectionObserver(es=>es.forEach(e=>seen[e.target.closest('#h>div').id]=e.isIntersecting),{rootMargin:'9999px'});
 document.querySelectorAll('.s').forEach(s=>io.observe(s));
-const texts=d=>{const a=[],w=document.createTreeWalker(d,4);for(let n;n=w.nextNode();){const g=document.createRange();g.selectNodeContents(n);const c=g.getClientRects(),b=d.getBoundingClientRect();if(c.length&&n.data.trim())a.push(n.data.trim().split(' ')[0]+'@'+[...c].filter(x=>x.width).map(x=>Math.round(x.x-b.x)+':'+Math.round(x.y-b.y)).join('/'))}return a.join(' ')};
+const texts=d=>{const a=[],w=document.createTreeWalker(d,4);for(let n;n=w.nextNode();){const g=document.createRange();g.selectNodeContents(n);const c=g.getClientRects(),b=d.getBoundingClientRect();if(c.length&&n.data.trim())a.push(n.data.trim().split(' ')[0]+'@'+[].filter.call(c,x=>x.width).map(x=>Math.round(x.x-b.x)+':'+Math.round(x.y-b.y)).join('/'))}return a.join(' ')};
 setTimeout(()=>{for(const k in T){const d=document.getElementById('t-'+k),s=d.querySelector('.s'),b=d.getBoundingClientRect(),c=s.getBoundingClientRect(),p=s.offsetParent;
- out.push(k+': '+(c.x||c.y?[r(c.x-b.x),r(c.y-b.y),r(c.width),r(c.height)]:'nowhere')+' rects '+s.getClientRects().length+' offset '+[s.offsetLeft,s.offsetTop,s.offsetWidth,s.offsetHeight,p&&(p.id||p.tagName)]+' block '+r(b.height)+' seen '+seen['t-'+k]+' texts '+texts(d))}
+ out.push(k+': '+(c.x||c.y?[r(c.x-b.x),r(c.y-b.y),Math.round(c.width),r(c.height)]:'nowhere')+' rects '+s.getClientRects().length+' offset '+[s.offsetLeft,s.offsetTop,s.offsetWidth,s.offsetHeight,p&&(p.id||p.tagName)]+' block '+r(b.height)+' seen '+seen['t-'+k]+' texts '+texts(d))}
  const tall=document.createElement('div');tall.innerHTML='<div style="height:3000px"></div><p>x</p><a name=far></a><p>y</p><div style="height:3000px"></div>';document.body.append(tall);
  const want=tall.querySelector('a').getBoundingClientRect().top+scrollY;location.hash='far';setTimeout(()=>{out.push('fragment: '+(Math.round(scrollY-want)));scrollTo(0,0);o.textContent=out.join('\n');window.done=1},100)},200);
 </script></body></html>

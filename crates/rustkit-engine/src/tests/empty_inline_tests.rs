@@ -10,7 +10,12 @@ const PAGE: &str = include_str!("../../../../tools/parity_oracle/empty_inline_pa
 const CHROME: &str = include_str!("../../../../tools/parity_oracle/empty_inline_chrome.txt");
 
 /// Shapes that differ from Chrome for another reason than their empty inline. One that starts to match fails the test.
-const GAPS: &[&str] = &[];
+const GAPS: &[&str] = &[
+    // A space at the end of a line that wraps still has its width here: 4.5 px further right.
+    "wraps",
+    // The empty inline stands before the run that holds the parted word (`keep_words_whole`).
+    "wrapword", "nowrap",
+];
 
 #[test]
 fn an_empty_inline_is_where_chrome_has_it_and_moves_nothing() {

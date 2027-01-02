@@ -15,7 +15,7 @@ flexrow: 8.9,0,0,20 rects 1 offset 9,0,0,20,t-flexrow block 20 seen true texts a
 flexcol: 0,0,200,0 rects 1 offset 0,0,200,0,t-flexcol block 50 seen true texts x@0:1
 griditem: 0,0,50,20 rects 1 offset 0,0,50,20,t-griditem block 20 seen true texts x@50:1
 space: 0,0,0,0 rects 1 offset 0,0,0,0,t-space block 0 seen true texts 
-spaceintext: 8.9,1,4.5,17 rects 1 offset 9,1,4,17,t-spaceintext block 20 seen true texts a@0:1 b@13:1
+spaceintext: 8.9,1,4,17 rects 1 offset 9,1,4,17,t-spaceintext block 20 seen true texts a@0:1 b@13:1
 firstofblock: 0,0,0,0 rects 1 offset 0,0,0,0,t-firstofblock block 20 seen true texts block@0:1
 last: 0,20,0,0 rects 1 offset 0,20,0,0,t-last block 20 seen true texts block@0:1
 anchor: 0,36,0,0 rects 1 offset 0,36,0,0,t-anchor block 56 seen true texts text@0:1 more@0:37

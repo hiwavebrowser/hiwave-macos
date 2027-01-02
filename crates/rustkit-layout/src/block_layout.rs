@@ -634,12 +634,11 @@ impl LayoutBox {
         !matches!(self.position, Position::Absolute | Position::Fixed) && self.float == Float::None && !self.is_off_the_line()
     }
 
-    /// An inline with nothing in the flow in it: an empty element, which has a place that script reads and a fragment
+    /// An inline with nothing in the flow in it: an empty element or pseudo-element, which has a place that script reads and a fragment
     /// scrolls to, or the containing block of the out-of-flow boxes in it, and nothing else.
     pub fn only_anchors(&self) -> bool {
         matches!(self.box_type, BoxType::Inline)
             && self.style.display == rustkit_css::Display::Inline
-            && (self.node_id.is_some() || self.style.position != rustkit_css::Position::Static && !self.children.is_empty())
             && self.is_in_flow_position()
             && self.children.iter().all(|c| !c.is_in_flow_position() || c.only_anchors())
     }
@@ -647,6 +646,14 @@ impl LayoutBox {
     /// Whether nothing in this box takes room or makes a line: it has no children, or only empty inlines.
     pub(crate) fn holds_nothing(&self) -> bool {
         self.children.iter().all(|c| c.is_off_the_line())
+    }
+
+    /// Whether this in-flow box is inline-level: it stands on a line, or ends one.
+    fn is_on_a_line(&self) -> bool {
+        match self.box_type {
+            BoxType::Inline | BoxType::Text(_) | BoxType::LineBreak => true,
+            _ => self.style.display == rustkit_css::Display::Inline || self.style.display.is_atomic_inline(),
+        }
     }
 
     /// An inline that is off the line and on a line that holds nothing: it has no height there.
@@ -984,15 +991,22 @@ impl LayoutBox {
     /// in.
     pub(crate) fn align_lone_inline_oof(
         children: &mut [LayoutBox],
-        inline_oof: &[(usize, f32)],
+        inline_oof: &[(usize, f32, bool)],
         line_ranges: &[(usize, usize)],
         text_align: TextAlign,
     ) {
-        for &(i, band_width) in inline_oof {
+        for &(i, band_width, after_content) in inline_oof {
             if line_ranges.iter().any(|&(start, end)| start <= i && i < end) {
                 continue;
             }
             if children[i].is_off_the_line() {
+                // The line of a text that wraps is not recorded: it holds something all the same.
+                let next = children[i + 1..].iter().find(|c| c.is_in_flow_child());
+                if after_content || next.is_some_and(Self::is_on_a_line) {
+                    let (_, half_leading) = children[i].inline_content_area();
+                    children[i].shift_inline_content_area(half_leading);
+                    continue;
+                }
                 children[i].flatten_empty_inline();
             }
             let dx = match text_align {
@@ -1249,7 +1263,7 @@ impl LayoutBox {
         // Abspos boxes that were inline-level, placed on a line: (index, the
         // width of that line's band beside the floats). `text-align` moves
         // them with their line (CH2.B25b).
-        let mut inline_oof: Vec<(usize, f32)> = Vec::new();
+        let mut inline_oof: Vec<(usize, f32, bool)> = Vec::new();
         // The first of them placed while no line was open: the next line
         // that opens starts at it, so it is aligned with that line.
         let mut pending_oof: Option<usize> = None;
@@ -1329,7 +1343,7 @@ impl LayoutBox {
                     let (line_left, band_width) =
                         floats.line_band(cursor_y, empty_line_height, container_width);
                     cb.content.x += line_left + cursor_x;
-                    inline_oof.push((i, band_width));
+                    inline_oof.push((i, band_width, false));
                     if line_start_index.is_none() && pending_oof.is_none() {
                         pending_oof = Some(i);
                     }
@@ -1379,7 +1393,7 @@ impl LayoutBox {
                 cb.content.height =
                     cursor_y + collapse.as_ref().map_or(0.0, |(margin_ctx, _, _)| margin_ctx.resolve());
                 child.layout_with_percent_base(&cb, None);
-                inline_oof.push((i, band_width));
+                inline_oof.push((i, band_width, cursor_x > 0.0 || line_height > 0.0));
                 if line_start_index.is_none() && pending_oof.is_none() {
                     pending_oof = Some(i);
                 }
