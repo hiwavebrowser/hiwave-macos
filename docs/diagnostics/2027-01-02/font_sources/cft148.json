@@ -55,5 +55,10 @@
     true
    ]
   }
- ]
+ ],
+ "both": {
+  "page": "/both.html",
+  "asked": "/a.bin /a.woff2 /b.woff",
+  "status": "400 loaded,700 loaded"
+ }
 }

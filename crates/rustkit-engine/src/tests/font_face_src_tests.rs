@@ -118,16 +118,16 @@ fn a_running_page_tries_a_rules_sources_in_order_until_one_is_a_font() {
     assert_eq!(live("url(/a.bin), url(/gone.ttf), url(/a.xyz)"), (asked(&["/a.bin", "/gone.ttf", "/a.xyz"]), 1));
 }
 
-/// What the second of two pages of one site asks the server for, opened one after the other in one engine, and
+/// What the last of some pages of one site asks the server for, opened one after the other in one engine, and
 /// how many of its faces failed. `live` is the fetch the app uses; otherwise the one a load waits for.
-fn second_page(live: bool, routes: Vec<(&'static str, &'static str, Vec<u8>)>, first: &str, second: &str) -> (String, usize) {
+fn last_page(live: bool, routes: Vec<(&'static str, &'static str, Vec<u8>)>, pages: &[&str]) -> (String, usize) {
     let server = serve_byte_routes(routes);
     let config = EngineConfig { post_load_requests_live: live, ..EngineConfig::default() };
     let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let mut asked = String::new();
-    for page in [first, second] {
+    for page in pages {
         let before = server.requests.lock().unwrap().len();
         let url = Url::parse(&format!("http://127.0.0.1:{}{page}", server.port)).unwrap();
         rt.block_on(engine.load_url(view, url)).expect("page");
@@ -140,7 +140,7 @@ fn second_page(live: bool, routes: Vec<(&'static str, &'static str, Vec<u8>)>, f
         }
         assert!(engine.views[&view].fonts_in_flight.is_empty(), "{page}: a font is still being fetched");
         let fonts: Vec<String> =
-            server.requests.lock().unwrap()[before..].iter().map(|r| r.path.clone()).filter(|path| path != page).collect();
+            server.requests.lock().unwrap()[before..].iter().map(|r| r.path.clone()).filter(|path| path != *page).collect();
         asked = fonts.join(" ");
     }
     let failed = engine.views.get_mut(&view).unwrap().fonts_failed.get_mut().len();
@@ -159,6 +159,11 @@ fn paired_pages() -> (Vec<(&'static str, &'static str, Vec<u8>)>, serde_json::Va
         ("/two.html", "text/html", page("url(/a.bin), url(/b.woff)")),
         ("/x/p.html", "text/html", page("url(f.ttf)")),
         ("/y/p.html", "text/html", page("url(f.ttf)")),
+        (
+            "/both.html",
+            "text/html",
+            b"<!doctype html><html><head><style>@font-face { font-family: T; font-weight: 400; src: url(/a.bin), url(/a.woff2); } @font-face { font-family: T; font-weight: 700; src: url(/a.bin), url(/b.woff); } p { font: 20px T; } b { font: bold 20px T; }</style></head><body><p id=\"p\">text <b>bold</b></p></body></html>".to_vec(),
+        ),
         ("/a.bin", "application/octet-stream", b"not a font".to_vec()),
         ("/a.woff2", "application/octet-stream", font("Ahem.woff2")),
         ("/b.woff", "application/octet-stream", font("Ahem.woff")),
@@ -188,12 +193,29 @@ fn a_page_gets_the_font_of_its_own_sources_when_another_page_shares_some() {
             assert_eq!((pair["status"][1].as_str(), pair["check"][1].as_bool()), (Some("loaded"), Some(true)), "the recording");
             let (routes, _) = paired_pages();
             assert_eq!(
-                second_page(live, routes, first, second),
+                last_page(live, routes, &[first, second]),
                 (pair["asked"][1].as_str().unwrap().to_string(), 0),
                 "{first} then {second} (live {live})"
             );
             compared += 1;
         }
         assert_eq!(compared, 2, "pairs of the recording");
+    }
+}
+
+/// Two rules of one page that share their first source only are two faces, each with the font of its own list.
+/// Chrome asks for the shared address once (`/a.bin /a.woff2 /b.woff`); this engine asks once for each rule
+/// that names it, which is the difference pinned here.
+#[test]
+fn two_rules_of_a_page_that_share_their_first_source_each_get_their_own_font() {
+    const SHARED_SOURCE_ASKED_PER_RULE: &str = "/a.bin /a.bin /a.woff2 /b.woff";
+    for live in [false, true] {
+        let (routes, chrome) = paired_pages();
+        assert_eq!(chrome["both"]["asked"].as_str(), Some("/a.bin /a.woff2 /b.woff"), "the recording");
+        assert_eq!(chrome["both"]["status"].as_str(), Some("400 loaded,700 loaded"), "the recording");
+        let (asked, failed) = last_page(live, routes, &["/both.html"]);
+        let mut files: Vec<&str> = asked.split(' ').collect();
+        files.sort_unstable();
+        assert_eq!((files.join(" ").as_str(), failed), (SHARED_SOURCE_ASKED_PER_RULE, 0), "live {live}: asked in the order [{asked}]");
     }
 }

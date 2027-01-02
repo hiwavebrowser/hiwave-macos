@@ -369,6 +369,18 @@ impl Engine {
         }
     }
 
+    /// The cache key of a rule's face in `partition`, for a document at `base`: the rule's descriptors and
+    /// the whole list of its sources as they are fetched. Two rules that are alike up to their first source,
+    /// or are written alike in two directories, are two faces.
+    pub(crate) fn font_key(
+        partition: &rustkit_layout::TopLevelSite,
+        base: Option<&Url>,
+        rule: &rustkit_css::FontFaceRule,
+    ) -> rustkit_layout::FontCacheKey {
+        let sources = std::iter::once(&rule.src).chain(&rule.more_src).map(|src| source_address(base, src)).collect();
+        rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule)).with_sources(sources)
+    }
+
     /// Every `@font-face` a view's document declares, in the order the cascade
     /// has its sheets (`sheet_document_order`). A sheet outside that order (its
     /// link was just disabled or removed) comes first, so it overrides nothing.
@@ -414,9 +426,7 @@ impl Engine {
         base: Option<&Url>,
         rules: &[rustkit_css::FontFaceRule],
     ) -> usize {
-        let key_of = |rule: &rustkit_css::FontFaceRule| {
-            rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule))
-        };
+        let key_of = |rule: &rustkit_css::FontFaceRule| Self::font_key(partition, base, rule);
         self.lctx.font_loader.rule_order.set(partition, rules.iter().map(key_of).collect());
         let mut loaded = 0;
         for rule in rules {
@@ -465,8 +475,8 @@ impl Engine {
         let mut declared = std::collections::HashSet::new();
         for id in self.views.keys() {
             let site = self.font_site(*id);
-            let key = |rule| rustkit_layout::FontCacheKey::new(site.clone(), &Self::layout_font_face(rule));
-            declared.extend(self.view_font_face_rules(*id).iter().map(key));
+            let base = self.views.get(id).and_then(|view| view.url.as_ref());
+            declared.extend(self.view_font_face_rules(*id).iter().map(|rule| Self::font_key(&site, base, rule)));
         }
         self.lctx.font_loader.trim(&declared);
     }
@@ -519,16 +529,14 @@ impl Engine {
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let loader = self.loader.clone();
 
-        // Rules of one file (a variable font, a face per weight) share its fetch, and the sources to try after
-        // it are those of the first such rule.
+        // Rules with one list of sources (a variable font, a face per weight) share its fetch.
         let mut targets: Vec<(Vec<rustkit_layout::FontCacheKey>, String, Vec<Url>)> = Vec::new();
         {
             let Some(view) = self.views.get_mut(&id) else {
                 return 0;
             };
             for rule in rules {
-                let face = Self::layout_font_face(&rule);
-                let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+                let key = Self::font_key(&partition, base.as_ref(), &rule);
                 if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
                     continue;
                 }
@@ -536,12 +544,10 @@ impl Engine {
                     if !view.fonts_in_flight.insert(key.clone()) {
                         continue;
                     }
-                    match targets.iter_mut().find(|(_, _, urls)| urls[0] == url) {
+                    let urls = remote_sources(base.as_ref(), url, &rule.more_src);
+                    match targets.iter_mut().find(|(_, _, list)| *list == urls) {
                         Some((keys, _, _)) => keys.push(key),
-                        None => {
-                            let urls = remote_sources(base.as_ref(), url, &rule.more_src);
-                            targets.push((vec![key], rule.family, urls));
-                        }
+                        None => targets.push((vec![key], rule.family, urls)),
                     }
                 }
             }
@@ -594,8 +600,7 @@ impl Engine {
         let partition = self.font_site(id);
         let mut targets = Vec::new();
         for rule in rules {
-            let face = Self::layout_font_face(&rule);
-            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            let key = Self::font_key(&partition, base.as_ref(), &rule);
             if self.lctx.font_loader.is_loaded_key(&key) || view.fonts_failed.borrow().contains(&key) {
                 continue;
             }
@@ -649,6 +654,23 @@ impl Engine {
         loaded
     }
 
+}
+
+/// A source as it is fetched, for a face's cache key: an address with a scheme as the URL parser writes it, a
+/// relative one joined to `base`, and anything else (a `data:` URL, a path no base resolves) as written. Nothing
+/// is decoded or read here.
+fn source_address(base: Option<&Url>, src: &str) -> String {
+    let src = src.trim();
+    if src.len() >= 5 && src[..5].eq_ignore_ascii_case("data:") {
+        return src.to_string();
+    }
+    if let Some(url) = Url::parse(src).ok().filter(|url| url.scheme().len() > 1) {
+        return url.into();
+    }
+    match base.filter(|base| matches!(base.scheme(), "http" | "https" | "file")).and_then(|base| base.join(src).ok()) {
+        Some(url) => url.into(),
+        None => src.to_string(),
+    }
 }
 
 /// The addresses to fetch a rule's font from, in the rule's order: its first source, then those of the sources

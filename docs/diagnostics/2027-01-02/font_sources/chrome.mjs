@@ -15,6 +15,8 @@ const routes = {
   '/two.html': page('url(/a.bin), url(/b.woff)'),
   '/x/p.html': page('url(f.ttf)'),
   '/y/p.html': page('url(f.ttf)'),
+  // One page, two rules of one family that share the first source only; text in both weights.
+  '/both.html': `<!doctype html><html><head><style>@font-face { font-family: T; font-weight: 400; src: url(/a.bin), url(/a.woff2); } @font-face { font-family: T; font-weight: 700; src: url(/a.bin), url(/b.woff); } p { font: 20px T; } b { font: bold 20px T; }</style></head><body><p id="p">text <b>bold</b></p></body></html>`,
   '/a.bin': Buffer.from('not a font'),
   '/a.woff2': readFileSync(fonts + '/Ahem.woff2'),
   '/b.woff': readFileSync(fonts + '/Ahem.woff'),
@@ -47,6 +49,10 @@ for (const [first, second] of [['/one.html', '/two.html'], ['/x/p.html', '/y/p.h
   }
   out.pairs.push(row);
 }
+hits = [];
+await tab.goto(origin + '/both.html');
+await tab.evaluate('document.fonts.ready');
+out.both = { page: '/both.html', asked: hits.filter((h) => h !== '/both.html' && h !== '/favicon.ico').join(' '), status: await tab.evaluate('Array.from(document.fonts).map(f => f.weight + " " + f.status).join()') };
 await browser.close();
 server.close();
 writeFileSync(process.argv[4], JSON.stringify(out, null, 1) + '\n');

@@ -447,8 +447,7 @@ fn a_stalled_web_font_is_dropped_at_the_subresource_budget() {
     let rules = engine.view_font_face_rules(view);
     assert_eq!(rules.len(), 1, "inline @font-face must be discovered");
     let partition = engine.font_site(view);
-    let face = Engine::layout_font_face(&rules[0]);
-    let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+    let key = Engine::font_key(&partition, engine.views[&view].url.as_ref(), &rules[0]);
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
