@@ -1467,7 +1467,7 @@ mod export_json;
 use export_json::*;
 mod query_match;
 mod selector_match;
-mod selector_syntax;
+pub(crate) use rustkit_css::selector_syntax;
 pub(crate) use selector_match::SelectorMatcher;
 mod selector_index;
 mod selector_place;

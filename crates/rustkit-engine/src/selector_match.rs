@@ -951,7 +951,7 @@ impl SelectorMatcher {
     /// `SubjectCompound::parse`, `AncestorCompound::parse` and
     /// `selector_specificity` recurse once per level, so a selector no
     /// author writes must not take the stack down.
-    pub(crate) const SELECTOR_NESTING_CAP: usize = 32;
+    pub(crate) const SELECTOR_NESTING_CAP: usize = selector_syntax::NESTING_CAP;
 
     /// Selectors 4 §3.9 validity, restricted to what the matcher decides
     /// here: every pseudo-class in the list (outside `:is()`/`:where()`,

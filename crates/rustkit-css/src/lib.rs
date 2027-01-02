@@ -4513,9 +4513,7 @@ impl Stylesheet {
         debug!(len = css.len(), "Parsing CSS");
         let ast = parse_stylesheet(css).map_err(|e| CssError::ParseError(e.to_string()))?;
 
-        let rules = ast
-            .rules
-            .into_iter()
+        let rules = selector_syntax::without_invalid(ast.rules)
             .map(|r| Rule {
                 declares_flow: r.declarations.iter().any(|d| {
                     matches!(d.property.as_str(), "all" | "direction" | "writing-mode" | "-webkit-writing-mode")
@@ -4612,6 +4610,7 @@ pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;
+pub mod selector_syntax;
 pub use selector_escape::{css_ident, css_string_value, encode_selector_escapes};
 
 /// Parse a color value.
