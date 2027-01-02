@@ -212,10 +212,11 @@ pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
         let parted = |&w: &usize| {
             w + 1 < i && boxes[w].link_href == b.link_href && boxes[w].style == b.style
         };
-        let whole = !b.style.white_space.wraps();
+        // What parts two runs: a space where text wraps, else only a line break.
+        let parts = |c: char| if b.style.white_space.wraps() { c.is_whitespace() } else { c == '\n' };
         let (ends_in_word, parted) = (
-            !text.is_empty() && (whole || !text.ends_with(char::is_whitespace)),
-            word.filter(|_| whole || !text.starts_with(char::is_whitespace)).filter(parted),
+            !text.is_empty() && !text.ends_with(parts),
+            word.filter(|_| !text.starts_with(parts)).filter(parted),
         );
         if let Some(w) = parted {
             boxes[w..i].rotate_left(1);

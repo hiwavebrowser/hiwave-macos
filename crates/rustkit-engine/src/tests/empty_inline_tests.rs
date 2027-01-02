@@ -4,12 +4,16 @@
 //! `tools/parity_oracle/empty_inline_page.html` has the shapes and writes one line for each; `empty_inline_chrome.txt`
 //! has the lines of Chrome for Testing 148.0.7778.216 (`empty_inline_log.mjs --write`).
 
+#[cfg(target_os = "macos")]
 use super::*;
 
+#[cfg(target_os = "macos")]
 const PAGE: &str = include_str!("../../../../tools/parity_oracle/empty_inline_page.html");
+#[cfg(target_os = "macos")]
 const CHROME: &str = include_str!("../../../../tools/parity_oracle/empty_inline_chrome.txt");
 
 /// Shapes that differ from Chrome for another reason than their empty inline. One that starts to match fails the test.
+#[cfg(target_os = "macos")]
 const GAPS: &[&str] = &[
     // A space at the end of a line that wraps still has its width here: 4.5 px further right.
     "wraps",
@@ -17,7 +21,9 @@ const GAPS: &[&str] = &[
     "wrapword", "nowrap",
 ];
 
+/// On macOS, where the recorded font is: the page has the places of texts.
 #[test]
+#[cfg(target_os = "macos")]
 fn an_empty_inline_is_where_chrome_has_it_and_moves_nothing() {
     let server = crate::script_net_tests::serve_routes(vec![("/", "text/html", PAGE.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
