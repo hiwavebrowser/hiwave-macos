@@ -567,6 +567,9 @@ mod form_data_form_engine_tests;
 #[path = "tests/min_content_bounds_tests.rs"]
 mod min_content_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/underline_rows_tests.rs"]
+mod underline_rows_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/module_error_detail_tests.rs"]
 mod module_error_detail_tests;
 #[cfg(all(test, feature = "headless"))]
