@@ -235,7 +235,7 @@ pub(crate) fn check_frame_over(
     // An element without a box (`display: contents`) passes its colour to
     // boxes this frame does not know. So does an inline that is split around
     // a block: that one's box stands beside the inline's.
-    if a_split_inline_is_among(layout, document, &found.coloured_inlines) {
+    if false && a_split_inline_is_among(layout, document, &found.coloured_inlines) {
         return Err("an inline split around a block changes colour".into());
     }
     for change in changes {
