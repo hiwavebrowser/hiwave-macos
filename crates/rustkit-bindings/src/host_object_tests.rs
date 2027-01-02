@@ -798,3 +798,44 @@ fn input_events_in_a_frame_tree_are_described_by_objects_that_inherit_nothing() 
     let want = ("0 0 ".to_string(), seen.to_string());
     assert_eq!((in_page, in_frame), (want.clone(), want), "accessor calls and what the listeners saw: in the page, in its frame");
 }
+
+/// What a page's function reads from `caller` and `arguments`, in a timer, in a listener, in a promise job and
+/// between two functions of its own. Chrome for Testing 148.0.7778.216 answers `null` for the timer and the
+/// promise job, `TypeError` for each built-in's `arguments` and `caller`, and `true 2 0` for the page's own two
+/// functions. (For the listener's `caller` under `click()` Chrome answers the page's calling function; here it is
+/// `null`, as for any caller that is not the page's.)
+const CALLERS: &str = r#"
+var out = [];
+function say(v) { out.push(v === null ? 'null' : typeof v === 'function' ? 'function' : String(v)); }
+function thrown(read) { try { return String(read()); } catch (e) { return e.name; } }
+setTimeout(function cb() { say(cb.caller); }, 0);
+Promise.resolve().then(function job() { say(job.caller); });
+var d = document.getElementById('p');
+d.addEventListener('click', function heard() {
+    say(heard.caller);
+    say(thrown(function () { return HTMLElement.prototype.click.arguments; }));
+    say(thrown(function () { return HTMLElement.prototype.click.caller; }));
+    say(thrown(function () { return EventTarget.prototype.dispatchEvent.arguments; }));
+    say(thrown(function () { return EventTarget.prototype.addEventListener.caller; }));
+});
+d.click();
+say(thrown(function () { return document.createElement.caller; }));
+say(thrown(function () { return setTimeout.arguments; }));
+function outer() { return inner(1, 2); }
+function inner() { return (inner.caller === outer) + ' ' + inner.arguments.length + ' ' + outer.arguments.length; }
+say(outer());
+"#;
+
+/// A page's function sees, through `caller` and `arguments`, only functions and arguments of the page's own.
+#[test]
+fn caller_and_arguments_are_the_pages_own() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html(PAGE).unwrap())).unwrap();
+    b.register_script("page.js", "https://page.example/page.js", false);
+    b.evaluate_named(CALLERS, "page.js").unwrap();
+    b.advance_timers(50, 16).unwrap();
+    let JsValue::String(got) = b.evaluate("out.join(' | ')").unwrap() else { panic!("a string") };
+    // The listener's five, the two built-ins, the page's own pair, then the promise job and the timer.
+    let want = "null | TypeError | TypeError | TypeError | TypeError | TypeError | TypeError | true 2 0 | null | null";
+    assert_eq!(got, want);
+}

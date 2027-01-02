@@ -794,6 +794,10 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
     pub fn is_sloppy_function(&self, value: Local) -> bool {
         let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        // The embedder's own function is as a built-in here: its caller and arguments are not the program's to read.
+        if self.vm.is_private_code(code) {
+            return false;
+        }
         let flags = self.vm.loaded(code).f.flags;
         !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
     }
@@ -803,6 +807,10 @@ impl<'v, S: Store> Scope<'v, S> {
         let (_, caller) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
         let caller = caller?;
         if caller.code == crate::interp::ActiveCall::NATIVE {
+            return None;
+        }
+        // A caller that is the embedder's own code is no caller, as a built-in is none.
+        if self.vm.is_private_code(caller.code) {
             return None;
         }
         let loaded = self.vm.loaded(caller.code);
