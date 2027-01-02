@@ -975,10 +975,14 @@ fn layout_flex_container_at_run(
                     // the items into it (`min-height: 100dvh` columns, x's
                     // layout), and Chrome 148 lays their contents out at
                     // that grown size.
+                    // So does a main size of the item's own (its `height` or
+                    // a length as `flex-basis`), in a column of any height:
+                    // what its min-height and max-height leave of it.
                     let flexed = main_axis == Axis::Vertical
                         && !item.main_size_from_content
                         && (style_definite_inner_main.or(inset_inner_main).is_some()
-                            || style_min_inner_main > 0.0);
+                            || style_min_inner_main > 0.0
+                            || item.layout_box.dimensions.content.height > 0.0);
                     // A percentage height this pass resolved (step 3, against
                     // the definite inner cross size) is a used height as well.
                     // The inner pass cannot resolve it again: it is handed the
@@ -1113,9 +1117,10 @@ fn layout_flex_container_at_run(
                     // content has that definite height in a column of any
                     // height (Chrome 148: the `height: 100%` child of a
                     // `height: 300px` item is 300 in an auto-height column,
-                    // after the item's min-height and max-height). One whose
-                    // flex base size is 0 there takes its content's height,
-                    // which is not known yet: its children's percentages are
+                    // after the item's min-height and max-height). One that
+                    // takes its content's height, which is not known yet (a
+                    // flex base size of 0 or of `content`, whatever its
+                    // `height` says), leaves its children's percentages
                     // `auto`.
                     let flexed = percent_child
                         && main_axis == Axis::Vertical
@@ -1135,7 +1140,7 @@ fn layout_flex_container_at_run(
                         fixed_by_flex.is_some() || resolved_cross,
                         child_percent_base.is_some() || resolved_main_height.is_some(),
                     );
-                    if flexed && !main_is_known {
+                    if percent_child && main_axis == Axis::Vertical && fixed_by_flex.is_none() {
                         let cb = item.layout_box.dimensions.clone();
                         item.layout_box.mark_percent_height_bases(None, &cb);
                     }

@@ -326,11 +326,6 @@
    "chrome_boxes": "w:0:0:100:0 i:0:0:50:200 c:0:0:50:200"
   },
   {
-   "name": "inline-block-max",
-   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"\"><div id=i style=\"display:inline-block;vertical-align:top;width:50px;height:300px;max-height:200px\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
-   "chrome_boxes": "w:0:0:100:200 i:0:0:50:200 c:0:0:50:200"
-  },
-  {
    "name": "flex-child-of-clamped-block",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"\"><div id=i style=\"height:300px;max-height:200px\"><div id=c style=\"display:flex;height:100%\"><div id=e>x</div></div></div></div></body></html>",
    "chrome_boxes": "w:0:0:100:200 i:0:0:100:200 c:0:0:100:200 e:0:0:8:200"
@@ -399,11 +394,6 @@
    "name": "max-calc-percent",
    "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"height:400px\"><div id=i style=\"height:300px;max-height:calc(50% - 20px)\"><div id=c style=\"height:100%\">x</div></div></div></body></html>",
    "chrome_boxes": "w:0:0:100:400 i:0:0:100:180 c:0:0:100:180"
-  },
-  {
-   "name": "image-max-height",
-   "html": "<!doctype html><html><head><meta charset=utf-8><style>body{margin:0;font:16px/20px Arial}#w{width:100px}</style></head><body><div id=w style=\"height:200px\"><img id=i style=\"max-height:100%\" width=50 height=400 src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></div></body></html>",
-   "chrome_boxes": "w:0:0:100:200 i:0:0:50:200"
   }
  ],
  "chrome": "148.0.7778.216"

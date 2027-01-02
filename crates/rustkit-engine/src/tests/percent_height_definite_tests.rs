@@ -17,7 +17,12 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 
 /// Shapes that do not match Chrome yet, each with its reason. A shape listed
 /// here that starts to match fails the test, so the list cannot go stale.
-const GAPS: &[&str] = &[];
+const GAPS: &[&str] = &[
+    // The item grows to its content first, and its children's percentages are of that height (40, we have 20).
+    "column-item-two-children-basis-0-over-height",
+    // The automatic minimum counts a percentage child as `auto` (40); ours counts it at its used height (320).
+    "column-item-two-children-basis-px",
+];
 
 #[test]
 fn a_percentage_height_is_one_of_the_height_the_parent_ends_with() {
