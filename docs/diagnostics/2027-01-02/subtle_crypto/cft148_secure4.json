@@ -1,0 +1,8 @@
+{
+ "chrome": "148.0.7778.216",
+ "origin": "https://a.test",
+ "log": [
+  "digest, data undefined: TypeError: Failed to execute 'digest' on 'SubtleCrypto': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
+  "digest, no data: TypeError: Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required, but only 1 present."
+ ]
+}

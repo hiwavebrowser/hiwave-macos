@@ -1,0 +1,21 @@
+[package]
+name = "rustkit-crypto"
+version.workspace = true
+edition = "2021"
+description = "The cryptography behind crypto.subtle: no DOM, no script"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+# The library TLS already uses here (rustls's provider in rustkit-http): HMAC, HKDF, digests, random bytes.
+# Without its default features: they add a crate (untrusted 0.7) the tree does not have.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+# AES-GCM with an IV of any length, which the library above does not take. Already in the workspace (the vault).
+aes-gcm = { workspace = true }
+# Comparisons that take the same time whatever the bytes.
+subtle = "2"
+# Key bytes are wiped when they are dropped.
+zeroize = "1"
+
+[dev-dependencies]
+serde_json = "1"

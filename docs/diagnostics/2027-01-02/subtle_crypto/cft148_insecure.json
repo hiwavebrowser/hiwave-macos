@@ -1,0 +1,14 @@
+{
+ "chrome": "148.0.7778.216",
+ "origin": "http://a.test",
+ "log": [
+  "secure=false",
+  "crypto=object",
+  "subtle=undefined",
+  "getRandomValues=function",
+  "randomUUID=undefined",
+  "SubtleCrypto=undefined",
+  "CryptoKey=undefined",
+  "'subtle' in crypto=false"
+ ]
+}

@@ -39,22 +39,41 @@
     var INTEGER = ['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array',
                    'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array'];
 
-    function SubtleCrypto() { throw new TypeError('Illegal constructor'); }
+    function SubtleCrypto() { throw new TypeError("Failed to construct 'SubtleCrypto': Illegal constructor"); }
+    // A document's web_subtle.js gives the argument checks (`digestCheck`: the hash's name, or it throws). A
+    // string that passed them is kept as the page wrote it, at most 16, so that the plain call (a known
+    // name, on crypto.subtle, with its data) reads nothing twice. A worker has no web_subtle.js.
+    // The function does not name `arguments`: the engine makes that object on every call of a function
+    // that does, and digest is called many times with little data. So data given as `undefined` is
+    // answered as data not given (Chrome tells the two apart: web_subtle_tests pins it by name).
+    var digestCheck = null, digestNames = Object.create(null), digestNamesKept = 0;
+    g.__rustkit_digest_check = function (check) { digestCheck = check; };
     SubtleCrypto.prototype.digest = function digest(algorithm, data) {
         try {
-            var algName = typeof algorithm === 'string'
-                ? algorithm
-                : (algorithm && typeof algorithm === 'object' && algorithm.name != null ? String(algorithm.name) : '');
-            if (!algName) {
-                return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': Algorithm: name: Missing or not a string"));
+            var algName = typeof algorithm === 'string' ? digestNames[algorithm] : undefined;
+            if (algName === undefined || this !== subtle || data === undefined) {
+                if (digestCheck !== null) {
+                    algName = digestCheck(this, data === undefined ? [algorithm] : [algorithm, data]);
+                    if (typeof algorithm === 'string' && digestNamesKept < 16 && digestNames[algorithm] === undefined) {
+                        digestNames[algorithm] = algName;
+                        digestNamesKept++;
+                    }
+                } else {
+                    algName = typeof algorithm === 'string'
+                        ? algorithm
+                        : (algorithm && typeof algorithm === 'object' && algorithm.name != null ? String(algorithm.name) : '');
+                    if (!algName) {
+                        return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': Algorithm: name: Missing or not a string"));
+                    }
+                }
             }
             var bytes = toBufferSourceBytes(data);
             if (!bytes) {
-                return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': parameter 2 is not of type 'BufferSource'."));
+                return Promise.reject(new TypeError("Failed to execute 'digest' on 'SubtleCrypto': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'."));
             }
             var hex = typeof subtleDigestHex === 'function' ? subtleDigestHex(algName, bytesToHex(bytes)) : null;
             if (typeof hex !== 'string') {
-                return Promise.reject(domError("Failed to execute 'digest' on 'SubtleCrypto': Unrecognized name.", 'NotSupportedError'));
+                return Promise.reject(domError("Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name", 'NotSupportedError'));
             }
             return Promise.resolve(hexToBytes(hex).buffer);
         } catch (err) {
@@ -96,6 +115,13 @@
         return h;
     };
     Object.defineProperty(Crypto.prototype, Symbol.toStringTag, { value: 'Crypto', configurable: true });
+
+    // The members in Chrome's order: getRandomValues, constructor, subtle, randomUUID.
+    (function (p) {
+        var order = ['getRandomValues', 'constructor', 'subtle', 'randomUUID'], held = {};
+        for (var i = 0; i < order.length; i++) { held[order[i]] = Object.getOwnPropertyDescriptor(p, order[i]); delete p[order[i]]; }
+        for (var j = 0; j < order.length; j++) Object.defineProperty(p, order[j], held[order[j]]);
+    })(Crypto.prototype);
 
     var crypto = Object.create(Crypto.prototype);
     Object.defineProperty(g, 'SubtleCrypto', { value: SubtleCrypto, writable: true, configurable: true, enumerable: false });

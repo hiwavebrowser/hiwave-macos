@@ -83,7 +83,8 @@ pub fn set_wake(wake: Wake) {
     *wake_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
 }
 
-fn wake() {
+/// Wakes the live loop: a message was posted, or work for a page ended on another thread (`crypto_host`).
+pub(crate) fn wake() {
     let wake = wake_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(wake) = wake {
         wake();

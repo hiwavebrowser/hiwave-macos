@@ -5343,6 +5343,7 @@ dependencies = [
  "rustkit-codecs",
  "rustkit-common",
  "rustkit-core",
+ "rustkit-crypto",
  "rustkit-css",
  "rustkit-dom",
  "rustkit-flight",
@@ -5429,6 +5430,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "rustkit-crypto"
+version = "1.8.0"
+dependencies = [
+ "aes-gcm",
+ "aws-lc-rs",
+ "serde_json",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
