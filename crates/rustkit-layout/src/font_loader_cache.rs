@@ -31,6 +31,12 @@ impl FontLoader {
         (faces, self.removals.load(Ordering::Relaxed))
     }
 
+    /// How many faces are held as failed, whichever partition's: with [`Self::set_version`], what a face's
+    /// state is read from.
+    pub fn failed_count(&self) -> usize {
+        self.failed.read().unwrap().len()
+    }
+
     /// Whether [`Self::trim`] has anything to do.
     pub fn over_budget(&self) -> bool {
         self.loaded_bytes() > FONT_CACHE_MAX_BYTES

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face { font-family: "Web A"; src: url(/ahem.ttf); }
+@font-face { font-family: Broken; src: url(/missing2.ttf); }
+span { font: 20px/20px "Web A", monospace; }
+</style></head><body><span id="t">XXXXX</span><script>
+// A page that starts with its sheet and asks at once, as its load runs: what `ready` and `load()` wait for.
+var log = []; window.fontLog = log;
+var fonts = document.fonts, text = document.getElementById('t');
+function web() { var found = 'none'; fonts.forEach(function (f) { if (f.family === 'Web A') found = f.status; }); return found; }
+fonts.ready.then(function () { log.push('ready: set=' + fonts.status + ' web=' + web() + ' width=' + text.offsetWidth); });
+fonts.load('20px "Web A"').then(
+  function (got) { log.push('load: resolved ' + got.length + ' ' + got[0].status + ' width=' + text.offsetWidth); },
+  function (e) { log.push('load: rejected ' + e.name); });
+fonts.load('20px Broken').then(
+  function (got) { log.push('load broken: resolved ' + got.length); },
+  function (e) { log.push('load broken: rejected ' + e.name); });
+window.addEventListener('load', function () { setTimeout(function () { window.fontDone = true; }, 200); });
+</script></body></html>

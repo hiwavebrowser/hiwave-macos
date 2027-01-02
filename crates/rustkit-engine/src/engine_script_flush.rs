@@ -1139,6 +1139,7 @@ impl Engine {
             if let Some(source) = ListBuild::for_scroll_or_canvas(element_scrolled, canvas_painted) {
                 self.relist_after_element_scroll(id, source);
             }
+            self.publish_font_face_states(id, bindings);
             return;
         }
         let started = std::time::Instant::now();
@@ -1147,6 +1148,7 @@ impl Engine {
             return;
         }
         self.publish_script_layout(id, bindings);
+        self.publish_font_face_states(id, bindings);
         bindings.tick_observers();
         info!(?id, elapsed_ms = started.elapsed().as_millis() as u64, "Relaid out for script");
     }

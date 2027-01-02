@@ -2158,6 +2158,7 @@ impl Engine {
         }
         out.relaid_out |= self.ask_for_late_fonts(id);
         out.relaid_out |= self.settle_live_fonts(id).await;
+        out.relaid_out |= self.settle_font_face_set(id);
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only
