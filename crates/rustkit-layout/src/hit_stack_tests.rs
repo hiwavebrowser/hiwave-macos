@@ -1585,6 +1585,8 @@ fn inline_wrappers_keep_text_clips_and_lifted_children_in_paint_order() {
     lifted.style.background_color = Color::from_rgb(0, 0, 255);
     nested.children.push(lifted);
     let mut clipped = inline();
+    // An inline box itself would clip nothing (css-overflow-3 §3).
+    clipped.style.display = rustkit_css::Display::InlineBlock;
     clipped.style.overflow_x = rustkit_css::Overflow::Hidden;
     clipped.children.push(make(BoxType::Text("clipped".into())));
     let mut wrapper = inline();
