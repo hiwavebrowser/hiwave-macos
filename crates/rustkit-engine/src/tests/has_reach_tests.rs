@@ -227,6 +227,12 @@ fn random_writes_leave_no_has_subject_behind() {
                     }
                 };
                 done.push(writes);
+                if splice_mismatches_for_test() != mismatches {
+                    let body = page.run("document.body.outerHTML.split('<script')[0] + ' ... ' + document.body.outerHTML.split('/script>')[1]");
+                    let last = done[done.len().saturating_sub(4)..].join(" || ");
+                    wrong.push(format!("{selector}, turn {turn}, in the task: {in_task}: {last}\n      NOW {body}\n      LAST {:?}", splices_for_test()));
+                    break;
+                }
                 if !off.contains("<0>") {
                     let last = done[done.len().saturating_sub(3)..].join(" || ");
                     wrong.push(format!("{selector}, turn {turn}, in the task: {in_task}, off {off}: {last}"));
