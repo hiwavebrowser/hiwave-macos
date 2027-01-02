@@ -1568,6 +1568,9 @@ mod container_query_tests;
 #[path = "tests/subgrid_tests.rs"]
 mod subgrid_tests;
 #[cfg(test)]
+#[path = "tests/subtle_crypto_tests.rs"]
+mod subtle_crypto_tests;
+#[cfg(test)]
 #[path = "tests/cq_units_tests.rs"]
 mod cq_units_tests;
 #[cfg(test)]
