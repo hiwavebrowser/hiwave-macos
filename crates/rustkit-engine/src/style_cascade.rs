@@ -858,7 +858,7 @@ impl layout_ctx::LayoutCtx {
         // Cascade 4 §6.1 orders by context before specificity: the outer
         // tree's normal declarations win, the inner tree's `!important`
         // ones do. So the inner rules go first in the normal order and last
-        // in the important one.
+        // in the important one, and so on for each tree among them.
         let mut extras = match shadow_tree::active() {
             true => shadow_tree::take_extras(),
             false => Vec::new(),
@@ -867,15 +867,25 @@ impl layout_ctx::LayoutCtx {
         let (matching_rules, important_rules) = match extras.is_empty() {
             true => (matching_rules, important_rules),
             false => {
-                let mut inner: Vec<(&Rule, (usize, usize, usize), usize)> = extras
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| (e.rule(), e.specificity(), usize::MAX - extras.len() + i))
-                    .collect();
-                inner.sort_by(|a, b| (a.0.layer_order, a.1, a.2).cmp(&(b.0.layer_order, b.1, b.2)));
-                let inner_important = layered_important_order(&inner).unwrap_or_else(|| inner.clone());
+                type Matched<'r> = Vec<(&'r Rule, (usize, usize, usize), usize)>;
+                let mut ranks: Vec<usize> = extras.iter().map(|e| e.rank()).collect();
+                ranks.sort_unstable();
+                ranks.dedup();
+                let mut inner: Matched = Vec::with_capacity(extras.len() + matching_rules.len());
+                let mut trees_important: Vec<Matched> = Vec::with_capacity(ranks.len());
+                for rank in ranks {
+                    let mut tree: Matched = extras
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| e.rank() == rank)
+                        .map(|(i, e)| (e.rule(), e.specificity(), usize::MAX - extras.len() + i))
+                        .collect();
+                    tree.sort_by(|a, b| (a.0.layer_order, a.1, a.2).cmp(&(b.0.layer_order, b.1, b.2)));
+                    trees_important.push(layered_important_order(&tree).unwrap_or_else(|| tree.clone()));
+                    inner.extend(tree);
+                }
                 let mut important = important_rules.unwrap_or_else(|| matching_rules.clone());
-                important.extend(inner_important);
+                important.extend(trees_important.into_iter().rev().flatten());
                 inner.extend(matching_rules);
                 (inner, Some(important))
             }
