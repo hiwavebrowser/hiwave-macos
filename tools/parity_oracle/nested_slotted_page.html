@@ -1,0 +1,42 @@
+<!DOCTYPE html><!-- `::slotted()` through nested slots: a node assigned to a slot that is assigned to another slot is matched by the rules
+ of both trees. One line of #o for each shape: the computed values of its x-c (or of what .r names), then again after a change.
+ nested_slotted_log.mjs records Chrome's lines in nested_slotted_chrome.txt; crates/rustkit-engine/src/tests/nested_slotted_tests.rs compares. -->
+<html><head><style>body{margin:0;font:16px/20px Arial}x-c{display:block;position:relative}.doc{width:77px;color:rgb(7, 7, 7)}.docimp{color:rgb(7, 7, 7) !important}</style></head><body><div id=h></div><pre id=o></pre><script>
+const def=(n,html)=>customElements.define(n,class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML=html}});
+def('in-er','<style>::slotted(x-c){color:rgb(1, 1, 1);width:50px}::slotted(.k){height:7px}::slotted(*){margin-left:3px}.b ::slotted(x-c){top:4px}slot::slotted(x-c){left:5px}:host(.on) ::slotted(x-c){bottom:6px}::slotted([data-v="2"]){padding-left:9px}</style><div class=b><slot></slot></div>');
+def('in-named','<style>::slotted(x-c){color:rgb(2, 2, 2)}::slotted([slot=q]){width:60px}::slotted([slot=p]){height:61px}</style><slot name=p></slot>');
+def('o-uter','<in-er class=on><slot></slot></in-er>');
+def('o-named','<in-named><slot name=q slot=p></slot></in-named>');
+def('o-three','<o-uter><slot></slot></o-uter>');
+def('o-styled','<style>::slotted(x-c){color:rgb(9, 9, 9);height:8px}</style><in-er><slot></slot></in-er>');
+def('o-fallback','<in-er><slot><x-c class=k>f</x-c></slot></in-er>');
+def('in-imp','<style>::slotted(x-c){color:rgb(8, 8, 8) !important;width:20px}</style><slot></slot>');
+def('o-important','<style>::slotted(x-c){color:rgb(9, 9, 9) !important;width:30px}</style><in-imp><slot></slot></in-imp>');
+def('o-three-important','<style>::slotted(x-c){color:rgb(10, 10, 10) !important;width:40px}</style><o-important><slot></slot></o-important>');
+def('o-strong','<style>::slotted(*){width:31px}</style><in-strong><slot></slot></in-strong>');
+def('in-strong','<style>::slotted(x-c.k.k.k){width:21px;height:21px}::slotted(x-c){height:11px}</style><slot></slot>');
+def('o-layers','<style>@layer a{::slotted(x-c){width:32px;color:rgb(3, 3, 3) !important}}</style><in-layers><slot></slot></in-layers>');
+def('in-layers','<style>@layer a,b;@layer b{::slotted(x-c){width:22px;height:22px;color:rgb(4, 4, 4) !important}}@layer a{::slotted(x-c){height:12px;color:rgb(5, 5, 5) !important}}</style><slot></slot>');
+def('x-self','<style>:host{width:15px;height:15px;color:rgb(6, 6, 6) !important;margin-left:16px}</style>');
+def('o-self','<style>::slotted(x-self){display:block;width:33px;color:rgb(3, 3, 3) !important}</style><in-self><slot></slot></in-self>');
+def('in-self','<style>::slotted(x-self){width:23px;height:23px;color:rgb(4, 4, 4) !important}</style><slot></slot>');
+def('in-slot','<style>::slotted(slot){color:rgb(11, 11, 11)}::slotted(.s){color:rgb(12, 12, 12);width:12px}</style><slot></slot>');
+def('o-slot','<in-slot><slot class=s></slot></in-slot>');
+def('o-attr','<in-er><slot></slot></in-er>');
+def('o-beside','<in-er><x-c class="k r">own</x-c><slot></slot></in-er>');
+const C='<x-c class=k>a</x-c>';
+const T={direct:'<in-er class=on>'+C+'</in-er>',twice:'<o-uter>'+C+'</o-uter>',named:'<o-named><x-c slot=q>a</x-c></o-named>',three:'<o-three>'+C+'</o-three>',both:'<o-styled>'+C+'</o-styled>',fallback:'<o-fallback></o-fallback>',
+important:'<o-important><x-c>a</x-c></o-important>',threeimportant:'<o-three-important><x-c>a</x-c></o-three-important>',strong:'<o-strong>'+C+'</o-strong>',layers:'<o-layers>'+C+'</o-layers>',deeper:'<o-uter><div>'+C+'</div></o-uter>',
+document:'<o-styled><x-c class="k doc">a</x-c></o-styled>',documentimportant:'<o-important><x-c class="k docimp">a</x-c></o-important>',inline:'<o-styled><x-c class=k style="color:rgb(20, 20, 20);height:20px">a</x-c></o-styled>',
+host:'<o-self><x-self></x-self></o-self>',slot:'<o-slot>'+C+'</o-slot>',attr:'<o-attr>'+C+'</o-attr>',beside:'<o-beside>'+C+'</o-beside>',besideown:'<o-beside>'+C+'</o-beside>'};
+const el=(k,d)=>k==='besideown'||k==='fallback'?d.firstChild.shadowRoot.querySelector('x-c'):d.querySelector('x-c,x-self');
+const read=k=>{const d=document.getElementById('t-'+k),c=getComputedStyle(el(k,d));return ['color','width','height','marginLeft','top','left','bottom','paddingLeft'].map(p=>c[p]).join(' ')};
+const out=[];
+for(const k in T){const d=document.createElement('div');d.id='t-'+k;d.innerHTML=T[k];h.append(d)}
+for(const k in T)out.push(k+': '+read(k));
+const after=(n,k,f)=>{f(document.getElementById('t-'+k).querySelector('x-c'));out.push(n+': '+read(k))};
+after('classgone','twice',e=>e.className='');after('classback','twice',e=>e.className='k');after('attrset','attr',e=>e.dataset.v='2');after('attrgone','attr',e=>delete e.dataset.v);after('classthree','three',e=>e.className='');
+after('slotgone','named',e=>e.slot='');after('slotback','named',e=>e.slot='q');
+after('innerhostclass','twice',e=>e.parentNode.shadowRoot.querySelector('in-er').className='');
+o.textContent=out.join('\n');
+</script></body></html>
