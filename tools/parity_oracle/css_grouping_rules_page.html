@@ -1,0 +1,50 @@
+<!DOCTYPE html><!-- Rules that hold rules (@media, @supports, @container, @layer, @scope, @starting-style) as script reads and edits them:
+ one line of #o for each question. css_grouping_rules_log.mjs records Chrome's lines in css_grouping_rules_chrome.txt;
+ crates/rustkit-engine/src/tests/css_grouping_rules_tests.rs compares. -->
+<html><head></head><body><div id=d class=a>x</div><pre id=o></pre><script>
+const out=[];const t=(n,f)=>{let v;try{v=f()}catch(e){v='THROW '+e.name+': '+e.message}v=n+' = '+(typeof v==='string'?JSON.stringify(v):String(v));out.push(v);};
+const mk=css=>{const s=document.createElement('style');s.textContent=css;document.head.appendChild(s);return s.sheet};
+const kinds={media:'@media screen and (min-width:1px), print{.a{color:red}.b{top:0px}}',empty:'@media{}',supports:'@supports (display:grid){.a{color:red}}',container:'@container box (min-width:1px){.a{color:red}}',cont2:'@container (width>1px){.a{color:red}}',layer:'@layer base.one{.a{color:red}}',layeranon:'@layer{.a{color:red}}',layerst:'@layer a, b;',scope:'@scope (.a) to (.b){.c{color:red}}',scope0:'@scope{.c{color:red}}',start:'@starting-style{.a{color:red}}'};
+for(const k in kinds){const r=mk(kinds[k]).cssRules[0];
+ t(k+' class',()=>{const c=[];for(let p=Object.getPrototypeOf(r);p&&p!==Object.prototype;p=Object.getPrototypeOf(p))c.push(p.constructor.name);return c.join('>')});
+ t(k+' type',()=>r.type);t(k+' tag',()=>Object.prototype.toString.call(r));t(k+' text',()=>r.cssText);
+ t(k+' rules',()=>r.cssRules===undefined?'none':r.cssRules.length+' '+r.cssRules.constructor.name);
+ t(k+' cond',()=>String(r.conditionText));
+ t(k+' name',()=>[r.name,r.nameText,r.containerName,r.containerQuery,r.start,r.end,r.nameList&&r.nameList.join('|'),r.matches].map(String).join(','));}
+const s=mk('.z{top:0px}@media (min-width:1px){.a{color:red}}');const m=s.cssRules[1];
+t('same list',()=>m.cssRules===m.cssRules);t('same rule',()=>m.cssRules[0]===m.cssRules[0]&&s.cssRules[1]===m);
+t('parentRule',()=>m.cssRules[0].parentRule===m);t('parentSheet',()=>m.cssRules[0].parentStyleSheet===s);t('m.parentRule',()=>m.parentRule);
+t('color0',()=>getComputedStyle(d).color);
+t('insert default',()=>m.insertRule('.a{color:blue}'));t('color1',()=>getComputedStyle(d).color);
+t('insert end',()=>m.insertRule('.a{color:lime}',2));t('color2',()=>getComputedStyle(d).color);
+t('texts',()=>[...m.cssRules].map(r=>r.cssText).join(' | '));
+t('insert too far',()=>m.insertRule('.a{}',9));t('insert bad',()=>m.insertRule('bad'));t('insert two',()=>m.insertRule('.p{}.q{}'));t('insert import',()=>m.insertRule('@import url(x)'));t('insert namespace',()=>m.insertRule('@namespace url(x)'));t('insert none',()=>m.insertRule());t('insert empty',()=>m.insertRule(''));
+t('insert nested media',()=>m.insertRule('@media print{.a{color:black}}',3));t('nested parent',()=>m.cssRules[3].parentRule===m);
+t('nested insert',()=>m.cssRules[3].insertRule('.n{top:0px}',1));t('nested text',()=>m.cssText);
+t('style edit',()=>{m.cssRules[2].style.color='rgb(1, 2, 3)';return getComputedStyle(d).color});
+t('selector edit',()=>{m.cssRules[2].selectorText='.nope';return getComputedStyle(d).color});
+t('delete too far',()=>m.deleteRule(9));t('delete none',()=>m.deleteRule());
+t('delete',()=>{const r=m.cssRules[0];const v=m.deleteRule(0);return v+' '+r.parentRule+' '+r.parentStyleSheet+' '+m.cssRules.length+' '+getComputedStyle(d).color});
+t('media',()=>[m.media.constructor.name,m.media.mediaText,m.media.length,m.media.item(0),m.media[0],m.media.item(5),String(m.media),m.media===m.media].join('|'));
+t('media set',()=>{m.media.mediaText='print, (min-width:5px)';return m.media.mediaText+'|'+m.conditionText+'|'+m.media.length+'|'+getComputedStyle(d).color});
+t('media set print',()=>{m.media.mediaText='print';return m.cssText.slice(0,14)+'|'+getComputedStyle(d).color});
+t('append',()=>{m.media.appendMedium('screen');return m.media.mediaText});t('append again',()=>{m.media.appendMedium('print');return m.media.mediaText});
+t('deleteMedium',()=>{m.media.deleteMedium('print');return m.media.mediaText});t('deleteMedium missing',()=>m.media.deleteMedium('tty'));
+t('media put',()=>{m.media='all';return m.media.mediaText});
+t('cond readonly',()=>{m.conditionText='print';return m.conditionText});
+t('bad query',()=>{m.media.mediaText='&bad';return m.media.mediaText});
+t('deleted group',()=>{const c=m.cssRules[0];s.deleteRule(1);m.insertRule('.a{color:red}');return m.parentStyleSheet+' '+c.parentStyleSheet+' '+(c.parentRule===m)+' '+m.cssRules.length+' '+getComputedStyle(d).color});
+const c=new CSSStyleSheet();c.replaceSync('@media (min-width:1px){.a{top:0px}}@layer q{.a{left:1px}}');document.adoptedStyleSheets=[c];
+t('adopted',()=>{c.cssRules[0].insertRule('#d{color:rgb(9, 9, 9)}');return getComputedStyle(d).color});
+t('ctor',()=>['CSSGroupingRule','CSSConditionRule','CSSMediaRule','CSSSupportsRule','CSSContainerRule','CSSLayerBlockRule','CSSLayerStatementRule','CSSScopeRule','CSSStartingStyleRule','MediaList'].map(n=>{try{new window[n]}catch(e){return n+':'+e.message}}).join());
+t('desc',()=>['cssRules','insertRule','deleteRule'].map(k=>CSSGroupingRule.prototype.hasOwnProperty(k)).join()+CSSGroupingRule.prototype.insertRule.length+CSSGroupingRule.prototype.deleteRule.length);
+t('comments',()=>mk('@media /*x*/ print /*y*/ { /*z*/ .a { color : red ; } /*w*/ }').cssRules[0].cssText);
+t('unclosed',()=>mk('@media print{.a{color:red}').cssRules[0].cssText);
+t('unclosed2',()=>mk('@media print{.a{color:red').cssRules[0].cssText);
+t('no block',()=>mk('@media print;.a{}').cssRules.length);
+t('case',()=>mk('@MEDIA PRINT AND (MIN-WIDTH:1PX){}').cssRules[0].cssText);
+t('sup not',()=>mk('@supports not (display:grid){}@supports selector(a>b) and (top:0){}').cssRules[0].cssText);
+t('sheet media',()=>{const e=document.createElement('style');e.media='print, screen';document.head.append(e);return e.sheet.media.constructor.name+e.sheet.media.length+e.sheet.media[1]});
+t('stitches',()=>{const x=mk('');x.insertRule('@media{}',0);x.insertRule('--sxs{--sxs:1}',0);const g=x.cssRules[1];for(let i=0;i<3;i++)g.insertRule('#d{width:'+(50+i)+'px}',g.cssRules.length);return d.offsetWidth+' '+x.ownerNode.textContent.length});
+o.textContent=out.join('\n');
+</script></body></html>
