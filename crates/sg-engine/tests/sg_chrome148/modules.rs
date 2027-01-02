@@ -26,6 +26,12 @@ fn modules_as_chrome(list: &'static str, programs: Vec<String>) {
         let mut bad = Vec::new();
         for (source, (hash, want)) in programs.iter().zip(cases) {
             assert_eq!(fnv64(source), hash, "changed since it was recorded; run tools/sg/oracle/record.py {list}\n{source}");
+            for (name, text) in files(source) {
+                let first = format!("{:?}", sg_bytecode::compile_module(text, 1 << 20));
+                if (0..3).any(|_| format!("{:?}", sg_bytecode::compile_module(text, 1 << 20)) != first) {
+                    bad.push(format!("--- {name} compiled twice is not the same code\n{source}\n"));
+                }
+            }
             for stress in [0, 1] {
                 let model = in_simple_store(stress).try_run_modules(&files(source));
                 let browsers = in_browsers_store(stress * NOW_AND_THEN).try_run_modules(&files(source));

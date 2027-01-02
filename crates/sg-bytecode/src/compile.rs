@@ -22,7 +22,7 @@ use boa_ast::function::{
 use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
-    annex_b_function_declarations_names, bound_names, contains, lexically_declared_names, var_declared_names,
+    annex_b_function_declarations_names, bound_names, contains, lexically_declared_names,
     var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
@@ -103,7 +103,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
             if strict {
-                s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
+                s.extend(annex_b::var_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
             }
             f.lexical_decls(script.statements(), s);
         })?;
@@ -559,6 +559,15 @@ fn writes_last(e: &Expression) -> bool {
         _ => false,
     }
 }
+
+/// Loads constant `k` of the pool in `d`, in the short form when the index fits it.
+fn load_const(d: u8, k: u32) -> Op {
+    match u16::try_from(k) {
+        Ok(k) => Op::LoadConst { d, k },
+        Err(_) => Op::LoadConstFar { d, k },
+    }
+}
+
 
 /// A function with no name of its own, which takes the name of what it is given to (`IsAnonymousFunctionDefinition`).
 /// Where that name is written in the source the parser has already given it; this is for a key that is computed.
@@ -2287,7 +2296,10 @@ impl<'a> Body<'a, '_> {
         let op = match l {
             LiteralKind::Int(i) => Op::LoadInt { d, i: *i },
             LiteralKind::Num(n) => return self.number(*n, d),
-            LiteralKind::String(s) => Op::LoadConst { d, k: self.name(*s)? },
+            LiteralKind::String(s) => {
+                let k = self.asm.string_value(self.unit.interner.resolve_expect(*s).utf16())?;
+                load_const(d, k)
+            }
             LiteralKind::Bool(b) => Op::LoadImm { d, v: if *b { Imm::True } else { Imm::False } },
             LiteralKind::Null => Op::LoadImm { d, v: Imm::Null },
             LiteralKind::Undefined => Op::LoadImm { d, v: Imm::Undefined },
@@ -2305,7 +2317,7 @@ impl<'a> Body<'a, '_> {
 
     fn number(&mut self, n: f64, d: u8) -> R {
         let i = n as i32;
-        let op = if f64::from(i) == n && !(i == 0 && n.is_sign_negative()) { Op::LoadInt { d, i } } else { Op::LoadConst { d, k: self.asm.double(n)? } };
+        let op = if f64::from(i) == n && !(i == 0 && n.is_sign_negative()) { Op::LoadInt { d, i } } else { load_const(d, self.asm.double_value(n)?) };
         self.asm.emit(op);
         Ok(())
     }
@@ -2952,8 +2964,20 @@ impl<'a> Body<'a, '_> {
                 PropertyDefinition::Property(PropertyName::Literal(id), e) => {
                     let a = self.temp()?;
                     self.expr_to(e, a)?;
-                    let (name, fb) = (self.name(id.sym())?, self.asm.feedback()?);
-                    self.asm.emit(Op::DefineProp { o: d, name, a, fb });
+                    let name = self.asm.string_value(self.unit.interner.resolve_expect(id.sym()).utf16())?;
+                    match u16::try_from(name) {
+                        Ok(name) => {
+                            let fb = self.asm.feedback()?;
+                            self.asm.emit(Op::DefineProp { o: d, name, a, fb });
+                        }
+                        // A name past the short index is loaded and given as a key: the same property, and the
+                        // place remembers nothing.
+                        Err(_) => {
+                            let k = self.temp()?;
+                            self.asm.emit(Op::LoadConstFar { d: k, k: name });
+                            self.asm.emit(Op::DefineElem { o: d, k, a });
+                        }
+                    }
                 }
                 PropertyDefinition::Property(name @ PropertyName::Computed(key), e) => {
                     let (k, a) = (self.temp()?, self.temp()?);

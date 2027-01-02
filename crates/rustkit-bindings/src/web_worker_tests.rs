@@ -258,6 +258,18 @@ fn w2_file(path: &str) -> Option<&'static str> {
              function g() { d++; return d < 1000 ? [0].map(g)[0] : d; }
              try { g(); postMessage(String(d)); } catch (e) { postMessage(String(d)); }"
         }
+        "/own.js" => {
+            "function f(a, b) { return g(); }
+             function g() { return (g.caller === f) + ' ' + g.caller.arguments.length + ' ' + g.arguments.length; }
+             postMessage('main ' + f(1, 2));
+             importScripts('/own_more.js');
+             setTimeout(\"postMessage('timer ' + f(1, 2))\", 0);"
+        }
+        "/own_more.js" => {
+            "function h(a) { return k(); }
+             function k() { return (k.caller === h) + ' ' + k.caller.arguments.length; }
+             postMessage('imported ' + h(1));"
+        }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
         _ => return None,
     })
@@ -303,6 +315,15 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
     let got: serde_json::Value = serde_json::from_str(&ev(&b, "JSON.stringify(log)")).unwrap();
     let _ = key;
     got
+}
+
+/// A worker's script, a script it imports and a string timer are the worker's own code: its sloppy functions
+/// answer `caller` and `arguments` for each other (`true 2 0` for the pair was measured in a page of CfT
+/// 148.0.7778.216, not in a worker).
+#[test]
+fn a_workers_functions_answer_caller_and_arguments_for_each_other() {
+    let got = observe("own", "/own.js", None);
+    assert_eq!(got, serde_json::json!([["m", "main true 2 0"], ["m", "imported true 1"], ["m", "timer true 2 0"]]));
 }
 
 fn chrome(key: &str) -> serde_json::Value {

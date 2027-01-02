@@ -247,3 +247,15 @@ pub fn host_call_rows_line(turn: u64) -> String {
         .collect();
     format!("Host calls turn={turn} rows={}", rows.join(","))
 }
+
+/// The thread's running cost of the bridge into host functions as one line, beside [`host_call_rows_line`]:
+/// `Host bridge turn=N calls=C lookup_ms=.. args_ms=.. result_ms=.. unsplit_ms=..`
+/// (`rustkit_js::host_bridge_totals`: the time between the engine's call and the function's entry, and after
+/// its return, which no row holds). Figures only: no names, no page content.
+pub fn host_bridge_line(turn: u64) -> String {
+    let b = rustkit_js::host_bridge_totals();
+    format!(
+        "Host bridge turn={turn} calls={} lookup_ms={:.3} args_ms={:.3} result_ms={:.3} unsplit_ms={:.3}",
+        b.calls, b.lookup_ms, b.args_ms, b.result_ms, b.unsplit_ms
+    )
+}

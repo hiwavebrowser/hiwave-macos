@@ -23,6 +23,7 @@ mod buffer;
 mod builtins;
 mod classes;
 mod console;
+mod constants;
 mod dataview;
 mod date;
 mod destructuring;
@@ -40,6 +41,8 @@ mod intl;
 mod iteration;
 mod iterator;
 mod json;
+mod large;
+mod keyed;
 mod limits;
 mod listing;
 mod map;
@@ -55,12 +58,14 @@ mod proxy;
 mod reflect;
 mod regexp;
 mod reviewed;
+mod second_pass;
 mod set;
 mod string;
 mod symbols;
 mod tagged;
 mod typed;
 mod typed_methods;
+mod typeof_strings;
 mod vm_messages;
 mod weak;
 mod when_called;
@@ -198,7 +203,7 @@ fn about_a_short_way(list: &str) -> bool {
 
 /// How the lists start that are about a short way of the browser's store, or about what one of them has to know: those
 /// run there with a collection at every allocation too.
-const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "LISTED", "PROXIED", "REGEXP", "TYPED"];
+const SHORT_WAYS: &[&str] = &["ARRAY", "ASSIGNED", "DESCRIBED", "FOR_IN", "INDEX", "KEYED", "LISTED", "PROXIED", "REGEXP", "TYPED"];
 
 /// The other lists collect at each allocation of this number there: every one would take most of the suite's time.
 const NOW_AND_THEN: u32 = 17;
@@ -298,6 +303,9 @@ fn against_recorded_at<S: Store + 'static>(
                 bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
                 continue;
             }
+            if !compiles_alike(&source) {
+                bad.push(format!("--- compiled twice, this is not the same code\n{source}\n"));
+            }
             for &stress in stresses {
                 let got = engine(stress).try_run(&source).map(|o| o.render());
                 if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
@@ -309,6 +317,19 @@ fn against_recorded_at<S: Store + 'static>(
     });
     let store = store_name::<S>();
     assert!(bad.is_empty(), "{list}: {} differ on {store}; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// Whether a program is the same code each time it is compiled. A table whose order is another one each time it is made
+/// would show here when that order reaches the code.
+fn compiles_alike(source: &str) -> bool {
+    [sg_bytecode::compile, sg_bytecode::compile_script].into_iter().all(|compile| {
+        let first = compile(source, 1 << 20);
+        (0..3).all(|_| {
+            let again = compile(source, 1 << 20);
+            // A constant that is not a number does not equal itself, and is written like itself.
+            again == first || format!("{again:?}") == format!("{first:?}")
+        })
+    })
 }
 
 fn store_name<S>() -> &'static str {

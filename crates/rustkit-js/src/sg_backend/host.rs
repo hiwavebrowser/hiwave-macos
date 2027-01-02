@@ -99,6 +99,7 @@ fn page_position(cx: &Scope<'_, HeapStore>) -> Option<ScriptPosition> {
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
 /// / `register_group_function` using the GC-owned `Rc<Callback>` attached to the callee under `callback_sym`.
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let mut bridge = crate::host_calls::bridge_enter();
     let Some(state) = cx.host_state::<SgHostState>() else {
         return Ok(cx.undefined());
     };
@@ -112,15 +113,21 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     else {
         return Ok(cx.undefined());
     };
+    bridge.found();
     match &*entry {
         Callback::Plain { func } => {
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
+            bridge.converted();
             let out = func(&given, None);
+            bridge.returned();
             to_sg_value(cx, out)
         }
         Callback::Caller { func } => {
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
-            let out = func(&given, page_position(cx));
+            let position = page_position(cx);
+            bridge.converted();
+            let out = func(&given, position);
+            bridge.returned();
             to_sg_value(cx, out)
         }
         Callback::Stack { func } => {

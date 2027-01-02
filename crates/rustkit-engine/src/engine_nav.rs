@@ -97,7 +97,8 @@ impl Engine {
             };
         }
         if let Some(script) = self.javascript_href_at_point(id, viewport_x, viewport_y) {
-            if let Err(e) = self.execute_script(id, &script) {
+            // The link's script is the page's code, not the host's.
+            if let Err(e) = self.execute_as_page_script(id, &script) {
                 debug!(?id, ?e, "javascript: link threw");
             }
         }

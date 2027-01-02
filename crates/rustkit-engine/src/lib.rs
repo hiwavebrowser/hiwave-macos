@@ -301,7 +301,7 @@ pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_site_data;
 mod frame_stages;
 pub use frame_stages::{
-    frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
+    frame_stage_line, frame_stage_totals, host_bridge_line, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
     FRAME_STAGE_FIELDS,
 };
 mod work_counters;
