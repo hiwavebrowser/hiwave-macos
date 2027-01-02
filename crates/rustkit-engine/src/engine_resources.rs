@@ -1814,7 +1814,7 @@ impl Engine {
                     );
                     let received = guard.map(|g| g.received(&response));
                     match response.text().await {
-                        Ok(xml) => match rustkit_svg::SvgDocument::parse(&xml) {
+                        Ok(xml) => match rustkit_svg::SvgDocument::parse_image(&xml) {
                             Ok(doc) => {
                                 if let Some(received) = received {
                                     received.read(xml.len());
@@ -1874,7 +1874,7 @@ impl Engine {
                 );
                 FetchedImages::loaded(1, Vec::new())
             }
-            Err(rustkit_image::ImageError::Svg(xml)) => match rustkit_svg::SvgDocument::parse(&xml) {
+            Err(rustkit_image::ImageError::Svg(xml)) => match rustkit_svg::SvgDocument::parse_image(&xml) {
                 Ok(doc) => {
                     info!(url = %url_for_log(&url), "Image served as image/svg+xml; using the SVG lane");
                     FetchedImages::loaded(1, vec![(url.to_string(), image_svg(doc))])
