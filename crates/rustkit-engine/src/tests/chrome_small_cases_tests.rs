@@ -7,6 +7,7 @@ use super::css_cases::check;
 const CLIP: &str = include_str!("../../../../tools/parity_oracle/overflow_clip_cases.json");
 const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cases.json");
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
+const INVALID: &str = include_str!("../../../../tools/parity_oracle/invalid_rule_cases.json");
 const WHOLE: &str = include_str!("../../../../tools/parity_oracle/css_calc_integer_cases.json");
 
 #[test]
@@ -46,4 +47,10 @@ fn some_attributes_match_without_regard_to_case() {
 fn a_query_matches_some_attributes_without_regard_to_case() {
     check(CASE, "queries");
     check(CASE, "closest ");
+}
+
+/// A rule whose selector is none (`.a:not(.b)--c`) has no effect.
+#[test]
+fn a_rule_with_an_invalid_selector_declares_nothing() {
+    check(INVALID, "");
 }

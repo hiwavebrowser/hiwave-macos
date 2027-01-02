@@ -1,0 +1,311 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": ".a:not(.b)--c",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)--c{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)div",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)div{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a[data-k]div",
+   "html": "<!doctype html><meta charset=utf-8><style>.a[data-k]div{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a[data-k]--x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a[data-k]--x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)*",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)*{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:is(.a)-x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:is(.a)-x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:nth-child(1)x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1)x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a*",
+   "html": "<!doctype html><meta charset=utf-8><style>.a*{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": "[data-k]i",
+   "html": "<!doctype html><meta charset=utf-8><style>[data-k]i{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)\\--x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)\\--x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)é",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)é{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)1",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)1{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:where(.x)p",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:where(.x)p{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)/**/--c",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)/**/--c{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": "div:not(.b)div",
+   "html": "<!doctype html><meta charset=utf-8><style>div:not(.b)div{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:hover--x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:hover--x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a >",
+   "html": "<!doctype html><meta charset=utf-8><style>.a >{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": "> .a",
+   "html": "<!doctype html><meta charset=utf-8><style>> .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a >> .a",
+   "html": "<!doctype html><meta charset=utf-8><style>.a >> .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a,",
+   "html": "<!doctype html><meta charset=utf-8><style>.a,{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a,,.x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a,,.x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".1a",
+   "html": "<!doctype html><meta charset=utf-8><style>.1a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a]",
+   "html": "<!doctype html><meta charset=utf-8><style>.a]{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b)--c, .x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)--c, .x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": ".a:not(.b).x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b).x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a/**/.x",
+   "html": "<!doctype html><meta charset=utf-8><style>.a/**/.x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "/* c */ .a /* d */",
+   "html": "<!doctype html><meta charset=utf-8><style>/* c */ .a /* d */{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a:not(.b):first-child",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b):first-child{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a\\:b, .a",
+   "html": "<!doctype html><meta charset=utf-8><style>.a\\:b, .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a[data-k=v]",
+   "html": "<!doctype html><meta charset=utf-8><style>.a[data-k=v]{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a[data-k=\"v\" i]",
+   "html": "<!doctype html><meta charset=utf-8><style>.a[data-k=\"v\" i]{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "div.a:is(.q, :nope, .x)",
+   "html": "<!doctype html><meta charset=utf-8><style>div.a:is(.q, :nope, .x){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a:where(.x)",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:where(.x){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "*|div.a",
+   "html": "<!doctype html><meta charset=utf-8><style>*|div.a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "body > .a",
+   "html": "<!doctype html><meta charset=utf-8><style>body > .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a\n,\n.q",
+   "html": "<!doctype html><meta charset=utf-8><style>.a\n,\n.q{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a:nth-child(1 of .x)",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1 of .x){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a:not(:has(.q))",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(:has(.q)){--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ":root .a",
+   "html": "<!doctype html><meta charset=utf-8><style>:root .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "& .a",
+   "html": "<!doctype html><meta charset=utf-8><style>& .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a.\\31 b, .a",
+   "html": "<!doctype html><meta charset=utf-8><style>.a.\\31 b, .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": ".a:lang(en), .a",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:lang(en), .a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "#\\69.a",
+   "html": "<!doctype html><meta charset=utf-8><style>#\\69.a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "a rule in an invalid one",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)--c{& .c, &{--hit:1}}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  },
+  {
+   "name": "an invalid rule in another",
+   "html": "<!doctype html><meta charset=utf-8><style>.a{--hit:2;&:not(.b)--c{--hit:1}}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "2"
+  },
+  {
+   "name": "a relative rule in another",
+   "html": "<!doctype html><meta charset=utf-8><style>body{>.a{--hit:1}}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "the rules after an invalid one",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:not(.b)--c{--hit:1}.a{--hit:2}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "2"
+  },
+  {
+   "name": "in a media rule",
+   "html": "<!doctype html><meta charset=utf-8><style>@media all{.a:not(.b)--c{--hit:1}.x{--hit:3}}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "3"
+  },
+  {
+   "name": "in layers",
+   "html": "<!doctype html><meta charset=utf-8><style>@layer p{.a{--hit:1}.a:not(.b)--c{--hit:2}}@layer q,p;@layer q{.a{--hit:3}}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "3"
+  },
+  {
+   "name": "font-face stays",
+   "html": "<!doctype html><meta charset=utf-8><style>@font-face{font-family:zz;src:local(nothing)}.a{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": "1"
+  },
+  {
+   "name": "by the nth",
+   "html": "<!doctype html><meta charset=utf-8><style>.a:nth-child(1)--x{--hit:1}</style><div class=\"a x\" id=i data-k=v><p class=c></p></div>",
+   "js": "getComputedStyle(document.getElementById('i')).getPropertyValue('--hit')",
+   "chrome": ""
+  }
+ ]
+}
