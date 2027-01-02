@@ -5,10 +5,12 @@
 //! lets it, and the boxes Chrome for Testing 148.0.7778.216 reports for every element with an id
 //! (`grid_flexible_row_log.mjs --file min_content_bounds_cases.json --write`).
 
+#[cfg(target_os = "macos")]
 use super::*;
 
 /// The expression `grid_flexible_row_log.mjs` evaluates in Chromium
 /// (`BOXES_XYWH`).
+#[cfg(target_os = "macos")]
 const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'), function (e) {\
     var r = e.getBoundingClientRect();\
     return e.id + ':' + Math.round(r.left) + ':' + Math.round(r.top) + ':' + Math.round(r.width) + ':' + Math.round(r.height);\
@@ -16,9 +18,12 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 
 /// Shapes that do not match Chrome yet, each with its reason. A shape listed
 /// here that starts to match fails the test, so the list cannot go stale.
+#[cfg(target_os = "macos")]
 const GAPS: &[&str] = &[];
 
+/// On macOS, where the recorded font is: the widths are those of texts.
 #[test]
+#[cfg(target_os = "macos")]
 fn a_childs_breaks_and_bounds_count_in_the_min_content_width() {
     let data: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tools/parity_oracle/min_content_bounds_cases.json"
