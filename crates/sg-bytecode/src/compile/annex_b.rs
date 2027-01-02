@@ -1,5 +1,7 @@
 //! Block/switch function declarations and Annex B.3.2 sloppy-mode hoisting into the enclosing `VariableEnvironment`.
 use super::*;
+use boa_ast::operations::var_declared_names;
+use boa_ast::visitor::NodeRef;
 
 enum BlockFn<'ast> {
     Function(&'ast FunctionDeclaration),
@@ -99,11 +101,23 @@ pub(super) fn emit_fn_eval_annex_b(
     Ok(())
 }
 
+/// The `var` names of a program or a function's body, in an order that its source alone decides: that of its symbols,
+/// which the parser numbers as it meets them. A function may be compiled several times, with the functions inside it
+/// kept from the first time, and those know its variables by slot: the slots must come out the same each time.
+pub(super) fn var_names<'n, N>(node: &'n N) -> Vec<Sym>
+where
+    &'n N: Into<NodeRef<'n>>,
+{
+    let mut names: Vec<Sym> = var_declared_names(node).into_iter().collect();
+    names.sort_unstable();
+    names
+}
+
 impl Body<'_, '_> {
-    /// Collects function `var` names plus non-strict Annex B.3.2.1 hoisted block-function names, recording
-    /// formal-parameter and `arguments` blockers on `self`.
-    pub(super) fn function_vars(&mut self, params: &FormalParameterList, body: &FunctionBody, hidden: bool) -> HashSet<Sym> {
-        let mut vars: HashSet<Sym> = var_declared_names(body).into_iter().collect();
+    /// Collects function `var` names plus non-strict Annex B.3.2.1 hoisted block-function names, each once and in the
+    /// order of [`var_names`], recording formal-parameter and `arguments` blockers on `self`.
+    pub(super) fn function_vars(&mut self, params: &FormalParameterList, body: &FunctionBody, hidden: bool) -> Vec<Sym> {
+        let mut vars = var_names(body);
         if self.flags.strict {
             return vars;
         }
@@ -116,9 +130,11 @@ impl Body<'_, '_> {
         let body_lex: HashSet<Sym> = lexically_declared_names(body).into_iter().collect();
         for name in annex_b_function_declarations_names(body) {
             if !self.annex_b_blocked.contains(&name) && !body_lex.contains(&name) {
-                vars.insert(name);
+                vars.push(name);
             }
         }
+        vars.sort_unstable();
+        vars.dedup();
         vars
     }
 
