@@ -33,6 +33,8 @@ pub mod websocket;
 #[cfg(test)]
 mod body_sink_tests;
 #[cfg(test)]
+mod cookie_bytes_tests;
+#[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
 mod head_bytes_tests;
@@ -971,7 +973,7 @@ impl Client {
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_value(&url, access) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
@@ -1180,17 +1182,13 @@ image/avif,image/webp,*/*;q=0.8",
                 written.push(name);
                 continue;
             }
-            let value = headers
-                .get(*name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-                .or_else(|| {
-                    // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
-                    let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
-                    header_default(name, default, headers).map(str::to_string)
-                });
+            let value = headers.get(*name).cloned().or_else(|| {
+                // br and zstd go to potentially trustworthy URLs only (h2 is TLS, so always).
+                let default = if *name == "accept-encoding" { Some(accept_encoding_for(url)) } else { *default };
+                header_default(name, default, headers).map(HeaderValue::from_static)
+            });
             if let Some(v) = value {
-                writeln!(request, "{}: {}\r", canonical(name), v)?;
+                write_header(&mut request, &canonical(name), &v);
                 written.push(name);
             }
         }
@@ -1204,9 +1202,7 @@ image/avif,image/webp,*/*;q=0.8",
             {
                 continue;
             }
-            if let Ok(v) = value.to_str() {
-                writeln!(request, "{}: {}\r", canonical(name.as_str()), v)?;
-            }
+            write_header(&mut request, &canonical(name.as_str()), value);
         }
 
         // Content-Length for body
@@ -1511,18 +1507,10 @@ image/avif,image/webp,*/*;q=0.8",
     }
     let mut written: Vec<&str> = vec![];
     for (name, default) in ORDERED_H2 {
-        // Same as before the extract: a non-UTF-8 caller value falls through
-        // to the default (or is omitted when there is none).
-        let value = headers
-            .get(*name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-            .or_else(|| header_default(name, *default, headers).map(str::to_string));
-        if let Some(v) = value {
-            out.push((
-                HeaderName::from_static(*name),
-                HeaderValue::from_str(&v).unwrap_or_else(|_| HeaderValue::from_static("")),
-            ));
+        // The caller's value keeps its place whatever its bytes are.
+        let value = headers.get(*name).cloned().or_else(|| header_default(name, *default, headers).map(HeaderValue::from_static));
+        if let Some(value) = value {
+            out.push((HeaderName::from_static(name), value));
             written.push(name);
         }
     }
@@ -1794,16 +1782,28 @@ async fn read_headers<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, room: 
     loop {
         line.clear();
         read_head_line(reader, &mut line, room).await?;
-        let text = line.trim_ascii();
-        if text.is_empty() {
+        if line.trim_ascii().is_empty() {
             return Ok(headers);
         }
-        let Some(colon) = text.iter().position(|byte| *byte == b':') else { continue };
-        let (name, value) = (text[..colon].trim_ascii(), text[colon + 1..].trim_ascii());
-        if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name), HeaderValue::from_bytes(value)) {
+        if let Some((name, value)) = header_of(&line) {
             add_header(&mut headers, name, value)?;
         }
     }
+}
+
+/// The header on a line of an answer's head. Of a cookie only spaces, tabs and the line's end are trimmed: another
+/// control character around it refuses it, as in Chrome 148 (docs/diagnostics/2027-01-01/header_bytes).
+fn header_of(line: &[u8]) -> Option<(HeaderName, HeaderValue)> {
+    let colon = line.iter().position(|byte| *byte == b':')?;
+    let name = HeaderName::from_bytes(line[..colon].trim_ascii()).ok()?;
+    let mut value = line[colon + 1..].trim_ascii();
+    if name == http::header::SET_COOKIE {
+        value = &line[colon + 1..];
+        while let [b' ' | b'\t' | b'\r' | b'\n', rest @ ..] | [rest @ .., b' ' | b'\t' | b'\r' | b'\n'] = value {
+            value = rest;
+        }
+    }
+    Some((name, HeaderValue::from_bytes(value).ok()?))
 }
 
 /// A line with its end, taking its bytes from `room`: a server that never ends a line, or never ends its
@@ -1893,11 +1893,17 @@ struct SinkSlot {
     jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
 }
 
+/// A header line of an HTTP/1.1 request, with the value's bytes as they are. That no value ends its line is the type's
+/// doing: a [`HeaderValue`] cannot hold CR, LF, NUL or another control character but the tab.
+fn write_header(request: &mut Vec<u8>, name: &str, value: &HeaderValue) {
+    for part in [name.as_bytes(), b": ", value.as_bytes(), b"\r\n"] {
+        request.extend_from_slice(part);
+    }
+}
+
 fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
     for value in headers.get_all(http::header::SET_COOKIE) {
-        if let Ok(value) = value.to_str() {
-            jar.set(url, value, CookieSource::Http, access);
-        }
+        jar.set(url, value, CookieSource::Http, access);
     }
 }
 
