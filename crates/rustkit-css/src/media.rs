@@ -48,7 +48,7 @@ pub fn media_query_list_serialize(list: &str) -> String {
             if !within_nesting(q) {
                 return "not all".to_string();
             }
-            let lower = collapse_whitespace(&q.to_ascii_lowercase());
+            let lower = collapse_whitespace(&crate::spaced(q).to_ascii_lowercase());
             serialize_query(&lower).unwrap_or_else(|| "not all".to_string())
         })
         .collect::<Vec<_>>()
@@ -1001,7 +1001,7 @@ fn range_matches(feature: &str, width: f32, height: f32) -> bool {
     })
 }
 
-/// `word` followed by whitespace or `(` at the start of `s`; the rest.
+/// `word` followed by whitespace at the start of `s`; the rest.
 fn strip_word<'a>(s: &'a str, word: &str) -> Option<&'a str> {
     let rest = s.strip_prefix(word)?;
     // `and(` is a function, no word.
