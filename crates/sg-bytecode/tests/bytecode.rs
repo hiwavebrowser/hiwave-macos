@@ -114,6 +114,13 @@ fn the_verifier_names_the_fault_and_where_it_is() {
     longer.consts[3] = Const::BigInt([1, 0].into());
     assert_eq!(verify(&longer).map_err(|e| (e.at, e.fault)), Err((0, Fault::Shape)), "a zero at the end");
     assert_eq!(fault(4, "3: Add r3, r3, r4, fb3"), Some((3, Fault::Feedback)));
+    // The slot shared by the places past a function's last is only for a function that has used all its own.
+    assert_eq!(fault(4, "3: Add r3, r3, r4, fb65535"), Some((3, Fault::Feedback)));
+    let mut lines: Vec<&str> = SUM.lines().collect();
+    lines[4] = "3: Add r3, r3, r4, fb65535";
+    let mut full = assemble(&lines.join("\n")).expect("parses");
+    full.feedback = sg_bytecode::SHARED_FEEDBACK;
+    assert_eq!(verify(&full).map_err(|e| (e.at, e.fault)), Ok(()));
     assert_eq!(fault(4, "3: Closure r3, f0, r1"), Some((3, Fault::Function)));
     assert_eq!(fault(4, "3: Call r3, r3, 1, fb0"), None);
     assert_eq!(fault(4, "3: Call r3, r3, 2, fb0"), Some((3, Fault::Register)), "the window ends past the frame");
