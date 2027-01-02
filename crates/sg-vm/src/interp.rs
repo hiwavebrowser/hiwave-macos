@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod eval;
 mod ic;
 mod jit_host;
+mod keyed_ways;
 mod module;
 mod noted;
 mod origin;
@@ -287,6 +288,8 @@ pub struct Vm<S: Store> {
     /// IDs of `Loaded` functions whose `ic` currently holds at least one entry, so
     /// `clear_all_ics` only clears populated functions instead of scanning all loaded code.
     populated_ics: RefCell<Vec<u32>>,
+    /// What `o[k]` with a string key found, by shape and atom, for every place at once.
+    keyed_ways: keyed_ways::KeyedWays,
     /// Per-realm tagged template object indices in `intrinsic::TEMPLATES`, keyed by
     /// `(realm_id, loaded_id, template_place)` so shared `Loaded` functions stay realm-isolated.
     pub(crate) templates: RefCell<std::collections::HashMap<(u32, u32, usize), u32>>,
@@ -342,6 +345,7 @@ impl<S: Store> Vm<S> {
             jit_enabled: Cell::new(sg_jit::jit_enabled_by_env()),
             ic_epoch: Cell::new(0),
             populated_ics: RefCell::new(Vec::new()),
+            keyed_ways: keyed_ways::KeyedWays::new(),
             templates: RefCell::new(std::collections::HashMap::new()),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
