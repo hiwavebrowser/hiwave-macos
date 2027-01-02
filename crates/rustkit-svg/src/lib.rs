@@ -2379,11 +2379,15 @@ fn viewbox_transform(vb: &ViewBox, width: f32, height: f32, par: Option<&str>) -
 fn resolve_uses(element: &mut SvgElement, ctx: &mut UseContext, viewport: (f32, f32)) {
     match element {
         SvgElement::Group(g) => {
+            // A level of the one depth budget: what a `use` below brings in is read from here down, not from
+            // the top again. At the bound the uses below are left without an instance.
+            let Some(_level) = ContainerLevel::enter() else { return };
             for child in &mut g.children {
                 resolve_uses(child, ctx, viewport);
             }
         }
         SvgElement::Use(u) => {
+            let Some(_level) = ContainerLevel::enter() else { return };
             let instance = instantiate_use(u, ctx, viewport);
             u.instance = instance.map(Box::new);
         }
@@ -2497,8 +2501,11 @@ fn parse_svg_color(s: &str) -> Option<Color> {
     }
     let s = s.to_lowercase();
 
-    // Hex colors
+    // Hex colors. The digits are taken by byte, so text that is not ASCII is no colour.
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
@@ -2556,9 +2563,10 @@ fn parse_svg_color(s: &str) -> Option<Color> {
     }
 }
 
-/// How deep containers (`g`, `a`, `svg`, `defs`, `symbol`) may nest. The reader takes a container's content with
-/// a call of its own, and so do the passes over the tree it builds; images are read on threads with a small
-/// stack. Content nested deeper is left out.
+/// How deep containers (`g`, `a`, `svg`, `defs`, `symbol`) may nest, the instances of `use` and what they hold
+/// included: one budget for the whole tree. The reader takes a container's content with a call of its own, and
+/// so do the passes over the tree it builds; images are read on threads with a small stack. Content nested
+/// deeper is left out.
 const MAX_CONTAINER_DEPTH: u32 = 64;
 
 thread_local! {
