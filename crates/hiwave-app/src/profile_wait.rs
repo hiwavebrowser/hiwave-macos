@@ -14,8 +14,8 @@ struct State {
     stop: Option<Arc<AtomicBool>>,
     /// The cookies are decided and the site data was tried once: pages do not wait for the rest.
     decided: bool,
-    /// Told when a wait that had been shown to the user ended with the cookies taken over.
-    shown: Option<Box<dyn FnOnce() + Send>>,
+    /// Told when a wait that had been shown to the user ended, and whether with the cookies taken over.
+    shown: Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
 pub(crate) struct ProfileWait {
@@ -58,7 +58,7 @@ impl ProfileWait {
     /// somebody has it, and then it is tried again every `pause`.
     pub(crate) fn freed(&self, stop: &Arc<AtomicBool>, take: impl FnOnce() -> bool, mut open: impl FnMut() -> bool, pause: Duration) {
         let stopped = || stop.load(Ordering::Acquire);
-        let mut taken = {
+        let taken = {
             let _order = self.order.lock().unwrap_or_else(|e| e.into_inner());
             !stopped() && take()
         };
@@ -75,14 +75,14 @@ impl ProfileWait {
                 return;
             }
             state.decided = true;
-            let shown = if std::mem::take(&mut taken) { state.shown.take() } else { None };
+            let shown = state.shown.take();
             if opened {
                 *state = State::default();
             }
             drop(state);
             self.over.notify_all();
             if let Some(tell) = shown {
-                tell();
+                tell(taken);
             }
             if opened {
                 return;
@@ -109,8 +109,9 @@ impl ProfileWait {
         f()
     }
 
-    /// Wait up to `limit` for the cookies. False when they are still not there: `freed` is then called once they are.
-    pub(crate) fn ready(&self, limit: Duration, freed: impl FnOnce() + Send + 'static) -> bool {
+    /// Wait up to `limit` for the cookies. False when they are still not decided: `freed` is then called once they are,
+    /// with whether they can be used.
+    pub(crate) fn ready(&self, limit: Duration, freed: impl FnOnce(bool) + Send + 'static) -> bool {
         let waits = |state: &mut State| state.stop.is_some() && !state.decided;
         let (mut state, _) = self.over.wait_timeout_while(self.state(), limit, waits).unwrap_or_else(|e| e.into_inner());
         let ready = !waits(&mut state);
@@ -163,11 +164,11 @@ mod tests {
             assert_eq!([said.recv_timeout(LONG).unwrap(), said.recv_timeout(LONG).unwrap()], ["cookies", "site data"]);
             assert!(wait.for_cookies() && wait.for_site_data(), "it is being opened");
             let (tell, told) = mpsc::channel();
-            assert!(!wait.ready(SHORT, move || tell.send(()).unwrap()));
+            assert!(!wait.ready(SHORT, move |usable| tell.send(usable).unwrap()));
             answer.send(true).unwrap();
             thread.join().unwrap();
-            assert!(wait.ready(LONG, || ()) && !wait.for_site_data());
-            assert_eq!(told.try_recv().is_ok(), usable, "the user hears that the cookies are back when they are");
+            assert!(wait.ready(LONG, |_| ()) && !wait.for_site_data());
+            assert_eq!(told.try_recv(), Ok(usable), "the user hears what became of the cookies");
         }
     }
 
@@ -176,7 +177,7 @@ mod tests {
         let wait = Arc::new(ProfileWait::new());
         let (said, answer, thread) = freed(&wait, true);
         answer.send(false).unwrap();
-        assert!(wait.ready(LONG, || ()), "pages do not wait for the third one");
+        assert!(wait.ready(LONG, |_| ()), "pages do not wait for the third one");
         assert!(!wait.for_cookies() && wait.for_site_data());
         answer.send(false).unwrap();
         answer.send(true).unwrap();
@@ -198,7 +199,7 @@ mod tests {
         assert_eq!(closer.join().unwrap(), 0);
         drop(answer);
         thread.join().expect("no further try, which would find no answer");
-        assert!(!wait.for_site_data() && wait.ready(SHORT, || ()));
+        assert!(!wait.for_site_data() && wait.ready(SHORT, |_| ()));
 
         // Ended before the cookies were free.
         let wait = ProfileWait::new();

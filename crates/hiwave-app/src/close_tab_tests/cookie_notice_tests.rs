@@ -14,7 +14,7 @@ fn bar(app: &App) -> String {
 fn the_cookie_notice_is_right_under_the_toolbar_and_says_what_happened() {
     let app = App::with_tabs(1);
     assert_eq!(bar(&app), "hidden");
-    for (what, says) in [("held", "Another HiWave window"), ("free", "are back")] {
+    for (what, says) in [("held", "Another HiWave window"), ("free", "are back"), ("lost", "could not be opened")] {
         app.chrome.send_state("cookies", serde_json::json!(what).to_string());
         app.end_turn();
         let shown = bar(&app);

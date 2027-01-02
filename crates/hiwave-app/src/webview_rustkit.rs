@@ -483,19 +483,27 @@ fn wait_for_cookie_profile(waiting: hiwave_profile::Waiting, data_dir: std::path
                 false
             }
         };
-        let open = || !apply_site_storage(&data_dir, true).is_some_and(|notice| notice.contains("another HiWave window"));
+        let mut first = true;
+        let open = || {
+            // Only the first try is logged.
+            let failed = match std::mem::take(&mut first) {
+                true => apply_site_storage(&data_dir, true),
+                false => rustkit_engine::set_site_storage_dir(Some(&data_dir.join(PROFILE_SUBDIR).join(SITE_STORAGE_SUBDIR))).err(),
+            };
+            !failed.is_some_and(|why| why.contains("another HiWave window"))
+        };
         PROFILE_WAIT.freed(&ends, take, open, SITE_DATA_PAUSE);
     });
 }
 
 /// Run `then(true)` at once when no other HiWave has the saved cookies. Otherwise run it when they
-/// are taken over, or `then(false)` after `limit`, on another thread; `freed` is then called if
-/// they are taken over later. The first page waits for this, so that it is not shown signed out.
+/// are taken over, or `then(false)` after `limit`, on another thread; `freed` is then called when
+/// the other one lets go of them, with whether they can be used. The first page waits for this, so that it is not shown signed out.
 #[cfg(not(test))]
 pub(crate) fn when_cookies_are_ready(
     limit: Duration,
     then: impl FnOnce(bool) + Send + 'static,
-    freed: impl FnOnce() + Send + 'static,
+    freed: impl FnOnce(bool) + Send + 'static,
 ) {
     if !PROFILE_WAIT.for_cookies() {
         return then(true);
@@ -700,7 +708,7 @@ const SITE_DATA_CLOSE: Duration = Duration::from_secs(3);
 /// Before the process exits: write what is pending and close the files, so that a HiWave
 /// started right away finds them free. Bounded to [`SITE_DATA_CLOSE`] and [`COOKIE_FLUSH_TIMEOUT`].
 /// The second call, on `Event::LoopDestroyed` after the main window's `CloseRequested`, finds
-/// nothing left to do.
+/// nothing left to do, unless the first ran out of time: then it waits once more.
 #[cfg(not(test))]
 pub(crate) fn close_profile_on_exit() {
     PROFILE_WAIT.end();
@@ -743,7 +751,7 @@ pub(crate) fn clear_saved_cookies(_data_dir: &std::path::Path) -> Result<(), Str
 pub(crate) fn close_profile_on_exit() {}
 
 #[cfg(test)]
-pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) + Send + 'static, _freed: impl FnOnce() + Send + 'static) {
+pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) + Send + 'static, _freed: impl FnOnce(bool) + Send + 'static) {
     then(true);
 }
 

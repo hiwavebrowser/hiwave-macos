@@ -246,7 +246,8 @@ enum UserEvent {
     Navigate(String, NavInitiator),
     /// COOKIE-LOCK: the restored tab's page, once the saved cookies are ready or the wait is over.
     RestoreFirstPage(String),
-    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over.
+    /// COOKIE-LOCK: "held" when another HiWave has the cookie file, "free" when this one took it over, "lost" when
+    /// it is free and cannot be used.
     SavedCookies(&'static str),
     /// A tab the app just made goes to its URL, if it is still the one shown (a tab switch can come
     /// first); otherwise it loads its URL when it is next shown. `window.open` and OPEN-URL.
@@ -4169,8 +4170,8 @@ fn main() {
                     let _ = first.send_event(UserEvent::RestoreFirstPage(url));
                 }
             },
-            move || {
-                let _ = later.send_event(UserEvent::SavedCookies("free"));
+            move |usable| {
+                let _ = later.send_event(UserEvent::SavedCookies(if usable { "free" } else { "lost" }));
             },
         );
         info!("Content WebView created (RustKit)");

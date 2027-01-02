@@ -222,7 +222,7 @@ pub fn set_dir(dir: Option<&Path>) -> Result<(), String> {
     h.catalog = Some(catalog);
     if h.clear_first {
         if let Err(why) = h.clear_files() {
-            (h.dir, h.catalog, h.unreachable) = (None, None, Some(why.clone()));
+            (h.dir, h.catalog, h.unreachable, h.kept_out) = (None, None, Some(why.clone()), Some(dir.to_path_buf()));
             return Err(why);
         }
         h.clear_first = false;
@@ -252,7 +252,12 @@ pub fn clear_all() -> Result<(), String> {
     if let Some(dir) = h.kept_out.take() {
         h.clear_first = true;
         drop(h);
-        return set_dir(Some(&dir));
+        let cleared = set_dir(Some(&dir));
+        if cleared.is_err() {
+            // The next clear tries it again.
+            host().kept_out = Some(dir);
+        }
+        return cleared;
     }
     h.clear_first |= h.unreachable.is_some();
     h.unreachable.clone().map_or(Ok(()), Err)
@@ -1617,7 +1622,13 @@ mod tests {
         assert_eq!(disk_dir(), None);
         let t = writer(&realm, p, conn);
         assert_eq!(call_in(&realm, p, "commit", json!({ "txn": t })), json!({}), "the page goes on with what it has");
-        // A clear reaches both, and from then on the files are used.
+        // A clear reaches both, once it can, and from then on the files are used.
+        let (catalog, aside) = (dir.path().join(CATALOG), dir.path().join("aside"));
+        std::fs::rename(&catalog, &aside).unwrap();
+        std::fs::create_dir(&catalog).unwrap();
+        assert!(clear_all().is_err() && clear_all().is_err());
+        std::fs::remove_dir(&catalog).unwrap();
+        std::fs::rename(&aside, &catalog).unwrap();
         clear_all().unwrap();
         assert_eq!((names(&Realm::new()), disk_dir().as_deref()), (0, Some(dir.path())));
 

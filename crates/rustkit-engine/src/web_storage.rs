@@ -227,7 +227,7 @@ impl Store {
     fn remove_saved(&mut self, partition: &Partition, key: &str, had: bool) {
         let out_of_reach = self.replacing || self.unreachable.is_some();
         if let (Some(disk), Some(area)) = (&self.disk, self.local.get_mut(partition)) {
-            if area.written.remove(key) {
+            if area.written.contains(key) {
                 return disk.remove(partition, key);
             }
         }
@@ -244,7 +244,7 @@ impl Store {
     fn clear_saved(&mut self, partition: &Partition, had: bool) {
         let out_of_reach = self.replacing || self.unreachable.is_some();
         if let (Some(disk), Some(area)) = (&self.disk, self.local.get_mut(partition)) {
-            area.written.drain().for_each(|key| disk.remove(partition, &key));
+            area.written.iter().for_each(|key| disk.remove(partition, key));
         }
         let disk = disk_for(self, Area::Local, partition);
         let Some(area) = self.local.get_mut(partition) else { return };
@@ -1333,7 +1333,9 @@ mod tests {
         assert_eq!(told("set", Some("l"), Some("2")), [""; 0]);
         assert_eq!(told("remove", Some("l"), None), [""; 0]);
         assert_eq!(told("remove", Some("k"), None), ["remove k"]);
-        assert_eq!(told("set", Some("k"), Some("3")), [""; 0], "the file has nothing of it any more");
+        assert_eq!(told("set", Some("k"), Some("3")), ["set k=3"]);
+        assert_eq!(told("clear", None, None), ["remove k"]);
+        assert_eq!(told("set", Some("k"), Some("4")), ["set k=4"]);
 
         let shared = Mutex::new(Store { replacing: true, ..Default::default() });
         op(&shared, Area::Local, &sites[1], "clear", None, None);
