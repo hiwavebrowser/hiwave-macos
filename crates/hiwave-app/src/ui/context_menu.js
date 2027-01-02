@@ -212,15 +212,30 @@
         },
 
         renderMenu(items, x, y) {
-            menu.innerHTML = items.map(item => {
+            const element = (tag, className, text) => {
+                const made = document.createElement(tag);
+                if (className) made.className = className;
+                if (text) made.textContent = text;
+                return made;
+            };
+            menu.textContent = '';
+            for (const item of items) {
                 if (item.type === 'divider') {
-                    return '<div class="hiwave-context-menu-divider"></div>';
+                    menu.appendChild(element('div', 'hiwave-context-menu-divider'));
+                    continue;
                 }
-                const disabled = item.disabled ? ' disabled' : '';
-                const icon = item.icon ? '<span class="icon">' + item.icon + '</span>' : '';
-                return '<button class="hiwave-context-menu-item' + disabled + '" data-action="' + item.action + '">' +
-                    icon + '<span>' + item.label + '</span></button>';
-            }).join('');
+                const btn = element('button', 'hiwave-context-menu-item' + (item.disabled ? ' disabled' : ''));
+                btn.dataset.action = item.action;
+                if (item.icon) btn.appendChild(element('span', 'icon', item.icon));
+                btn.appendChild(element('span', '', item.label));
+                btn.onclick = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (item.disabled) return;
+                    this.handleAction(item.action);
+                };
+                menu.appendChild(btn);
+            }
 
             // Position menu
             const menuWidth = 200;
@@ -233,16 +248,6 @@
             // Show menu
             menu.classList.add('visible');
             menuVisible = true;
-
-            // Add click handlers
-            menu.querySelectorAll('.hiwave-context-menu-item').forEach(btn => {
-                btn.onclick = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (btn.classList.contains('disabled')) return;
-                    this.handleAction(btn.dataset.action);
-                };
-            });
         },
 
         hideMenu() {

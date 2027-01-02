@@ -369,3 +369,79 @@ fn after_a_stop_the_turn_gets_a_short_grace_and_its_stop_is_final() {
     assert_eq!(sent.unwrap(), "Boolean(true)", "the queued reaction ran");
     assert!(!stopped);
 }
+
+/// A function that spins, and whose `finally` calls itself again through a built-in, inside a `try` whose own
+/// `finally` goes round again: each call is a run of the interpreter of its own.
+const SPIN_AGAIN: &str = r#"
+var calls = 0;
+function again(d) {
+  calls++;
+  try { for (;;) {} }
+  finally {
+    if (d) for (;;) {
+      try { [0].forEach(function () { again(d - 1); }); }
+      finally { continue; }
+    }
+  }
+}
+"#;
+
+#[test]
+fn a_stop_ends_a_script_that_calls_itself_again_from_finally() {
+    // The stopped script's `finally` blocks get a bounded amount of work, and it is one amount for the whole
+    // turn: a run the script starts from a `finally` (here through `forEach`) draws on it too. Counted in calls,
+    // not in time: before, one level made about 131,000 calls after the stop and two levels did not end.
+    // The bound is the amount itself (1024 units). What a call costs is the engine's: an interpreted spin ends
+    // at a refuel (16 units), a compiled one with the run it began (1), so the arm64 JIT makes some 260 calls
+    // where the interpreter makes fewer than 64.
+    for depth in [1, 3] {
+        let mut page = page();
+        page.runtime.evaluate_script(SPIN_AGAIN).unwrap();
+        let (result, stopped, _) = page.turn(&format!("again({depth})"), BUDGET);
+        assert!(result.is_err() && stopped, "depth {depth}: {result:?}");
+        let calls = page.runtime.evaluate_script("calls").unwrap();
+        let rustkit_js::JsValue::Number(calls) = calls else { panic!("a number: {calls:?}") };
+        assert!(calls <= 1100.0, "depth {depth}: {calls} calls after the stop");
+        // The next turn runs: the stop was that turn's.
+        let (result, stopped, _) = page.turn("1 + 1", BUDGET);
+        assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
+    }
+}
+
+#[test]
+fn a_stop_ends_a_script_whose_finally_starts_many_short_runs() {
+    // Each call of the callback is a run that ends long before it would look for a stop; a run begun while a
+    // stop is being unwound is counted all the same, so the loop in `finally` ends after about a thousand of them.
+    let mut page = page();
+    page.runtime
+        .evaluate_script(
+            "var short = 0; function spin() { try { for (;;) {} } finally { for (;;) { \
+             try { [0].forEach(function () { short++; }); } finally { continue; } } } }",
+        )
+        .unwrap();
+    let (result, stopped, _) = page.turn("spin()", BUDGET);
+    assert!(result.is_err() && stopped, "{result:?}");
+    let short = page.runtime.evaluate_script("short").unwrap();
+    let rustkit_js::JsValue::Number(short) = short else { panic!("a number: {short:?}") };
+    // The allowance is 1,024 units and a run begun costs one.
+    assert!(short <= 1100.0, "{short} short runs after the stop");
+    let (result, stopped, _) = page.turn("1 + 1", BUDGET);
+    assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
+}
+
+#[test]
+fn an_honest_finally_with_some_hundred_callbacks_ends_its_work_after_a_stop() {
+    // A `finally` block that tidies up with three hundred short callbacks is within the allowance: all of them
+    // run, and then the stop ends the script.
+    let mut page = page();
+    page.runtime
+        .evaluate_script(
+            "var tidied = 0; function spin() { try { for (;;) {} } finally { \
+             for (var i = 0; i < 300; i++) [0].forEach(function () { tidied++; }); } }",
+        )
+        .unwrap();
+    let (result, stopped, _) = page.turn("spin()", BUDGET);
+    assert!(result.is_err() && stopped, "{result:?}");
+    let tidied = page.runtime.evaluate_script("tidied").unwrap();
+    assert!(matches!(tidied, rustkit_js::JsValue::Number(n) if n == 300.0), "{tidied:?} of 300 callbacks ran");
+}
