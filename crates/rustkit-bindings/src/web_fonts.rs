@@ -46,7 +46,9 @@ pub struct FontFaceInfo {
 }
 
 /// Which of `faces` the `font` shorthand uses for `text`, in the order of the shorthand's families: indexes
-/// into `faces`. `None` when the shorthand is not one (script gets a `SyntaxError`).
+/// into `faces`. `None` when the shorthand is not one (script gets a `SyntaxError`). `faces` are the document's
+/// rules, then the faces script added to the set (their `id` is 0, and their descriptors are as script wrote
+/// them: `bold`, `condensed`).
 pub type FontMatcher = Box<dyn Fn(&[FontFaceInfo], &str, &str) -> Option<Vec<usize>>>;
 
 #[derive(Default)]
@@ -70,10 +72,35 @@ fn text_of(args: &[JsValue], i: usize) -> String {
     }
 }
 
-/// `[1,2,3]` of `ids`.
-fn id_list(ids: impl Iterator<Item = u32>) -> String {
-    let ids: Vec<String> = ids.map(|id| id.to_string()).collect();
-    format!("[{}]", ids.join(","))
+/// The most faces script added that one `load()` or `check()` is matched against; a set with more is matched
+/// by its first ones.
+const ADDED_FACES_MATCHED: usize = 4096;
+
+/// `[text, [[family, style, weight, stretch, unicodeRange], ...]]` as `web_fonts.js` sends it: the text asked
+/// for, and the faces script added to the set as it describes them (unloaded: the page side knows their state).
+fn text_and_added(sent: &str) -> (String, Vec<FontFaceInfo>) {
+    let sent: serde_json::Value = serde_json::from_str(sent).unwrap_or_default();
+    let word = |value: Option<&serde_json::Value>| match value {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let added = sent.get(1).and_then(|list| list.as_array()).map(Vec::as_slice).unwrap_or_default();
+    let added = added
+        .iter()
+        .take(ADDED_FACES_MATCHED)
+        .map(|face| FontFaceInfo {
+            id: 0,
+            family: word(face.get(0)),
+            style: word(face.get(1)),
+            weight: word(face.get(2)),
+            stretch: word(face.get(3)),
+            unicode_range: word(face.get(4)),
+            display: String::new(),
+            status: FontFaceStatus::Unloaded,
+        })
+        .collect();
+    (word(sent.get(0)), added)
 }
 
 /// The one host function of `web_fonts.js`: `(op, a, b)`, answered with a string.
@@ -95,15 +122,32 @@ fn host_call(set: &SharedFontSet, args: &[JsValue]) -> JsValue {
                 .collect();
             serde_json::Value::Array(rows).to_string()
         }
-        // `!` for a shorthand that is not one; else the faces' numbers.
+        // `(font, [text, faces script added])`. `!` for a shorthand that is not one; else the faces: a rule's
+        // by its number, one script added by its place in that list, counted down from -1.
         "match" => {
-            let (font, text) = (text_of(args, 1), text_of(args, 2));
-            match &set.matcher {
-                Some(matcher) => match matcher(&set.faces, &font, &text) {
-                    Some(found) => id_list(found.into_iter().filter_map(|i| set.faces.get(i)).map(|f| f.id)),
-                    None => "!".to_string(),
-                },
-                None => "[]".to_string(),
+            let font = text_of(args, 1);
+            let (text, added) = text_and_added(&text_of(args, 2));
+            let rules = set.faces.len();
+            let found = match &set.matcher {
+                Some(matcher) if added.is_empty() => matcher(&set.faces, &font, &text),
+                Some(matcher) => {
+                    let all: Vec<FontFaceInfo> = set.faces.iter().cloned().chain(added).collect();
+                    matcher(&all, &font, &text)
+                }
+                None => Some(Vec::new()),
+            };
+            match found {
+                Some(found) => {
+                    let places: Vec<String> = found
+                        .into_iter()
+                        .map(|i| match set.faces.get(i) {
+                            Some(face) => face.id.to_string(),
+                            None => format!("-{}", i - rules + 1),
+                        })
+                        .collect();
+                    format!("[{}]", places.join(","))
+                }
+                None => "!".to_string(),
             }
         }
         "load" => {
@@ -155,14 +199,22 @@ impl DomBindings {
     /// Tell script what [`Self::set_font_faces`] changed: the promises of `load()` settle, then, as a task of
     /// its own, the set leaves `loading` with its `loadingdone` and `loadingerror` events and `ready` resolves.
     /// Runs the page's listeners and promise reactions.
+    ///
+    /// The second task runs whatever became of the first: a reaction that is stopped, or throws, must not leave
+    /// the set `loading` and `ready` unresolved for good. The first failure is the answer.
     pub fn fire_font_face_updates(&self) -> Result<(), BindingError> {
-        {
-            let mut set = self.font_set.borrow_mut();
-            set.told = set.generation;
-        }
-        self.runtime.borrow_mut().evaluate_host_turn("if (__rk.fonts) __rk.fonts.sync()", &[])?;
-        self.runtime.borrow_mut().evaluate_host_turn("if (__rk.fonts) __rk.fonts.finish()", &[])?;
+        let generation = self.font_set.borrow().generation;
+        let synced = self.runtime.borrow_mut().evaluate_host_turn("if (__rk.fonts) __rk.fonts.sync()", &[]);
+        let finished = self.runtime.borrow_mut().evaluate_host_turn("if (__rk.fonts) __rk.fonts.finish()", &[]);
+        self.font_set.borrow_mut().told = generation;
+        synced?;
+        finished?;
         Ok(())
+    }
+
+    /// Whether the engine has published the document's faces at all ([`Self::set_font_faces`]).
+    pub fn font_faces_published(&self) -> bool {
+        self.font_set.borrow().generation != 0
     }
 
     /// The faces script asked to load since the last call, by their numbers. Runs no script.

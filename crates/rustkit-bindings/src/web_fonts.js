@@ -10,8 +10,8 @@
 // settles while the set is still `loading`, and then, as a task of its own, the set is `loaded`,
 // `loadingdone` and (after it) `loadingerror` are fired and `ready` resolves.
 //
-// Honest limits: a FontFace made by script is kept by the set but is not fetched or used for text (its
-// `load()` resolves); the rule's descriptors are read back as the engine holds them (a weight written
+// Honest limits: a FontFace made by script is kept by the set and matched by `load()` and `check()` as a
+// rule's face is, but is not fetched or used for text (its `load()` resolves); the rule's descriptors are read back as the engine holds them (a weight written
 // `bold` reads `700`); until the engine's first turn after a load the set holds no rule's face yet, and
 // `load()` and `ready` wait for that turn.
 (function (g) {
@@ -147,18 +147,26 @@
     // The faces a shorthand uses for a text; throws the SyntaxError of a shorthand that is not one.
     function matched(font, text, what) {
         refresh();
-        var found = ask('match', toText(font), text === undefined ? ' ' : toText(text));
+        var mine = added.map(function (f) { return [f.family, f.style, f.weight, f.stretch, f.unicodeRange]; });
+        var found = ask('match', toText(font), stringify([text === undefined ? ' ' : toText(text), mine]));
         if (found === '!') {
             throw failure('SyntaxError', "Failed to execute '" + what + "' on 'FontFaceSet': Could not resolve '" + toText(font) + "' as a font.");
         }
+        // A rule's face by its number; one script added by its place, counted down from -1.
         var ids = parse(found), faces = [];
-        for (var i = 0; i < ids.length; i++) if (byId[ids[i]] && faces.indexOf(byId[ids[i]]) < 0) faces.push(byId[ids[i]]);
+        for (var i = 0; i < ids.length; i++) {
+            var face = ids[i] < 0 ? mine.length && added[-ids[i] - 1] : byId[ids[i]];
+            if (face && faces.indexOf(face) < 0) faces.push(face);
+        }
         return faces;
     }
     function loadNow(font, text) {
         var faces = matched(font, text, 'load'), wanted = [];
         for (var i = 0; i < faces.length; i++) {
-            if (faces[i].status === 'unloaded') { begin(faces[i]); wanted.push(records.get(faces[i]).id); }
+            if (faces[i].status !== 'unloaded') continue;
+            // One script made is not the engine's to fetch: its own load() answers.
+            if (records.get(faces[i]).id === 0) faces[i].load();
+            else { begin(faces[i]); wanted.push(records.get(faces[i]).id); }
         }
         if (wanted.length) ask('load', stringify(wanted));
         return new Promise(function (resolve, reject) {

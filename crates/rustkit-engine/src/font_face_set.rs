@@ -9,6 +9,7 @@
 
 use super::*;
 use rustkit_bindings::{FontFaceInfo, FontFaceStatus};
+use rustkit_layout::webfonts::{covers, matched_faces, parse_unicode_range, WebFontFace};
 use std::collections::{HashMap, HashSet};
 
 /// One rule as the set holds it.
@@ -28,8 +29,24 @@ pub(crate) struct FontFaceSet {
     ids: HashMap<rustkit_layout::FontCacheKey, u32>,
     /// Faces script asked for that have no source the engine can fetch: they read `error`.
     refused: HashSet<u32>,
+    /// What the states script was last given were read from; `None` before the first time.
+    published: Option<Stamp>,
     /// How many times the faces and their states were put together for script.
     pub(crate) builds: u64,
+}
+
+/// Everything a face's state is read from, as numbers that move when it does: the sheets the rules are of, the
+/// loader's faces of the site (`FontLoader::set_version`) and its failures, and how many of the view's faces
+/// are being fetched, have failed, or were refused. A fetch that ends moves one of the other counts as it
+/// leaves the ones in flight, so equal stamps are equal states.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    sheets: usize,
+    loaded: (usize, u64),
+    loader_failed: usize,
+    in_flight: usize,
+    failed: usize,
+    refused: usize,
 }
 
 fn style_word(style: rustkit_css::FontStyle) -> &'static str {
@@ -84,76 +101,100 @@ fn families(list: &str) -> Vec<String> {
     out.iter().map(|f| f.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|f| !f.is_empty()).collect()
 }
 
-/// The weights a face's `weight` text declares, low end first.
-fn declared_weights(weight: &str) -> (u16, u16) {
-    let mut words = weight.split_whitespace().filter_map(|w| w.parse::<u16>().ok());
+/// One weight as a descriptor words it: a number, `normal` or `bold`.
+fn weight_of(word: &str) -> Option<u16> {
+    match word.to_ascii_lowercase().as_str() {
+        "normal" => Some(400),
+        "bold" => Some(700),
+        number => number.parse::<f32>().ok().filter(|n| (1.0..=1000.0).contains(n)).map(|n| n.round() as u16),
+    }
+}
+
+/// One width as a descriptor or a shorthand words it, in percent: `75%`, or a keyword.
+fn stretch_of(word: &str) -> Option<f32> {
+    Some(match word.to_ascii_lowercase().as_str() {
+        "ultra-condensed" => 50.0,
+        "extra-condensed" => 62.5,
+        "condensed" => 75.0,
+        "semi-condensed" => 87.5,
+        "normal" => 100.0,
+        "semi-expanded" => 112.5,
+        "expanded" => 125.0,
+        "extra-expanded" => 150.0,
+        "ultra-expanded" => 200.0,
+        percent => percent.strip_suffix('%')?.parse::<f32>().ok().filter(|p| *p >= 0.0 && p.is_finite())?,
+    })
+}
+
+/// The one or two values of a descriptor (`400`, `100 900`), low end first; `None` when it names none.
+fn range_of<T: PartialOrd + Copy>(text: &str, one: impl Fn(&str) -> Option<T>) -> Option<(T, T)> {
+    let mut words = text.split_whitespace().filter_map(one);
     match (words.next(), words.next()) {
-        (Some(low), Some(high)) => (low.min(high), low.max(high)),
-        (Some(one), None) => (one, one),
-        _ => (400, 400),
+        (Some(a), Some(b)) if b < a => Some((b, a)),
+        (Some(a), Some(b)) => Some((a, b)),
+        (Some(a), None) => Some((a, a)),
+        _ => None,
     }
 }
 
-/// How far a face of these weights is from the weight asked, by the order CSS Fonts 4 §5.2 tries them in: the
-/// smaller, the earlier tried.
-fn weight_rank(asked: u16, (low, high): (u16, u16)) -> u32 {
-    if (low..=high).contains(&asked) {
-        return 0;
-    }
-    let (below, above) = (high < asked, low > asked);
-    let distance = u32::from(if below { asked - high } else { low - asked });
-    // Which side is tried first: up to 500 for a weight of 400 to 500, lighter for a lighter one, bolder for a
-    // bolder one.
-    let first = if (400..=500).contains(&asked) {
-        above && low <= 500
-    } else if asked < 400 {
-        below
-    } else {
-        above
-    };
-    if first {
-        1 + distance
-    } else {
-        2000 + distance
-    }
-}
-
-fn style_rank(italic: bool, style: &str) -> u32 {
-    match (italic, style) {
-        (true, "italic") | (false, "normal") => 0,
-        (_, "oblique") => 1,
-        _ => 2,
+/// A face as the text shaper matches one ([`matched_faces`]), from the descriptors script reads: a rule's as the
+/// engine wrote them (`info`), or the ones script gave a face it made.
+fn as_matched(face: &FontFaceInfo) -> WebFontFace {
+    let weights = range_of(&face.weight, weight_of);
+    WebFontFace {
+        family: face.family.clone(),
+        weight: weights.map_or(400, |(low, _)| low),
+        weights,
+        stretches: range_of(&face.stretch, stretch_of).map(|(low, high)| ((low * 100.0).round() as u32, (high * 100.0).round() as u32)),
+        variations: Vec::new(),
+        italic: !face.style.trim().eq_ignore_ascii_case("normal"),
+        data: Default::default(),
+        unicode_range: parse_unicode_range(&face.unicode_range),
     }
 }
 
 /// [`rustkit_bindings::FontMatcher`]: the faces `font` uses for `text`. For each family of the shorthand, in
-/// its order, the faces of that family nearest in style and weight whose range holds a character of the text.
+/// its order, the faces of that family the text shaper would draw in the weight, style and width asked
+/// ([`matched_faces`]: what `load()` waits for is what the text then uses) whose range holds a character of the
+/// text, in the set's order.
 pub(crate) fn match_faces(faces: &[FontFaceInfo], font: &str, text: &str) -> Option<Vec<usize>> {
-    let shorthand = split_font_shorthand(font)?;
-    let (mut italic, mut weight) = (false, 400u16);
+    // A system font is a shorthand, and names no family of the document.
+    if matches!(
+        font.trim().to_ascii_lowercase().as_str(),
+        "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar"
+    ) {
+        return Some(Vec::new());
+    }
+    // `larger` and `smaller` are sizes (of the parent's), which the shorthand's reader has no use for.
+    let relative = |word: &str| word.eq_ignore_ascii_case("larger") || word.eq_ignore_ascii_case("smaller");
+    let sized: Vec<&str> = font.split_whitespace().map(|word| if relative(word) { "medium" } else { word }).collect();
+    let shorthand = split_font_shorthand(&sized.join(" "))?;
+    let (mut italic, mut weight, mut stretch) = (false, 400u16, 100.0f32);
     for word in &shorthand.prefix {
         match word.to_ascii_lowercase().as_str() {
             "italic" | "oblique" => italic = true,
-            "bold" | "bolder" => weight = 700,
-            "lighter" => weight = 300,
-            number => {
-                if let Ok(n) = number.parse::<f32>() {
-                    weight = n.clamp(1.0, 1000.0).round() as u16;
-                }
-            }
+            // Of the parent's weight, which for the set is normal.
+            "bolder" => weight = 700,
+            "lighter" => weight = 100,
+            "normal" => {}
+            word => match (weight_of(word), stretch_of(word)) {
+                (Some(asked), _) => weight = asked,
+                (None, Some(asked)) => stretch = asked,
+                (None, None) => {}
+            },
         }
     }
     let mut found = Vec::new();
     for family in families(&shorthand.family) {
         let of_family: Vec<usize> =
-            (0..faces.len()).filter(|&i| faces[i].family.eq_ignore_ascii_case(&family)).collect();
-        let rank = |i: usize| (style_rank(italic, &faces[i].style), weight_rank(weight, declared_weights(&faces[i].weight)));
-        let Some(best) = of_family.iter().map(|&i| rank(i)).min() else { continue };
-        for i in of_family {
-            let ranges = rustkit_layout::webfonts::parse_unicode_range(&faces[i].unicode_range);
-            let used = text.chars().any(|c| rustkit_layout::webfonts::covers(&ranges, c));
-            if rank(i) == best && used && !found.contains(&i) {
-                found.push(i);
+            (0..faces.len()).filter(|&i| faces[i].family.trim().eq_ignore_ascii_case(&family)).collect();
+        let described: Vec<WebFontFace> = of_family.iter().map(|&i| as_matched(&faces[i])).collect();
+        let mut best = matched_faces(&described, (weight, italic, stretch));
+        best.sort_unstable();
+        for at in best {
+            let used = text.chars().any(|c| covers(&described[at].unicode_range, c));
+            if used && !found.contains(&of_family[at]) {
+                found.push(of_family[at]);
             }
         }
     }
@@ -175,10 +216,11 @@ impl Engine {
         }
         set.sheets = Rc::downgrade(&sheets);
         set.faces.clear();
+        let mut seen = HashSet::new();
         for rule in sheets.iter().flat_map(Stylesheet::font_face_rules) {
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(&rule));
             // Two rules that say the same are one face.
-            if set.faces.iter().any(|f| f.key == key) {
+            if !seen.insert(key.clone()) {
                 continue;
             }
             let next = set.ids.len() as u32 + 1;
@@ -191,15 +233,16 @@ impl Engine {
     /// Start the fetch of each face script asked to load (`document.fonts.load`, `FontFace.load`). A face with
     /// nothing the network can fetch was loaded, or not, when its sheet arrived; one that can not be fetched at
     /// all reads `error` from now on.
-    fn start_asked_font_faces(&mut self, id: EngineViewId) {
+    /// Whether script had asked for any.
+    fn start_asked_font_faces(&mut self, id: EngineViewId) -> bool {
         let asked = match self.views.get(&id).and_then(|v| v.doc.bindings.as_ref().filter(|_| !v.doc.script_retired)) {
             Some(bindings) => bindings.take_font_loads(),
-            None => return,
+            None => return false,
         };
         if asked.is_empty() || !self.refresh_font_face_rules(id) {
-            return;
+            return false;
         }
-        let Some(view) = self.views.get(&id) else { return };
+        let Some(view) = self.views.get(&id) else { return false };
         let wanted: Vec<(u32, rustkit_layout::FontCacheKey, rustkit_css::FontFaceRule)> = view
             .font_face_set
             .faces
@@ -209,7 +252,7 @@ impl Engine {
             .collect();
         self.start_live_remote_web_fonts(id, wanted.iter().map(|(_, _, rule)| rule.clone()).collect());
         let loader = &self.lctx.font_loader;
-        let Some(view) = self.views.get_mut(&id) else { return };
+        let Some(view) = self.views.get_mut(&id) else { return true };
         for (face, key, _) in wanted {
             let known = loader.is_loaded_key(&key)
                 || loader.is_failed(&key)
@@ -219,16 +262,33 @@ impl Engine {
                 view.font_face_set.refused.insert(face);
             }
         }
+        true
     }
 
-    /// Give `bindings` the view's `@font-face` rules and where each is in its loading. Runs no script.
+    /// Give `bindings` the view's `@font-face` rules and where each is in its loading, when what they are read
+    /// from is not what it was when they were last given ([`Stamp`]): an idle page costs a few counts here, on
+    /// a turn and on a script task alike. Runs no script.
     pub(crate) fn publish_font_face_states(&mut self, id: EngineViewId, bindings: &DomBindings) {
         if !self.refresh_font_face_rules(id) {
             return;
         }
+        let partition = self.font_site(id);
         let loader = &self.lctx.font_loader;
         let Some(view) = self.views.get_mut(&id) else { return };
         let view = &mut **view;
+        let stamp = Stamp {
+            sheets: view.font_face_set.sheets.as_ptr() as usize,
+            loaded: loader.set_version(&partition),
+            loader_failed: loader.failed_count(),
+            in_flight: view.fonts_in_flight.len(),
+            failed: view.fonts_failed.get_mut().len(),
+            refused: view.font_face_set.refused.len(),
+        };
+        // Bindings that were never given the faces (a new document's) get them whatever the stamp says.
+        if view.font_face_set.published == Some(stamp) && bindings.font_faces_published() {
+            return;
+        }
+        view.font_face_set.published = Some(stamp);
         view.font_face_set.builds += 1;
         let failed = view.fonts_failed.get_mut();
         let faces: Vec<FontFaceInfo> = view
@@ -296,8 +356,10 @@ impl Engine {
     pub(crate) fn settle_font_face_set(&mut self, id: EngineViewId) -> bool {
         self.start_asked_font_faces(id);
         let mut relaid_out = self.tell_font_faces(id);
-        self.start_asked_font_faces(id);
-        relaid_out |= self.tell_font_faces(id);
+        // Nothing asked in answer: nothing more to start or to tell on this turn.
+        if self.start_asked_font_faces(id) {
+            relaid_out |= self.tell_font_faces(id);
+        }
         relaid_out
     }
 }
