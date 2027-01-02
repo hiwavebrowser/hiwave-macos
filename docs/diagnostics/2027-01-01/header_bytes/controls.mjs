@@ -34,7 +34,7 @@ const byPlace = (found) => Object.fromEntries(Object.keys(places).map((place, p)
 for (const version of ['HTTP/1.1', 'HTTP/2']) {
   const h2 = version === 'HTTP/2', server = h2 ? http2.createSecureServer({ key: readFileSync(process.argv[3]), cert: readFileSync(process.argv[4]) }, handler(h2)) : http.createServer(handler(h2));
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const chrome = spawn(process.argv[2], ['--headless=new', `--ignore-certificate-errors-spki-list=${key}`, '--host-resolver-rules=MAP *.test 127.0.0.1', `${h2 ? 'https' : 'http'}://a.test:${server.address().port}/page`], { stdio: 'ignore' });
+  const chrome = spawn(process.argv[2], ['--headless=new', '--use-mock-keychain', '--password-store=basic', `--ignore-certificate-errors-spki-list=${key}`, '--host-resolver-rules=MAP *.test 127.0.0.1', `${h2 ? 'https' : 'http'}://a.test:${server.address().port}/page`], { stdio: 'ignore' });
   const o = await new Promise((done) => { end = done; setTimeout(() => done({ failed: 'stopped' }), 60000).unref(); });
   if (o.failed) console.log(version, o.failed); else { out[version] = { script: byPlace(o.script) }; if (!h2) out[version].server = byPlace(o.server); }
   chrome.kill(); server.close(); server.closeAllConnections?.(); await new Promise((done) => setTimeout(done, 1500));

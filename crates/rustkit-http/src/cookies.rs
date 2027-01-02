@@ -641,7 +641,7 @@ fn stands_in(new: &CookieKey, old: &CookieKey) -> bool {
 /// White space beyond ASCII before a name does not make it another one here,
 /// which is stricter than Chrome 148.
 fn keeps_prefix(name: &[u8], value: &[u8], secure: bool, http_only: bool, of_host: bool) -> bool {
-    // What is not UTF-8 reads as U+FFFD, and may be such a space in another encoding.
+    // What is not UTF-8 reads as U+FFFD and is skipped too.
     let after_spaces = |text: &[u8]| {
         let space = |c: char| c.is_whitespace() || matches!(c, '\u{FEFF}' | '\u{FFFD}');
         String::from_utf8_lossy(text).trim_start_matches(space).to_ascii_lowercase()

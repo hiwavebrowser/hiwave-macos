@@ -47,7 +47,7 @@ const byLine = (scheme, found) => {
 for (const scheme of ['https', 'http']) {
   const server = scheme === 'https' ? https.createServer({ key: readFileSync(process.argv[3]), cert: readFileSync(process.argv[4]) }, handler(scheme)) : http.createServer(handler(scheme));
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const chrome = spawn(process.argv[2], ['--headless=new', `--ignore-certificate-errors-spki-list=${key}`, '--host-resolver-rules=MAP *.test 127.0.0.1', `${scheme}://sub.site.test:${server.address().port}/page`], { stdio: 'ignore' });
+  const chrome = spawn(process.argv[2], ['--headless=new', '--use-mock-keychain', '--password-store=basic', `--ignore-certificate-errors-spki-list=${key}`, '--host-resolver-rules=MAP *.test 127.0.0.1', `${scheme}://sub.site.test:${server.address().port}/page`], { stdio: 'ignore' });
   const o = await new Promise((done) => { end = done; setTimeout(() => done({ failed: 'stopped' }), 120000).unref(); });
   if (o.failed) console.log(scheme, o.failed); else out[scheme] = { script: byLine(scheme, o.script), server: byLine(scheme, o.server), mixed: Object.fromEntries(mixed.map((line, i) => [line, o.mixed[i]])) };
   chrome.kill(); server.close(); server.closeAllConnections?.(); await new Promise((done) => setTimeout(done, 1500));
