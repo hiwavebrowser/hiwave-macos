@@ -135,6 +135,13 @@ pub struct EvalSite {
     pub scopes: Vec<EvalScope>,
 }
 
+/// The slot of every place past a function's last one, which is then `feedback - 1 == SHARED_FEEDBACK - 1`: a script
+/// that carries its data as one literal, or a very long run of calls, has more places than a function has slots.
+/// No table of caches has an entry at this number, so such a place remembers nothing and goes the long way each
+/// time; only what was merely seen there (the kinds of numbers) is kept, in one entry for all of them.
+pub const SHARED_FEEDBACK: u16 = u16::MAX;
+
+
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
 /// `arguments` has that object next ([`Flags::arguments`]), and one that reads `new.target` has that after it
 /// ([`Flags::new_target`]).
@@ -152,6 +159,8 @@ pub struct Function {
     pub near: u16,
     /// Registers only `LoadFar` and `StoreFar` name.
     pub far: u16,
+    /// How many slots the function's places remember in: slots `0..feedback`. A function with more places than
+    /// [`SHARED_FEEDBACK`] gives that number to every place past the last slot.
     pub feedback: u16,
     pub code: Vec<Op>,
     pub consts: Vec<Const>,

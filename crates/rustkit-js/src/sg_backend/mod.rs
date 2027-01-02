@@ -139,6 +139,8 @@ impl SgRuntime {
         vm.set_native_stack(crate::limits::native_stack_budget());
         vm.set_allow_global_names(true);
         vm.set_allow_unworded_messages(true);
+        // The engine's scripts call the page's: none of their functions or arguments is the page's to read.
+        vm.set_host_code_private(true);
         if counters::work_counters_enabled() {
             vm.set_counting(true);
         }

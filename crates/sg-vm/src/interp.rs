@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod eval;
 mod ic;
 mod jit_host;
+mod keyed_ways;
 mod module;
 mod noted;
 mod origin;
@@ -177,6 +178,12 @@ impl GoingOn {
 /// How often a script that is being stopped may refuel in its `finally` blocks.
 const STOP_GRACE: u32 = 64;
 
+/// A stop's allowance, shared by every run of the VM while the stop stands: a refuel costs [`STOP_REFUEL`] of these
+/// units, a run that begins or an interrupt a `finally` block takes costs one. So the blocks get the work they got
+/// before (`STOP_GRACE` refuels) or some hundreds of short calls, and a loop of either kind ends.
+const STOP_UNITS: u32 = STOP_GRACE * STOP_REFUEL;
+const STOP_REFUEL: u32 = 16;
+
 pub(super) struct Frame<'a> {
     pub(super) remaining: u64,
     pub(super) at: &'a Loaded,
@@ -230,10 +237,13 @@ pub struct Vm<S: Store> {
     calls: Cell<u64>,
     ops: Box<[Cell<u64>]>,
     counting: Cell<bool>,
-    /// What is left of a stop's allowance, in refuels, once a run has begun to unwind for a stop: one amount for
+    /// What is left of a stop's allowance, in units ([`STOP_UNITS`]), once a run has begun to unwind for a stop: one amount for
     /// every run of this VM until the stop is withdrawn, so a run started from a `finally` block draws on it too.
     /// `None` while no stop is being unwound.
     stop_left: Cell<Option<u32>>,
+    /// Whether the embedder's own code (an origin with no `withheld`) is kept from `Function.prototype.caller` and
+    /// `.arguments`: see [`Vm::set_host_code_private`].
+    host_code_private: Cell<bool>,
     natives: RefCell<Vec<Native<S>>>,
     functions: Functions,
     interrupt: Option<(Arc<AtomicU64>, u64)>,
@@ -291,6 +301,8 @@ pub struct Vm<S: Store> {
     /// IDs of `Loaded` functions whose `ic` currently holds at least one entry, so
     /// `clear_all_ics` only clears populated functions instead of scanning all loaded code.
     populated_ics: RefCell<Vec<u32>>,
+    /// What `o[k]` with a string key found, by shape and atom, for every place at once.
+    keyed_ways: keyed_ways::KeyedWays,
     /// Per-realm tagged template object indices in `intrinsic::TEMPLATES`, keyed by
     /// `(realm_id, loaded_id, template_place)` so shared `Loaded` functions stay realm-isolated.
     pub(crate) templates: RefCell<std::collections::HashMap<(u32, u32, usize), u32>>,
@@ -309,6 +321,7 @@ impl<S: Store> Vm<S> {
             ops: (0..Op::NAMES.len()).map(|_| Cell::new(0)).collect(),
             counting: Cell::new(false),
             stop_left: Cell::new(None),
+            host_code_private: Cell::new(false),
             natives: RefCell::new(Vec::new()),
             functions: Functions::new(),
             interrupt: None,
@@ -347,6 +360,7 @@ impl<S: Store> Vm<S> {
             jit_enabled: Cell::new(sg_jit::jit_enabled_by_env()),
             ic_epoch: Cell::new(0),
             populated_ics: RefCell::new(Vec::new()),
+            keyed_ways: keyed_ways::KeyedWays::new(),
             templates: RefCell::new(std::collections::HashMap::new()),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
@@ -455,7 +469,9 @@ impl<S: Store> Vm<S> {
         }
         let name = self.store.intern(&utf16(&f.name))?;
         self.store.pin_atom(name);
-        let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
+        // One more where the function has places past its last slot: what they have seen, all in one.
+        let shared = usize::from(f.feedback == sg_bytecode::SHARED_FEEDBACK);
+        let feedback = (0..usize::from(f.feedback) + shared).map(|_| Cell::new(0)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
         self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, ic: OnceCell::new(), call_ic: OnceCell::new(), compiled: OnceCell::new(), ic_populated: Cell::new(false), ic_epoch: Cell::new(self.store.shape_epoch()), hotness: Cell::new(self.jit_head_start.get()), name, origin: origin.clone(), id: 0 })
     }
@@ -499,6 +515,20 @@ impl<S: Store> Vm<S> {
     /// compiled code has no opcodes to count.
     pub fn set_counting(&self, on: bool) {
         self.counting.set(on);
+    }
+
+    /// With `on`, a function of the embedder's own code (loaded with an origin whose `withheld` is `None`) is to
+    /// `Function.prototype.caller` and `.arguments` what a built-in is: never given as a caller, and a `TypeError`
+    /// when the two are read of it. An embedder whose own scripts call the page's sets it, so that a function of
+    /// the page's sees only functions and arguments of the page's own. Off by default: a program run alone has one
+    /// kind of code.
+    pub fn set_host_code_private(&self, on: bool) {
+        self.host_code_private.set(on);
+    }
+
+    /// Whether code `id` is the embedder's own and kept private ([`Vm::set_host_code_private`]).
+    pub(crate) fn is_private_code(&self, id: u32) -> bool {
+        self.host_code_private.get() && self.loaded(id).origin.withheld.is_none()
     }
 
     /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
@@ -568,7 +598,7 @@ impl<S: Store> Vm<S> {
                     let _guard = RealmGuard::enter(&self.store, u32::from(realm));
                     return self.call_script_window(self.loaded(code), this, base, argc, construct, bridge);
                 }
-                Some(Callable::Native(n)) => {
+                Some(Callable::Native { code: n, realm }) => {
                     if !construct {
                         if n == self.fn_call.get() && argc >= 1 {
                             let target = self.store.registers()[base + 1].get();
@@ -591,7 +621,7 @@ impl<S: Store> Vm<S> {
                             }
                         }
                     }
-                    return self.invoke_native(n, base, argc, construct, None);
+                    return self.invoke_native(n, realm, base, argc, construct, None);
                 }
                 None => {
                     let what = if construct { "not a constructor" } else { "not a function" };
@@ -632,9 +662,11 @@ impl<S: Store> Vm<S> {
         result
     }
 
+    /// Runs native code `n` on the window at `window`. `callee_realm`: the realm of the function in the window's
+    /// first register, as [`Store::callable`] gave it with `n`.
     /// `place`: the function of the interpreter that calls, by its number, and at which instruction. Any other caller has
     /// noted itself.
-    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, place: Option<(u32, u32)>) -> Result<S::V, Halt> {
+    fn invoke_native(&self, n: u32, callee_realm: u32, window: usize, argc: usize, construct: bool, place: Option<(u32, u32)>) -> Result<S::V, Halt> {
         let (function, constructor) = {
             let natives = self.natives.borrow();
             let native = &natives[n as usize];
@@ -648,7 +680,6 @@ impl<S: Store> Vm<S> {
             }
             return Err(halt);
         }
-        let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
         let scope = Scope::open(self);
         match function(&scope, Args::new(window, argc, construct)) {
@@ -687,7 +718,7 @@ impl<S: Store> Vm<S> {
     /// The name a function in native code was made with; `None` for a program's function.
     pub(crate) fn native_name(&self, value: S::V) -> Option<String> {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) => Some(self.natives.borrow()[n as usize].name.to_string()),
+            Some(Callable::Native { code: n, .. }) => Some(self.natives.borrow()[n as usize].name.to_string()),
             _ => None,
         }
     }
@@ -695,7 +726,7 @@ impl<S: Store> Vm<S> {
     /// The function a bound function stands for (`[[BoundTargetFunction]]`).
     pub(crate) fn stands_for(&self, value: S::V) -> Option<S::V> {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) if self.natives.borrow()[n as usize].stands_for => Some(self.store.slot(value, 0)),
+            Some(Callable::Native { code: n, .. }) if self.natives.borrow()[n as usize].stands_for => Some(self.store.slot(value, 0)),
             _ => None,
         }
     }
@@ -703,7 +734,7 @@ impl<S: Store> Vm<S> {
     /// `IsConstructor`.
     pub(crate) fn is_constructor(&self, value: S::V) -> bool {
         match self.store.callable(value) {
-            Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
+            Some(Callable::Native { code: n, .. }) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
                 !flags.arrow && !flags.method && !flags.generator && !flags.async_fn
@@ -1298,6 +1329,13 @@ impl<S: Store> Vm<S> {
                             Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[usize::from(k)].atom),
                         }
                     ),
+                    Op::LoadConstFar { d, k } => set!(
+                        d,
+                        match at.f.consts[k as usize] {
+                            Const::Double(n) => S::V::from_f64(n),
+                            Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[k as usize].atom),
+                        }
+                    ),
                     Op::LoadImm { d, v } => set!(
                         d,
                         match v {
@@ -1469,8 +1507,8 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                                 try_jit_entry = !COUNT && jit_regs.is_some();
                             }
-                            Some(Callable::Native(n)) => {
-                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some((at.id, (pc as u32).wrapping_sub(1))))));
+                            Some(Callable::Native { code: n, realm }) => {
+                                set!(d, ok!(self.invoke_native(n, realm, from, usize::from(argc), construct, Some((at.id, (pc as u32).wrapping_sub(1))))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
@@ -1646,9 +1684,14 @@ impl<S: Store> Vm<S> {
         // A stop stands. Until a run has begun to unwind for it, every run ends here; after that, every run of
         // this VM, begun before the stop or from one of its `finally` blocks, draws on the one allowance.
         match self.stop_left.get() {
-            None | Some(0) => true,
+            None => true,
+            Some(left) if left < STOP_REFUEL => {
+                // Not a refuel's worth left: the allowance is spent.
+                self.stop_left.set(Some(0));
+                true
+            }
             Some(left) => {
-                self.stop_left.set(Some(left - 1));
+                self.stop_left.set(Some(left - STOP_REFUEL));
                 false
             }
         }
@@ -1657,7 +1700,7 @@ impl<S: Store> Vm<S> {
     /// A run has begun to unwind for a stop that stands: the allowance starts, once.
     fn begin_stop(&self) {
         if self.stop_left.get().is_none() && stopped(self.interrupt.as_ref()) {
-            self.stop_left.set(Some(STOP_GRACE));
+            self.stop_left.set(Some(STOP_UNITS));
         }
     }
 
@@ -1936,7 +1979,10 @@ impl<S: Store> Vm<S> {
         if handle != u32::MAX {
             return Ok(self.store.pinned(handle));
         }
-        let s = self.store.new_string(&utf16(text)).map_err(OutOfMemory::halt)?;
+        // The same string a literal of this text is, so that `typeof x === 'number'` compares one string with itself.
+        let atom = self.store.intern(&utf16(text)).map_err(OutOfMemory::halt)?;
+        self.store.pin_atom(atom);
+        let s = self.store.atom(atom);
         self.typeof_strings[idx].set(self.store.pin(s));
         Ok(s)
     }

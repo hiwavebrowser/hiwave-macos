@@ -408,7 +408,7 @@ fn a_stop_ends_a_script_that_calls_itself_again_from_finally() {
 #[test]
 fn a_stop_ends_a_script_whose_finally_starts_many_short_runs() {
     // Each call of the callback is a run that ends long before it would look for a stop; a run begun while a
-    // stop is being unwound is counted all the same, so the loop in `finally` ends after a few dozen of them.
+    // stop is being unwound is counted all the same, so the loop in `finally` ends after about a thousand of them.
     let mut page = page();
     page.runtime
         .evaluate_script(
@@ -420,7 +420,25 @@ fn a_stop_ends_a_script_whose_finally_starts_many_short_runs() {
     assert!(result.is_err() && stopped, "{result:?}");
     let short = page.runtime.evaluate_script("short").unwrap();
     let rustkit_js::JsValue::Number(short) = short else { panic!("a number: {short:?}") };
-    assert!(short <= 100.0, "{short} short runs after the stop");
+    // The allowance is 1,024 units and a run begun costs one.
+    assert!(short <= 1100.0, "{short} short runs after the stop");
     let (result, stopped, _) = page.turn("1 + 1", BUDGET);
     assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
+}
+
+#[test]
+fn an_honest_finally_with_some_hundred_callbacks_ends_its_work_after_a_stop() {
+    // A `finally` block that tidies up with three hundred short callbacks is within the allowance: all of them
+    // run, and then the stop ends the script.
+    let mut page = page();
+    page.runtime
+        .evaluate_script(
+            "var tidied = 0; function spin() { try { for (;;) {} } finally { \
+             for (var i = 0; i < 300; i++) [0].forEach(function () { tidied++; }); } }",
+        )
+        .unwrap();
+    let (result, stopped, _) = page.turn("spin()", BUDGET);
+    assert!(result.is_err() && stopped, "{result:?}");
+    let tidied = page.runtime.evaluate_script("tidied").unwrap();
+    assert!(matches!(tidied, rustkit_js::JsValue::Number(n) if n == 300.0), "{tidied:?} of 300 callbacks ran");
 }
