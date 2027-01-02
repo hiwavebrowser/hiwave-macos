@@ -57,7 +57,7 @@ fn a_session_cookie_is_never_reported_and_a_persistent_one_is() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1, "{seen:?}");
     let CookieChange::Upsert(c) = &seen[0] else { panic!("{seen:?}") };
-    assert_eq!((c.name.as_str(), c.value.as_str(), c.domain.as_str(), c.path.as_str()), ("kept", "2", "example.com", "/"));
+    assert_eq!((&c.name[..], &c.value[..], c.domain.as_str(), c.path.as_str()), (&b"kept"[..], &b"2"[..], "example.com", "/"));
     assert!(c.host_only && c.secure && c.http_only);
     assert!(c.expires > SystemTime::now() + Duration::from_secs(3500));
 }
@@ -223,8 +223,8 @@ fn a_late_restore_keeps_what_this_run_set_and_deleted() {
     for gone in ["login", "out", "now-session"] {
         assert!(changes.contains(&CookieChange::Remove(key(gone, "example.com", "/"))), "{gone}: {changes:?}");
     }
-    let written: Vec<_> = changes.iter().filter_map(|c| match c { CookieChange::Upsert(c) => Some((c.name.as_str(), c.value.as_str())), _ => None }).collect();
-    assert_eq!(written, [("login", "new")], "written after its old row is removed");
+    let written: Vec<_> = changes.iter().filter_map(|c| match c { CookieChange::Upsert(c) => Some((&c.name[..], &c.value[..])), _ => None }).collect();
+    assert_eq!(written, [(&b"login"[..], &b"new"[..])], "written after its old row is removed");
     assert!(matches!(changes.last(), Some(CookieChange::Upsert(_))));
 }
 

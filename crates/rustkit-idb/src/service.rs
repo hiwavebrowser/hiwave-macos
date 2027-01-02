@@ -79,6 +79,8 @@ struct Txn {
 struct Host {
     dir: Option<PathBuf>,
     catalog: Option<Connection>,
+    /// Why saved databases may exist that cannot be reached: a clear cannot remove them.
+    unreachable: Option<String>,
     dbs: HashMap<DbKey, Db>,
     conns: HashMap<u64, Conn>,
     txns: HashMap<u64, Txn>,
@@ -202,7 +204,9 @@ pub fn set_dir(dir: Option<&Path>) -> Result<(), String> {
     h.dir = None;
     h.catalog = None;
     let Some(dir) = dir else { return Ok(()) };
-    let catalog = open_catalog(dir).map_err(|e| e.to_string())?;
+    let catalog = open_catalog(dir).map_err(|e| e.to_string());
+    h.unreachable = catalog.as_ref().err().cloned();
+    let catalog = catalog?;
     h.dir = Some(dir.to_path_buf());
     h.catalog = Some(catalog);
     Ok(())
@@ -213,11 +217,12 @@ pub fn disk_dir() -> Option<PathBuf> {
     host().dir.clone()
 }
 
-/// Clear browsing data: every database, in memory and on disk. `Ok` only once every file is gone.
+/// Clear browsing data: every database, in memory and on disk. `Ok` only once every file is gone; files that could
+/// not be opened or deleted are still there.
 pub fn clear_all() -> Result<(), String> {
     let mut h = host();
     h.close_all();
-    let Some(dir) = h.dir.clone() else { return Ok(()) };
+    let Some(dir) = h.dir.clone() else { return h.unreachable.clone().map_or(Ok(()), Err) };
     let files = h.catalog_files()?;
     let mut failed = None;
     for (_, path) in &files {
@@ -241,6 +246,12 @@ pub fn delete_files(dir: &Path) -> Result<(), String> {
     if host().dir.as_deref() == Some(dir) {
         return Err("the IndexedDB files are open".into());
     }
+    let deleted = delete_closed(dir);
+    host().unreachable = deleted.as_ref().err().cloned();
+    deleted
+}
+
+fn delete_closed(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         return Ok(());
     }
@@ -1349,6 +1360,25 @@ mod tests {
     }
 
     /// One test drives the shared host (it is process-wide): memory mode, then disk with the cap.
+    #[test]
+    fn a_clear_says_when_the_saved_files_are_out_of_reach() {
+        let _serial = serial();
+        set_dir(None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = dir.path().join(CATALOG);
+        std::fs::write(&catalog, b"this is not a database".repeat(200)).unwrap();
+        assert!(set_dir(Some(dir.path())).is_err());
+        set_dir(None).unwrap();
+        assert!(clear_all().is_err(), "the files are still there");
+        assert!(delete_files(dir.path()).is_err() && clear_all().is_err());
+        std::fs::remove_file(&catalog).unwrap();
+        set_dir(Some(dir.path())).unwrap();
+        clear_all().unwrap();
+        set_dir(None).unwrap();
+        delete_files(dir.path()).unwrap();
+        clear_all().unwrap();
+    }
+
     #[test]
     fn open_upgrade_put_get_and_the_file_cap() {
         let _serial = serial();

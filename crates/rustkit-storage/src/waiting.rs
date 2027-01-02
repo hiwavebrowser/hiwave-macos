@@ -15,7 +15,8 @@ pub(crate) enum Op {
     Remove(Partition, Arc<str>),
     Clear(Partition),
     ClearAll(mpsc::Sender<Result<(), StorageError>>),
-    Flush(mpsc::Sender<()>),
+    /// Answered with whether every write so far went well.
+    Flush(mpsc::Sender<bool>),
     Close(mpsc::Sender<()>),
 }
 

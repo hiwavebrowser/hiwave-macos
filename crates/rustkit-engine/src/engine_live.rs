@@ -21,6 +21,10 @@ async fn fetch_frame_module(
 ) -> Result<rustkit_js::FetchedModule, String> {
     let other_origin = || "not same-origin with the frame".to_string();
     let url = Url::parse(&wanted.url).ok().filter(|url| url.origin() == frame.origin()).ok_or_else(other_origin)?;
+    if let Some(blob) = &wanted.blob {
+        let module = rustkit_net::policy::blob_module(&url, &blob.bytes, &blob.mime, wanted.integrity.as_deref()).map_err(|e| format!("{e:?}"))?;
+        return Ok(rustkit_js::FetchedModule { final_url: module.final_url.to_string(), source: module.source });
+    }
     let response = fetch_in_turn(loader, referrer.get_for(url, RequestDestination::Script)).await.map_err(|e| e.to_string())?;
     if !of_the_frame(frame, &response) {
         return Err(other_origin());

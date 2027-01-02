@@ -5,6 +5,7 @@
 use crate::import_map::ImportMap;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use url::Url;
 
 /// What starts the specifier of the `import()` that stands for a module script element's `src`: a URL, which no
@@ -17,11 +18,20 @@ pub struct WantedModule {
     pub url: String,
     /// The integrity metadata its body must match, if any.
     pub integrity: Option<String>,
+    /// For a `blob:` URL: what was behind it for the realm when the module was asked for. It may be revoked right after.
+    pub blob: Option<BlobBody>,
+}
+
+/// The bytes of a Blob and its type.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlobBody {
+    pub bytes: Arc<[u8]>,
+    pub mime: Arc<str>,
 }
 
 impl From<&str> for WantedModule {
     fn from(url: &str) -> Self {
-        Self { url: url.to_string(), integrity: None }
+        Self { url: url.to_string(), integrity: None, blob: None }
     }
 }
 
