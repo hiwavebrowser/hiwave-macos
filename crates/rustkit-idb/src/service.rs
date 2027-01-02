@@ -83,6 +83,8 @@ struct Host {
     unreachable: Option<String>,
     /// A clear of everything could not reach the saved databases: it is done before they are used.
     clear_first: bool,
+    /// The directory [`set_dir`] was given while databases lived in memory: they stay there, and a clear takes it.
+    kept_out: Option<PathBuf>,
     dbs: HashMap<DbKey, Db>,
     conns: HashMap<u64, Conn>,
     txns: HashMap<u64, Txn>,
@@ -196,10 +198,17 @@ impl Drop for Realm {
 }
 
 /// Keep databases in `dir` from now on (`None`: in memory). Every open database is closed and
-/// its transactions abort, as Chrome does when storage goes away.
+/// its transactions abort, as Chrome does when storage goes away. Databases that pages have in memory are not taken
+/// from them: while there is one, all stay in memory for this run, unless a clear of everything waits for `dir`.
 pub fn set_dir(dir: Option<&Path>) -> Result<(), String> {
     let mut h = host();
+    h.kept_out = None;
     if h.dir.as_deref() == dir {
+        return Ok(());
+    }
+    if let Some(dir) = dir.filter(|_| h.dir.is_none() && !h.dbs.is_empty() && !h.clear_first) {
+        (h.kept_out, h.unreachable) = (Some(dir.to_path_buf()), None);
+        tracing::info!("IndexedDB stays in memory for this run: pages use databases there");
         return Ok(());
     }
     h.close_all();
@@ -239,6 +248,11 @@ pub fn clear_all() -> Result<(), String> {
     h.close_all();
     if h.dir.is_some() {
         return h.clear_files();
+    }
+    if let Some(dir) = h.kept_out.take() {
+        h.clear_first = true;
+        drop(h);
+        return set_dir(Some(&dir));
     }
     h.clear_first |= h.unreachable.is_some();
     h.unreachable.clone().map_or(Ok(()), Err)
@@ -1585,6 +1599,36 @@ mod tests {
         set_dir(None).unwrap();
         delete_files(dir.path()).unwrap();
         clear_all().unwrap();
+    }
+
+    /// A takeover leaves pages the databases they have in memory.
+    #[test]
+    fn databases_in_memory_stay_with_their_pages_until_a_clear() {
+        let _serial = serial();
+        let (dir, p) = (tempfile::tempdir().unwrap(), "https://qg.test https://qg.test");
+        let names = |realm: &Realm| call_in(realm, p, "databases", json!({}))["list"].as_array().unwrap().len();
+        set_dir(Some(dir.path())).unwrap();
+        new_db(&Realm::new(), p, "saved");
+        set_dir(None).unwrap();
+
+        let realm = Realm::new();
+        let (conn, _) = new_db(&realm, p, "a");
+        set_dir(Some(dir.path())).unwrap();
+        assert_eq!(disk_dir(), None);
+        let t = writer(&realm, p, conn);
+        assert_eq!(call_in(&realm, p, "commit", json!({ "txn": t })), json!({}), "the page goes on with what it has");
+        // A clear reaches both, and from then on the files are used.
+        clear_all().unwrap();
+        assert_eq!((names(&Realm::new()), disk_dir().as_deref()), (0, Some(dir.path())));
+
+        // One that waits for the files takes the databases in memory with it.
+        set_dir(None).unwrap();
+        out_of_reach("another window has them");
+        assert!(clear_all().is_err());
+        new_db(&Realm::new(), p, "b");
+        set_dir(Some(dir.path())).unwrap();
+        assert_eq!((names(&Realm::new()), disk_dir().as_deref()), (0, Some(dir.path())));
+        set_dir(None).unwrap();
     }
 
     /// A clear that could not reach the saved databases is done before they are used again.
