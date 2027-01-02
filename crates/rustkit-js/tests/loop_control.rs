@@ -23,6 +23,16 @@ fn host_loop_limit_stops_the_frame_and_recovers() {
 }
 
 #[test]
+fn a_loop_limit_with_no_stop_standing_bounds_the_finally_blocks_too() {
+    // The limit ends the loop; the `finally` block's own loop is given a bounded amount of work and then ends,
+    // with no stop from any watchdog.
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_loop_iteration_limit(32);
+    assert!(rt.evaluate_script("var n = 0; try { for (;;) {} } finally { for (;;) { n++; } }").is_err());
+    assert!(matches!(rt.evaluate_script("6*7").unwrap(), JsValue::Number(n) if n == 42.0));
+}
+
+#[test]
 fn detached_watchdog_no_longer_interrupts_loops() {
     let mut rt = JsRuntime::new().unwrap();
     let control = Watchdog::shared().view_control();

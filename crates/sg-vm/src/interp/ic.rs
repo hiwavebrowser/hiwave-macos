@@ -567,6 +567,10 @@ impl<S: Store> Vm<S> {
         end: usize,
         bridge: Bridge,
     ) -> Result<S::V, Halt> {
+        // A run of compiled code begun while a stop is being unwound draws on the stop's allowance as any run does.
+        if !self.draw_on_stop() {
+            return Err(Halt::Interrupted);
+        }
         self.jit_windows.set(self.jit_windows.get() + 1);
         let registers = self.store.registers();
         if let Some(t) = this {

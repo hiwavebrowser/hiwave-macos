@@ -404,3 +404,23 @@ fn a_stop_ends_a_script_that_calls_itself_again_from_finally() {
         assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
     }
 }
+
+#[test]
+fn a_stop_ends_a_script_whose_finally_starts_many_short_runs() {
+    // Each call of the callback is a run that ends long before it would look for a stop; a run begun while a
+    // stop is being unwound is counted all the same, so the loop in `finally` ends after a few dozen of them.
+    let mut page = page();
+    page.runtime
+        .evaluate_script(
+            "var short = 0; function spin() { try { for (;;) {} } finally { for (;;) { \
+             try { [0].forEach(function () { short++; }); } finally { continue; } } } }",
+        )
+        .unwrap();
+    let (result, stopped, _) = page.turn("spin()", BUDGET);
+    assert!(result.is_err() && stopped, "{result:?}");
+    let short = page.runtime.evaluate_script("short").unwrap();
+    let rustkit_js::JsValue::Number(short) = short else { panic!("a number: {short:?}") };
+    assert!(short <= 100.0, "{short} short runs after the stop");
+    let (result, stopped, _) = page.turn("1 + 1", BUDGET);
+    assert_eq!((result.as_deref(), stopped), (Ok("Number(2.0)"), false));
+}
