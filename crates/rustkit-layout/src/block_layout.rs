@@ -190,6 +190,7 @@ impl LayoutBox {
                 // its own two margins never collapse through it (Chromium 148:
                 // `float_margin_tests`, "video block h0"). `layout_image_in` placed it
                 // one own top margin below the cursor; the collapsed margin replaces it.
+                self.take_auto_margins_of_block_level_atomic(containing_block);
                 self.collapse_block_level_atomic_margins(margin_context);
             }
             BoxType::FormControl(ref control) => {
@@ -197,6 +198,7 @@ impl LayoutBox {
                 // A block-level form control's margins collapse as a block-level
                 // replaced box's do (Chrome 148, row FORM-CONTROL-FLOAT-AVOID: an
                 // `input` with margin-top 12 after margin-bottom 30 sits 30 below).
+                self.take_auto_margins_of_block_level_atomic(containing_block);
                 self.collapse_block_level_atomic_margins(margin_context);
             }
             BoxType::LineBreak => {

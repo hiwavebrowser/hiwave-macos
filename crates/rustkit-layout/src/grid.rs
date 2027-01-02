@@ -6456,12 +6456,19 @@ fn place_replaced_item_in_area(
         },
         other => other,
     };
+    // An `auto` margin takes the free space before the alignment does (css-grid-1 §6.4).
+    let to_margins = |before: &Length, after: &Length, free: f32| match (before, after) {
+        (Length::Auto, Length::Auto) => Some(free.max(0.0) / 2.0),
+        (Length::Auto, _) => Some(free.max(0.0)),
+        (_, Length::Auto) => Some(0.0),
+        _ => None,
+    };
     let free_x = rect.width - outer_width;
-    let dx = match justify {
+    let dx = to_margins(&child.style.margin_left, &child.style.margin_right, free_x).unwrap_or(match justify {
         JustifySelf::Center => free_x / 2.0,
         JustifySelf::End => free_x,
         _ => 0.0,
-    };
+    });
     let align = match child.style.align_self {
         AlignSelf::Auto => match container_style.align_items {
             AlignItems::Center => AlignSelf::Center,
@@ -6471,10 +6478,14 @@ fn place_replaced_item_in_area(
         other => other,
     };
     let free_y = rect.height - outer_height;
-    let dy = match align {
-        AlignSelf::Center if rect.height > 0.0 => free_y / 2.0,
-        AlignSelf::FlexEnd if rect.height > 0.0 => free_y,
-        _ => 0.0,
+    let dy = match to_margins(&child.style.margin_top, &child.style.margin_bottom, free_y) {
+        _ if rect.height <= 0.0 => 0.0,
+        Some(dy) => dy,
+        None => match align {
+            AlignSelf::Center => free_y / 2.0,
+            AlignSelf::FlexEnd => free_y,
+            _ => 0.0,
+        },
     };
     // The whole item: a media element's controls move with it.
     crate::flex::translate_subtree(child, dx, dy);
