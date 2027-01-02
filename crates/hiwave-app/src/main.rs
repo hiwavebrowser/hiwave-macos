@@ -2999,6 +2999,9 @@ mod startup_restore_tests;
 mod tab_views_tests;
 
 #[cfg(all(test, target_os = "macos"))]
+mod page_ids_tests;
+
+#[cfg(all(test, target_os = "macos"))]
 mod report_page_tests;
 
 #[cfg(all(test, target_os = "macos"))]
