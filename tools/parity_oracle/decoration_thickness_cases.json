@@ -72,6 +72,42 @@
    "html": "<!doctype html><style>.x{font-size:16px;}</style><p class=x>a",
    "js": "[CSS.supports('text-decoration-thickness','3px'),CSS.supports('text-decoration-thickness: 10%'),'textDecorationThickness' in document.body.style].join()",
    "chrome": "true,true,true"
+  },
+  {
+   "name": "rems",
+   "html": "<!doctype html><style>html{font-size:20px}.x{font-size:16px;text-decoration-thickness:.25rem}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "5px"
+  },
+  {
+   "name": "max() of px and rem",
+   "html": "<!doctype html><style>html{font-size:20px}.x{font-size:16px;text-decoration-thickness:max(1px,.1875rem)}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "3.75px"
+  },
+  {
+   "name": "calc()",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:calc(1px + .25em)}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "5px"
+  },
+  {
+   "name": "a viewport unit",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:.5vw}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "4px"
+  },
+  {
+   "name": "zero",
+   "html": "<!doctype html><style>.x{font-size:16px;text-decoration-thickness:0}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x')).textDecorationThickness",
+   "chrome": "0px"
+  },
+  {
+   "name": "of a pseudo-element in rems",
+   "html": "<!doctype html><style>html{font-size:20px}.x::before{content:'a';text-decoration:underline .25rem}</style><p class=x>a",
+   "js": "getComputedStyle(document.querySelector('.x'),'::before').textDecorationThickness",
+   "chrome": "5px"
   }
  ]
 }

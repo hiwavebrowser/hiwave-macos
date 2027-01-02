@@ -2076,7 +2076,7 @@ impl layout_ctx::LayoutCtx {
                 pseudo_style.line_height = parent.line_height;
             }
         }
-        style_cascade::absolutize_text_lengths(&mut pseudo_style);
+        style_cascade::absolutize_text_lengths(&mut pseudo_style, self.building_viewport());
 
         // As for an element: no style (or `none`) on a side, no width.
         zero_width_of_styleless_sides(&mut pseudo_style);

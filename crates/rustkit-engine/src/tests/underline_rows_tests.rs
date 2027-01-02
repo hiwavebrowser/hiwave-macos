@@ -39,17 +39,20 @@ fn an_underline_is_drawn_in_the_rows_of_chrome() {
 #[test]
 #[cfg(target_os = "macos")]
 fn a_page_says_how_thick_a_line_is() {
+    let file: serde_json::Value = serde_json::from_str(include_str!("../../../../tools/parity_oracle/underline_rows.json")).unwrap();
     let engine = Engine::new(EngineConfig::default()).expect("engine");
-    for (style, want) in [
-        ("underline 3px", 3.0),
-        ("underline;text-decoration-thickness:5px", 5.0),
-        ("underline;text-decoration-thickness:25%", 4.0),
-        ("underline;text-decoration-thickness:0.25em", 4.0),
-        ("underline;text-decoration-thickness:from-font", 1.0),
-        ("underline;text-decoration-thickness:0.2px", 1.0),
-        ("underline;text-decoration-thickness:5px;text-decoration:underline", 1.0),
+    let rows = |style: &str| lines(&engine, &format!("<html style='font-size:20px'><body style='margin:0'><div style='font:16px/80px Arial;text-decoration:{style}'>xxxx</div></body>"));
+    for (style, chrome) in file["thickness"].as_object().unwrap() {
+        let want = (chrome[0].as_f64().unwrap() as f32, chrome[1].as_f64().unwrap() as f32);
+        assert_eq!(rows(style), [want], "{style}");
+    }
+    for (style, same_as) in [
+        ("underline;text-decoration-thickness:3px", "underline 3px"),
+        ("underline;text-decoration-thickness:.25rem", "underline .25rem"),
+        ("underline;text-decoration-thickness:0.2px", "underline 0"),
+        ("underline;text-decoration-thickness:from-font", "underline"),
+        ("underline;text-decoration-thickness:5px;text-decoration:underline", "underline"),
     ] {
-        let html = format!("<body style='margin:0'><div style='font:16px/20px Arial;text-decoration:{style}'>xxxx</div></body>");
-        assert_eq!(lines(&engine, &html).iter().map(|l| l.1).collect::<Vec<_>>(), [want], "{style}");
+        assert_eq!(rows(style), rows(same_as), "{style}");
     }
 }

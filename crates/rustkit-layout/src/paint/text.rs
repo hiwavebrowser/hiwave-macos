@@ -377,14 +377,16 @@ impl DisplayList {
                     // `auto` is a tenth of the font size, whatever the font
                     // says, and a line is drawn in whole rows, one at least
                     // (Chrome 148, tools/parity_oracle/underline_rows.json).
-                    // A font's own 0.8 px between two rows was no line.
+                    // A font's own 0.8 px between two rows was no line. A
+                    // thickness that the page gives is rounded.
                     let auto = (font_size / 10.0).max(1.0);
-                    let thickness = match style.text_decoration_thickness {
-                        Length::Px(px) => px,
-                        Length::Em(em) => em * font_size,
-                        Length::Percent(percent) => percent / 100.0 * font_size,
-                        _ => auto,
+                    let thickness = match &style.text_decoration_thickness {
+                        Length::Auto | Length::FitContent => auto,
+                        length => device::round(length.to_px(font_size, self.root_font_size, font_size)),
                     };
+                    // Underline: half the thickness below the baseline that
+                    // the glyphs are on, in whole pixels, one at least.
+                    let gap = (thickness / 2.0).ceil().max(1.0);
                     let thickness = device::floor(thickness).max(1.0);
 
                     // Use actual metrics for positioning
@@ -394,10 +396,7 @@ impl DisplayList {
                         font_size * 0.8
                     };
 
-                    // Underline: half an `auto` thickness below the baseline
-                    // that the glyphs are on, in whole pixels, one at least.
                     if decoration_line.underline {
-                        let gap = (auto / 2.0).ceil().max(1.0);
                         let underline_y = device::round(y + seat_ascent) + gap;
 
                         self.commands.push(DisplayCommand::TextDecoration {
