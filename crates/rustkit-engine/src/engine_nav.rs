@@ -28,6 +28,7 @@ impl Engine {
         bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
         self.configure_script_access(id, bindings);
         bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
+        bindings.set_font_matcher(Some(Box::new(font_face_set::match_faces)));
         bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
         bindings.set_media_playback(self.media_backend.is_some());
         bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));

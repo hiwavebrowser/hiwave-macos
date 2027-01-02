@@ -1517,6 +1517,7 @@ mod engine_resources;
 use engine_resources::*;
 mod engine_fonts;
 use engine_fonts::*;
+mod font_face_set;
 mod late_fonts;
 mod engine_render;
 use engine_render::*;
@@ -2528,6 +2529,8 @@ struct DocState {
     /// The faces whose fetch failed for this document, which does not ask for them again.
     fonts_failed: std::cell::RefCell<std::collections::HashSet<rustkit_layout::FontCacheKey>>,
     late_fonts: late_fonts::LateFonts,
+    /// `document.fonts`: the rules script was last told of (`font_face_set.rs`).
+    font_face_set: font_face_set::FontFaceSet,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -3118,6 +3121,7 @@ impl ViewState {
         self.fonts_in_flight.clear();
         self.fonts_failed.get_mut().clear();
         self.late_fonts = Default::default();
+        self.font_face_set = Default::default();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -4688,6 +4692,7 @@ impl Engine {
                 fonts_in_flight: std::collections::HashSet::new(),
                 fonts_failed: Default::default(),
                 late_fonts: Default::default(),
+                font_face_set: Default::default(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),

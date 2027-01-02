@@ -55,10 +55,12 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+mod web_fonts;
 mod web_socket;
 pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
+pub use web_fonts::{FontFaceInfo, FontFaceStatus, FontMatcher};
 pub use web_socket::{SocketCommand, SocketItem};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
 #[cfg(test)]
@@ -91,6 +93,8 @@ mod dnd_tests;
 mod web_beacon_tests;
 #[cfg(test)]
 mod web_blob_tests;
+#[cfg(test)]
+mod web_fonts_tests;
 #[cfg(test)]
 mod web_socket_tests;
 #[cfg(test)]
@@ -694,7 +698,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "canvasCall", "canvasSlot", "closeRefused", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fonts", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaElement", "mediaEvent", "mediaSerialize", "mediaSourceWritten", "mediaTime", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseDuration", "mseErrored", "mseOpen", "mseRanges", "mseSeekable", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
@@ -2546,6 +2550,8 @@ pub struct DomBindings {
     press_activated: std::cell::Cell<bool>,
     /// What the page asked of its WebSockets (see `web_socket`).
     sockets: web_socket::SharedSocketQueue,
+    /// `document.fonts`: the faces the engine published and the loads script asked for (web_fonts.rs).
+    font_set: web_fonts::SharedFontSet,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -3071,6 +3077,9 @@ impl DomBindings {
         // realm (JETSTREAM-IFRAME-SYNC); web_document.js takes it off the
         // window.
         runtime.register_script_runner("__rustkit_run_written")?;
+        // document.fonts and FontFace (web_fonts.js), before web_document.js, which leaves alone what is defined.
+        let font_set = web_fonts::SharedFontSet::default();
+        web_fonts::install(&mut *runtime, &font_set)?;
         runtime.install_with_host(include_str!("web_document.js"))?;
         runtime.install_script(include_str!("web_dommatrix.js"))?;
         // document.styleSheets, CSSStyleSheet, CSS.supports/escape (web_cssom.js);
@@ -3186,6 +3195,7 @@ impl DomBindings {
             downloads,
             press_activated: std::cell::Cell::new(false),
             sockets: Default::default(),
+            font_set,
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
