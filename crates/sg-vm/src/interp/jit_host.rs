@@ -337,6 +337,7 @@ impl<S: Store> JitHost for Host<'_, S> {
             let r = window(self.store.registers(), frame.base as usize);
             let (obj, key, val) = (r[usize::from(o)].get(), r[usize::from(k)].get(), r[usize::from(a)].get());
             if let Some(i) = key.as_int32().filter(|&i| i >= 0) {
+                // No `sync_all_ics` first: the append reads only what the store itself keeps up to date.
                 if self.store.ic_append_elem(obj, i as u32, val) {
                     if let Some(plan) = self.store.ic_plan_elem(obj) {
                         if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {

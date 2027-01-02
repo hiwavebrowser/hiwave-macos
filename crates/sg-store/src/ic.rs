@@ -942,7 +942,7 @@ impl HeapStore {
     fn ensure_clean_array_fast(&self, obj: Value, shape_word: u64) -> bool {
         let Some(proto) = self.heap.read_slot(obj, PROTO_SLOT) else { return false };
         let epoch_key = self.meta.shape_epoch.get().wrapping_add(1);
-        if epoch_key != 0 && self.meta.clean_array_proto_epoch.get() == epoch_key && proto.kind() == sg_value::Kind::Object {
+        if epoch_key != 0 && !self.identity_wrapped.get() && self.meta.clean_array_proto_epoch.get() == epoch_key && proto.kind() == sg_value::Kind::Object {
             if let Some(pw) = self.heap.shape_of(proto) {
                 let ident = (pw >> 40) as u32;
                 if ident != 0 && ident == self.meta.clean_array_proto_ident.get() {
@@ -994,7 +994,7 @@ impl HeapStore {
                         self.identity_wrapped.set(true);
                     }
                 }
-                if ident != 0 {
+                if ident != 0 && !self.identity_wrapped.get() {
                     self.meta.clean_array_proto_epoch.set(epoch_key);
                     self.meta.clean_array_proto_ident.set(ident);
                     self.meta.clean_array_shape.set(shape_word as u32);
@@ -1007,9 +1007,10 @@ impl HeapStore {
     /// Fast in-capacity append for `arr[arr.length] = val` on a clean dense `Class::Array`.
     #[inline]
     pub(crate) fn ic_append_elem_impl(&self, obj: Value, index: u32, val: Value) -> bool {
-        if index >= (i32::MAX as u32) - 1 {
+        if index >= (i32::MAX as u32) - 1 || obj.kind() != sg_value::Kind::Object {
             return false;
         }
+        // A primitive's header word is no shape and may read as any class, so the kind is asked first.
         let Some(shape_word) = self.heap.shape_of(obj) else { return false };
         if class_of_word(shape_word) != Some(Class::Array) {
             return false;
@@ -1040,6 +1041,9 @@ impl HeapStore {
     ) -> Result<Option<u32>, OutOfMemory> {
         let obj = object.get();
         let val = value.get();
+        if obj.kind() != sg_value::Kind::Object {
+            return Ok(None);
+        }
         let Some(shape_word) = self.heap.shape_of(obj) else { return Ok(None) };
         if class_of_word(shape_word) != Some(Class::Array) {
             return Ok(None);
@@ -1081,6 +1085,9 @@ impl HeapStore {
     #[inline]
     pub(crate) fn pop_element_impl(&self, object: &Cell<Value>) -> Option<Value> {
         let obj = object.get();
+        if obj.kind() != sg_value::Kind::Object {
+            return None;
+        }
         let shape_word = self.heap.shape_of(obj)?;
         if class_of_word(shape_word) != Some(Class::Array) || !self.length_writable(obj) {
             return None;
@@ -1129,7 +1136,7 @@ impl HeapStore {
         if self.ic_set_elem_impl(obj, index, val) {
             return Ok(true);
         }
-        if index >= (i32::MAX as u32) - 1 {
+        if index >= (i32::MAX as u32) - 1 || obj.kind() != sg_value::Kind::Object {
             return Ok(false);
         }
         let Some(shape_word) = self.heap.shape_of(obj) else { return Ok(false) };
@@ -1165,5 +1172,32 @@ impl HeapStore {
             self.bump_shape_epoch_if_proto(live);
         }
         Ok(added)
+    }
+}
+
+#[cfg(test)]
+mod clean_prototype_tests {
+    use crate::HeapStore;
+    use sg_vm::Vm;
+
+    /// The epoch remembered after a second run of appends: `Array.prototype` has an identity from the first run.
+    fn remembered_again(wrapped: bool) -> u64 {
+        let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+        sg_builtins::install(&vm).expect("builtins");
+        let source = "var a = []; for (var i = 0; i < 8; i++) a[i] = i;";
+        let script = vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compile")).expect("load");
+        vm.run(script).expect("run");
+        assert_ne!(vm.scope().store().meta.clean_array_proto_epoch.get(), 0);
+        vm.scope().store().meta.clean_array_proto_epoch.set(0);
+        vm.scope().store().identity_wrapped.set(wrapped);
+        vm.run(script).expect("run");
+        let epoch = vm.scope().store().meta.clean_array_proto_epoch.get();
+        epoch
+    }
+
+    #[test]
+    fn no_prototype_is_remembered_once_identities_have_wrapped() {
+        assert_ne!(remembered_again(false), 0);
+        assert_eq!(remembered_again(true), 0);
     }
 }
