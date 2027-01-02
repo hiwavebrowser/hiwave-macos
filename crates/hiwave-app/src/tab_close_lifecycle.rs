@@ -129,10 +129,7 @@ pub(crate) fn auto_shelf_expired_tabs(
                 .map(|ws| ws.name.clone())
                 .unwrap_or_else(|| "Default".to_string());
             let shelf_item = crate::state::ShelfItem {
-                id: format!(
-                    "shelf-{}",
-                    crate::state::AppState::current_timestamp_secs()
-                ),
+                id: crate::state::new_item_id("shelf"),
                 url: tab.url.to_string(),
                 title: tab.title.clone(),
                 workspace: workspace_name.clone(),
