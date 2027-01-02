@@ -1,0 +1,113 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "a column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:center\"><span>A</span>text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a column, one text",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:center\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a column, no wrapping",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:center;white-space:nowrap\"><span>A</span> text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a column, to the right",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:right\"><span>A</span>text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.right)}).join()})()",
+   "chrome": "300"
+  },
+  {
+   "name": "a column, to the end",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:end\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.right)}).join()})()",
+   "chrome": "300"
+  },
+  {
+   "name": "a column, at the start",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;\"><span>A</span>text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "a column with padding",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;text-align:center;padding-left:100px\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "200"
+  },
+  {
+   "name": "a centred column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;align-items:center;text-align:right\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "two lines in a column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:100px}</style><div style=\"display:flex;flex-direction:column;text-align:center\">aaaaaaa bbbbbbb</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "50,50"
+  },
+  {
+   "name": "a grid",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;text-align:center\"><span>A</span>text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a grid, one text",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;text-align:center\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "the second column of a grid",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;grid-template-columns:100px 200px;text-align:center\"><i></i>text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "200"
+  },
+  {
+   "name": "a grid, to the right",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;text-align:right\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.right)}).join()})()",
+   "chrome": "300"
+  },
+  {
+   "name": "a grid whose items are centred",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:grid;place-items:center;text-align:right\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a row",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;text-align:center\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left)}).join()})()",
+   "chrome": "0"
+  },
+  {
+   "name": "a row, centred",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;justify-content:center;text-align:right\">text</div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a nested column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex\"><div style=\"display:flex;flex-direction:column;flex:1;text-align:center\">text</div></div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  },
+  {
+   "name": "a column in a column laid out twice",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial;width:300px}</style><div style=\"display:flex;flex-direction:column;height:200px\"><div style=\"display:flex;flex-direction:column;flex:1;text-align:center\"><b>A</b>text</div></div>",
+   "js": "(function(){var w=document.createTreeWalker(document.body,4),n,l;while(n=w.nextNode())l=n;var g=document.createRange();g.selectNodeContents(l);return [].map.call(g.getClientRects(),function(r){return Math.round(r.left+r.width/2)}).join()})()",
+   "chrome": "150"
+  }
+ ]
+}

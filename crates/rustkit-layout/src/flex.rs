@@ -478,7 +478,8 @@ pub(crate) fn layout_flex_container_at_resolved_percent_height(
 pub(crate) fn layout_flex_container_with_percent_min_height(container: &mut LayoutBox, min_inner: f32) {
     let container_box = container.dimensions.clone();
     container.flex_layout_memoised(&container_box, None, None, None, Some(min_inner), |c| {
-        layout_flex_container_at_run(c, &container_box, None, None, None, Some(min_inner))
+        layout_flex_container_at_run(c, &container_box, None, None, None, Some(min_inner));
+        c.align_text_items();
     });
 }
 
@@ -501,7 +502,8 @@ fn layout_flex_container_at(
     resolved_percent_inner_height: Option<f32>,
 ) {
     container.flex_layout_memoised(container_box, positioning_cb, used_inner_height, resolved_percent_inner_height, None, |c| {
-        layout_flex_container_at_run(c, container_box, positioning_cb, used_inner_height, resolved_percent_inner_height, None)
+        layout_flex_container_at_run(c, container_box, positioning_cb, used_inner_height, resolved_percent_inner_height, None);
+        c.align_text_items();
     });
 }
 
