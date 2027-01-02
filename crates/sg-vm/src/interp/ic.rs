@@ -310,7 +310,7 @@ impl<S: Store> Vm<S> {
         if let Some(i) = key_val.as_int32().filter(|&i| i >= 0) {
             let obj = r[usize::from(o)].get();
             let val = r[usize::from(a)].get();
-            if self.store.ic_set_elem(obj, i as u32, val) || self.store.ic_append_elem(obj, i as u32, val) {
+            if self.store.ic_set_elem(obj, i as u32, val) {
                 return Ok(());
             }
             self.set_elem_noted(op, r, at, o, k, a, strict)?;
@@ -477,6 +477,12 @@ impl<S: Store> Vm<S> {
     fn set_elem_noted(&self, op: &sg_bytecode::Op, r: &[Cell<S::V>; NEAR], at: &Loaded, o: u8, k: u8, a: u8, strict: bool) -> Result<(), Halt> {
         let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
         if !self.save_primitive(object.get(), key.get(), value.get()) {
+            // Asked only here, so that a write in place or into a typed array does not pay for it.
+            if let Some(i) = key.get().as_int32().filter(|&i| i >= 0) {
+                if self.store.ic_append_elem(object.get(), i as u32, value.get()) {
+                    return Ok(());
+                }
+            }
             let _frame = self.accessor_frame(at, op);
             self.write_element(object, key, value, strict)?;
         }
