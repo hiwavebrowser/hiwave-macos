@@ -1,0 +1,167 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "attributes-px",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:200px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "style-px",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:50px;height:400px;max-height:200px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "width-only",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:50px;max-height:200px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "no-size",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"max-height:200px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,25,200"
+  },
+  {
+   "name": "attributes-percent",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "no-size-percent",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,25,200"
+  },
+  {
+   "name": "both-maxima",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-width:100%;max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "both-maxima-auto",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-width:100%;max-height:100%;width:auto;height:auto\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,25,200"
+  },
+  {
+   "name": "height-auto",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100%;height:auto\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "width-auto",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100%;width:auto\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,25,200"
+  },
+  {
+   "name": "block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"display:block;max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "width-percent",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:100%;max-height:100px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,300,100"
+  },
+  {
+   "name": "width-percent-narrowed",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:100%;max-width:60px;max-height:100px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,60,100"
+  },
+  {
+   "name": "border-box",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"box-sizing:border-box;padding:5px;width:50px;max-height:100px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "min-height-over",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100px;min-height:150px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,150"
+  },
+  {
+   "name": "wide-min-width",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:20px;min-width:40px;max-height:100px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,40,100"
+  },
+  {
+   "name": "aspect-ratio",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" style=\"width:50px;aspect-ratio:1/4;max-height:100px\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "float",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"float:left;max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "absolute",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"position:absolute;max-height:100%\"></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "flex-row",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div style=\"display:flex;height:200px\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100%\"></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,200"
+  },
+  {
+   "name": "flex-row-start",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div style=\"display:flex;align-items:flex-start;height:200px\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100px\"></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "flex-column",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div style=\"display:flex;flex-direction:column;align-items:flex-start;height:200px\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100px\"></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "grid",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div style=\"display:grid;justify-items:start;align-items:start;height:200px\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"max-height:100px\"></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "shrink-to-fit",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><div id=f style=\"float:left\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='50' height='400'/%3E\" width=50 height=400 style=\"display:block;max-height:100px\"></div></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,105 0,0,50,100"
+  },
+  {
+   "name": "inline-svg",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><svg viewBox=\"0 0 50 400\" style=\"display:block;max-height:100px\"></svg></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,13,100"
+  },
+  {
+   "name": "inline-svg-width",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><svg viewBox=\"0 0 50 400\" style=\"display:block;width:50px;max-height:100px\"></svg></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  },
+  {
+   "name": "inline-svg-attribute",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}#w{position:relative;width:300px;height:200px}</style><div id=w><svg viewBox=\"0 0 50 400\" width=50 style=\"display:block;max-height:100px\"></svg></div>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('img,svg,#f'),function(e){var r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(Math.round).join()}).join(' ')",
+   "chrome": "0,0,50,100"
+  }
+ ]
+}
