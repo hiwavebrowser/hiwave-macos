@@ -91,10 +91,10 @@ fn parse_srcset(srcset: &str) -> Vec<Candidate> {
         let kind = match (parts.next(), parts.next()) {
             (None, _) => Descriptor::X(1.0),
             (Some(d), None) => {
-                let (num, unit) = d.split_at(d.len().saturating_sub(1));
-                match (num.parse::<f32>(), unit) {
-                    (Ok(n), "x") if n > 0.0 => Descriptor::X(n),
-                    (Ok(n), "w") if n > 0.0 => Descriptor::W(n),
+                let number = |unit| d.strip_suffix(unit).and_then(|n| n.parse::<f32>().ok()).filter(|n| *n > 0.0);
+                match (number('x'), number('w')) {
+                    (Some(n), _) => Descriptor::X(n),
+                    (_, Some(n)) => Descriptor::W(n),
                     _ => continue,
                 }
             }
@@ -274,6 +274,15 @@ pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A descriptor that ends in another character than `x` or `w` leaves its candidate out, and only that one.
+    #[test]
+    fn a_srcset_descriptor_may_end_in_any_character() {
+        for srcset in ["a.png 2\u{e9}, b.png 3x", "a.png \u{ff12}\u{ff58}, b.png 3x", "a.png \u{5b57}, b.png 3x"] {
+            let urls: Vec<String> = parse_srcset(srcset).into_iter().map(|c| c.url).collect();
+            assert_eq!(urls, ["b.png"], "{srcset}");
+        }
+    }
 
     const ENVS: [(&str, Env); 4] = [
         ("dpr1_vw500", Env { viewport_w: 500.0, viewport_h: 900.0, dpr: 1.0 }),
