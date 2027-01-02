@@ -59,7 +59,8 @@
    "name": "middle",
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;vertical-align:middle}</style><div class=a>ab</div><p>next</p>",
    "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
-   "chrome": "0:20.8 21:20"
+   "chrome": "0:20.8 21:20",
+   "gap": "vertical-align: middle takes half the font size for the x-height, so the line is 0.8 px less tall"
   },
   {
    "name": "top",
