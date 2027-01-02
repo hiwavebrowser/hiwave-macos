@@ -246,6 +246,16 @@ fn abbreviate_path(path: &str, max_len: usize) -> String {
 mod tests {
     use super::*;
 
+    /// Folder names are shortened by characters, in any script.
+    #[test]
+    fn folder_names_in_any_script_are_shortened_between_characters() {
+        let long = "\u{5b57}".repeat(40);
+        let name = format_workspace_name("CHR", &long, "");
+        assert!(name.ends_with("...") && name.chars().count() == MAX_NAME_LENGTH, "{name}");
+        assert_eq!(format_workspace_name("CHR", "a", "\u{420}\u{430}\u{431}\u{43e}\u{442}\u{430}"), "CHR: \u{420}\u{430}\u{431}\u{43e}\u{442}\u{430}-a");
+        assert_eq!(abbreviate_path("\u{65e5}\u{672c}-\u{65e5}\u{672c}-\u{65e5}\u{672c}-\u{65e5}\u{672c}", 8), "\u{65e5}\u{672c}-\u{65e5}\u{672c}...");
+    }
+
     #[test]
     fn test_format_workspace_name() {
         assert_eq!(

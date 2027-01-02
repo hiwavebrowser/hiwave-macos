@@ -1104,6 +1104,15 @@ fn split_top_level_word<'a>(s: &'a str, word: &str) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    /// A query with characters that stand for nothing in it does not match, and the next one of its list may.
+    #[test]
+    fn a_media_query_may_hold_any_characters() {
+        for query in ["screen and \u{e9}", "(min-width: 1px) \u{e9}", "\u{5b57} and (min-width: 1px)", "(min-width: 1px) and \u{1f600} or x"] {
+            assert!(!super::media_query_list_matches(query, 800.0, 600.0), "{query}");
+            assert!(super::media_query_list_matches(&format!("{query}, (min-width: 1px)"), 800.0, 600.0), "{query}");
+        }
+    }
+
     use super::media_query_list_matches as m;
 
     const U: super::ContainerUnits = super::ContainerUnits {

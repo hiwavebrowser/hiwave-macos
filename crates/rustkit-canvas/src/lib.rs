@@ -2209,6 +2209,14 @@ fn arc_to_points(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), r: f32) -> Vec<
 mod tests {
     use super::*;
 
+    /// A colour's digits are ASCII, whatever number of bytes its text has.
+    #[test]
+    fn a_hex_colour_in_other_characters_is_no_colour() {
+        for text in ["#\u{e9}1", "#\u{5b57}\u{5b57}", "#1\u{e9}\u{e9}f", "#\u{1f600}\u{1f600}", "#"] {
+            assert!(parse_canvas_color(text).is_none(), "{text}");
+        }
+    }
+
     #[test]
     fn test_context_creation() {
         let ctx = CanvasRenderingContext2D::new(800, 600);

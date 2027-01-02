@@ -275,6 +275,15 @@ pub fn select_source(img: &SourceAttrs<'_>, sources: &[SourceAttrs<'_>], env: &E
 mod tests {
     use super::*;
 
+    /// A descriptor that ends in another character than `x` or `w` leaves its candidate out, and only that one.
+    #[test]
+    fn a_srcset_descriptor_may_end_in_any_character() {
+        for srcset in ["a.png 2\u{e9}, b.png 3x", "a.png \u{ff12}\u{ff58}, b.png 3x", "a.png \u{5b57}, b.png 3x"] {
+            let urls: Vec<String> = parse_srcset(srcset).into_iter().map(|c| c.url).collect();
+            assert_eq!(urls, ["b.png"], "{srcset}");
+        }
+    }
+
     const ENVS: [(&str, Env); 4] = [
         ("dpr1_vw500", Env { viewport_w: 500.0, viewport_h: 900.0, dpr: 1.0 }),
         ("dpr1_vw784", Env { viewport_w: 784.0, viewport_h: 900.0, dpr: 1.0 }),
