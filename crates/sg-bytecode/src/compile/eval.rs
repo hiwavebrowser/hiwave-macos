@@ -70,7 +70,7 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
         f.fn_var_scope = if eval_in_fn { f.chain.iter().rposition(|s| s.var_scope) } else { None };
         f.enter(&[&lexical], |f, s| {
             if eval_strict {
-                s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
+                s.extend(annex_b::var_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
             }
             f.lexical_decls(script.statements(), s);
         })?;
