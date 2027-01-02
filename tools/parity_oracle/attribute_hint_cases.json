@@ -189,7 +189,7 @@
   },
   {
    "name": "<body bgcolor text leftmargin topmargin>",
-   "html": "<!doctype html><body bgcolor=\"#eeffee\" text=\"#112233\" leftmargin=7 topmargin=9>t",
+   "html": "<!doctype html><style>html{background:white}</style><body bgcolor=\"#eeffee\" text=\"#112233\" leftmargin=7 topmargin=9>t",
    "js": "(function(){var c=getComputedStyle(document.body);return [c.backgroundColor,c.color,c.marginLeft,c.marginTop].join(' | ')})()",
    "chrome": "rgb(238, 255, 238) | rgb(17, 34, 51) | 7px | 9px"
   },
@@ -214,7 +214,7 @@
   {
    "name": "an attribute set by script",
    "html": "<!doctype html><table><tr class=x><td>a</table>",
-   "js": "(function(){var e=document.querySelector('.x'),c=getComputedStyle(e),a=c.backgroundColor;e.setAttribute('bgcolor','red');return a+c.backgroundColor})()",
+   "js": "(function(){var e=document.querySelector('.x'),g=function(){return getComputedStyle(e).backgroundColor},a=g();e.setAttribute('bgcolor','red');return a+g()})()",
    "chrome": "rgba(0, 0, 0, 0)rgb(255, 0, 0)"
   },
   {

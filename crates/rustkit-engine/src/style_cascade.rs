@@ -442,6 +442,8 @@ impl layout_ctx::LayoutCtx {
                 // unset and `hr { border-style: solid }` took medium there
                 // (CH2.B18 R1: 1/3/3/3, height 4). Inset paints as solid here.
                 style.display = rustkit_css::Display::Block;
+                style.margin_left = rustkit_css::Length::Auto;
+                style.margin_right = rustkit_css::Length::Auto;
                 style.overflow_x = rustkit_css::Overflow::Hidden;
                 style.overflow_y = rustkit_css::Overflow::Hidden;
                 let one = rustkit_css::Length::Px(1.0);
