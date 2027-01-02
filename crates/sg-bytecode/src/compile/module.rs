@@ -38,7 +38,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
         functions: Vec::new(),
         has_eval,
     };
-    parts.names.extend(var_declared_names(&module).into_iter().map(|name| (name, Kind::Var)));
+    parts.names.extend(annex_b::var_names(&module).into_iter().map(|name| (name, Kind::Var)));
     for item in module.items().items() {
         parts.item(item)?;
     }

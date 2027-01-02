@@ -22,7 +22,7 @@ use boa_ast::function::{
 use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
-    annex_b_function_declarations_names, bound_names, contains, lexically_declared_names, var_declared_names,
+    annex_b_function_declarations_names, bound_names, contains, lexically_declared_names,
     var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
@@ -103,7 +103,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
             if strict {
-                s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
+                s.extend(annex_b::var_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
             }
             f.lexical_decls(script.statements(), s);
         })?;
