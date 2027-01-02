@@ -17,6 +17,7 @@ members = [
     "trench/devtools/tools/css_census",
     "crates/hiwave-mcp",
     "crates/rustkit-common",
+    "crates/rustkit-crypto",
     "crates/rustkit-flight",
     "crates/rustkit-core",
     "crates/rustkit-viewhost",
@@ -112,6 +113,7 @@ hiwave-app = { path = "crates/hiwave-app" }
 
 # RustKit browser engine crates
 rustkit-common = { path = "crates/rustkit-common" }
+rustkit-crypto = { path = "crates/rustkit-crypto" }
 rustkit-core = { path = "crates/rustkit-core" }
 rustkit-viewhost = { path = "crates/rustkit-viewhost" }
 rustkit-compositor = { path = "crates/rustkit-compositor" }

@@ -5432,6 +5432,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustkit-crypto"
+version = "1.8.0"
+dependencies = [
+ "aes-gcm",
+ "aws-lc-rs",
+ "serde_json",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "rustkit-css"
 version = "0.1.0"
 dependencies = [
