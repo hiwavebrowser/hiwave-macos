@@ -9,6 +9,8 @@ const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cas
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
 const MEDIA: &str = include_str!("../../../../tools/parity_oracle/media_space_cases.json");
 const SPACES: &str = include_str!("../../../../tools/parity_oracle/value_space_cases.json");
+#[cfg(target_os = "macos")]
+const PSEUDO: &str = include_str!("../../../../tools/parity_oracle/pseudo_line_cases.json");
 const WHOLE: &str = include_str!("../../../../tools/parity_oracle/css_calc_integer_cases.json");
 
 #[test]
@@ -61,4 +63,11 @@ fn a_value_is_read_without_the_spaces_it_may_leave_out() {
 #[test]
 fn a_media_query_needs_no_space_behind_a_bracket() {
     check(MEDIA, "");
+}
+
+/// How tall a line is with a pseudo-element's box and its text in it. On macOS, where the recorded font is.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_pseudo_elements_text_does_not_make_its_line_taller() {
+    check(PSEUDO, "");
 }

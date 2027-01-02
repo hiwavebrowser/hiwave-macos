@@ -1,0 +1,144 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "before",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "after",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::after{content:\"x\";display:inline-block}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "with padding",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;padding:3px 8px}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:26 26:20"
+  },
+  {
+   "name": "with a size",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;width:30px;height:24px}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:24 24:20"
+  },
+  {
+   "name": "of an empty element",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div class=a></div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "of an inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div><span class=a>ab</span></div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "of an empty inline",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div><i class=a></i></div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "clipped",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;overflow:hidden}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:25 25:20"
+  },
+  {
+   "name": "two lines",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\\a y\";display:inline-block;white-space:pre}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:40 40:20"
+  },
+  {
+   "name": "middle",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;vertical-align:middle}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20.8 21:20",
+   "gap": "vertical-align: middle takes half the font size for the x-height, so the line is 0.8 px less tall"
+  },
+  {
+   "name": "top",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;vertical-align:top;height:30px}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:30 30:20"
+  },
+  {
+   "name": "inline-flex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-flex}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "inline-grid",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-grid}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:block}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:40 40:20"
+  },
+  {
+   "name": "flex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:flex}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:40 40:20"
+  },
+  {
+   "name": "table",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:table}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:40 40:20"
+  },
+  {
+   "name": "inline-table",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-table}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "float",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;float:left}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "absolute",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block;position:absolute;top:5px}</style><div class=a>ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "in a flex item",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div style=\"display:flex\"><div class=a>ab</div></div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 0:20 20:20"
+  },
+  {
+   "name": "an item itself",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div class=a style=\"display:flex\">ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 20:20"
+  },
+  {
+   "name": "tall line",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div class=a style=\"line-height:40px\">ab</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:40 40:20"
+  },
+  {
+   "name": "in an inline-block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}p{margin:0}.a::before{content:\"x\";display:inline-block}</style><div><b id=i class=a style=\"display:inline-block\">ab</b>c</div><p>next</p>",
+   "js": "Array.prototype.map.call(document.querySelectorAll('div,p,#i'),function(e){var r=e.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height*10)/10}).join(' ')",
+   "chrome": "0:20 0:20 20:20"
+  }
+ ]
+}
