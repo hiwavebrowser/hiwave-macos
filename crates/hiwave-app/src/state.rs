@@ -1181,12 +1181,19 @@ impl AppState {
             }
         }
 
-        // Import shelf items
+        // Import shelf items. An id in the file is kept when the app could have given it and no item has it.
+        let mut taken: HashSet<String> = self.shelves.values().flatten().map(|item| item.id.clone()).collect();
         for (workspace_name, items) in &data.shelf {
-            self.shelves
-                .entry(workspace_name.clone())
-                .or_default()
-                .extend(items.clone());
+            let shelf = self.shelves.entry(workspace_name.clone()).or_default();
+            for mut item in items.iter().cloned() {
+                let mut n = taken.len();
+                while !is_shelf_id(&item.id) || taken.contains(&item.id) {
+                    item.id = format!("shelf-import-{n}");
+                    n += 1;
+                }
+                taken.insert(item.id.clone());
+                shelf.push(item);
+            }
         }
 
         // Save state
@@ -1965,6 +1972,11 @@ pub struct ShelfItem {
     pub added_at: u64,
 }
 
+/// Whether `id` has the form of the ids the app gives its shelf items.
+fn is_shelf_id(id: &str) -> bool {
+    id.len() <= 64 && id.starts_with("shelf-") && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 /// An item that has aged out of the shelf (stored in the cellar for recovery)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CellarItem {
@@ -2737,6 +2749,24 @@ mod other_state_files_tests {
         std::fs::write(config.data_dir.join("focus_mode.json"), "{ not json").unwrap();
         let _ = AppState::new(config.clone()).unwrap();
         assert_kept_aside(&config, "focus_mode.json");
+    }
+
+    /// Every imported shelf item has an id of the app's form that no other item has: a second import of the same
+    /// file included.
+    #[test]
+    fn imported_shelf_items_have_ids_of_their_own() {
+        let mut s = AppState::new(config("shelf-ids")).unwrap();
+        let item = |id: &str| ShelfItem { id: id.into(), url: "https://a.test/".into(), title: None, workspace: "W".into(), added_at: 1 };
+        let mut data = HiWaveExport::new();
+        data.shelf.insert("W".into(), ["shelf-1-2", "shelf-1-2", "", "a \"b\" <c>", "shelf-\u{e9}", "other"].map(item).into());
+        for round in 1..=2 {
+            assert!(s.import_data(&data, false).unwrap().success);
+            let ids: Vec<String> = s.shelf_items_all().into_iter().map(|item| item.id).collect();
+            assert_eq!(ids.len(), 6 * round);
+            assert!(ids.iter().all(|id| is_shelf_id(id)), "{ids:?}");
+            assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len(), "{ids:?}");
+            assert!(ids.contains(&"shelf-1-2".to_string()), "a good one is kept");
+        }
     }
 
     #[test]
