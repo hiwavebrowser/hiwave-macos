@@ -19,22 +19,27 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 
 #[test]
 fn a_percent_height_child_of_a_grid_item_lets_the_row_grow_as_in_chrome() {
+    use rustkit_layout::layout_memo::{set_memo_mode, MemoMode};
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tools/parity_oracle/grid_pct_height_cases.json")).expect("case file");
     let (w, h) = (data["viewport"][0].as_u64().unwrap(), data["viewport"][1].as_u64().unwrap());
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let id = engine.create_headless_view(Bounds::new(0, 0, w as u32, h as u32)).expect("headless view");
     let mut wrong = Vec::new();
-    for case in data["cases"].as_array().expect("cases") {
-        let name = case["name"].as_str().unwrap();
-        let chrome = case["chrome_boxes"].as_str().expect("run grid_flexible_row_log.mjs --write");
-        engine.load_html(id, case["html"].as_str().unwrap()).expect("load_html");
-        let value = engine.execute_script(id, BOXES).expect("script");
-        let got = value.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&value);
-        if got != chrome {
-            wrong.push(format!("{name}\n   engine {got}\n   chrome {chrome}"));
+    for memo in [MemoMode::On, MemoMode::Off] {
+        set_memo_mode(Some(memo));
+        for case in data["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().unwrap();
+            let chrome = case["chrome_boxes"].as_str().expect("run grid_flexible_row_log.mjs --write");
+            engine.load_html(id, case["html"].as_str().unwrap()).expect("load_html");
+            let value = engine.execute_script(id, BOXES).expect("script");
+            let got = value.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&value);
+            if got != chrome {
+                wrong.push(format!("{name}, memo {memo:?}\n   engine {got}\n   chrome {chrome}"));
+            }
         }
     }
+    set_memo_mode(None);
     assert!(wrong.is_empty(), "{} of the pages differ from Chrome:\n{}", wrong.len(), wrong.join("\n"));
 }
 
