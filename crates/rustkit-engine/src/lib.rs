@@ -131,6 +131,9 @@ mod selection_tests;
 #[path = "tests/avif_image_tests.rs"]
 mod avif_image_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/split_inline_frame_tests.rs"]
+mod split_inline_frame_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/blob_module_tests.rs"]
 mod blob_module_tests;
 #[cfg(test)]
@@ -903,9 +906,6 @@ mod flex_item_child_max_height_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/forced_subtree_build_tests.rs"]
 mod forced_subtree_build_tests;
-#[cfg(all(test, feature = "headless"))]
-#[path = "tests/split_inline_frame_tests.rs"]
-mod split_inline_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/animated_splice_tests.rs"]
 mod animated_splice_tests;
