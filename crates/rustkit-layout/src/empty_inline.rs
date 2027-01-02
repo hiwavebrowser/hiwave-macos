@@ -11,19 +11,24 @@ enum InlineHolds {
     Content,
 }
 
+/// How many inlines in one another are looked through for content.
+const DEEPEST: usize = 16;
+
 impl LayoutBox {
     /// Whether this is a replaced element that is built as an inline box: it has a size with nothing in it.
     pub(crate) fn is_replaced_inline(&self) -> bool {
         self.identity.as_ref().is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"))
     }
 
-    /// What this inline holds, in one walk. A `<wbr>` is no box at all (Chrome: no client rect). With `edges`, one that has an edge of its own, which makes a line, counts as
+    /// What this inline holds, in one walk. One nested deeper than `DEEPEST` counts as content: this is asked at every
+    /// level of a nest, in every pass. A `<wbr>` is no box at all (Chrome: no client rect). With `edges`, one that has an edge of its own, which makes a line, counts as
     /// content (CSS 2.1 §9.4.2).
-    fn inline_holds(&self, edges: bool) -> InlineHolds {
+    fn inline_holds(&self, edges: bool, levels: usize) -> InlineHolds {
         let none = |l: &Length| matches!(l, Length::Auto | Length::Zero | Length::Px(0.0));
         let s = &self.style;
         if !matches!(self.box_type, BoxType::Inline)
             || s.display != rustkit_css::Display::Inline
+            || levels == 0
             || !self.is_in_flow_position()
             || self.is_replaced_inline()
             || self.identity.as_ref().is_some_and(|i| i.tag == "wbr")
@@ -36,7 +41,7 @@ impl LayoutBox {
         }
         let mut holds = InlineHolds::Nothing;
         for c in &self.children {
-            match if c.is_in_flow_position() { c.inline_holds(edges) } else { InlineHolds::Anchored } {
+            match if c.is_in_flow_position() { c.inline_holds(edges, levels - 1) } else { InlineHolds::Anchored } {
                 InlineHolds::Content => return InlineHolds::Content,
                 InlineHolds::Anchored if s.position == rustkit_css::Position::Static => return InlineHolds::Content,
                 InlineHolds::Anchored => holds = InlineHolds::Anchored,
@@ -49,18 +54,18 @@ impl LayoutBox {
     /// An inline that puts nothing in the flow: an empty element or pseudo-element, which has a place that script reads
     /// and a fragment scrolls to, or a positioned one with only out-of-flow boxes in it, their containing block.
     pub fn only_anchors(&self) -> bool {
-        self.inline_holds(false) != InlineHolds::Content
+        self.inline_holds(false, DEEPEST) != InlineHolds::Content
     }
 
     /// An inline with nothing in it at all, or only such inlines, and no edge that makes a line.
     pub fn is_empty_inline(&self) -> bool {
-        self.inline_holds(true) == InlineHolds::Nothing
+        self.inline_holds(true, DEEPEST) == InlineHolds::Nothing
     }
 
     /// `only_anchors`, without an edge of its own that makes a line (CSS 2.1 §9.4.2): the line it
     /// is in hears nothing of it, and margins collapse through it.
     pub fn is_off_the_line(&self) -> bool {
-        self.inline_holds(true) != InlineHolds::Content
+        self.inline_holds(true, DEEPEST) != InlineHolds::Content
     }
 
     /// Whether nothing in this box takes room or makes a line: it has no children, or only empty inlines.
