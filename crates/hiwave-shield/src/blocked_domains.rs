@@ -1,5 +1,6 @@
 //! The domains the user blocked from a tab. Each stands for itself and its subdomains, and for no more: blocking
-//! `docs.example.com` leaves `example.com` alone.
+//! `docs.example.com` leaves `example.com` alone. A public suffix that is a site itself (`github.io`) stands for that
+//! site only: what is under it belongs to others.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
@@ -40,10 +41,13 @@ impl BlockedDomains {
             return None;
         }
         let host = web_host(url)?;
+        if domains.contains(host) {
+            return Some(host.to_string());
+        }
         // The labels of an address are no domains.
         let named = matches!(url.host(), Some(url::Host::Domain(_)));
-        let over = host.match_indices('.').filter(|_| named).map(|(dot, _)| &host[dot + 1..]);
-        std::iter::once(host).chain(over).find(|name| domains.contains(*name)).map(str::to_string)
+        let mut over = host.match_indices('.').filter(|_| named).map(|(dot, _)| &host[dot + 1..]);
+        over.find(|name| domains.contains(*name) && psl::domain_str(name).is_some()).map(str::to_string)
     }
 }
 
@@ -82,6 +86,10 @@ mod tests {
         for other in ["https://example.com/", "https://mail.example.com/", "https://old.test/", "https://xdocs.example.com/", "http://9.0.0.1/", "data:,docs.example.com"] {
             assert_eq!(of(other), None, "{other}");
         }
+        list.replace(["github.io", "co.uk", "alice.github.io"]);
+        assert_eq!(of("https://github.io/").as_deref(), Some("github.io"));
+        assert_eq!(of("https://a.alice.github.io/").as_deref(), Some("alice.github.io"));
+        assert_eq!((of("https://bob.github.io/"), of("https://www.bbc.co.uk/")), (None, None), "somebody else's");
         list.replace(["old.test"]);
         assert_eq!((of("https://docs.example.com/a"), of("https://www.old.test/").as_deref()), (None, Some("old.test")));
     }

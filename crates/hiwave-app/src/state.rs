@@ -231,6 +231,9 @@ pub struct UserBlocklist {
     /// The same list, as the content views' interceptors ask it.
     #[serde(skip)]
     shared: hiwave_shield::BlockedDomains,
+    /// The last save failed: the file does not say what this list does.
+    #[serde(skip)]
+    pub unsaved: bool,
 }
 
 impl UserBlocklist {
@@ -905,26 +908,34 @@ impl AppState {
         Ok(())
     }
 
-    /// Add a domain to the user blocklist and save. It is blocked for this run also when it cannot be saved.
+    /// Add a domain to the user blocklist and save
     pub fn block_domain(&mut self, domain: String) -> HiWaveResult<bool> {
         let added = self.user_blocklist.add_domain(domain);
         if added {
             tracing::info!("Added a domain to the user blocklist");
-            self.refuse_if_blocked("user-blocklist.json")?;
-            self.user_blocklist.save(&self.blocklist_path())?;
         }
-        Ok(added)
+        self.save_blocklist(added)
     }
 
-    /// Remove a domain from the user blocklist and save. It is unblocked for this run also when that cannot be saved.
+    /// Remove a domain from the user blocklist and save
     pub fn unblock_domain(&mut self, domain: &str) -> HiWaveResult<bool> {
         let removed = self.user_blocklist.remove_domain(domain);
         if removed {
             tracing::info!("Removed a domain from the user blocklist");
+        }
+        self.save_blocklist(removed)
+    }
+
+    /// Save the list when it `changed`, or when the last save failed. A change counts for this run also when it
+    /// cannot be saved.
+    fn save_blocklist(&mut self, changed: bool) -> HiWaveResult<bool> {
+        if changed || self.user_blocklist.unsaved {
+            self.user_blocklist.unsaved = true;
             self.refuse_if_blocked("user-blocklist.json")?;
             self.user_blocklist.save(&self.blocklist_path())?;
+            self.user_blocklist.unsaved = false;
         }
-        Ok(removed)
+        Ok(changed)
     }
 
     /// Get the path to the settings file
@@ -2747,6 +2758,22 @@ mod other_state_files_tests {
         let again = AppState::new(config).unwrap();
         assert_eq!(again.user_blocklist.domains, HashSet::from(["news.test".to_string()]));
         assert!(again.user_blocklist.shared().entry_for(&Url::parse("wss://news.test/").unwrap()).is_some());
+    }
+
+    /// A list that could not be saved counts for the run, and the next change or the same one again saves all of it.
+    #[test]
+    fn a_blocklist_that_could_not_be_saved_is_saved_later() {
+        let config = config("blocklist-unsaved");
+        let path = config.data_dir.join("user-blocklist.json");
+        let mut s = AppState::new(config.clone()).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(s.block_domain("news.test".into()).is_err());
+        assert!(s.user_blocklist.unsaved && s.user_blocklist.domains.contains("news.test"));
+        assert!(s.block_domain("news.test".into()).is_err(), "nor is it saved now");
+        std::fs::remove_dir(&path).unwrap();
+        assert!(!s.block_domain("news.test".into()).unwrap(), "there already");
+        assert!(!s.user_blocklist.unsaved);
+        assert!(AppState::new(config).unwrap().user_blocklist.domains.contains("news.test"));
     }
 
     #[test]

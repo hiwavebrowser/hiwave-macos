@@ -1759,7 +1759,10 @@ fn handle_chrome_ipc(
                 info!("Remove from focus blocklist response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::BlockAndClose { .. } => {
-                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncBlocklist]);
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs]);
+                for event in tab_close_lifecycle::blocklist_events(&chrome_state) {
+                    let _ = chrome_proxy.send_event(event);
+                }
             }
             IpcMessage::GetBlocklist => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1769,7 +1772,9 @@ fn handle_chrome_ipc(
             IpcMessage::UnblockDomain { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Unblock domain response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
+                for event in tab_close_lifecycle::blocklist_events(&chrome_state) {
+                    let _ = chrome_proxy.send_event(event);
+                }
             }
             IpcMessage::SetShieldSiteException { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);

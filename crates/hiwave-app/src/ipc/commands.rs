@@ -1073,6 +1073,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             IpcResponse::success(serde_json::json!({
                 "blocked": true,
                 "domain": domain,
+                "saved": !state.user_blocklist.unsaved,
                 "closed": true
             }))
         }

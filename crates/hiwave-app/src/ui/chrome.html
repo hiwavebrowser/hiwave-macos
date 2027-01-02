@@ -6499,13 +6499,16 @@
             },
 
             // Another HiWave has the saved cookies ('held'), or let go of them after that was shown
-            // ('free').
+            // ('free'). The same bar says that the list of blocked sites could not be saved ('blocklist').
             showCookieNotice: function(what) {
                 const bar = document.getElementById('cookieNotice');
-                if (!bar || (what !== 'held' && what !== 'free')) return;
+                if (!bar || (what !== 'held' && what !== 'free' && what !== 'blocklist')) return;
+                bar.dataset.what = what;
                 document.getElementById('cookieNoticeText').textContent = what === 'held'
                     ? 'Another HiWave window has your saved cookies. You may look signed out here, and new sign-ins are not saved until it closes.'
-                    : 'Your saved cookies are back. Reload a page to be signed in there.';
+                    : what === 'free'
+                        ? 'Your saved cookies are back. Reload a page to be signed in there.'
+                        : 'The list of blocked sites could not be saved. Your change counts until HiWave quits.';
                 if (bar.classList.contains('hidden')) {
                     bar.classList.remove('hidden');
                     expandChromePanel();
@@ -6517,6 +6520,15 @@
                 if (!bar || bar.classList.contains('hidden')) return;
                 bar.classList.add('hidden');
                 collapseChromePanel();
+            },
+
+            // The list of blocked sites could not be saved, or was after that was shown.
+            showBlocklistUnsaved: function(unsaved) {
+                if (unsaved) {
+                    this.showCookieNotice('blocklist');
+                } else if (document.getElementById('cookieNotice').dataset.what === 'blocklist') {
+                    this.hideCookieNotice();
+                }
             },
 
             updateShieldStats: function(stats) {
