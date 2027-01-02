@@ -397,6 +397,7 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "text-decoration-line" => take!(text_decoration_line),
         "text-decoration-color" => take!(text_decoration_color),
         "text-decoration-style" => take!(text_decoration_style),
+        "text-decoration-thickness" => take!(text_decoration_thickness),
         "text-overflow" => take!(text_overflow),
         "text-rendering" => take!(text_rendering_geometric_precision),
         "-webkit-font-smoothing" | "font-smooth" => take!(font_smoothing),
