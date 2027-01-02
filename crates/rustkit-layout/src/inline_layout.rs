@@ -67,6 +67,14 @@ impl InlineFlow {
 }
 
 impl LayoutBox {
+    /// Whether this is a box whose display is `inline` and which is no replaced element: its content sizes it, and its
+    /// vertical padding and borders reach out of the line (CSS 2.1 §10.6.1, §10.8).
+    pub(crate) fn is_plain_inline(&self) -> bool {
+        matches!(self.box_type, BoxType::Inline)
+            && self.style.display == rustkit_css::Display::Inline
+            && !self.identity.as_ref().is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"))
+    }
+
     /// Layout an inline box.
     pub(crate) fn layout_inline(&mut self, containing_block: &Dimensions) {
         // Calculate margins, padding, and borders for the inline box
@@ -112,11 +120,7 @@ impl LayoutBox {
         // them, and so do the replaced elements built as inline boxes here
         // (`<iframe>` with nested contexts off, `<object>`, `<embed>`; #1444
         // R1: they kept their CSS size in Chrome and on develop).
-        let replaced = self
-            .identity
-            .as_ref()
-            .is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"));
-        let sized = self.style.display != rustkit_css::Display::Inline || replaced;
+        let sized = !self.is_plain_inline();
         // Check for explicit CSS width first
         let explicit_width = if !sized {
             None
@@ -275,6 +279,8 @@ impl LayoutBox {
             (end - start_pen).max(0.0)
         } else if cursor_x > 0.0 {
             cursor_x
+        } else if !sized {
+            0.0
         } else {
             // Inline box with no children and no explicit width:
             // Use horizontal padding + border as minimum (inline-block behavior)
@@ -286,7 +292,11 @@ impl LayoutBox {
         // descent, §10.6.1) — not line-height. The line box still advances
         // by line-height in the parent loops; only the reported rect
         // changes. See inline_content_area.
-        let min_height = self.dimensions.padding.vertical() + self.dimensions.border_with_gutter().vertical();
+        // The edges of an inline are outside of it.
+        let min_height = match sized {
+            true => self.dimensions.padding.vertical() + self.dimensions.border_with_gutter().vertical(),
+            false => 0.0,
+        };
         let (content_area_height, _) = self.inline_content_area();
         let line_height = content_area_height;
 
@@ -996,7 +1006,10 @@ impl LayoutBox {
         // on line 1 of a 4-line run).
         let member_top = |c: &LayoutBox| -> f32 {
             let d = &c.dimensions;
-            let box_top = d.content.y - d.margin.top - d.border.top - d.padding.top;
+            let box_top = match c.is_plain_inline() {
+                true => d.content.y,
+                false => d.content.y - d.margin.top - d.border.top - d.padding.top,
+            };
             // A non-atomic inline's rect is its content area, a half-leading
             // below the line slot its text sits in; the slot is the member.
             // One whose text wrapped reaches this line through its last line

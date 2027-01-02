@@ -1672,11 +1672,12 @@ impl LayoutBox {
                     + child.dimensions.margin.left
                     + child.dimensions.border.left
                     + child.dimensions.padding.left;
-                child.dimensions.content.y = self.dimensions.content.y
-                    + cursor_y
-                    + child.dimensions.margin.top
-                    + child.dimensions.border.top
-                    + child.dimensions.padding.top;
+                // The vertical edges of an inline reach out of the line.
+                child.dimensions.content.y = self.dimensions.content.y + cursor_y;
+                if !child.is_plain_inline() {
+                    let d = &mut child.dimensions;
+                    d.content.y += d.margin.top + d.border.top + d.padding.top;
+                }
 
                 // NON-REPLACED inline (§10.6.1/§10.8.1): the rect is the
                 // content area, but the LINE still advances by the child's

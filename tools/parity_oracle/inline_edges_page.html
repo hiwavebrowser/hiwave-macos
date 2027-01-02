@@ -1,0 +1,22 @@
+<!DOCTYPE html><!-- Inline boxes with padding and borders: their vertical edges reach out of the line and move nothing (CSS 2.1 §10.6.1, §10.8).
+ One line of #o for each shape: the client rects of .s from its block's corner, the height of the block, and where the next text is.
+ inline_edges_log.mjs records Chrome's lines in inline_edges_chrome.txt; crates/rustkit-engine/src/tests/inline_edges_tests.rs compares. -->
+<html><head><style>body{margin:0;font:16px/20px Arial}#h>div{width:200px;margin:0 0 60px 40px}img{width:10px;height:10px}</style></head><body><div id=h></div><pre id=o></pre><script>
+const P=(st,c,a='a',b='b')=>a+'<span class=s style="'+st+'">'+c+'</span>'+b,IMG='<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">';
+const D=(st,c)=>'<div style="'+st+'">'+c+'</div>';
+const T={small:P('padding:5px','x'),button:P('padding:10px 20px','x'),large:P('padding:20px','x'),uneven:P('padding:3px 4px 30px 6px','x'),border:P('border:3px solid','x'),thick:P('border:12px solid','x'),both:P('border:2px solid;padding:10px','x'),
+empty:P('padding:20px',''),emptyborder:P('border:12px solid',''),emptyacross:P('padding:0 10px',''),emptyleft:P('padding-left:10px',''),emptymargin:P('margin-left:-3px;padding:0 5px',''),alone:P('padding:10px','','',''),space:P('padding:0 10px',' '),
+lineheight:P('padding:20px;line-height:40px','x'),flat:P('padding:10px;line-height:10px','x'),bigfont:P('padding:10px;font-size:30px','x'),smallfont:P('padding:10px;font-size:10px','x'),
+image:P('padding:20px',IMG),inlineblock:P('padding:5px','<i style="display:inline-block;width:10px;height:30px"></i>'),nested:P('padding:20px','<b>x</b>'),nestedin:'a<b style="padding:10px">c'+P('padding:20px','x')+'</b>b',nestedempty:P('padding:0 20px','<b style="padding:0 5px"></b>'),
+abs:P('position:relative;padding:10px','x<i style="position:absolute;top:0;left:0">y</i>'),static:P('padding:10px','x<i style="position:absolute">y</i>'),onlyabs:P('padding:0 10px','<i style="position:absolute">y</i>'),
+relative:P('position:relative;top:5px;padding:10px','x'),super:P('vertical-align:super;padding:10px','x'),top:P('vertical-align:top;padding:10px','x'),middle:P('vertical-align:middle;padding:10px','x'),raised:P('vertical-align:5px;padding:10px','x'),
+second:'one<br>'+P('padding:10px','x'),two:P('padding:10px','x')+P('padding:20px','y'),wraps:P('padding:10px','one two three four five six seven eight nine ten','',''),wrapsmid:P('padding:5px;border:1px solid','one two three four five six seven eight nine ten','hello ',' end'),breaks:P('padding:5px','x<br>y'),
+center:D('text-align:center',P('padding:10px','x')),inblock:D('display:inline-block',P('padding:10px','x')),inflex:D('display:flex',D('',P('padding:10px','x'))),item:D('display:flex','<span class=s style="padding:10px">x</span>'),ingrid:D('display:grid',D('',P('padding:10px','x'))),infloat:D('float:left',P('padding:0 10px','')),
+cell:'<table style="border-spacing:0"><tr><td style="padding:0">'+P('padding:10px','x')+'</td></tr></table>',clipped:D('overflow:hidden',P('padding:10px','x')),scrolls:D('overflow:auto;height:30px',P('padding:10px','x')),atomic:P('display:inline-block;padding:20px','x'),atomicempty:P('display:inline-block;padding:10px',''),
+link:'<a class=s href="#x" style="padding:8px 12px;border:1px solid">link</a> and',code:'<code class=s style="font:13px/20px Arial;padding:2px 4px">x</code> and',listitem:'<ul style="margin:0;padding:0"><li style="display:inline"><a class=s href="#x" style="padding:8px">one</a></li><li style="display:inline"><a href="#x" style="padding:8px">two</a></li></ul>'};
+const out=[],r=v=>Math.round(v*10)/10+0;
+for(const k in T){const d=document.createElement('div');d.innerHTML=T[k];d.id='t-'+k;h.append(d)}
+for(const k in T){const d=document.getElementById('t-'+k),b=d.getBoundingClientRect(),s=d.querySelector('.s'),w=document.createTreeWalker(d,4),g=document.createRange(),t=[];for(let n;n=w.nextNode();){g.selectNodeContents(n);const c=g.getClientRects()[0];if(c&&n.data.trim())t.push(r(c.x-b.x)+':'+r(c.y-b.y))}
+ out.push(k+': '+[].map.call(s.getClientRects(),c=>[r(c.x-b.x),r(c.y-b.y),r(c.width),r(c.height)]).join(' ')+' block '+r(b.height)+' scrolls '+[...d.querySelectorAll('div')].map(e=>e.scrollWidth+','+e.scrollHeight)+' texts '+t.join(' ')+' offset '+[s.offsetLeft,s.offsetTop-(s.offsetParent===document.body?d.offsetTop:0),s.offsetWidth,s.offsetHeight])}
+o.textContent=out.join('\n')
+</script></body></html>

@@ -60,24 +60,23 @@ const BASELINE = 'in a link that starts mid-line, an icon, a picture or a word o
 const TALL = 'in a link that starts mid-line, something tall does not make its line higher';
 const WIDE = 'in a link that starts mid-line, something too wide for the line does not start the next one';
 const FLOAT = 'in a link that starts mid-line, a float stays at the start of the link';
-const EMPTY = 'the padding of an empty span counts twice';
 const CENTRED = 'in a centred line, a link with words before it starts the next line';
 const RTL = 'the lines of a right-to-left block start at the left';
 const BLOCK_LINK = 'the words after a wrapped inline-block link are drawn over its last line';
 const AS_CHROME = {
-  'one line': ['a line break', 'padding and a border', 'an inline-block link', 'an inline-block link with a low icon'],
+  'one line': ['a line break', 'padding', 'padding and a border', 'an inline-block link', 'an inline-block link with a low icon'],
   wrapped: ['text only', 'a bold word', 'a positioned icon', 'a span with margins', 'a span with margins first', 'a span with margins last',
-    'a long span with margins', 'a span with padding', 'a span with a border', 'a line break', 'padding', 'padding and a border'],
+    'a long span with margins', 'a span with padding', 'a span with a border', 'a line break', 'padding', 'padding and a border', 'an empty span with padding'],
   'wrapped, centred': ['a line break'],
   'wrapped, right to left': [],
 };
-const WRAPPED = { 'a wide icon last': WIDE, 'padding, a span with margins last': WIDE, 'a floated icon': FLOAT, 'an empty span with padding': EMPTY,
+const WRAPPED = { 'a wide icon last': WIDE, 'padding, a span with margins last': WIDE, 'a floated icon': FLOAT,
   'a high icon first': TALL, 'a high icon last': TALL, 'an icon at the top of its line': TALL, 'an inline-block with text': TALL };
 // ONE_LINE's points on each page. In LATELY the link did not react at all before
 // text was hit on its lines: text that wraps after it covered it.
 const ABOVE_AND_BELOW = Object.fromEntries([
   [36, ['a high icon first', 'a high icon last']],
-  [40, ['a low icon in the middle', 'an icon at the top of its line', 'a positioned icon', 'an empty span with padding', 'padding']],
+  [40, ['a low icon in the middle', 'an icon at the top of its line', 'a positioned icon', 'an empty span with padding']],
   [48, ['text only', 'a low icon first', 'a low icon last', 'an icon in the middle of its line', 'a moved icon', 'a picture', 'a long span with margins', 'padding, a low icon first', 'padding, a low icon last']],
   [56, ['a floated icon', 'a span with padding', 'a span with a border', 'an inline-block with text']],
   [71, ['a small word']],
