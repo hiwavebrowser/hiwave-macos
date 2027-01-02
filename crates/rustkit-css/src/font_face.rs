@@ -35,7 +35,11 @@ pub enum FontDisplayValue {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontFaceRule {
     pub family: String,
+    /// The first source the loader can use. It names the face: a rule is the same rule whichever of its
+    /// sources its font came from.
     pub src: String,
+    /// The usable sources after `src`, in the rule's order: tried when the one before gives no font.
+    pub more_src: Vec<String>,
     /// The declared weight; the low end of a declared range.
     pub weight: FontWeight,
     /// The weight range as declared (`700` is 700 to 700), low end first; `None` when the rule
@@ -178,7 +182,8 @@ fn usable_source(entry: &str) -> Option<String> {
     rest.is_empty().then(|| url.to_string())
 }
 
-/// Extract the first usable font URL from a `src` descriptor.
+/// Extract the usable font URLs from a `src` descriptor, in its order: the first is the one fetched, and the
+/// ones after it are tried when it gives no font.
 ///
 /// `src` is a comma-separated PRIORITY LIST, and entries we cannot use must be
 /// SKIPPED rather than aborting the descriptor: `local("Inter")` names an
@@ -189,8 +194,8 @@ fn usable_source(entry: &str) -> Option<String> {
 /// reads: the list every icon-font generator writes opens with
 /// `url(x.eot?#iefix) format("embedded-opentype")`, and taking it fetched the
 /// .eot and never the woff2 after it. A source with no `format()` is tried.
-fn first_fetchable_src(value: &str) -> Option<String> {
-    split_top_level_commas(value).iter().find_map(|entry| usable_source(entry))
+fn fetchable_sources(value: &str) -> Vec<String> {
+    split_top_level_commas(value).iter().filter_map(|entry| usable_source(entry)).collect()
 }
 
 /// An `@font-face` weight descriptor as a range: one weight, or the two ends a
@@ -262,6 +267,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
 
     let mut family: Option<String> = None;
     let mut src: Option<String> = None;
+    let mut more_src: Vec<String> = Vec::new();
     let mut weights: Option<(u16, u16)> = None;
     let mut stretches: Option<(u32, u32)> = None;
     let mut variations: Option<String> = None;
@@ -282,7 +288,11 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
                     family = Some(family_text(name).into_owned());
                 }
             }
-            "src" => src = first_fetchable_src(value),
+            "src" => {
+                let mut usable = fetchable_sources(value).into_iter();
+                src = usable.next();
+                more_src = usable.collect();
+            }
             // A value that is no weight leaves an earlier one standing.
             "font-weight" => weights = parse_font_face_weights(value).or(weights),
             "font-style" => {
@@ -321,6 +331,7 @@ pub fn parse_font_face(rule: &Rule) -> Option<FontFaceRule> {
     Some(FontFaceRule {
         family: family?,
         src: src?,
+        more_src,
         weight: weights.map_or(FontWeight::NORMAL, |(low, _)| FontWeight(low)),
         weights,
         stretches,
@@ -435,6 +446,22 @@ mod tests {
     fn picked(src: &str) -> Option<String> {
         let s = sheet(&format!("@font-face {{ font-family: T; src: {src}; }}"));
         s.font_face_rules().into_iter().next().map(|f| f.src)
+    }
+
+    #[test]
+    fn the_usable_sources_after_the_first_are_kept_in_their_order() {
+        // The first names the face and is the one fetched; the ones after it are for when it gives no font.
+        // What is skipped for the first is skipped for them too.
+        let faces = sheet(
+            r#"@font-face { font-family: T; src: local("T"), url(/a.woff2) format("woff2"),
+                url(/a.eot) format("embedded-opentype"), url(/a.woff) format("woff"), nonsense, url(/a.ttf); }
+               @font-face { font-family: One; src: url(/one.ttf); }"#,
+        )
+        .font_face_rules();
+        assert_eq!(faces[0].src, "/a.woff2");
+        assert_eq!(faces[0].more_src, ["/a.woff", "/a.ttf"]);
+        assert_eq!(faces[1].src, "/one.ttf");
+        assert!(faces[1].more_src.is_empty());
     }
 
     #[test]
