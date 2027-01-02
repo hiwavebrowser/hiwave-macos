@@ -180,8 +180,6 @@
   {
    "name": "one line: padding",
    "body": "<p id=p>xxxx <a id=a style=\"padding:5px 10px\">xx xxx</a> xx</p>",
-   "gap": "a link on one line is also hit above and below its letters",
-   "off": 40,
    "chrome": "6*44. 8*2.10p16a14p2. 6*44."
   },
   {
@@ -345,8 +343,6 @@
   {
    "name": "wrapped: an empty span with padding",
    "body": "<p id=p>xxxx <a id=a>xxxxx<span id=s style=\"padding:0 10px\"></span>xxxxxx xxx xxxx xxxxx</a> xx</p>",
-   "gap": "the padding of an empty span counts twice",
-   "off": 0,
    "chrome": "6*44. 2*2.40p2. 4*2.10p10a4s12a4p2. 4*2.40p2. 4*2.28a12p2. 2*2.40p2. 6*44."
   },
   {
