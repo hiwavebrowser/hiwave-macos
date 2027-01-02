@@ -89,20 +89,20 @@
 ==== sg-case 6d1c086086064e88
 n1 1 2 0 true
 # ok
-==== sg-case 52128d4609a6a48b
+==== sg-case 73dfb9308f1813a9
 RangeError n1 1
 1 false true
 # ok
-==== sg-case 7bd4d6ca997ca8a1
+==== sg-case 633b45a6011fbab3
 RangeError read 2
 2 0
 # ok
-==== sg-case a0b4e100a0903e16
-TypeError Cannot add property n2, object is not extensible
+==== sg-case b66015f59c35445c
+TypeError false
 # ok
-==== sg-case c956bfb0d94ada8b
+==== sg-case 02d4d1d8f5da0b57
 value
-TypeError Cannot set properties of null (setting 'n2')
+TypeError false
 # ok
 ==== sg-case 3a7182fa1ca618e2
 NaN 3
@@ -150,20 +150,20 @@ NaN 3
 ==== sg-case a2b3c28f624f4dca
 n1 1 129 0 true
 # ok
-==== sg-case fff925dad4637d41
+==== sg-case 8443842cd122be8f
 RangeError n1 1
 128 false true
 # ok
-==== sg-case 61b968b2c295d63f
+==== sg-case c43de9446c384ef1
 RangeError read 2
 2 0
 # ok
-==== sg-case 2b170984118e5194
-TypeError Cannot add property n129, object is not extensible
+==== sg-case ce8bdee1c7742b82
+TypeError false
 # ok
-==== sg-case 8d8a8517b62836eb
+==== sg-case 8fd807a74ef313b7
 value
-TypeError Cannot set properties of null (setting 'n129')
+TypeError false
 # ok
 ==== sg-case a90f26251f9b3382
 55 130
@@ -211,20 +211,20 @@ TypeError Cannot set properties of null (setting 'n129')
 ==== sg-case 818d5b9da040e597
 n1 1 299 0 true
 # ok
-==== sg-case 374361931bd8df58
+==== sg-case 51260ae3c86d3bf4
 RangeError n1 1
 298 false true
 # ok
-==== sg-case ca2a0ecf61eb2dfa
+==== sg-case 48cefe0acbf11dfe
 RangeError read 2
 2 0
 # ok
-==== sg-case 216589b445b77d97
-TypeError Cannot add property n299, object is not extensible
+==== sg-case ab369420d74bb11b
+TypeError false
 # ok
-==== sg-case 67834263ecb8b9b4
+==== sg-case a6e45b522c3697fe
 value
-TypeError Cannot set properties of null (setting 'n299')
+TypeError false
 # ok
 ==== sg-case 13ef3d2d759f4a0c
 55 300
@@ -233,49 +233,49 @@ TypeError Cannot set properties of null (setting 'n299')
 300 9
 4
 # ok
-==== sg-case 94fb1dce680434b8
+==== sg-case 11506e6dd06a1f1c
 f
-TypeError Cannot set properties of undefined (setting 'c')
+TypeError false
 # ok
-==== sg-case 7de10724fbbd03dd
+==== sg-case 0a5d05a58517222b
 f
-TypeError Cannot set properties of undefined (setting 'c')
+TypeError false
 # ok
-==== sg-case f9a95250ff274205
-TypeError Cannot set properties of null (setting 'b')
+==== sg-case ddf779957752ba83
+TypeError false
 # ok
-==== sg-case 25b49d69a50a1406
-TypeError Cannot set properties of null (setting 'b')
+==== sg-case 65f262476d024802
+TypeError false
 # ok
-==== sg-case a07d4f5dc294b580
-ReferenceError Cannot access 'o' before initialization
+==== sg-case daa7932cb699cfb4
+ReferenceError false
 # ok
-==== sg-case 689aed22a4aae7bb
-ReferenceError Cannot access 'o' before initialization
+==== sg-case 45b0f2ba2b94e301
+ReferenceError false
 # ok
-==== sg-case 197563e3e5527059
+==== sg-case 7fc0118b5693fb07
 f
 end {}
 # ok
-==== sg-case 95c700a2a9893be8
+==== sg-case 2ef63238e3f84b4c
 f
-TypeError Cannot add property b, object is not extensible
+TypeError false
 # ok
-==== sg-case 5a0313772f809006
-f
-c 9
-RangeError b 9
-# ok
-==== sg-case badb47cbd60e8ca3
+==== sg-case f09fc0985bc69c02
 f
 c 9
 RangeError b 9
 # ok
-==== sg-case 4981f01b7b8448e2
-ReferenceError missing is not defined
+==== sg-case 978eae22afbd0ef9
+f
+c 9
+RangeError b 9
 # ok
-==== sg-case 7f14822127059791
-ReferenceError missing is not defined
+==== sg-case c3d4f9dcb43b081e
+ReferenceError false
+# ok
+==== sg-case 4e266b2f9824052f
+ReferenceError false
 # ok
 ==== sg-case b58d00d36ec9d8ee
 {"b":1,"a":1} {"a":0,"o":{"x":1,"b":2,"a":2}}

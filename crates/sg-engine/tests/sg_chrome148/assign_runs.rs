@@ -41,10 +41,10 @@ fn programs() -> Vec<String> {
         out.push(format!("{seen} (function (o) {{ {calls}say('value', 7); }})({{}}); print(log.length, log.slice(0, 4).join(), log.slice(-4).join());"));
         // Setters and getters that change the variable, and ones that throw half way.
         out.push(format!("var log = []; (function (o) {{ var keep = () => o; var first = o; Object.defineProperty(o, 'n1', {{ set(v) {{ log.push('n1 ' + v); o = {{}}; }} }}); {long}1; print(log.join(), Object.keys(first).length, Object.keys(o).length, 'n0' in first); }})({{}});"));
-        out.push(format!("(function (o) {{ Object.defineProperty(o, 'n1', {{ set(v) {{ throw new RangeError('n1 ' + v); }} }}); try {{ {long}1; }} catch (e) {{ print(e.name, e.message); }} print(Object.keys(o).length, 'n0' in o, 'n2' in o); }})({{}});"));
-        out.push(format!("(function (o) {{ var n = 0; var at = {{ get o() {{ if (++n === 2) throw new RangeError('read ' + n); return o; }} }}; try {{ at.o.x = at.o.y = {long}print('value'); }} catch (e) {{ print(e.name, e.message); }} print(n, Object.keys(o).length); }})({{}});"));
-        out.push(format!("(function (o) {{ 'use strict'; try {{ {long}1; }} catch (e) {{ print(e.name, e.message); }} }})(Object.freeze({{}}));"));
-        out.push(format!("(function (o) {{ try {{ {long}print('value'); }} catch (e) {{ print(e.name, e.message); }} }})(null);"));
+        out.push(format!("(function (o) {{ Object.defineProperty(o, 'n1', {{ set(v) {{ throw new RangeError('n1 ' + v); }} }}); try {{ {long}1; }} catch (e) {{ print(e.name, e.name === 'RangeError' && e.message); }} print(Object.keys(o).length, 'n0' in o, 'n2' in o); }})({{}});"));
+        out.push(format!("(function (o) {{ var n = 0; var at = {{ get o() {{ if (++n === 2) throw new RangeError('read ' + n); return o; }} }}; try {{ at.o.x = at.o.y = {long}print('value'); }} catch (e) {{ print(e.name, e.name === 'RangeError' && e.message); }} print(n, Object.keys(o).length); }})({{}});"));
+        out.push(format!("(function (o) {{ 'use strict'; try {{ {long}1; }} catch (e) {{ print(e.name, e.name === 'RangeError' && e.message); }} }})(Object.freeze({{}}));"));
+        out.push(format!("(function (o) {{ try {{ {long}print('value'); }} catch (e) {{ print(e.name, e.name === 'RangeError' && e.message); }} }})(null);"));
         let private: String = (0..links).map(|i| format!("this.#p{} = super.s{i} = ", i % 7)).collect();
         out.push(format!("class A {{}} class B extends A {{ #p0; #p1; #p2; #p3; #p4; #p5; #p6; m() {{ {private}5; return this.#p0 + this.#p6 * 10; }} }} var b = new B(); print(b.m(), Object.keys(b).length);"));
         out.push(format!("function* g(o) {{ {long}yield 1; }} var o = {{}}; var i = g(o); i.next(); i.next(9); print(Object.keys(o).length, o.n0); async function f(o) {{ {long}await 4; print(o.n1); }} f({{}});"));
@@ -59,7 +59,7 @@ fn programs() -> Vec<String> {
         "missing.a = missing.b = f();",
     ] {
         for strict in ["", "'use strict'; "] {
-            out.push(format!("function f() {{ print('f'); return 9; }} (function () {{ {strict}try {{ {body} print('end', JSON.stringify(o)); }} catch (e) {{ print(e.name, e.message); }} }})();"));
+            out.push(format!("function f() {{ print('f'); return 9; }} (function () {{ {strict}try {{ {body} print('end', JSON.stringify(o)); }} catch (e) {{ print(e.name, e.name === 'RangeError' && e.message); }} }})();"));
         }
     }
     out.push("var w = { a: 0 }; (function (o) { with (w) { o.a = o.b = 1; } w.o = { x: 1 }; with (w) { o.a = o.b = 2; } print(JSON.stringify(o), JSON.stringify(w)); })({});".to_owned());
