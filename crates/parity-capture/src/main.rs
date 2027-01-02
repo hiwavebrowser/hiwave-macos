@@ -1161,6 +1161,7 @@ fn run_live(
             // reads the two lines around its steady frames.
             if (stats.turns as u64 + 1) % HOST_ROWS_EVERY == 0 {
                 eprintln!("{}", rustkit_engine::host_call_rows_line(stats.turns as u64 + 1));
+                eprintln!("{}", rustkit_engine::host_bridge_line(stats.turns as u64 + 1));
             }
             last_end = Some(Instant::now());
         }
@@ -1180,6 +1181,7 @@ fn run_live(
         if left.is_zero() {
             if frame_stages {
                 eprintln!("{}", rustkit_engine::host_call_rows_line(stats.turns as u64));
+                eprintln!("{}", rustkit_engine::host_bridge_line(stats.turns as u64));
             }
             break;
         }

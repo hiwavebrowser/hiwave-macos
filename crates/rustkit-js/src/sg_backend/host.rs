@@ -107,6 +107,7 @@ fn with_args<R>(cx: &Scope<'_, HeapStore>, args: &Args<'_>, run: impl FnOnce(&[J
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
 /// / `register_group_function` using the `Rc<Callback>` in the callee's slot [`CALLBACK`].
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let mut bridge = crate::host_calls::bridge_enter();
     let Some(state) = cx.host_state::<SgHostState>() else {
         return Ok(cx.undefined());
     };
@@ -117,13 +118,25 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     else {
         return Ok(cx.undefined());
     };
+    bridge.found();
     match &*entry {
         Callback::Plain { func } => {
-            let out = with_args(cx, &args, |given| func(given, None));
+            let out = with_args(cx, &args, |given| {
+                bridge.converted();
+                let out = func(given, None);
+                bridge.returned();
+                out
+            });
             to_sg_value(cx, out)
         }
         Callback::Caller { func } => {
-            let out = with_args(cx, &args, |given| func(given, page_position(cx)));
+            let out = with_args(cx, &args, |given| {
+                let position = page_position(cx);
+                bridge.converted();
+                let out = func(given, position);
+                bridge.returned();
+                out
+            });
             to_sg_value(cx, out)
         }
         Callback::Stack { func } => {

@@ -410,6 +410,8 @@ fn worker_main(
     let _ = rt.install_with_host(include_str!("web_blob.js"));
     let _ = crate::web_url::install(&mut rt);
     let _ = rt.install_script("delete globalThis.__rkBlobInternals; delete globalThis.__rkBlobBytes;");
+    // The worker's script, what it imports and its string timers are the worker's code, not the host's.
+    let _ = rt.register_script_runner("__rk_worker_page");
     let entry = if rt.install_with_host(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
         Entry::take(&mut rt)
     } else {

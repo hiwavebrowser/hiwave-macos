@@ -772,7 +772,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Whether `value` is a function in native code.
     pub fn is_native(&self, value: Local) -> bool {
-        matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native(_)))
+        matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native { .. }))
     }
 
     /// The name a function in native code was made with: what its text shows, whatever its `name` holds now. `None`
@@ -812,6 +812,10 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
     pub fn is_sloppy_function(&self, value: Local) -> bool {
         let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        // The embedder's own function is as a built-in here: its caller and arguments are not the program's to read.
+        if self.vm.is_private_code(code) {
+            return false;
+        }
         let flags = self.vm.loaded(code).f.flags;
         !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
     }
@@ -821,6 +825,10 @@ impl<'v, S: Store> Scope<'v, S> {
         let (_, caller) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
         let caller = caller?;
         if caller.code == crate::interp::ActiveCall::NATIVE {
+            return None;
+        }
+        // A caller that is the embedder's own code is no caller, as a built-in is none.
+        if self.vm.is_private_code(caller.code) {
             return None;
         }
         let loaded = self.vm.loaded(caller.code);
@@ -875,7 +883,7 @@ impl<'v, S: Store> Scope<'v, S> {
                 }
                 store.with_string(name, <[u16]>::to_vec)
             }
-            Some(Callable::Native(_)) => utf16(&self.vm.native_name(at).unwrap_or_default()),
+            Some(Callable::Native { .. }) => utf16(&self.vm.native_name(at).unwrap_or_default()),
         };
         if bound == 0 && name.is_empty() {
             return Ok(None);
@@ -915,7 +923,7 @@ impl<'v, S: Store> Scope<'v, S> {
             Ok(cx.boolean(cx.ordinary_has_instance(args.this(), args.get(0))?))
         }
         let f = self.function("[Symbol.hasInstance]", 1, has_instance::<S>)?;
-        if let Some(crate::store::Callable::Native(n)) = self.store().callable(self.peek(f)) {
+        if let Some(crate::store::Callable::Native { code: n, .. }) = self.store().callable(self.peek(f)) {
             self.vm.has_instance.set(n);
         }
         Ok(f)
@@ -928,7 +936,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Records the native function ID of `Function.prototype.call` so `dispatch_window` can invoke it in-place.
     pub fn register_function_call(&self, f: Local) {
-        if let Some(Callable::Native(n)) = self.store().callable(self.peek(f)) {
+        if let Some(Callable::Native { code: n, .. }) = self.store().callable(self.peek(f)) {
             self.vm.fn_call.set(n);
         }
     }
