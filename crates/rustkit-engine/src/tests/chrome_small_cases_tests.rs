@@ -4,6 +4,7 @@
 
 use super::css_cases::check;
 
+const THICKNESS: &str = include_str!("../../../../tools/parity_oracle/decoration_thickness_cases.json");
 const CLIP: &str = include_str!("../../../../tools/parity_oracle/overflow_clip_cases.json");
 const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cases.json");
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
@@ -61,4 +62,10 @@ fn a_value_is_read_without_the_spaces_it_may_leave_out() {
 #[test]
 fn a_media_query_needs_no_space_behind_a_bracket() {
     check(MEDIA, "");
+}
+
+/// `text-decoration-thickness`, in the shorthand too, as scripts read it.
+#[test]
+fn a_decorations_thickness_is_read_as_in_chrome() {
+    check(THICKNESS, "");
 }

@@ -834,6 +834,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if styled {
         row("text-decoration-style", &keyword(s.text_decoration_style));
     }
+    if s.text_decoration_thickness != Length::Auto {
+        row("text-decoration-thickness", &len(&s.text_decoration_thickness));
+    }
     if decoration_color != black {
         row("text-decoration-color", &css_color(decoration_color));
     }
