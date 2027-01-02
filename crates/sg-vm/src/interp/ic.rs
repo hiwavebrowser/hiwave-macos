@@ -1,6 +1,6 @@
 //! Inline-cache epoch synchronization, IC fast/slow ops, and ARM64 JIT tier-up entry for [`Vm`].
 
-use super::{jit_host::Host, realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, MAX_FRAMES, RESERVE};
+use super::{intrinsic, jit_host::Host, realm::sync_realm, Bridge, Failure, Frame, Halt, Loaded, Vm, FUEL, JIT_TIER_THRESHOLD, MAX_FRAMES, RESERVE};
 use crate::store::{Attrs, PropIcSlot, Store, Word, IC_ELEM_DENSE, IC_ELEM_TYPED, IC_PROTO_GETTER, IC_PROTO_SETTER};
 use sg_bytecode::NEAR;
 use std::cell::Cell;
@@ -131,6 +131,18 @@ impl<S: Store> Vm<S> {
         if let Some(slots) = at.ic.get() {
             let bucket = slots.get(usize::from(fb)).map_or_else(PropIcSlot::default, Cell::get);
             let obj = r[usize::from(o)].get();
+            // A primitive string's entries are read from this realm's `String.prototype`, asked for each time.
+            if obj.kind() == crate::store::Kind::String {
+                let string_proto = self.store.registers()[intrinsic::STRING_PROTO].get();
+                for entry in bucket.entries {
+                    if entry.kind == 0 {
+                        break;
+                    }
+                    if let Some(v) = self.store.ic_get_string(obj, string_proto, entry) {
+                        return Ok(v);
+                    }
+                }
+            }
             for entry in bucket.entries {
                 if entry.kind == 0 {
                     break;
@@ -361,7 +373,13 @@ impl<S: Store> Vm<S> {
         let obj = &r[usize::from(o)];
         let v = self.get(obj, key)?;
         self.sync_all_ics();
-        if let Some(plan) = self.store.ic_plan_get(obj.get(), key) {
+        let receiver = obj.get();
+        let planned = if receiver.kind() == crate::store::Kind::String {
+            self.store.ic_plan_string_get(self.store.registers()[intrinsic::STRING_PROTO].get(), key)
+        } else {
+            self.store.ic_plan_get(receiver, key)
+        };
+        if let Some(plan) = planned {
             if let Some(cell) = at.ensure_ic().get(usize::from(fb)) {
                 let mut bucket = cell.get();
                 bucket.insert(plan);

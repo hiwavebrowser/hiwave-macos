@@ -8,7 +8,7 @@ use sg_value::Value;
 use sg_vm::{
     names, Attrs, Class, Key, OutOfMemory, Own, PropIc, Store, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_ELEM_TYPED,
     IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE, IC_KEYED_OWN_INLINE, IC_KEYED_OWN_OVERFLOW, IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA,
-    IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
+    IC_PROTO_GETTER, IC_PROTO_MISSING, IC_PROTO_SETTER, IC_STRING_LENGTH, IC_STRING_PROTO_DATA, IC_TRANSITION_INLINE, IC_TRANSITION_OVERFLOW,
 };
 use std::cell::Cell;
 
@@ -50,9 +50,18 @@ impl HeapStore {
     /// while verified prototypes encode `ProtoId(1)` for `null` or `ProtoId(ident + 2)` for an object
     /// prototype (so all 30+ HTML tag prototypes inheriting `HTMLElement.prototype` share ONE `p1_shape`).
     fn ensure_proto_shape(&self, proto_obj: Value, shapes: &mut sg_object::ShapeTable) -> Option<u32> {
+        let class = class_of_word(self.heap.shape_of(proto_obj)?)?;
+        if !is_ic_class(class) {
+            return None;
+        }
+        self.encode_proto_shape(proto_obj, shapes)
+    }
+
+    /// `ensure_proto_shape` without the question of class, for a caller that has answered it.
+    fn encode_proto_shape(&self, proto_obj: Value, shapes: &mut sg_object::ShapeTable) -> Option<u32> {
         let word = self.heap.shape_of(proto_obj)?;
         let id = sg_object::ShapeId::from_bits(word as u32)?;
-        if shapes.is_dictionary(id) || !class_of_word(word).is_some_and(is_ic_class) {
+        if shapes.is_dictionary(id) {
             return None;
         }
         self.heap.mark_proto_holder(proto_obj);
@@ -328,6 +337,59 @@ impl HeapStore {
                 .then_some(Value::undefined()),
             _ => None,
         }
+    }
+
+    #[inline]
+    pub(crate) fn ic_get_string_impl(&self, string: Value, string_proto: Value, ic: PropIc) -> Option<Value> {
+        match ic.kind {
+            IC_STRING_LENGTH => {
+                let len = self.heap.read_data(string, 0)? as u32;
+                Some(Value::number(f64::from(len)))
+            }
+            IC_STRING_PROTO_DATA => {
+                let ov = (ic.flags & IC_FLAG_OVERFLOW != 0).then_some(OVERFLOW_SLOT);
+                self.heap.read_proto_if_shape(string_proto, ic.shape, PROTO_SLOT, ic.p1_shape, ic.hops, ic.slot, ov, None)
+            }
+            _ => None,
+        }
+    }
+
+    /// `length`, or a data property of `String.prototype` or of its prototype.
+    pub(crate) fn ic_plan_string_get_impl(&self, string_proto: Value, key: Key) -> Option<PropIc> {
+        if matches!(key, Key::Index(_) | Key::Private(_)) {
+            return None;
+        }
+        let plan = |shape, p1_shape, slot, kind, flags, hops| PropIc { shape, p1_shape, to_shape: 0, slot, kind, flags, hops, _pad: 0 };
+        if key == names::LENGTH {
+            return Some(plan(u32::MAX, 0, 0, IC_STRING_LENGTH, 0, 0));
+        }
+        if string_proto.kind() != sg_value::Kind::Object {
+            return None;
+        }
+        let mut shapes = self.shapes.borrow_mut();
+        // `String.prototype` is a String object, a class no cache takes as a receiver: only its index keys and its
+        // `length` are exotic, and neither is looked up in it here.
+        let own_bits = self.encode_proto_shape(string_proto, &mut shapes)?;
+        let pkey = property_key(key);
+        let (holder_bits, prop, hops) = match shapes.lookup(sg_object::ShapeId::from_bits(own_bits)?, pkey) {
+            Some(prop) => (0, prop, 0),
+            None => {
+                let next = self.heap.read_slot(string_proto, PROTO_SLOT)?;
+                if next.kind() != sg_value::Kind::Object {
+                    return None;
+                }
+                let next_bits = self.ensure_proto_shape(next, &mut shapes)?;
+                (next_bits, shapes.lookup(sg_object::ShapeId::from_bits(next_bits)?, pkey)?, 1)
+            }
+        };
+        if prop.attributes.contains(Attributes::ACCESSOR) {
+            return None;
+        }
+        let (slot, flags) = match prop.slot.as_inline() {
+            Some(s) => (u32::from(s), 0),
+            None => (prop.slot.as_overflow()?, IC_FLAG_OVERFLOW),
+        };
+        Some(plan(own_bits, holder_bits, slot, IC_STRING_PROTO_DATA, flags, hops))
     }
 
     #[inline]
@@ -996,5 +1058,25 @@ impl HeapStore {
             self.set_fixed(object.get(), A, Value::number(f64::from(index + 1)));
         }
         Ok(added)
+    }
+}
+
+#[cfg(test)]
+mod string_plan_tests {
+    use crate::HeapStore;
+    use sg_vm::{intrinsic, names, Store, Vm, IC_STRING_LENGTH, IC_STRING_PROTO_DATA};
+
+    #[test]
+    fn length_and_methods_of_a_primitive_string_get_a_plan() {
+        let vm = Vm::new(HeapStore::new(1 << 16, 0)).expect("vm");
+        sg_builtins::install(&vm).expect("builtins");
+        let cx = vm.scope();
+        let proto = cx.peek(cx.at(intrinsic::STRING_PROTO));
+        let store = cx.store();
+        assert_eq!(store.ic_plan_string_get(proto, names::LENGTH).map(|p| p.kind), Some(IC_STRING_LENGTH));
+        for name in ["charCodeAt", "slice", "hasOwnProperty"] {
+            let key = cx.key(name).expect("key");
+            assert_eq!(store.ic_plan_string_get(proto, key).map(|p| p.kind), Some(IC_STRING_PROTO_DATA), "{name}");
+        }
     }
 }

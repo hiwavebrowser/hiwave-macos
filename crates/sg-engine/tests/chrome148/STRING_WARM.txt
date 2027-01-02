@@ -1,0 +1,26 @@
+==== sg-case 8f4947c00b8380a0
+3960|true|40080|360|40|280|3960|shadow 0|true|other prototype|39|changed
+# ok
+==== sg-case 0b9aafd8f94da9f3
+function,string,function,function,undefined,undefined,function|function,string,function,function,undefined,undefined,function
+# ok
+==== sg-case cd8b0b798ac525da
+3,own,from,9,func,1|3,own,from,9,func,1
+# ok
+==== sg-case 755ac7ed4cb03c80
+0,false,function,undefined 3,false,function,undefined 4,false,function,undefined 101,false,function,undefined
+# ok
+==== sg-case 930e98803a2ff49b
+undefined
+string
+undefined
+object
+far
+near
+far
+# ok
+==== sg-case 9a3a9f83e127c22d
+true
+other prototype
+true
+# ok
