@@ -149,7 +149,7 @@ impl SgRuntime {
         let pixel_slot = PixelSlot::default();
         let blobs = Blobs::default();
         let total_parses = Rc::new(Cell::new(0u64));
-        let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
+        let modules = Rc::new(RefCell::new(module::SgModuleHost::with_blobs(blobs.clone())));
         vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_module_stop(module::stopped_by_embedder);
         let callback_sym = make_callback_sym(&vm.scope())

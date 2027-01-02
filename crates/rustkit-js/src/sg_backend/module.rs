@@ -2,13 +2,13 @@
 //! integrity, dynamic `import()`, and evaluation surface on `sg_bytecode::compile_module` and
 //! `sg_vm::Vm::{add_module, link, evaluate}`.
 
-use super::convert::format_halt;
+use super::convert::{format_halt, Blobs};
 use super::events::{describe_value, describe_value_up_to, error_frames, text_with_frames, SgDiag, Uncaught};
 use super::host::SgHostState;
 use super::program_cache::ModuleCache;
 use crate::limits::{page_text, stop_text, ExecutionDeadline};
 use crate::module_rules::{
-    of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
+    of_realm, BlobBody, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
     ELEMENT_SRC,
 };
 use crate::{JsError, JsRuntime};
@@ -43,6 +43,7 @@ pub(crate) struct SgModuleHost {
     /// Realms waiting for each `(url, integrity)` request handed to the host.
     waiting_realms: HashMap<WantedModule, Vec<usize>>,
     cache: ModuleCache,
+    blobs: Blobs,
 }
 
 struct Evaluating {
@@ -100,6 +101,10 @@ enum RootEntry {
 }
 
 impl SgModuleHost {
+    pub(crate) fn with_blobs(blobs: Blobs) -> Self {
+        SgModuleHost { blobs, ..Self::default() }
+    }
+
     pub(crate) fn drop_realm(&mut self, vm: &Vm<HeapStore>, realm: usize) {
         self.rules.forget_realm(&realm);
         self.modules.retain(|(r, _), _| *r != realm);
@@ -264,10 +269,18 @@ impl SgModuleHost {
         };
         if should_ask {
             let integrity = self.integrity_for(realm, url);
-            let wanted = WantedModule { url: url.to_owned(), integrity };
+            let blob = self.blob_behind(realm, url);
+            let wanted = WantedModule { url: url.to_owned(), integrity, blob };
             self.rules.requested.borrow_mut().push(wanted.clone());
             self.waiting_realms.entry(wanted).or_default().push(realm);
         }
+    }
+
+    fn blob_behind(&self, realm: usize, url: &str) -> Option<BlobBody> {
+        let name = url.split('#').next().filter(|name| name.starts_with("blob:"))?;
+        let store = self.blobs.borrow();
+        let record = store.get(realm, name)?;
+        Some(BlobBody { bytes: record.bytes.as_slice().into(), mime: record.mime.as_str().into() })
     }
 
     fn wire_newly_loaded(&mut self, vm: &Vm<HeapStore>, realm: usize, dep_url: &str, dep_id: ModuleId) {

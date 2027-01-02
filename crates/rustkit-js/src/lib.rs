@@ -30,7 +30,7 @@ pub use limits::{
     reentry_stack_used, set_diag_job, set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
     EngineLimit,
 };
-pub use module_rules::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
+pub use module_rules::{BlobBody, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
 pub use types::{
     spawn_script_thread, ConsoleHandler, ConsoleLive, ConsoleStacks, ErrorReport, GcWork, GroupFunction,
     HandleFunction, HandleGroup, HostFunction, HostFunctionWithCaller, HostFunctionWithStack, JsError,

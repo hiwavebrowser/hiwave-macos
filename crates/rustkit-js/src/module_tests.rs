@@ -700,7 +700,7 @@ fn served(url: &str, source: &str) -> Result<FetchedModule, String> {
 }
 
 fn wanted(url: &str, integrity: &str) -> WantedModule {
-    WantedModule { url: url.into(), integrity: Some(integrity.into()) }
+    WantedModule { url: url.into(), integrity: Some(integrity.into()), blob: None }
 }
 
 const IMPORT_V: &str = "import('/v.js').then(function () { log.push('ran'); }, function () { log.push('refused'); });";
