@@ -1085,10 +1085,11 @@ fn split_top_level_word<'a>(s: &'a str, word: &str) -> Vec<&'a str> {
             b')' => depth -= 1,
             _ => {}
         }
+        // Behind white space and before the word, which are ASCII: `i` is between two characters there.
         if depth == 0
-            && s[i..].starts_with(word)
             && i > 0
             && bytes[i - 1].is_ascii_whitespace()
+            && bytes[i..].starts_with(word.as_bytes())
             && s[i + word.len()..].starts_with(char::is_whitespace)
         {
             out.push(s[start..i].trim());

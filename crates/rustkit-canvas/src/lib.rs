@@ -1873,8 +1873,8 @@ pub fn parse_canvas_color(s: &str) -> Option<Color> {
     }
     let s = s.trim().to_lowercase();
 
-    // Hex colors
-    if let Some(hex) = s.strip_prefix('#') {
+    // Hex colors. The digits are taken by byte, so only ASCII text is one.
+    if let Some(hex) = s.strip_prefix('#').filter(|hex| hex.is_ascii()) {
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;

@@ -91,10 +91,10 @@ fn parse_srcset(srcset: &str) -> Vec<Candidate> {
         let kind = match (parts.next(), parts.next()) {
             (None, _) => Descriptor::X(1.0),
             (Some(d), None) => {
-                let (num, unit) = d.split_at(d.len().saturating_sub(1));
-                match (num.parse::<f32>(), unit) {
-                    (Ok(n), "x") if n > 0.0 => Descriptor::X(n),
-                    (Ok(n), "w") if n > 0.0 => Descriptor::W(n),
+                let number = |unit| d.strip_suffix(unit).and_then(|n| n.parse::<f32>().ok()).filter(|n| *n > 0.0);
+                match (number('x'), number('w')) {
+                    (Some(n), _) => Descriptor::X(n),
+                    (_, Some(n)) => Descriptor::W(n),
                     _ => continue,
                 }
             }

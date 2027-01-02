@@ -209,34 +209,33 @@ fn format_workspace_name(prefix: &str, name: &str, parent_path: &str) -> String 
     let full_name = format!("{}: {}", prefix, display_name);
 
     // Truncate if too long
-    if full_name.len() > MAX_NAME_LENGTH {
-        format!("{}...", &full_name[..MAX_NAME_LENGTH - 3])
+    if full_name.chars().count() > MAX_NAME_LENGTH {
+        format!("{}...", first_chars(&full_name, MAX_NAME_LENGTH - 3))
     } else {
         full_name
     }
 }
 
+/// The first `n` characters of `s`, all of it when it has fewer.
+fn first_chars(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(end, _)| &s[..end])
+}
+
 /// Abbreviate a path by taking first letters of each segment
 fn abbreviate_path(path: &str, max_len: usize) -> String {
-    if path.len() <= max_len {
+    if path.chars().count() <= max_len {
         return path.to_string();
     }
 
     // Take first 3 chars of each segment
     let abbreviated: String = path
         .split('-')
-        .map(|s| {
-            if s.len() > 3 {
-                &s[..3]
-            } else {
-                s
-            }
-        })
+        .map(|s| first_chars(s, 3))
         .collect::<Vec<_>>()
         .join("-");
 
-    if abbreviated.len() > max_len {
-        format!("{}...", &abbreviated[..max_len - 3])
+    if abbreviated.chars().count() > max_len {
+        format!("{}...", first_chars(&abbreviated, max_len - 3))
     } else {
         abbreviated
     }
