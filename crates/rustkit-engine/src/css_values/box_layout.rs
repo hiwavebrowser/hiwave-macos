@@ -30,13 +30,13 @@ pub(crate) fn parse_gap_length(value: &str) -> Option<rustkit_css::Length> {
 /// (`container_query::note_width_value`, layout's `width_max_content`). The computed-value-time gate in
 /// `resolve_declaration` lets these through for `width` and `inline-size` only: Chrome substitutes `var()`
 /// before it parses, so `--w: max-content; width: var(--w)` is `width: max-content` (#1929 R1). The `height`
-/// arm records nothing, and `fit-content()`, `calc-size()`, `anchor-size()` and `stretch` are not sized yet,
+/// arm records nothing, and `fit-content()`, `calc-size()`, `anchor-size()` are not sized yet,
 /// so those stay invalid at computed-value time (R2).
 pub(crate) fn is_width_keyword(value: &str) -> bool {
     matches!(
         value.to_ascii_lowercase().as_str(),
         "auto" | "min-content" | "max-content" | "fit-content" | "-webkit-min-content" | "-webkit-max-content"
-            | "-webkit-fit-content" | "-webkit-fill-available"
+            | "-webkit-fit-content"
     )
 }
 
@@ -48,6 +48,9 @@ pub(crate) fn is_width_keyword(value: &str) -> bool {
 /// right (CH2.B7: a `height:0` column flex 84px tall, Chromium 0). Stored as
 /// `Px(0.0)`, the same as `font-size: 0`.
 pub(crate) fn parse_size_length(value: &str) -> Option<rustkit_css::Length> {
+    if let Some(fill) = parse_fill(value) {
+        return Some(fill);
+    }
     match parse_length(value)? {
         rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
         other => Some(other),

@@ -1206,6 +1206,7 @@ impl layout_ctx::LayoutCtx {
             None => vars,
         };
         style.custom_properties = vars;
+        settle_fills(&mut style);
 
         let style = rustkit_layout::LayoutStyle::from(style);
         style_share_store(share, &style);
