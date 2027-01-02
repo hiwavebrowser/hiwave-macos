@@ -2031,6 +2031,9 @@ mod live_turn_panic_tests;
 #[path = "tests/lend_safe_point_tests.rs"]
 mod lend_safe_point_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/percent_height_definite_tests.rs"]
+mod percent_height_definite_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/link_sheet_cssom_tests.rs"]
 mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
