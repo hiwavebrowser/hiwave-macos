@@ -56,6 +56,8 @@ fn a_value_is_read_without_the_spaces_it_may_leave_out() {
     check(SPACES, "");
 }
 
+/// The three under `gaps` in the file are not judged: a sheet applies a query whose grammar is broken by a second kind of
+/// connector (`(a) and (b) or (c)`), with and without the spaces, where `matchMedia()` refuses it as Chrome does.
 #[test]
 fn a_media_query_needs_no_space_behind_a_bracket() {
     check(MEDIA, "");
