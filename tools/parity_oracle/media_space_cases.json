@@ -1,0 +1,71 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "(min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "(min-width:100px)and (max-width:200px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and (max-width:200px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and (max-width:200px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "(min-width:5000px)or (min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:5000px)or (min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:5000px)or (min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "screen and (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media screen and (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"screen and (min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "not screen and (min-width:100px)and (max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media not screen and (min-width:100px)and (max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"not screen and (min-width:100px)and (max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "((min-width:100px)and (max-width:5000px))or (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media ((min-width:100px)and (max-width:5000px))or (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"((min-width:100px)and (max-width:5000px))or (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "(min-width:100px)and(max-width:5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and(max-width:5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and(max-width:5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "screen and(min-width:100px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media screen and(min-width:100px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"screen and(min-width:100px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "(min-width:100px)and  not (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (min-width:100px)and  not (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(min-width:100px)and  not (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "false 5"
+  },
+  {
+   "name": "not (width:1px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media not (width:1px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"not (width:1px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  },
+  {
+   "name": "(100px<=width)and (width<=5000px)",
+   "html": "<!doctype html><style>p{margin:0;height:5px}@media (100px<=width)and (width<=5000px){p{height:9px}}</style><p></p>",
+   "js": "matchMedia(\"(100px<=width)and (width<=5000px)\").matches+' '+document.querySelector('p').offsetHeight",
+   "chrome": "true 9"
+  }
+ ]
+}
