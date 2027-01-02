@@ -1,0 +1,289 @@
+==== sg-case 650714af5bd8feab
+2 n1 undefined undefined true
+# ok
+==== sg-case c8349d4d92468003
+7 true
+2 n1 7 7 true
+# ok
+==== sg-case 1a6120b3ec408b30
+2 n1 2 2 true
+# ok
+==== sg-case e7485a50251b440c
+2 n1 made made true
+# ok
+==== sg-case 8b2b11c9103ca7b1
+100 n99 undefined undefined true
+# ok
+==== sg-case 3696ea0d901728a7
+7 true
+100 n99 7 7 true
+# ok
+==== sg-case 9eaca976ce246862
+100 n99 2 2 true
+# ok
+==== sg-case b7c1273ffb0eff96
+100 n99 made made true
+# ok
+==== sg-case f22e67865c1431c9
+300 n299 undefined undefined true
+# ok
+==== sg-case 0757b084bcc23d97
+7 true
+300 n299 7 7 true
+# ok
+==== sg-case 2e47c27aee8d69cc
+300 n299 2 2 true
+# ok
+==== sg-case 5038a8498deee228
+300 n299 made made true
+# ok
+==== sg-case 211e86dce27e6a10
+1000 n999 undefined undefined true
+# ok
+==== sg-case eb945f0af650d992
+7 true
+1000 n999 7 7 true
+# ok
+==== sg-case a866ccf113bb09d1
+1000 n999 2 2 true
+# ok
+==== sg-case ce1bd5f1f2790e73
+1000 n999 made made true
+# ok
+==== sg-case 3ed5689f9305a492
+3 first.n2=1 | first.n1=1 | first.n0=1 ... first.n2=1 | first.n1=1 | first.n0=1
+# ok
+==== sg-case 686973eb26467a04
+5 first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6 ... first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case 118f6d22560d3009
+5 first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6 ... first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case faaed3b9ad4519ca
+4 first.n2=3 | first.n1=3 | first.n0=3 | number ... first.n2=3 | first.n1=3 | first.n0=3 | number
+# ok
+==== sg-case fe366a4e7330426e
+8 say q | say value | first.r=2 | first.n2=2 | first.n1=2 | first.n0=2 | key k | first.k=2 ... say q | say value | first.r=2 | first.n2=2 | first.n1=2 | first.n0=2 | key k | first.k=2
+# ok
+==== sg-case b257c97afc7e9cdc
+7 key m | p.m=3 | p.b=3 | first.n2=3 | first.n1=3 | first.n0=3 | 3 ... key m | p.m=3 | p.b=3 | first.n2=3 | first.n1=3 | first.n0=3 | 3
+# ok
+==== sg-case dc24bdeb80432d31
+8 first.n2=1,2 | first.n1=1,2 | first.n0=1,2 | 1,2 | first.n2=8 | first.n1=8 | first.n0=8 | 9 ... first.n2=1,2 | first.n1=1,2 | first.n0=1,2 | 1,2 | first.n2=8 | first.n1=8 | first.n0=8 | 9
+# ok
+==== sg-case 3a58e227fc55e22f
+15 get first.sum | first.n2=1 | first.n1=1 | first.n0=1 | first.sum=NaN | get first.t | first.n2=0 | first.n1=0 ... first.n1=0 | first.n0=0 | first.t=0 | get first.u | first.n2=2 | first.n1=2 | first.n0=2 | first.u=2
+# ok
+==== sg-case 6ad3b1ff30942546
+4 moved.n2=4 | moved.n1=4 | moved.n0=4 | first.z=4 ... moved.n2=4 | moved.n1=4 | moved.n0=4 | first.z=4
+# ok
+==== sg-case cee0ffdf041435d8
+6 first.n2=() => 0 | first.n1=() => 0 | first.n0=() => 0 | first.n2=class {} | first.n1=class {} | first.n0=class {} ... first.n2=() => 0 | first.n1=() => 0 | first.n0=() => 0 | first.n2=class {} | first.n1=class {} | first.n0=class {}
+# ok
+==== sg-case fd494e8ac6a40444
+6 key k2,o.k2=7,key k1,o.k1=7 key k1,o.k1=7,key k0,o.k0=7
+# ok
+==== sg-case 96bc74321abffbc4
+7 say o0,say k0,say o1,say k1 say k1,say o2,say k2,say value
+# ok
+==== sg-case 6d1c086086064e88
+n1 1 2 0 true
+# ok
+==== sg-case 52128d4609a6a48b
+RangeError n1 1
+1 false true
+# ok
+==== sg-case 7bd4d6ca997ca8a1
+RangeError read 2
+2 0
+# ok
+==== sg-case a0b4e100a0903e16
+TypeError Cannot add property n2, object is not extensible
+# ok
+==== sg-case c956bfb0d94ada8b
+value
+TypeError Cannot set properties of null (setting 'n2')
+# ok
+==== sg-case 3a7182fa1ca618e2
+NaN 3
+# ok
+==== sg-case af800a747ffce512
+3 9
+4
+# ok
+==== sg-case 4bc621cd0303e682
+130 first.n129=1 | first.n128=1 | first.n127=1 | first.n126=1 | first.n125=1 | first.n124=1 | first.n123=1 | first.n122=1 ... first.n7=1 | first.n6=1 | first.n5=1 | first.n4=1 | first.n3=1 | first.n2=1 | first.n1=1 | first.n0=1
+# ok
+==== sg-case 824283cdf88fca14
+132 first.n129=5 | first.n128=5 | first.n127=5 | first.n126=5 | first.n125=5 | first.n124=5 | first.n123=5 | first.n122=5 ... first.n5=5 | first.n4=5 | first.n3=5 | first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case b1a184d5f769f89d
+132 first.n129=5 | first.n128=5 | first.n127=5 | first.n126=5 | first.n125=5 | first.n124=5 | first.n123=5 | first.n122=5 ... first.n5=5 | first.n4=5 | first.n3=5 | first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case 8a02fc69d300567a
+131 first.n129=3 | first.n128=3 | first.n127=3 | first.n126=3 | first.n125=3 | first.n124=3 | first.n123=3 | first.n122=3 ... first.n6=3 | first.n5=3 | first.n4=3 | first.n3=3 | first.n2=3 | first.n1=3 | first.n0=3 | number
+# ok
+==== sg-case 86603190cfaccfe4
+135 say q | say value | first.r=2 | first.n129=2 | first.n128=2 | first.n127=2 | first.n126=2 | first.n125=2 ... first.n5=2 | first.n4=2 | first.n3=2 | first.n2=2 | first.n1=2 | first.n0=2 | key k | first.k=2
+# ok
+==== sg-case 856406255b4f43f2
+134 key m | p.m=3 | p.b=3 | first.n129=3 | first.n128=3 | first.n127=3 | first.n126=3 | first.n125=3 ... first.n6=3 | first.n5=3 | first.n4=3 | first.n3=3 | first.n2=3 | first.n1=3 | first.n0=3 | 3
+# ok
+==== sg-case adb61e404831a141
+262 first.n129=1,2 | first.n128=1,2 | first.n127=1,2 | first.n126=1,2 | first.n125=1,2 | first.n124=1,2 | first.n123=1,2 | first.n122=1,2 ... first.n6=8 | first.n5=8 | first.n4=8 | first.n3=8 | first.n2=8 | first.n1=8 | first.n0=8 | 9
+# ok
+==== sg-case 5c5790c2d03310f5
+396 get first.sum | first.n129=1 | first.n128=1 | first.n127=1 | first.n126=1 | first.n125=1 | first.n124=1 | first.n123=1 ... first.n6=2 | first.n5=2 | first.n4=2 | first.n3=2 | first.n2=2 | first.n1=2 | first.n0=2 | first.u=2
+# ok
+==== sg-case 3fc264649c2e55c0
+131 moved.n129=4 | moved.n128=4 | moved.n127=4 | moved.n126=4 | moved.n125=4 | moved.n124=4 | moved.n123=4 | moved.n122=4 ... moved.n6=4 | moved.n5=4 | moved.n4=4 | moved.n3=4 | moved.n2=4 | moved.n1=4 | moved.n0=4 | first.z=4
+# ok
+==== sg-case 237f970f0f886b4a
+260 first.n129=() => 0 | first.n128=() => 0 | first.n127=() => 0 | first.n126=() => 0 | first.n125=() => 0 | first.n124=() => 0 | first.n123=() => 0 | first.n122=() => 0 ... first.n7=class {} | first.n6=class {} | first.n5=class {} | first.n4=class {} | first.n3=class {} | first.n2=class {} | first.n1=class {} | first.n0=class {}
+# ok
+==== sg-case e2b6210996424de5
+260 key k129,o.k129=7,key k128,o.k128=7 key k1,o.k1=7,key k0,o.k0=7
+# ok
+==== sg-case db24feebec694780
+261 say o0,say k0,say o1,say k1 say k128,say o129,say k129,say value
+# ok
+==== sg-case a2b3c28f624f4dca
+n1 1 129 0 true
+# ok
+==== sg-case fff925dad4637d41
+RangeError n1 1
+128 false true
+# ok
+==== sg-case 61b968b2c295d63f
+RangeError read 2
+2 0
+# ok
+==== sg-case 2b170984118e5194
+TypeError Cannot add property n129, object is not extensible
+# ok
+==== sg-case 8d8a8517b62836eb
+value
+TypeError Cannot set properties of null (setting 'n129')
+# ok
+==== sg-case a90f26251f9b3382
+55 130
+# ok
+==== sg-case 5c65f38b0e85af8c
+130 9
+4
+# ok
+==== sg-case 4e17f93a8c0459dd
+300 first.n299=1 | first.n298=1 | first.n297=1 | first.n296=1 | first.n295=1 | first.n294=1 | first.n293=1 | first.n292=1 ... first.n7=1 | first.n6=1 | first.n5=1 | first.n4=1 | first.n3=1 | first.n2=1 | first.n1=1 | first.n0=1
+# ok
+==== sg-case 6a7126ac4810dd55
+302 first.n299=5 | first.n298=5 | first.n297=5 | first.n296=5 | first.n295=5 | first.n294=5 | first.n293=5 | first.n292=5 ... first.n5=5 | first.n4=5 | first.n3=5 | first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case e98488da453c629c
+302 first.n299=5 | first.n298=5 | first.n297=5 | first.n296=5 | first.n295=5 | first.n294=5 | first.n293=5 | first.n292=5 ... first.n5=5 | first.n4=5 | first.n3=5 | first.n2=5 | first.n1=5 | first.n0=5 | second.d=6 | second.c=6
+# ok
+==== sg-case 52604982a0846179
+301 first.n299=3 | first.n298=3 | first.n297=3 | first.n296=3 | first.n295=3 | first.n294=3 | first.n293=3 | first.n292=3 ... first.n6=3 | first.n5=3 | first.n4=3 | first.n3=3 | first.n2=3 | first.n1=3 | first.n0=3 | number
+# ok
+==== sg-case c5eaabb7f09f6d11
+305 say q | say value | first.r=2 | first.n299=2 | first.n298=2 | first.n297=2 | first.n296=2 | first.n295=2 ... first.n5=2 | first.n4=2 | first.n3=2 | first.n2=2 | first.n1=2 | first.n0=2 | key k | first.k=2
+# ok
+==== sg-case f7dd1b61e79adfb7
+304 key m | p.m=3 | p.b=3 | first.n299=3 | first.n298=3 | first.n297=3 | first.n296=3 | first.n295=3 ... first.n6=3 | first.n5=3 | first.n4=3 | first.n3=3 | first.n2=3 | first.n1=3 | first.n0=3 | 3
+# ok
+==== sg-case e63c2472ec8430e3
+602 first.n299=1,2 | first.n298=1,2 | first.n297=1,2 | first.n296=1,2 | first.n295=1,2 | first.n294=1,2 | first.n293=1,2 | first.n292=1,2 ... first.n6=8 | first.n5=8 | first.n4=8 | first.n3=8 | first.n2=8 | first.n1=8 | first.n0=8 | 9
+# ok
+==== sg-case 564ac1c756b7b51c
+906 get first.sum | first.n299=1 | first.n298=1 | first.n297=1 | first.n296=1 | first.n295=1 | first.n294=1 | first.n293=1 ... first.n6=2 | first.n5=2 | first.n4=2 | first.n3=2 | first.n2=2 | first.n1=2 | first.n0=2 | first.u=2
+# ok
+==== sg-case 1090e0f77ea164eb
+301 moved.n299=4 | moved.n298=4 | moved.n297=4 | moved.n296=4 | moved.n295=4 | moved.n294=4 | moved.n293=4 | moved.n292=4 ... moved.n6=4 | moved.n5=4 | moved.n4=4 | moved.n3=4 | moved.n2=4 | moved.n1=4 | moved.n0=4 | first.z=4
+# ok
+==== sg-case e2d658bfa0e3fd9c
+600 first.n299=() => 0 | first.n298=() => 0 | first.n297=() => 0 | first.n296=() => 0 | first.n295=() => 0 | first.n294=() => 0 | first.n293=() => 0 | first.n292=() => 0 ... first.n7=class {} | first.n6=class {} | first.n5=class {} | first.n4=class {} | first.n3=class {} | first.n2=class {} | first.n1=class {} | first.n0=class {}
+# ok
+==== sg-case 5cc4a8f82c4c9b94
+600 key k299,o.k299=7,key k298,o.k298=7 key k1,o.k1=7,key k0,o.k0=7
+# ok
+==== sg-case 3fd3dbc67a33b6e3
+601 say o0,say k0,say o1,say k1 say k298,say o299,say k299,say value
+# ok
+==== sg-case 818d5b9da040e597
+n1 1 299 0 true
+# ok
+==== sg-case 374361931bd8df58
+RangeError n1 1
+298 false true
+# ok
+==== sg-case ca2a0ecf61eb2dfa
+RangeError read 2
+2 0
+# ok
+==== sg-case 216589b445b77d97
+TypeError Cannot add property n299, object is not extensible
+# ok
+==== sg-case 67834263ecb8b9b4
+value
+TypeError Cannot set properties of null (setting 'n299')
+# ok
+==== sg-case 13ef3d2d759f4a0c
+55 300
+# ok
+==== sg-case d81d805e2e0a4408
+300 9
+4
+# ok
+==== sg-case 94fb1dce680434b8
+f
+TypeError Cannot set properties of undefined (setting 'c')
+# ok
+==== sg-case 7de10724fbbd03dd
+f
+TypeError Cannot set properties of undefined (setting 'c')
+# ok
+==== sg-case f9a95250ff274205
+TypeError Cannot set properties of null (setting 'b')
+# ok
+==== sg-case 25b49d69a50a1406
+TypeError Cannot set properties of null (setting 'b')
+# ok
+==== sg-case a07d4f5dc294b580
+ReferenceError Cannot access 'o' before initialization
+# ok
+==== sg-case 689aed22a4aae7bb
+ReferenceError Cannot access 'o' before initialization
+# ok
+==== sg-case 197563e3e5527059
+f
+end {}
+# ok
+==== sg-case 95c700a2a9893be8
+f
+TypeError Cannot add property b, object is not extensible
+# ok
+==== sg-case 5a0313772f809006
+f
+c 9
+RangeError b 9
+# ok
+==== sg-case badb47cbd60e8ca3
+f
+c 9
+RangeError b 9
+# ok
+==== sg-case 4981f01b7b8448e2
+ReferenceError missing is not defined
+# ok
+==== sg-case 7f14822127059791
+ReferenceError missing is not defined
+# ok
+==== sg-case b58d00d36ec9d8ee
+{"b":1,"a":1} {"a":0,"o":{"x":1,"b":2,"a":2}}
+# ok
+==== sg-case 44049174c7a791eb
+{"inner":1,"b":1,"a":1}
+# ok
+==== sg-case a05c1d4614697754
+ReferenceError
+{"b":2,"a":2}
+# ok
