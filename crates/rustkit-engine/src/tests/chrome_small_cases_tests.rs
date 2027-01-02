@@ -1,12 +1,14 @@
 //! `overflow: clip` in block layout, `aspect-ratio` from the `width` and `height` attributes, and the
-//! attributes whose value a selector matches without regard to case, against Chrome 148's answers
-//! (tools/parity_oracle/*_cases.json, css_cases_log.mjs).
+//! attributes whose value a selector matches without regard to case, and the width of an image under a
+//! `max-height`, against Chrome 148's answers (tools/parity_oracle/*_cases.json,
+//! css_cases_log.mjs).
 
 use super::css_cases::check;
 
 const CLIP: &str = include_str!("../../../../tools/parity_oracle/overflow_clip_cases.json");
 const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cases.json");
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
+const MAX_HEIGHT: &str = include_str!("../../../../tools/parity_oracle/image_max_height_cases.json");
 const MEDIA: &str = include_str!("../../../../tools/parity_oracle/media_space_cases.json");
 const SPACES: &str = include_str!("../../../../tools/parity_oracle/value_space_cases.json");
 const WHOLE: &str = include_str!("../../../../tools/parity_oracle/css_calc_integer_cases.json");
@@ -48,6 +50,11 @@ fn some_attributes_match_without_regard_to_case() {
 fn a_query_matches_some_attributes_without_regard_to_case() {
     check(CASE, "queries");
     check(CASE, "closest ");
+}
+
+#[test]
+fn a_max_height_narrows_an_image_of_auto_width_only() {
+    check(MAX_HEIGHT, "");
 }
 
 /// Minified values: nothing stands between `)`, `]` or a string and the token after it.

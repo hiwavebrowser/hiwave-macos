@@ -797,9 +797,14 @@ impl LayoutBox {
         // A specified height stays when `max-width` narrows the box: only a
         // height the page left to the ratio follows the clamp (IMG1; Chrome
         // 148: `width=300 height=100` under `max-width: 100%` in a 200px
-        // box is 200x100, not 200x67). The `max-height` clamp below still
-        // scales any width: an inline `<svg>` with a viewBox and no size
-        // carries `width: 100%` as its stand-in for `auto`.
+        // box is 200x100, not 200x67). So does a specified width when `max-height`
+        // lowers it (`width=50 height=400` under `max-height: 200px` is
+        // 50x200), but for an inline `<svg>` with a viewBox and no size: that
+        // one carries `width: 100%` as its stand-in for `auto`.
+        let width_follows = width_is_auto
+            || (height_is_auto
+                && matches!(self.style.width, Length::Percent(p) if p == 100.0)
+                && matches!(&self.box_type, BoxType::Image { url, .. } if url.starts_with("inline-svg:")));
         if let Some(mw) = max_width {
             if width > mw && width > 0.0 {
                 height = if height > 0.0 && height_is_auto {
@@ -812,7 +817,7 @@ impl LayoutBox {
         }
         if let Some(mh) = max_height {
             if height > mh && height > 0.0 {
-                width = if width > 0.0 && !no_ratio {
+                width = if width > 0.0 && width_follows {
                     mh * width / height
                 } else {
                     width
@@ -839,7 +844,8 @@ impl LayoutBox {
         if let Some(mw) = min_width {
             if width < mw {
                 if height_is_auto && width > 0.0 {
-                    height = mw * height / width;
+                    // No further than `max-height` lets it (§10.4, the table).
+                    height = (mw * height / width).min(max_height.unwrap_or(f32::INFINITY)).max(height);
                 }
                 width = mw;
             }
