@@ -2790,15 +2790,17 @@ mod other_state_files_tests {
     fn items_of_the_same_second_have_ids_of_their_own() {
         let config = config("item-ids");
         let mut s = AppState::new(config.clone()).unwrap();
-        let item = |id: &str, url: &str| ShelfItem { id: id.into(), url: url.into(), title: None, workspace: "W".into(), added_at: 1 };
-        (0..3).for_each(|n| s.shelve_to_cellar("W", &item("shelf-1", &format!("https://{n}.test/"))));
+        // A shelf is kept for a workspace that is there.
+        let name = s.shell.get_active_workspace().unwrap().name.clone();
+        let item = |id: &str, url: &str| ShelfItem { id: id.into(), url: url.into(), title: None, workspace: name.clone(), added_at: 1 };
+        (0..3).for_each(|n| s.shelve_to_cellar(&name, &item("shelf-1", &format!("https://{n}.test/"))));
         let ids: Vec<String> = s.cellar.iter().map(|item| item.id.clone()).collect();
         assert_eq!(s.restore_from_cellar(&ids[2]).unwrap().url, "https://2.test/");
         assert_eq!(s.restore_from_cellar(&ids[1]).unwrap().url, "https://1.test/");
         let shelved: Vec<String> = s.shelf_items_all().into_iter().map(|item| item.id).collect();
         assert!(shelved.len() == 2 && shelved[0] != shelved[1], "{shelved:?}");
 
-        s.shelves.insert("V".into(), vec![item("shelf-7", "https://a.test/"), item("shelf-7", "https://b.test/")]);
+        s.shelves.get_mut(&name).unwrap().extend(["a", "b"].map(|host| item("shelf-7", &format!("https://{host}.test/"))));
         s.save_workspace_state().unwrap();
         let mut again = AppState::new(config).unwrap();
         again.load_workspace_state().unwrap();
