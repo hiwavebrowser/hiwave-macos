@@ -28,6 +28,8 @@ pub(crate) struct FontFaceSet {
     ids: HashMap<rustkit_layout::FontCacheKey, u32>,
     /// Faces script asked for that have no source the engine can fetch: they read `error`.
     refused: HashSet<u32>,
+    /// How many times the faces and their states were put together for script.
+    pub(crate) builds: u64,
 }
 
 fn style_word(style: rustkit_css::FontStyle) -> &'static str {
@@ -227,6 +229,7 @@ impl Engine {
         let loader = &self.lctx.font_loader;
         let Some(view) = self.views.get_mut(&id) else { return };
         let view = &mut **view;
+        view.font_face_set.builds += 1;
         let failed = view.fonts_failed.get_mut();
         let faces: Vec<FontFaceInfo> = view
             .font_face_set

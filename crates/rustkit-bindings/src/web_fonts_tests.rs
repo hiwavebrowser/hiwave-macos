@@ -132,3 +132,49 @@ fn what_is_asked_before_the_first_publish_waits_for_it() {
     b.fire_font_face_updates().unwrap();
     assert_eq!(ev(&b, "said.join() + ' ' + document.fonts.status"), "load loaded,ready loaded");
 }
+
+/// A reaction of `load()` that never ends is stopped, and the set still leaves `loading`: `loadingdone` is fired
+/// and `ready` resolves, and the update is not left to be told again.
+#[test]
+fn the_set_finishes_loading_when_a_reaction_of_load_is_stopped() {
+    let b = bound();
+    by_family(&b);
+    b.set_font_faces(vec![face(1, "A", FontFaceStatus::Unloaded)]);
+    b.fire_font_face_updates().unwrap();
+    b.evaluate(
+        "var log = []; document.fonts.addEventListener('loadingdone', function () { log.push('loadingdone'); }); \
+         document.fonts.load('A').then(function () { log.push('spinning'); while (true) {} }); \
+         document.fonts.ready.then(function () { log.push('ready'); });",
+    )
+    .unwrap();
+    assert_eq!(b.take_font_loads(), vec![1]);
+    b.set_font_faces(vec![face(1, "A", FontFaceStatus::Loaded)]);
+    b.set_loop_iteration_limit(10_000);
+    assert!(b.fire_font_face_updates().is_err(), "the reaction is stopped, and the caller hears of it");
+    assert!(!b.font_faces_untold(), "told: the same update is not fired again");
+    assert_eq!(ev(&b, "log.join() + ' ' + document.fonts.status"), "spinning,loadingdone,ready loaded");
+}
+
+/// A face script made is an answer of `load()` and `check()` once it is in the set, by the engine's matching as
+/// a rule's face is; a rule's faces come first. It is not fetched: its `load()` resolves (web_fonts.js).
+#[test]
+fn a_face_made_by_script_answers_load_and_check_once_it_is_added() {
+    let b = bound();
+    by_family(&b);
+    b.set_font_faces(vec![face(1, "A", FontFaceStatus::Loaded)]);
+    b.fire_font_face_updates().unwrap();
+    b.evaluate(
+        "var made = new FontFace('S', 'url(/s.woff2)'), said = []; \
+         function ask(tag, font) { document.fonts.load(font).then(function (got) { \
+             said.push(tag + ' ' + got.length + got.map(function (f) { return f === made ? ' made' : f === twin ? ' twin' : ' rule'; }).join('')); }); } \
+         var twin = new FontFace('A', 'url(/t.woff2)'); ask('before', 'S');",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "String(document.fonts.check('S'))"), "true", "not in the set: nothing to wait for");
+    assert_eq!(ev(&b, "document.fonts.add(made); made.status + ' ' + document.fonts.check('S')"), "unloaded false");
+    b.evaluate("ask('after', 'S'); document.fonts.add(twin); ask('both', 'A');").unwrap();
+    b.run_timers(10, 10).unwrap();
+    assert_eq!(ev(&b, "said.join() + ' | ' + made.status + ' ' + twin.status + ' ' + document.fonts.check('S')"), "before 0,after 1 made,both 2 rule twin | loaded loaded true");
+    assert_eq!(b.take_font_loads(), Vec::<u32>::new(), "nothing of it is the engine's to fetch");
+    assert_eq!(ev(&b, "document.fonts.delete(made); String(document.fonts.check('S'))"), "true");
+}

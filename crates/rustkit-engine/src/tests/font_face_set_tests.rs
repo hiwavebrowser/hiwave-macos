@@ -11,6 +11,11 @@ const PROBE: &str = include_str!("../../../../docs/diagnostics/2027-01-02/docume
 const CHROME: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/cft148.json");
 const STATIC_PAGE: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/page_static.html");
 const STATIC_CHROME: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/cft148_static.json");
+const MATCHING_PAGE: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/page_matching.html");
+const MATCHING_PROBE: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/matching_probe.js");
+const MATCHING_CHROME: &str = include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/cft148_matching.json");
+const MATCHING_KNOWN: &str =
+    include_str!("../../../../docs/diagnostics/2027-01-02/document_fonts/matching_known_differences.json");
 
 struct Page {
     engine: Engine,
@@ -22,15 +27,17 @@ struct Page {
 impl Page {
     /// The page as Chrome was given it: `/ahem.ttf` is the font whatever its query, any other font is not there.
     fn open(html: &str) -> Self {
-        let font = |path| (path, "font/ttf", AHEM.to_vec());
-        let server = serve_byte_routes(vec![
-            ("/", "text/html", html.as_bytes().to_vec()),
-            font("/ahem.ttf"),
-            font("/ahem.ttf?second"),
-            font("/ahem.ttf?ranged"),
-            font("/ahem.ttf?twin400"),
-            font("/ahem.ttf?twin700"),
-        ]);
+        Self::open_with(html, &["second", "ranged", "twin400", "twin700"])
+    }
+
+    /// [`Self::open`], with `/ahem.ttf?<query>` the font for each of `queries`.
+    fn open_with(html: &str, queries: &[&str]) -> Self {
+        let mut routes = vec![("/", "text/html", html.as_bytes().to_vec()), ("/ahem.ttf", "font/ttf", AHEM.to_vec())];
+        for query in queries {
+            let path: &'static str = Box::leak(format!("/ahem.ttf?{query}").into_boxed_str());
+            routes.push((path, "font/ttf", AHEM.to_vec()));
+        }
+        let server = serve_byte_routes(routes);
         // As the app runs: no load waits for a font.
         let config = EngineConfig { post_load_requests_live: true, ..EngineConfig::default() };
         let mut engine = Engine::new(config).expect("engine");
@@ -160,4 +167,108 @@ fn ready_and_load_asked_during_the_load_wait_for_the_pages_fonts_as_in_chrome() 
     asked.sort();
     expected.sort();
     assert_eq!(asked, expected);
+}
+
+/// One section of what `matching_probe.js` answered, as `key` and answer.
+fn section(answers: &serde_json::Value, name: &str) -> Vec<(String, String)> {
+    let section = answers[name].as_object().unwrap_or_else(|| panic!("no section {name}"));
+    section.iter().map(|(key, answer)| (key.clone(), answer.as_str().expect("an answer").to_string())).collect()
+}
+
+/// Which faces `load()` answers with, for the probe Chrome ran (`matching_probe.js` on `page_matching.html`):
+/// 15 families of several faces asked for 12 weights, in both styles and three widths; a family whose faces
+/// split the characters between them; faces made by script, added and not; and the shorthands `check()` takes.
+///
+/// The cases of `matching_known_differences.json` are the ones where the face the engine draws text from is
+/// not Chrome's (a weight the family lacks: the engine takes the nearest, Chrome the order of CSS Fonts 4
+/// section 5.2). `load()` answers with the face the engine draws from, so that what a page waits for is what
+/// its text then uses; each such case is pinned with the engine's answer, and a case that comes to agree must
+/// leave the file.
+#[test]
+fn load_and_check_pick_the_faces_chrome_picks() {
+    let queries: Vec<&str> = MATCHING_PAGE
+        .split("url(/ahem.ttf?")
+        .skip(1)
+        .map(|rest| rest.split(')').next().unwrap())
+        .chain(["made", "made-bold", "made-w4"])
+        .collect();
+    assert!(queries.len() > 35, "the page lost its rules: {}", queries.len());
+    let mut page = Page::open_with(MATCHING_PAGE, &queries);
+    page.engine.execute_script(page.view, MATCHING_PROBE).expect("probe");
+    for _ in 0..400 {
+        page.turns(10);
+        if page.read("window.fontDone === true") == "true" {
+            break;
+        }
+    }
+    assert_eq!(page.read("window.fontDone === true"), "true", "the probe did not end");
+    // `section|key|answer` lines: none of them holds a quote or a backslash.
+    let lines = page.read(
+        "Object.keys(fontMatching).map(function (s) { return Object.keys(fontMatching[s]).map(function (k) { \
+         return s + '|' + k + '|' + fontMatching[s][k]; }).join('\\n'); }).join('\\n')",
+    );
+    let ours: std::collections::HashMap<(String, String), String> = lines
+        .split("\\n")
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '|');
+            Some(((parts.next()?.to_string(), parts.next()?.to_string()), parts.next()?.to_string()))
+        })
+        .collect();
+    let chrome: serde_json::Value = serde_json::from_str(MATCHING_CHROME).unwrap();
+    assert_eq!(chrome["chrome"].as_str(), Some("148.0.7778.216"));
+    let known: serde_json::Value = serde_json::from_str(MATCHING_KNOWN).unwrap();
+    let known = known["cases"].as_object().expect("cases");
+
+    let (mut compared, mut differs, mut pinned) = (0, Vec::new(), 0);
+    for name in ["matching", "texts", "script", "shorthand"] {
+        for (key, theirs) in section(&chrome, name) {
+            compared += 1;
+            let mine = ours.get(&(name.to_string(), key.clone())).map(String::as_str).unwrap_or("(no answer)");
+            match known.get(&key).and_then(|answer| answer.as_str()).filter(|_| name == "matching") {
+                Some(_) if mine == theirs => differs.push(format!("{name}: {key}: pinned as a difference, and now Chrome's [{theirs}]")),
+                Some(answer) if mine != answer => differs.push(format!("{name}: {key}: chrome [{theirs}] pinned [{answer}] engine [{mine}]")),
+                Some(_) => pinned += 1,
+                None if mine != theirs => differs.push(format!("{name}: {key}: chrome [{theirs}] engine [{mine}]")),
+                None => {}
+            }
+        }
+    }
+    assert!(compared >= 1080 + 6 + 9 + 18, "the recording lost cases: {compared}");
+    assert!(differs.is_empty(), "{} of {compared} cases differ from Chrome 148:\n{}", differs.len(), differs.join("\n"));
+    assert_eq!(pinned, known.len(), "every pinned case is one of the recording's");
+}
+
+/// A page where nothing happens to its fonts is not put together for script again: not on a turn, and not on a
+/// script task. What does change (a rule added by script) is.
+#[test]
+fn the_faces_are_put_together_for_script_only_when_something_of_theirs_changed() {
+    let mut page = Page::open(STATIC_PAGE);
+    for _ in 0..200 {
+        page.turns(10);
+        if page.read("window.fontDone === true") == "true" {
+            break;
+        }
+    }
+    page.turns(20);
+    let builds = |page: &Page| page.engine.views[&page.view].font_face_set.builds;
+    let settled = builds(&page);
+    assert!(settled > 0, "the page's faces were published");
+    page.turns(50);
+    assert_eq!(builds(&page), settled, "50 turns of an idle page");
+    let size: usize = page.read("document.fonts.size").parse().expect("a size");
+    assert_eq!(page.read("1 + 1"), "2");
+    assert_eq!(builds(&page), settled, "script tasks that touch no font");
+    // A rule more: published once it is part of the page, and script sees it.
+    page.engine
+        .execute_script(
+            page.view,
+            "var more = document.createElement('style'); more.textContent = '@font-face { font-family: More; src: url(/ahem.ttf?second); }'; document.head.appendChild(more);",
+        )
+        .expect("a sheet");
+    page.turns(20);
+    assert!(builds(&page) > settled, "a new rule is published");
+    assert_eq!(page.read("document.fonts.size"), (size + 1).to_string());
+    let again = builds(&page);
+    page.turns(50);
+    assert_eq!(builds(&page), again, "and then no more");
 }
