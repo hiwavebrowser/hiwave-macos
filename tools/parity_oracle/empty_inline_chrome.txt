@@ -73,6 +73,9 @@ seam: 10.4,1,0,17 rects 1 offset 10,1,0,17,t-seam block 20 seen true texts A@0:1
 seamfront: 10.4,1,0,17 rects 1 offset 10,1,0,17,t-seamfront block 20 seen true texts A@0:1 V@10:1
 many: 0,1,0,17 rects 1 offset 0,1,0,17,t-many block 20 seen true texts x@0:1
 manylast: 8,1,0,17 rects 1 offset 8,1,0,17,t-manylast block 20 seen true texts x@0:1
+object: 8.9,0,20,30 rects 1 offset 9,0,20,30,t-object block 35 seen true texts a@0:16 b@29:16
+embed: nowhere rects 0 offset 0,0,0,0, block 20 seen false texts a@0:1 b@9:1
+iframe: 8.9,0,20,30 rects 1 offset 9,0,20,30,t-iframe block 35 seen true texts a@0:16 b@29:16
 custom: 0,0,0,0 rects 1 offset 0,0,0,0,t-custom block 0 seen true texts 
 link: 0,0,0,0 rects 1 offset 0,0,0,0,t-link block 20 seen true texts x@0:1
 fragment: 0
