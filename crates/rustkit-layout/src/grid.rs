@@ -4672,13 +4672,19 @@ fn max_content_contribution_width(child: &LayoutBox) -> f32 {
 }
 
 /// As [`max_content_contribution_width`], the min-content width: between a `min-width` and a
-/// `max-width` that are lengths. Neither applies to an inline box.
+/// `max-width` that are lengths. Neither applies to an inline box, nor to a text, which may carry
+/// the style of the pseudo-element it stands for; a table of `width: auto` is as wide as its
+/// columns need whatever its `max-width` says.
 fn min_content_contribution_width(child: &LayoutBox) -> f32 {
     let content = estimate_min_content_width(child);
-    if matches!(child.box_type, BoxType::Inline) && child.style.display == Display::Inline {
+    let is_inline = matches!(child.box_type, BoxType::Inline) && child.style.display == Display::Inline;
+    if is_inline || matches!(child.box_type, BoxType::Text(_)) {
         return content;
     }
-    content.min(length_max_width_border_box(child)).max(length_min_width_border_box(child).unwrap_or(0.0))
+    // A table's own `width` is held by its `max-width`; its columns are not.
+    let by_columns = child.style.display.is_table() && matches!(child.style.width, Length::Auto);
+    let most = if by_columns { f32::INFINITY } else { length_max_width_border_box(child) };
+    content.min(most).max(length_min_width_border_box(child).unwrap_or(0.0))
 }
 
 /// The border-box width a `max-width` that is a length holds a box to, never below its
