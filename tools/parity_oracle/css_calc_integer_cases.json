@@ -1,0 +1,227 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "z-index: calc(1*-1)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(1*-1)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "-1"
+  },
+  {
+   "name": "z-index: calc(2 + 3)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(2 + 3)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "5"
+  },
+  {
+   "name": "z-index: calc(1.5*3)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(1.5*3)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "5"
+  },
+  {
+   "name": "z-index: calc(-2.5)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(-2.5)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "-2"
+  },
+  {
+   "name": "z-index: calc(2px)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(2px)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "2"
+  },
+  {
+   "name": "z-index: calc(10*var(--x))",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(10*var(--x))}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "-40"
+  },
+  {
+   "name": "z-index: 99999999999",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:99999999999}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "2147483647"
+  },
+  {
+   "name": "z-index: -99999999999",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:-99999999999}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "-2147483648"
+  },
+  {
+   "name": "z-index: +7",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:+7}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "7"
+  },
+  {
+   "name": "z-index: 1.5",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:1.5}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "2"
+  },
+  {
+   "name": "z-index: 2e2",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:2e2}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "2"
+  },
+  {
+   "name": "z-index: calc(99999999999 * 2)",
+   "html": "<!doctype html><style>#a{--x:-4;z-index:2;z-index:calc(99999999999 * 2)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).zIndex",
+   "chrome": "2147483647"
+  },
+  {
+   "name": "order: calc(-1*1)",
+   "html": "<!doctype html><style>#a{--x:-4;order:2;order:calc(-1*1)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).order",
+   "chrome": "-1"
+  },
+  {
+   "name": "order: 3",
+   "html": "<!doctype html><style>#a{--x:-4;order:2;order:3}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).order",
+   "chrome": "3"
+  },
+  {
+   "name": "order: calc(7/2)",
+   "html": "<!doctype html><style>#a{--x:-4;order:2;order:calc(7/2)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).order",
+   "chrome": "4"
+  },
+  {
+   "name": "order: 1.5",
+   "html": "<!doctype html><style>#a{--x:-4;order:2;order:1.5}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).order",
+   "chrome": "2"
+  },
+  {
+   "name": "flex-grow: calc(1/2)",
+   "html": "<!doctype html><style>#a{--x:-4;flex-grow:2;flex-grow:calc(1/2)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexGrow",
+   "chrome": "0.5"
+  },
+  {
+   "name": "flex-grow: calc(-1)",
+   "html": "<!doctype html><style>#a{--x:-4;flex-grow:2;flex-grow:calc(-1)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexGrow",
+   "chrome": "0"
+  },
+  {
+   "name": "flex-grow: -1",
+   "html": "<!doctype html><style>#a{--x:-4;flex-grow:2;flex-grow:-1}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexGrow",
+   "chrome": "2"
+  },
+  {
+   "name": "flex-grow: .5",
+   "html": "<!doctype html><style>#a{--x:-4;flex-grow:2;flex-grow:.5}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexGrow",
+   "chrome": "0.5"
+  },
+  {
+   "name": "flex-grow: calc(3px)",
+   "html": "<!doctype html><style>#a{--x:-4;flex-grow:2;flex-grow:calc(3px)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexGrow",
+   "chrome": "2"
+  },
+  {
+   "name": "flex-shrink: calc(1/4)",
+   "html": "<!doctype html><style>#a{--x:-4;flex-shrink:2;flex-shrink:calc(1/4)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexShrink",
+   "chrome": "0.25"
+  },
+  {
+   "name": "flex-shrink: -2",
+   "html": "<!doctype html><style>#a{--x:-4;flex-shrink:2;flex-shrink:-2}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flexShrink",
+   "chrome": "2"
+  },
+  {
+   "name": "column-count: calc(1 + 1)",
+   "html": "<!doctype html><style>#a{--x:-4;column-count:2;column-count:calc(1 + 1)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).columnCount",
+   "chrome": "2"
+  },
+  {
+   "name": "column-count: calc(0)",
+   "html": "<!doctype html><style>#a{--x:-4;column-count:2;column-count:calc(0)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).columnCount",
+   "chrome": "1"
+  },
+  {
+   "name": "column-count: 0",
+   "html": "<!doctype html><style>#a{--x:-4;column-count:2;column-count:0}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).columnCount",
+   "chrome": "2"
+  },
+  {
+   "name": "flex: calc(1/2) 0 auto",
+   "html": "<!doctype html><style>#a{--x:-4;flex:2;flex:calc(1/2) 0 auto}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flex",
+   "chrome": "0.5 0 auto"
+  },
+  {
+   "name": "flex: calc(2) calc(3) 10px",
+   "html": "<!doctype html><style>#a{--x:-4;flex:2;flex:calc(2) calc(3) 10px}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flex",
+   "chrome": "2 3 10px"
+  },
+  {
+   "name": "flex: 1 calc(1*2) calc(50% - 10px)",
+   "html": "<!doctype html><style>#a{--x:-4;flex:2;flex:1 calc(1*2) calc(50% - 10px)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flex",
+   "chrome": "1 2 calc(50% - 10px)"
+  },
+  {
+   "name": "flex: calc(4)",
+   "html": "<!doctype html><style>#a{--x:-4;flex:2;flex:calc(4)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flex",
+   "chrome": "4 1 0%"
+  },
+  {
+   "name": "flex: calc(-1) 1 auto",
+   "html": "<!doctype html><style>#a{--x:-4;flex:2;flex:calc(-1) 1 auto}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).flex",
+   "chrome": "0 1 auto"
+  },
+  {
+   "name": "aspect-ratio: calc(4/3)",
+   "html": "<!doctype html><style>#a{--x:-4;aspect-ratio:2 / 1;aspect-ratio:calc(4/3)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).aspectRatio",
+   "chrome": "1.33333 / 1"
+  },
+  {
+   "name": "aspect-ratio: calc(4*2) / 3",
+   "html": "<!doctype html><style>#a{--x:-4;aspect-ratio:2 / 1;aspect-ratio:calc(4*2) / 3}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).aspectRatio",
+   "chrome": "8 / 3"
+  },
+  {
+   "name": "aspect-ratio: 16 / calc(3*3)",
+   "html": "<!doctype html><style>#a{--x:-4;aspect-ratio:2 / 1;aspect-ratio:16 / calc(3*3)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).aspectRatio",
+   "chrome": "16 / 9"
+  },
+  {
+   "name": "aspect-ratio: auto calc(2)",
+   "html": "<!doctype html><style>#a{--x:-4;aspect-ratio:2 / 1;aspect-ratio:auto calc(2)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).aspectRatio",
+   "chrome": "auto 2 / 1"
+  },
+  {
+   "name": "aspect-ratio: calc(-2)",
+   "html": "<!doctype html><style>#a{--x:-4;aspect-ratio:2 / 1;aspect-ratio:calc(-2)}</style><div id=a style=\"position:relative\"></div>",
+   "js": "getComputedStyle(document.getElementById('a')).aspectRatio",
+   "chrome": "0 / 1"
+  },
+  {
+   "name": "paint: a box of calc(1 * -1) is under its parent",
+   "html": "<!doctype html><style>body{margin:0}#p{position:relative;z-index:0;width:50px;height:50px}#b{position:absolute;inset:0;z-index:calc(1 * -1)}#t{width:50px;height:50px}</style><div id=p><div id=b></div><div id=t></div></div>",
+   "js": "document.elementFromPoint(10,10).id",
+   "chrome": "t"
+  }
+ ]
+}

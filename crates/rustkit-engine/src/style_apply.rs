@@ -641,12 +641,12 @@ impl layout_ctx::LayoutCtx {
             }
             // Flexbox properties
             "flex-grow" => {
-                if let Ok(grow) = value.parse::<f32>() {
+                if let Some(grow) = css_number_from_0(value) {
                     style.flex_grow = grow;
                 }
             }
             "flex-shrink" => {
-                if let Ok(shrink) = value.parse::<f32>() {
+                if let Some(shrink) = css_number_from_0(value) {
                     style.flex_shrink = shrink;
                 }
             }
@@ -818,13 +818,13 @@ impl layout_ctx::LayoutCtx {
             "column-count" => match value.trim() {
                 "auto" => style.column_count = None,
                 v => {
-                    if let Some(n) = v.parse::<u32>().ok().filter(|n| *n >= 1) {
-                        style.column_count = Some(n);
+                    if let Some(n) = css_integer(v).map(|n| if v.ends_with(')') { n.max(1) } else { n }).filter(|n| *n >= 1) {
+                        style.column_count = Some(n as u32);
                     }
                 }
             },
             "order" => {
-                if let Ok(order) = value.parse::<i32>() {
+                if let Some(order) = css_integer(value) {
                     style.order = order;
                 }
             }
@@ -850,15 +850,16 @@ impl layout_ctx::LayoutCtx {
                 } else {
                     (false, value)
                 };
-                let (w, h) = match ratio_text.split_once('/') {
-                    Some((w, h)) => (w.trim().parse::<f32>(), h.trim().parse::<f32>()),
-                    None => (ratio_text.parse::<f32>(), Ok(1.0)),
+                let (w, h) = match split_grid_slashes(ratio_text)[..] {
+                    [w, h] => (css_number_from_0(w), css_number_from_0(h)),
+                    [w] => (css_number_from_0(w), Some(1.0)),
+                    _ => (None, None),
                 };
                 if value == "auto" {
                     style.aspect_ratio = None;
                     style.aspect_ratio_pair = None;
                     style.aspect_ratio_auto = false;
-                } else if let (Ok(w), Ok(h)) = (w, h) {
+                } else if let (Some(w), Some(h)) = (w, h) {
                     if w >= 0.0 && h >= 0.0 {
                         let ratio = w / h;
                         let valid = ratio.is_finite() && ratio > 0.0;
@@ -1278,7 +1279,7 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "z-index" => {
-                if let Ok(z) = value.trim().parse::<i32>() {
+                if let Some(z) = css_integer(value) {
                     style.z_index = z;
                     style.z_index_declared = true;
                 } else if value.trim().eq_ignore_ascii_case("auto") {
