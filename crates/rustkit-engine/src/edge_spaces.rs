@@ -196,6 +196,37 @@ pub(crate) fn holds_a_space(b: &LayoutBox) -> bool {
     shares_lines(b) && first_on_the_line(&b.children).is_some()
 }
 
+/// A word that goes on behind an empty inline stays in one run of text, so that no line breaks inside it, and so does
+/// text that does not wrap: the empty inline goes in front of the run. (Chrome has it where the text is parted; its
+/// place on the line differs by that.)
+pub(crate) fn keep_words_whole(boxes: &mut [LayoutBox]) {
+    let mut word = None;
+    for i in 0..boxes.len() {
+        let b = &boxes[i];
+        let BoxType::Text(text) = &b.box_type else {
+            if !b.is_empty_inline() {
+                word = None;
+            }
+            continue;
+        };
+        let parted = |&w: &usize| {
+            w + 1 < i && boxes[w].link_href == b.link_href && boxes[w].style == b.style
+        };
+        // What parts two runs: a space where text wraps, but no no-break space; else only a line break.
+        let parts = |c: char| {
+            c == '\n' || b.style.white_space.wraps() && c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{2007}' | '\u{202f}')
+        };
+        let (ends_in_word, parted) = (
+            !text.is_empty() && !text.ends_with(parts),
+            word.filter(|_| !text.starts_with(parts)).filter(parted),
+        );
+        if let Some(w) = parted {
+            boxes[w..i].rotate_left(1);
+        }
+        word = ends_in_word.then_some(i);
+    }
+}
+
 /// An inline box's edges before the box around it took any space from them: whether it put
 /// anything on the line, whether that was only a space, and whether it had one at each edge.
 fn raw_edges(b: &LayoutBox) -> (bool, bool, bool, bool) {
@@ -217,6 +248,10 @@ pub(crate) fn settle_as(fresh: &mut LayoutBox, kept: &LayoutBox) -> Option<Vec<L
         (false, false) => return Some(dropped),
         (true, true) => {}
         _ => return None,
+    }
+    // Its neighbours on the line, and where it stands among them, hang on this.
+    if (fresh.is_off_the_line(), fresh.is_empty_inline()) != (kept.is_off_the_line(), kept.is_empty_inline()) {
+        return None;
     }
     let (f, k) = (raw_edges(fresh), raw_edges(kept));
     if (f.0, f.1) != (k.0, k.1) || (!f.1 && (f.2, f.3) != (k.2, k.3)) {

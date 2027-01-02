@@ -3111,7 +3111,7 @@ fn get_content_cross_height(layout_box: &LayoutBox) -> f32 {
 
     // A box with no children has no line box, so its content height is 0
     // (Chrome 148: an empty `<div>` flex item in an auto-height row).
-    if layout_box.children.is_empty() {
+    if layout_box.holds_nothing() {
         return 0.0;
     }
 
@@ -3892,7 +3892,7 @@ fn get_intrinsic_main_size(layout_box: &crate::LayoutBox, main_axis: Axis, defin
             match main_axis {
                 // Nothing to measure is a 0 max-content width, not a line
                 // height: an empty `<div>` row item is 0 wide in Chrome 148.
-                Axis::Horizontal if layout_box.children.is_empty() => 0.0,
+                Axis::Horizontal if layout_box.holds_nothing() => 0.0,
                 // CQ2: a size container's content does not size it
                 // (inline-size containment): its content size is 0, not the
                 // line-height fallback below (Chromium 148: a `flex: 0 0
@@ -3916,7 +3916,7 @@ fn get_intrinsic_main_size(layout_box: &crate::LayoutBox, main_axis: Axis, defin
                 // height is 0 (Chrome 148), as on the cross axis. Step 11d
                 // skips childless items, so the guess would stand: a UA `<hr>`
                 // in an auto-height column came out 19 tall instead of 2.
-                Axis::Vertical if layout_box.children.is_empty() => 0.0,
+                Axis::Vertical if layout_box.holds_nothing() => 0.0,
                 // Nor has an item whose only children are out of flow
                 // (css-flexbox-1 §4.1: they do not take part in its
                 // layout). The guess would stand: step 11 lays a nested
@@ -4026,7 +4026,7 @@ fn get_intrinsic_cross_size(layout_box: &crate::LayoutBox, main_axis: Axis) -> f
         // content height is 0, as in Chrome 148. The one-line floor below made
         // an empty `<div style="background:…">` in a row 18.4 tall, and its
         // auto-height row with it.
-        _ if layout_box.children.is_empty() => 0.0,
+        _ if layout_box.holds_nothing() => 0.0,
         // Nor has a flex or grid container: its items are blockified and it
         // holds no line box, so there is no strut to floor it by. Its size
         // is its items'. The floor made the chrome tab (a flex item holding

@@ -112,11 +112,7 @@ impl LayoutBox {
         // them, and so do the replaced elements built as inline boxes here
         // (`<iframe>` with nested contexts off, `<object>`, `<embed>`; #1444
         // R1: they kept their CSS size in Chrome and on develop).
-        let replaced = self
-            .identity
-            .as_ref()
-            .is_some_and(|i| matches!(i.tag.as_str(), "iframe" | "object" | "embed"));
-        let sized = self.style.display != rustkit_css::Display::Inline || replaced;
+        let sized = self.style.display != rustkit_css::Display::Inline || self.is_replaced_inline();
         // Check for explicit CSS width first
         let explicit_width = if !sized {
             None
@@ -173,10 +169,15 @@ impl LayoutBox {
         for child in &mut self.children {
             let leads = !seen;
             seen |= child.is_in_flow_child();
-            // Cross-node shaping inside the inline (`seam_kern`).
-            let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+            // Cross-node shaping inside the inline (`seam_kern`), and across an empty one in it.
+            let kern = if child.is_empty_inline() {
+                0.0
+            } else {
+                let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+                seam = Self::seam_edge(child, true);
+                kern
+            };
             cursor_x += kern;
-            seam = Self::seam_edge(child, true);
             if let Some(f) = flow.as_mut() {
                 pen += kern;
                 let mut cb = self.dimensions.clone();
@@ -562,7 +563,7 @@ impl LayoutBox {
                 BoxType::Text(text) => {
                     b.style.white_space.preserves_breaks() && text.ends_with('\n')
                 }
-                BoxType::Inline => b.children.last().is_some_and(ends),
+                BoxType::Inline => b.children.iter().rev().find(|c| !c.is_empty_inline()).is_some_and(ends),
                 _ => false,
             }
         }
@@ -622,7 +623,8 @@ impl LayoutBox {
                 if !(is_zero_length(m) && is_zero_length(p) && no_border) {
                     return None;
                 }
-                let child = if last { b.children.last() } else { b.children.first() }?;
+                let mut held = b.children.iter().filter(|c| !c.is_empty_inline());
+                let child = if last { held.next_back() } else { held.next() }?;
                 Self::seam_edge(child, last)
             }
             _ => None,

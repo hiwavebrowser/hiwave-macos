@@ -1434,6 +1434,7 @@ impl layout_ctx::LayoutCtx {
                 // joins a neighbour with the same style and href.
                 // Merge into the previous retained box in place. Most parents
                 // have no adjacent text runs and need no moves or allocation.
+                edge_spaces::keep_words_whole(&mut layout_box.children);
                 layout_box.children.dedup_by(|child, last| {
                     let (BoxType::Text(next), BoxType::Text(run)) = (&child.box_type, &mut last.box_type) else {
                         return false;

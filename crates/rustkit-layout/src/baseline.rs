@@ -381,7 +381,7 @@ impl LayoutBox {
         // baseline (Blink ShouldIgnoreOverflowPropertyForInlineBlockBaseline
         // — about's `a.sponsor-btn { display: inline-flex; overflow: hidden }`
         // hung a strut descent under itself and shifted the page 3.4px).
-        if self.children.is_empty() {
+        if self.holds_nothing() {
             return true;
         }
         (self.is_scroll_container_style() && self.style.display == rustkit_css::Display::InlineBlock)

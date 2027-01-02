@@ -55,6 +55,7 @@ pub(crate) use baseline::{
     used_font_line_height,
 };
 mod block_layout;
+mod empty_inline;
 pub(crate) use block_layout::FloatSides;
 mod block_sizing;
 #[allow(unused_imports)]

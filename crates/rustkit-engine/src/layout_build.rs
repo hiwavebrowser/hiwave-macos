@@ -2377,8 +2377,8 @@ impl Engine {
     }
 
     /// Whether a parent's build keeps `child` (already reboxed if a culled inline) among its boxes:
-    /// blocks with children, visible styling or a part in layout while empty; inlines with content
-    /// or visible styling; text, images, form controls and line breaks always. A full build and a
+    /// blocks with children, visible styling or a part in layout while empty; an element's inline,
+    /// with something in it or not; text, images, form controls and line breaks always. A full build and a
     /// restyle build's roots both ask this (BOXES-DIFF), so a splice keeps what a full build keeps.
     pub(crate) fn parent_keeps(child: &LayoutBox, parent_style: &ComputedStyle) -> bool {
         match child.box_type {
