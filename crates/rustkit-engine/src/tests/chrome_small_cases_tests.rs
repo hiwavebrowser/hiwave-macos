@@ -8,6 +8,7 @@ const CLIP: &str = include_str!("../../../../tools/parity_oracle/overflow_clip_c
 const RATIO: &str = include_str!("../../../../tools/parity_oracle/ratio_hint_cases.json");
 const CASE: &str = include_str!("../../../../tools/parity_oracle/attribute_case_cases.json");
 const PSEUDO: &str = include_str!("../../../../tools/parity_oracle/pseudo_line_cases.json");
+const WHOLE: &str = include_str!("../../../../tools/parity_oracle/css_calc_integer_cases.json");
 
 #[test]
 fn margins_collapse_through_a_box_that_clips() {
@@ -27,6 +28,12 @@ fn an_inline_block_that_clips_keeps_its_baseline() {
 #[test]
 fn a_dimension_attribute_with_a_unit_gives_a_ratio() {
     check(RATIO, "");
+}
+
+/// Numbers and whole numbers written as `calc()`, and those past the range.
+#[test]
+fn a_number_may_be_written_as_calc() {
+    check(WHOLE, "");
 }
 
 #[test]
