@@ -620,7 +620,8 @@ impl layout_ctx::LayoutCtx {
         let text_lengths_change = matches!(s.font_size, rustkit_css::Length::Px(_))
             && (matches!(s.line_height, rustkit_css::LineHeight::Relative { .. })
                 || matches!(s.letter_spacing, rustkit_css::Length::Em(_))
-                || matches!(s.word_spacing, rustkit_css::Length::Em(_)));
+                || matches!(s.word_spacing, rustkit_css::Length::Em(_))
+                || style_cascade::has_relative_thickness(s));
         if font_needs_resolve || fixed_default_changes || line_height_changes || text_lengths_change {
             self.resolve_computed_values(style, parent_style);
         }

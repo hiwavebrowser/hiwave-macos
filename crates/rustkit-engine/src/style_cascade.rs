@@ -17,12 +17,17 @@ pub(crate) fn absolutize_text_lengths(style: &mut ComputedStyle, viewport: Optio
             *spacing = rustkit_css::Length::Px(em * font);
         }
     }
-    use rustkit_css::Length::{Auto, FitContent, Percent, Px};
-    if !matches!(style.text_decoration_thickness, Auto | FitContent | Percent(_) | Px(_)) {
+    if has_relative_thickness(style) {
         let (vw, vh) = viewport.unwrap_or_default();
         let px = style.text_decoration_thickness.to_px_with_viewport(font, rustkit_css::root_font_px(), font, vw, vh);
-        style.text_decoration_thickness = Px(px);
+        style.text_decoration_thickness = rustkit_css::Length::Px(px);
     }
+}
+
+/// Whether the thickness of its text decoration is still to be made pixels.
+pub(crate) fn has_relative_thickness(style: &ComputedStyle) -> bool {
+    use rustkit_css::Length::{Auto, FitContent, Percent, Px};
+    !matches!(style.text_decoration_thickness, Auto | FitContent | Percent(_) | Px(_))
 }
 
 impl layout_ctx::LayoutCtx {
