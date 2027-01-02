@@ -5343,6 +5343,7 @@ dependencies = [
  "rustkit-codecs",
  "rustkit-common",
  "rustkit-core",
+ "rustkit-crypto",
  "rustkit-css",
  "rustkit-dom",
  "rustkit-flight",

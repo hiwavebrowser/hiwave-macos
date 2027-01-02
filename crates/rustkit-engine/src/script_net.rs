@@ -1205,11 +1205,17 @@ pub(crate) async fn pump_all(
             }
             None => Pump::default(),
         };
-        let worked = net.requests + modules.requests;
+        // `crypto.subtle` work is waited for as a request is: what the page does with a result can
+        // ask for more of either.
+        let crypto = match requests {
+            true => pump_crypto(bindings, deadline, &mut total.threw).await,
+            false => 0,
+        };
+        let worked = net.requests + modules.requests + crypto;
         total.poisoned |= net.poisoned || modules.poisoned;
         total.threw.extend(net.threw);
         total.threw.extend(modules.threw);
-        total.requests += worked;
+        total.requests += net.requests + modules.requests;
         total.rounds += net.rounds + modules.rounds;
         if total.poisoned || worked == 0 {
             break;
@@ -1217,6 +1223,35 @@ pub(crate) async fn pump_all(
     }
     total
 }
+
+/// The page's `crypto.subtle` work, in a load that waits for what its page asked for: waits until the
+/// crypto threads have ended it (or `deadline`), then runs the page's tasks, which take the results. A
+/// result's reaction can start more work, so this goes on until none is out. Returns how many rounds
+/// brought something.
+async fn pump_crypto(bindings: &DomBindings, deadline: tokio::time::Instant, threw: &mut Vec<String>) -> usize {
+    let mut rounds = 0;
+    while bindings.crypto_jobs_in_flight() > 0 || bindings.crypto_results_waiting() > 0 {
+        while bindings.crypto_jobs_in_flight() > 0 && bindings.crypto_results_waiting() == 0 {
+            if tokio::time::Instant::now() >= deadline {
+                return rounds;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        // The pump at the top of the timers' turn queues a task for each result; the second call runs a
+        // task that was queued behind the first's last timer.
+        for _ in 0..2 {
+            if let Err(error) = bindings.run_timers(0, MAX_TIMER_CALLBACKS_FOR_CRYPTO) {
+                threw.push(error.to_string());
+                return rounds;
+            }
+        }
+        rounds += 1;
+    }
+    rounds
+}
+
+/// Timer callbacks one delivery of crypto results may run.
+const MAX_TIMER_CALLBACKS_FOR_CRYPTO: u32 = 1_000;
 
 /// Deepest chain of inserted scripts followed in one drive (each round
 /// fetches what the previous round's scripts inserted).

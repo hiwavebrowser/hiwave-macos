@@ -78,6 +78,8 @@ mod web_components_tests;
 #[cfg(test)]
 mod web_streams_tests;
 #[cfg(test)]
+mod web_subtle_tests;
+#[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
 mod web_mse_tests;
@@ -256,6 +258,7 @@ mod binding_parse_once_tests;
 #[cfg(test)]
 mod bookkeeping_paths_tests;
 mod broadcast_host;
+mod crypto_host;
 mod web_canvas;
 mod web_media;
 mod web_download;
@@ -713,6 +716,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    // crypto.subtle (web_subtle.js): its results' delivery, and what a document that is no secure context loses.
+    "cryptoPump", "cryptoGate",
     "formState", "makeValidity", "validationMessage", "validity",
 ];
 
@@ -848,6 +853,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // BroadcastChannel's messages (web_broadcast.js) come the same way.
     function pump() {
         var ran = typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0;
+        ran += typeof __rk.cryptoPump === 'function' ? __rk.cryptoPump() : 0;
         return ran + (typeof __rk.broadcastPump === 'function' ? __rk.broadcastPump() : 0);
     }
     pumps[Q.pumpCount++] = pump;
@@ -2548,6 +2554,8 @@ pub struct DomBindings {
     sockets: web_socket::SharedSocketQueue,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
+    /// This page's `crypto.subtle` keys and work, ended when it goes away (see `crypto_host`).
+    subtle: crypto_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
     /// ([`Self::set_unloading`]).
     unloading: Rc<std::cell::Cell<u32>>,
@@ -3126,6 +3134,10 @@ impl DomBindings {
         // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
         let broadcast = broadcast_host::install(&mut *runtime)?;
         runtime.install_with_host(include_str!("web_broadcast.js"))?;
+        // crypto.subtle's keys and the work with them (crypto_host.rs, web_subtle.js), over
+        // web_crypto.js's `crypto` object.
+        let subtle = crypto_host::install(&mut *runtime)?;
+        runtime.install_with_host(include_str!("web_subtle.js"))?;
         runtime.install_with_host(include_str!("web_worker.js"))?;
         // Script elements script inserts are prepared and run (web_scripts.js).
         runtime.install_with_host(include_str!("web_scripts.js"))?;
@@ -3187,6 +3199,7 @@ impl DomBindings {
             press_activated: std::cell::Cell::new(false),
             sockets: Default::default(),
             broadcast,
+            subtle,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
     }
@@ -4743,6 +4756,7 @@ impl DomBindings {
             window.location.search = __a[6];
             if (__rk.locationHashSync) __rk.locationHashSync(__a[7]);
             window.location.origin = __a[8];
+            if (__rk.cryptoGate) __rk.cryptoGate();
             __rk.setDocState(document, 'URL', __a[0]);
             if (__rk.historyReset) __rk.historyReset();
             "#,
@@ -4782,6 +4796,17 @@ impl DomBindings {
 
         Ok(())
     }
+    /// `crypto.subtle` jobs of this page that are queued or running on the crypto threads: work the
+    /// page waits for, as it waits for a request.
+    pub fn crypto_jobs_in_flight(&self) -> usize {
+        self.subtle.in_flight()
+    }
+
+    /// `crypto.subtle` results that wait for this page's next timer turn.
+    pub fn crypto_results_waiting(&self) -> usize {
+        self.subtle.pending()
+    }
+
     /// How many worker threads are still running (tests and diagnostics).
     pub fn worker_threads_running(&self) -> usize {
         self.workers.running()
@@ -5875,8 +5900,9 @@ impl DomBindings {
     /// Milliseconds until the page's next timer is due on the virtual clock
     /// (0 when one is overdue). `None` when no timer is set.
     pub fn next_timer_delay(&self) -> Option<u64> {
-        // BroadcastChannel messages wait for this page's timer turn (`__rk.broadcastPump`).
-        if self.broadcast.pending() > 0 {
+        // BroadcastChannel messages wait for this page's timer turn (`__rk.broadcastPump`), and so
+        // does crypto.subtle's finished work (`__rk.cryptoPump`).
+        if self.broadcast.pending() > 0 || self.subtle.pending() > 0 {
             return Some(0);
         }
         match self
@@ -5897,7 +5923,7 @@ impl DomBindings {
     /// only: an animation frame lands on the 60 Hz grid, and the loop's whole-millisecond wait
     /// serves it (LINKS-SLOW part 2 R1: an exact wait ends in a blocking tail).
     pub fn next_timer_delay_exact(&self) -> Option<f64> {
-        if self.broadcast.pending() > 0 {
+        if self.broadcast.pending() > 0 || self.subtle.pending() > 0 {
             return Some(0.0);
         }
         match self

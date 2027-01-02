@@ -20,6 +20,7 @@ required-features = ["profile-bundle"]
 rustkit-flight = { path = "../rustkit-flight" }
 # Core crates
 rustkit-common = { path = "../rustkit-common" }
+rustkit-crypto = { path = "../rustkit-crypto" }
 rustkit-dom = { path = "../rustkit-dom" }
 rustkit-js = { path = "../rustkit-js", default-features = false }
 rustkit-core = { path = "../rustkit-core" }

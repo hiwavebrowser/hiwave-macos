@@ -1883,6 +1883,9 @@ impl Engine {
             }
             // An open socket with nothing to say is not work: only items still to deliver ask for a turn.
             out.in_flight += usize::from(sockets_waiting);
+            // crypto.subtle work on the crypto threads is waited for as a request is; its result
+            // comes with the timers (`next_timer_delay`).
+            out.in_flight += bindings.crypto_jobs_in_flight();
             // The modules a dynamic `import()` asked for, the same way: an
             // answer that has come is supplied while the turn has budget,
             // and what the page asks for now is started, never waited for.
