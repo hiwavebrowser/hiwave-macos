@@ -30,6 +30,9 @@
     if (typeof serialize !== 'function' || typeof evaluate !== 'function') return;
     try { delete g.__rustkit_media_serialize; delete g.__rustkit_media_matches; } catch (_) {}
 
+    // For the media lists of sheets and @media rules (web_cssom.js).
+    __rk.mediaSerialize = serialize;
+
     var proto = MediaQueryList.prototype;
     // The DOM install's listener registry (`hasListener(target, type)`).
     var HOOKS = __rk.domHooks || {};

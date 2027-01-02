@@ -48,7 +48,7 @@ pub fn media_query_list_serialize(list: &str) -> String {
             if !within_nesting(q) {
                 return "not all".to_string();
             }
-            let lower = collapse_whitespace(&q.to_ascii_lowercase());
+            let lower = collapse_whitespace(&crate::spaced(q).to_ascii_lowercase());
             serialize_query(&lower).unwrap_or_else(|| "not all".to_string())
         })
         .collect::<Vec<_>>()
@@ -731,7 +731,8 @@ fn container_length(v: &str, units: &ContainerUnits) -> Option<f32> {
 }
 
 fn query_matches(query: &str, width: f32, height: f32) -> bool {
-    let lower = query.to_ascii_lowercase();
+    // `(min-width: 1px)and (max-width: 9px)` needs no space behind the bracket.
+    let lower = crate::spaced(query).to_ascii_lowercase();
     let mut q = lower.trim();
     let mut negate = false;
     if let Some(rest) = strip_word(q, "not") {
@@ -1000,10 +1001,11 @@ fn range_matches(feature: &str, width: f32, height: f32) -> bool {
     })
 }
 
-/// `word` followed by whitespace or `(` at the start of `s`; the rest.
+/// `word` followed by whitespace at the start of `s`; the rest.
 fn strip_word<'a>(s: &'a str, word: &str) -> Option<&'a str> {
     let rest = s.strip_prefix(word)?;
-    if rest.starts_with(char::is_whitespace) || rest.starts_with('(') {
+    // `and(` is a function, no word.
+    if rest.starts_with(char::is_whitespace) {
         Some(rest.trim_start())
     } else {
         None
@@ -1087,7 +1089,7 @@ fn split_top_level_word<'a>(s: &'a str, word: &str) -> Vec<&'a str> {
             && s[i..].starts_with(word)
             && i > 0
             && bytes[i - 1].is_ascii_whitespace()
-            && s[i + word.len()..].starts_with(|c: char| c.is_whitespace() || c == '(')
+            && s[i + word.len()..].starts_with(char::is_whitespace)
         {
             out.push(s[start..i].trim());
             i += word.len();

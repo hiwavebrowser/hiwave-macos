@@ -466,6 +466,48 @@ fn split_list(v: Option<&str>) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// [`FetchPolicy::blob_module`] for a document that has no policy of its own (a frame).
+pub fn blob_module(url: &Url, body: &[u8], mime: &str, integrity: Option<&str>) -> Result<ModuleSource, Denial> {
+    if url.scheme() != "blob" {
+        return Err(Denial::Scheme(url.scheme().to_string()));
+    }
+    let mut headers = HeaderMap::new();
+    headers.extend(http::HeaderValue::from_str(mime).ok().map(|mime| (http::header::CONTENT_TYPE, mime)));
+    let response = ScriptResponse {
+        id: RequestId::new(),
+        url: url.clone(),
+        status: 200,
+        status_text: "OK".into(),
+        headers,
+        body: Bytes::copy_from_slice(body),
+        kind: ResponseKind::Basic,
+        redirected: false,
+    };
+    module_source(check_integrity(integrity.unwrap_or_default(), response)?)
+}
+
+/// What a module's response holds: it must be 2xx and of a JavaScript type.
+fn module_source(r: ScriptResponse) -> Result<ModuleSource, Denial> {
+    if !(200..300).contains(&r.status) {
+        return Err(Denial::BadStatus(r.status));
+    }
+    let ty = header_str(&r.headers, "content-type").unwrap_or("");
+    if !is_javascript_mime(ty) {
+        return Err(Denial::BadMime(ty.to_string()));
+    }
+    // Modules are always UTF-8, whatever the charset label says.
+    let text = String::from_utf8_lossy(&r.body);
+    let source = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    Ok(ModuleSource {
+        final_url: r.url,
+        source,
+        status: r.status,
+        // A header clone shares its bytes: nothing is allocated here.
+        content_type: r.headers.get(http::header::CONTENT_TYPE).cloned(),
+        body_len: r.body.len(),
+    })
+}
+
 /// `response`, if `integrity` allows it. A response the page cannot read (opaque, or a redirect kept by
 /// `redirect: "manual"`) is refused for any value but the empty one, one that asks for nothing included, as in
 /// Chrome 148 (docs/diagnostics/2026-12-21/sri_cft148.json).
@@ -877,24 +919,22 @@ impl FetchPolicy {
         req.destination = RequestDestination::Script;
         req.integrity = integrity.unwrap_or_default().to_string();
         let r = self.execute_waited(loader, req, wait).await?;
-        if !(200..300).contains(&r.status) {
-            return Err(Denial::BadStatus(r.status));
+        module_source(r)
+    }
+
+    /// The module behind a `blob:` URL of the page, whose bytes and type the caller has read from the page's blob store:
+    /// under the page's `script-src`, with the same demands on its type and `integrity` as a fetched one.
+    pub fn blob_module(&self, url: &Url, body: &[u8], mime: &str, integrity: Option<&str>) -> Result<ModuleSource, Denial> {
+        // `'self'` and `*` do not name a blob; the scheme does, and a script that runs under `'strict-dynamic'` may.
+        let names_blobs = |source: &CspSource| match source {
+            CspSource::Scheme(scheme) => scheme.trim_end_matches(':').eq_ignore_ascii_case("blob"),
+            source => matches!(source, CspSource::StrictDynamic),
+        };
+        let sources = self.csp.as_ref().and_then(|csp| csp.get_sources(CspDirective::ScriptSrc));
+        if sources.is_some_and(|sources| !sources.iter().any(names_blobs)) {
+            return Err(Denial::Csp);
         }
-        let ty = header_str(&r.headers, "content-type").unwrap_or("");
-        if !is_javascript_mime(ty) {
-            return Err(Denial::BadMime(ty.to_string()));
-        }
-        // Modules are always UTF-8, whatever the charset label says.
-        let text = String::from_utf8_lossy(&r.body);
-        let source = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-        Ok(ModuleSource {
-            final_url: r.url,
-            source,
-            status: r.status,
-            // A header clone shares its bytes: nothing is allocated here.
-            content_type: r.headers.get(http::header::CONTENT_TYPE).cloned(),
-            body_len: r.body.len(),
-        })
+        blob_module(url, body, mime, integrity)
     }
 
     fn validate_shape(&self, req: &ScriptRequest) -> Result<(), Denial> {
@@ -3014,6 +3054,26 @@ mod tests {
         let p = allow_ports(page("http://page.test/"), &[hop.port, end.port]);
         let m = module(&p, &loader(), &hop.url("/start.js")).await.unwrap();
         assert_eq!(m.final_url, end.url("/final.js"));
+    }
+
+    /// What Chrome 148 takes as a module behind a `blob:` URL (tools/parity_oracle/blob_modules_page.html), and the
+    /// page's `script-src`, which `'self'` does not open to blobs.
+    #[test]
+    fn a_blob_module_has_a_script_type_its_integrity_and_the_pages_leave() {
+        let url = Url::parse("blob:http://example.com/00000000-0000-4000-8000-000000000000").unwrap();
+        let ask = |p: &FetchPolicy, mime: &str, integrity: Option<&str>| p.blob_module(&url, "\u{feff}let a".as_bytes(), mime, integrity);
+        let p = page("http://example.com/");
+        let m = ask(&p, "text/javascript;charset=utf-8", None).expect("a script");
+        assert_eq!((m.source.as_str(), &m.final_url), ("let a", &url));
+        for mime in ["", "text/plain"] {
+            assert_eq!(ask(&p, mime, None).unwrap_err(), Denial::BadMime(mime.into()));
+        }
+        assert!(matches!(ask(&p, "text/javascript", Some("sha256-AAAA")).unwrap_err(), Denial::Integrity(_)));
+        for (csp, allowed) in [("script-src 'self'", false), ("script-src *", false), ("script-src blob:", true), ("default-src 'none'", false), ("connect-src 'none'", true), ("script-src 'nonce-x' 'strict-dynamic'", true)] {
+            let mut p = page("http://example.com/");
+            p.csp = Some(ContentSecurityPolicy::parse(csp).unwrap());
+            assert_eq!(ask(&p, "text/javascript", None).is_ok(), allowed, "{csp}");
+        }
     }
 
     #[tokio::test]
