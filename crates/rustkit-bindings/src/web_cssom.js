@@ -22,9 +22,11 @@
 // then it has no rules, and another origin's sheet throws a SecurityError
 // on `cssRules` (no CORS request is made for it). A rule edit on a link's
 // sheet stays in the sheet object (it does not reach the cascade);
-// at-rules (@media, @font-face, ...) are CSSRule objects with their text only,
-// no nested cssRules; CSS.supports checks property names against the list the
-// engine applies and validates values only for display and position.
+// @media, @supports, @container, @layer, @scope and @starting-style have rules
+// of their own that script can read and edit; the other at-rules (@font-face,
+// @keyframes, ...) are CSSRule objects with their text only. CSS.supports
+// checks property names against the list the engine applies and validates
+// values only for display and position.
 (function (g) {
     var document = g.document;
     if (!document || !g.Document || !g.HTMLStyleElement) return;
@@ -32,7 +34,7 @@
     function domError(message, name) { return new g.DOMException(message, name); }
     function illegal() { throw new TypeError('Illegal constructor'); }
     function iface(name, ctor, parent) {
-        ctor = ctor || function () { illegal(); };
+        ctor = ctor || function () { throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
@@ -129,7 +131,7 @@
         for (var i = 0; i < ds.length; i++) if (ds[i].name === name) return ds[i];
         return null;
     }
-    function touched(st) { var r = st[RULE]; r._raw = null; changed(r._sheet); }
+    function touched(st) { var r = st[RULE]; r._raw = null; edited(r); }
     var declMethods = {
         getPropertyValue: function (n) { var d = findDecl(this, n); return d ? d.value : ''; },
         getPropertyPriority: function (n) { var d = findDecl(this, n); return d && d.important ? 'important' : ''; },
@@ -188,8 +190,8 @@
     Object.setPrototypeOf(AT_TYPES, null);
     getter(CSSRule.prototype, 'cssText', function () { return this._raw; });
     getter(CSSRule.prototype, 'type', function () { return this._type; });
-    getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });
-    getter(CSSRule.prototype, 'parentRule', function () { return null; });
+    getter(CSSRule.prototype, 'parentStyleSheet', function () { return sheetOf(this); });
+    getter(CSSRule.prototype, 'parentRule', function () { return this._parent || null; });
     getter(CSSStyleRule.prototype, 'selectorText', function () { return this._selector; }, function (v) {
         // Consume whole strings and escapes before collapsing CSS whitespace. A comment not closed runs to the end.
         var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|[\t\n\f\r ]+|./g;
@@ -207,7 +209,7 @@
         }
         v = text.join('');
         if (!v || /[{};]/.test(v)) return;
-        this._selector = v; this._raw = null; changed(this._sheet);
+        this._selector = v; this._raw = null; edited(this);
     });
     getter(CSSStyleRule.prototype, 'style', function () { return this._style; }, function (v) { this._style.cssText = v; });
     getter(CSSStyleRule.prototype, 'cssText', function () {
@@ -217,14 +219,24 @@
     // The text a rule writes back to its <style>: its source until edited.
     function sourceOf(r) { return r._raw === null ? r.cssText : r._src; }
 
+    // The sheet a rule is in, through the rules around it.
+    function sheetOf(r) { while (r._parent) r = r._parent; return r._sheet || null; }
+    // A rule's text changed: the rules around it are written again from theirs, then the sheet.
+    function edited(r) {
+        for (var up = r._parent; up; up = up._parent) rewrite(up);
+        changed(sheetOf(r));
+    }
+
     // One raw rule -> a rule object, or null when it is not a rule.
-    function parseRule(raw, sheet) {
+    function parseRule(raw, sheet, parent) {
         var r;
         if (raw[0] === '@') {
             var name = (/^@([-\w]+)/.exec(raw) || [])[1];
             if (!name) return null;
             name = name.toLowerCase().replace(/^-\w+-(?=keyframes)/, '');
-            r = Object.create(CSSRule.prototype);
+            var block = raw.indexOf('{') >= 0, group = GROUPS[name];
+            if (group && !block && name !== 'layer') return null;
+            r = Object.create((group ? block ? group : CSSLayerStatementRule : CSSRule).prototype);
             r._type = AT_TYPES[name] || 0;
             r._raw = raw;
         } else {
@@ -240,6 +252,7 @@
         }
         r._src = raw;
         r._sheet = sheet;
+        r._parent = parent || null;
         return r;
     }
     function parseSheet(text, sheet, skipImport) {
@@ -260,12 +273,166 @@
     });
     function fill(list, items) {
         for (var i = 0; i < Math.max(list.length || 0, items.length); i++) {
+            if (i < items.length && list[i] === items[i]) continue;
             if (i < items.length) Object.defineProperty(list, i, { value: items[i], configurable: true, enumerable: true });
             else delete list[i];
         }
         Object.defineProperty(list, 'length', { value: items.length, configurable: true });
         return list;
     }
+
+    // ---- Media lists (CSSOM §4.4): `read` gives the list's text, `write` takes a new one.
+    var MediaList = iface('MediaList');
+    function mediaText(v) { return v == null ? '' : String(__rk.mediaSerialize(String(v))); }
+    function mediaOf(o, read, write) {
+        var l = o._mediaList;
+        if (!l) {
+            l = o._mediaList = Object.create(MediaList.prototype);
+            Object.defineProperty(l, '_read', { value: read });
+            Object.defineProperty(l, '_write', { value: write });
+        }
+        return fill(l, queries(l));
+    }
+    function queries(l) { var text = l._read(); return text ? splitTop(text, ',').map(function (q) { return q.trim(); }) : []; }
+    function setQueries(l, text) { l._write(mediaText(text)); fill(l, queries(l)); }
+    getter(MediaList.prototype, 'mediaText', function () { return this._read(); }, function (v) { setQueries(this, v); });
+    MediaList.prototype.toString = function () { return this._read(); };
+    MediaList.prototype.item = function (i) { var q = queries(this)[i >>> 0]; return q === undefined ? null : q; };
+    MediaList.prototype.appendMedium = function (q) {
+        var all = queries(this);
+        q = mediaText(q);
+        if (all.indexOf(q) < 0) setQueries(this, all.concat(q).join(', '));
+    };
+    MediaList.prototype.deleteMedium = function (q) {
+        var all = queries(this), at = all.indexOf(mediaText(q));
+        if (at < 0) throw domError("Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '" + q + "'.", 'NotFoundError');
+        all.splice(at, 1);
+        setQueries(this, all.join(', '));
+    };
+
+    // ---- Grouping rules (CSSOM §6.4.5, CSS Conditional 3 §7): a prelude, and a block with rules of its own, which
+    // are parsed when they are first asked for. An edit writes the rule's text again, and then its sheet's.
+    var CSSGroupingRule = iface('CSSGroupingRule', null, CSSRule);
+    var CSSConditionRule = iface('CSSConditionRule', null, CSSGroupingRule);
+    var CSSLayerStatementRule = iface('CSSLayerStatementRule', null, CSSRule);
+    var GROUPS = Object.setPrototypeOf({
+        media: iface('CSSMediaRule', null, CSSConditionRule),
+        supports: iface('CSSSupportsRule', null, CSSConditionRule),
+        container: iface('CSSContainerRule', null, CSSConditionRule),
+        layer: iface('CSSLayerBlockRule', null, CSSGroupingRule),
+        scope: iface('CSSScopeRule', null, CSSGroupingRule),
+        'starting-style': iface('CSSStartingStyleRule', null, CSSGroupingRule)
+    }, null);
+    // Where the bracket at or after `from` is, or ends: `find` is '{' for a block's start, null for the end of the
+    // bracket open at `from`. The end of the text when there is none, with how many brackets are left open.
+    function bracket(s, from, find) {
+        var depth = 0, q = null;
+        for (var i = from; i < s.length; i++) {
+            var c = s[i];
+            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") q = c;
+            else if (c === find && depth === 0) return { at: i, open: 0 };
+            else if (c === '(' || c === '[' || c === '{') depth++;
+            else if ((c === ')' || c === ']' || c === '}') && --depth === 0 && !find) return { at: i, open: 0 };
+        }
+        return { at: s.length, open: depth };
+    }
+    // A group with `_prelude`, `_rules` and `_list`. A block that the text leaves open ends with it.
+    function opened(r) {
+        if (r._rules) return r;
+        var src = r._src, start = bracket(src, 0, '{').at, end = bracket(src, start, null);
+        if (end.open) src = r._src = src + '}'.repeat(end.open);
+        r._name = /^@([-\w]+)/.exec(src)[1].toLowerCase();
+        r._prelude = src.slice(r._name.length + 1, start).trim();
+        r._rules = [];
+        splitRules(src.slice(start + 1, src.lastIndexOf('}'))).forEach(function (raw) {
+            var inner = parseRule(raw, null, r);
+            if (inner && !/^@(import|charset|namespace)\b/i.test(raw)) r._rules.push(inner);
+        });
+        r._list = fill(Object.create(CSSRuleList.prototype), r._rules);
+        return r;
+    }
+    function rewrite(r) {
+        r._src = '@' + r._name + ' ' + r._prelude + ' {\n' + r._rules.map(sourceOf).join('\n') + '\n}';
+        fill(r._list, r._rules);
+    }
+    function groupError(method, text, name) {
+        return domError("Failed to execute '" + method + "' on 'CSSGroupingRule': " + text, name);
+    }
+    function wantsArgument(method, n) {
+        if (n < 1) throw new TypeError("Failed to execute '" + method + "' on 'CSSGroupingRule': 1 argument required, but only 0 present.");
+    }
+    CSSGroupingRule.prototype.insertRule = function insertRule(rule) {
+        wantsArgument('insertRule', arguments.length);
+        var all = opened(this)._rules, index = arguments[1] >>> 0;
+        if (index > all.length) {
+            throw groupError('insertRule', 'the index ' + index + ' must be less than or equal to the length of the rule list.', 'IndexSizeError');
+        }
+        var raws = splitRules(String(rule)), at = raws.length === 1 && /^@(import|namespace)\b/i.exec(raws[0]);
+        if (at) throw groupError('insertRule', "'@" + at[1].toLowerCase() + "' rules cannot be inserted inside a group rule.", 'HierarchyRequestError');
+        var r = raws.length === 1 ? parseRule(raws[0], null, this) : null;
+        if (!r) throw groupError('insertRule', "the rule '" + rule + "' is invalid and cannot be parsed.", 'SyntaxError');
+        all.splice(index, 0, r);
+        if (index === all.length - 1) {
+            // The CSS-in-JS path: the rule goes behind the others in this rule's text.
+            this._src = this._src.slice(0, this._src.lastIndexOf('}')) + r._src + '\n}';
+            fill(this._list, all);
+        } else {
+            rewrite(this);
+        }
+        edited(this);
+        return index;
+    };
+    CSSGroupingRule.prototype.deleteRule = function deleteRule(index) {
+        wantsArgument('deleteRule', arguments.length);
+        var all = opened(this)._rules;
+        index = index >>> 0;
+        if (index >= all.length) {
+            throw groupError('deleteRule', 'the index ' + index + ' is greated than the length of the rule list.', 'IndexSizeError');
+        }
+        all.splice(index, 1)[0]._parent = null;
+        rewrite(this);
+        edited(this);
+    };
+    getter(CSSGroupingRule.prototype, 'cssRules', function () { return opened(this)._list; });
+    // The prelude as Chrome writes it: a media query serialized, a condition as it was written.
+    function groupHead(r) {
+        if (opened(r)._name === 'media') return mediaText(r._prelude);
+        if (r._name !== 'container') return r._prelude;
+        var c = containerParts(r);
+        return c.name + (c.name && c.query ? ' ' : '') + c.query;
+    }
+    function containerParts(r) {
+        var text = opened(r)._prelude, m = /^(?!(?:not|and|or)\b)((?:[-\w\u0080-\uffff]|\\.)+)(?:\s+|$)/i.exec(text);
+        var query = m ? text.slice(m[0].length) : text, written = query && mediaText(query);
+        return { name: m ? m[1] : '', query: written === 'not all' ? query : written };
+    }
+    getter(CSSGroupingRule.prototype, 'cssText', function () {
+        var head = groupHead(this), gap = this._name === 'media' || head ? ' ' : '';
+        return '@' + this._name + gap + head + ' {\n' + this._rules.map(function (r) { return '  ' + r.cssText + '\n'; }).join('') + '}';
+    });
+    getter(CSSConditionRule.prototype, 'conditionText', function () { return groupHead(this); });
+    getter(GROUPS.media.prototype, 'media', function () {
+        var r = opened(this);
+        return mediaOf(r, function () { return mediaText(r._prelude); }, function (text) { r._prelude = text; rewrite(r); edited(r); });
+    }, function (v) { this.media.mediaText = v; });
+    getter(GROUPS.container.prototype, 'containerName', function () { return containerParts(this).name; });
+    getter(GROUPS.container.prototype, 'containerQuery', function () { return containerParts(this).query; });
+    getter(GROUPS.layer.prototype, 'name', function () { return opened(this)._prelude; });
+    function layerNames(r) { return splitTop(r._src.slice(6).replace(/;$/, ''), ',').map(function (n) { return n.trim(); }); }
+    getter(CSSLayerStatementRule.prototype, 'nameList', function () {
+        return this._names || (this._names = Object.freeze(layerNames(this)));
+    });
+    getter(CSSLayerStatementRule.prototype, 'cssText', function () { return '@layer ' + layerNames(this).join(', ') + ';'; });
+    // `(start) to (end)`, either of them absent: the selector without its brackets, or null.
+    function scopePart(r, end) {
+        var text = opened(r)._prelude, close = text[0] === '(' ? bracket(text, 0, null).at : -1;
+        if (!end) return close < 0 ? null : text.slice(1, close).trim();
+        var m = /^\s*to\s*\(([\s\S]*)\)$/i.exec(text.slice(close + 1));
+        return m ? m[1].trim() : null;
+    }
+    getter(GROUPS.scope.prototype, 'start', function () { return scopePart(this, false); });
+    getter(GROUPS.scope.prototype, 'end', function () { return scopePart(this, true); });
 
     // ---- Sheets
     var StyleSheet = g.StyleSheet || iface('StyleSheet');
@@ -427,28 +594,19 @@
         try { return String(new g.URL(o.getAttribute('href') || '', g.location.href)); } catch (e) { return o.getAttribute('href'); }
     });
     getter(StyleSheet.prototype, 'title', function () { return this._owner ? this._owner.getAttribute('title') : null; });
-    getter(StyleSheet.prototype, 'media', function () {
-        if (!this._owner) return mediaList(this);
-        var text = this._owner.getAttribute('media') || '';
-        return { mediaText: text, length: text ? text.split(',').length : 0, toString: function () { return text; } };
-    });
     // A constructed sheet's media list: setting mediaText republishes every
-    // root that adopted the sheet (sheetCss wraps the rules in @media).
-    function mediaList(sheet) {
-        if (sheet._mediaList) return sheet._mediaList;
-        var list = {};
-        Object.defineProperty(list, 'mediaText', {
-            get: function () { return sheet._media || ''; },
-            set: function (v) { sheet._media = v == null ? '' : String(v).trim(); refreshAdopted(sheet); },
-            enumerable: true
+    // root that adopted the sheet (sheetCss wraps the rules in @media). An
+    // owned sheet's follows its element's `media`; a write to it is ignored.
+    getter(StyleSheet.prototype, 'media', function () {
+        var sheet = this, owner = this._owner;
+        return mediaOf(this, function () {
+            return owner ? mediaText(owner.getAttribute('media')) : sheet._media || '';
+        }, function (text) {
+            if (owner) return;
+            sheet._media = text;
+            refreshAdopted(sheet);
         });
-        Object.defineProperty(list, 'length', {
-            get: function () { return sheet._media ? sheet._media.split(',').length : 0; }
-        });
-        list.toString = function () { return sheet._media || ''; };
-        sheet._mediaList = list;
-        return list;
-    }
+    }, function (v) { this.media.mediaText = v; });
     // `disabled` republishes a constructed sheet's adopters. An owned
     // sheet's flag goes to the engine for the current generation.
     Object.defineProperty(StyleSheet.prototype, 'disabled', {
