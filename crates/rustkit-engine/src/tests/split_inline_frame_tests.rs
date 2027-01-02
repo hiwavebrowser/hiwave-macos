@@ -1,7 +1,7 @@
 //! A frame of an animation is placed on the boxes that are there, without a build (`check_frame_over`).
 
 use super::*;
-use crate::restyle_plan::{set_retained_styles_for_test, RetainedStyles};
+use crate::restyle_plan::{box_lookup_visits_for_test, set_retained_styles_for_test, RetainedStyles};
 
 /// A block in an inline has the inline's colour, though its box stands beside the inline's and not in it: a frame of
 /// the inline's animation reaches it, read in the animation's own task and painted after it.
@@ -34,5 +34,29 @@ fn a_colour_that_an_inline_animates_reaches_the_block_it_is_split_around() {
             assert!(now.contains("rgb(89, 9, 3)rgb(89, 9, 3)"), "{mode:?}, in the task: {in_task}: {now}");
             assert!(!painted, "{mode:?}, in the task: {in_task}: the first colour is still painted");
         }
+    }
+}
+
+/// Many links that change colour together are looked through at once: one walk over the boxes, not one for each.
+#[test]
+fn a_frame_looks_once_for_all_the_inlines_that_change_colour() {
+    for (inside, most) in [("link", 0), ("<b>link</b>", 6_000)] {
+        let html = format!("<!doctype html><body>{}", format!("<p><a>{inside}</a></p>").repeat(400));
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, &html).expect("load");
+        let to = |colour: &str| {
+            format!(
+                "document.querySelectorAll('a').forEach(function (a) {{ a.animate([{{color:'{colour}'}},{{color:'{colour}'}}], {{duration:100000}}); }});\
+                 getComputedStyle(document.querySelector('a')).color"
+            )
+        };
+        engine.execute_script(view, &to("rgb(68, 9, 3)")).expect("script");
+        engine.flush_script_dom_writes(view, None).expect("flush");
+        let before = box_lookup_visits_for_test();
+        let said = engine.execute_script(view, &to("rgb(89, 9, 3)")).expect("script");
+        let visits = box_lookup_visits_for_test() - before;
+        assert!(said.contains("rgb(89, 9, 3)"), "{said}");
+        assert!(visits <= most, "{inside}: {visits} boxes looked at for 400 links");
     }
 }
