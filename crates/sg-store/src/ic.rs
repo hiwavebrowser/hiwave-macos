@@ -927,6 +927,15 @@ impl HeapStore {
         true
     }
 
+    /// Whether `object` has no dense element, not even a hole. Anything unreadable counts as having one.
+    fn has_no_dense_elements(&self, object: Value) -> bool {
+        match self.heap.read_slot(object, ELEMENTS_SLOT) {
+            None => true,
+            Some(elems) if elems.kind() != sg_value::Kind::Object => true,
+            Some(elems) => self.heap.read_slot(elems, 0).and_then(elem_len_of).unwrap_or(1) == 0,
+        }
+    }
+
     /// Verifies that `obj` is an extensible non-dictionary `Class::Array` whose prototype chain
     /// has no index properties or dictionaries, caching the verified prototype identity per `shape_epoch`.
     #[inline]

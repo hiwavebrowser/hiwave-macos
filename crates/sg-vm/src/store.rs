@@ -918,6 +918,21 @@ pub trait Store {
         None
     }
 
+    /// Fast in-capacity append for `array[array.length] = value` on a clean dense `Class::Array`.
+    fn ic_append_elem(&self, _object: Self::V, _index: u32, _value: Self::V) -> bool {
+        false
+    }
+
+    /// Fast single-element `Array.prototype.push` on a clean dense `Class::Array`; returns `Some(new_len)`.
+    fn push_element(&self, _object: &Cell<Self::V>, _value: &Cell<Self::V>) -> Result<Option<u32>, OutOfMemory> {
+        Ok(None)
+    }
+
+    /// Fast `Array.prototype.pop` on a dense non-dictionary `Class::Array` with writable `length`.
+    fn pop_element(&self, _object: &Cell<Self::V>) -> Option<Self::V> {
+        None
+    }
+
     /// Fast in-place dense element overwrite for `object[index] = value` on plain `Array`/`Ordinary` objects.
     fn ic_set_elem(&self, _object: Self::V, _index: u32, _value: Self::V) -> bool {
         false
