@@ -374,9 +374,10 @@ impl LayoutBox {
     /// viewport. The same shape as the abspos defect `reanchor_absolute_children`
     /// closes, on the in-flow side.
     ///
-    /// `min-height`/`max-height` are deliberately not consulted: they clamp
-    /// the used height after children flow, which is exactly the "depends on
-    /// content" case the spec makes `auto`.
+    /// A definite height is the one left by `min-height` and `max-height`
+    /// (CSS 2.1 §10.7). They do not make an indefinite one definite: the
+    /// `height: 100%` child of a `min-height: 300px` box is as tall as its
+    /// content (Chrome 148).
     /// CSS 2.1 §10.5: when this box's height depends on its content, a
     /// percentage `height` on an in-flow child computes to `auto`. Before
     /// this the child fell back to the viewport: github's `position: fixed`
@@ -480,6 +481,14 @@ impl LayoutBox {
         } else {
             specified
         };
+        let base = (base_is_definite || containing_block_height > 0.0).then_some(containing_block_height);
+        let padding_border = self.dimensions.padding.top
+            + self.dimensions.padding.bottom
+            + self.dimensions.border.top
+            + self.dimensions.border_with_gutter().bottom;
+        let bound = |l: &Length, none: f32| self.content_size_for_box_sizing(self.height_bound(l, base, none), padding_border);
+        // A floor beats a smaller ceiling.
+        let content = content.min(bound(&self.style.max_height, f32::INFINITY)).max(bound(&self.style.min_height, 0.0));
         // Defensive, and measured to be exactly that: every consumer of this
         // base runs through `calculate_block_height`, whose min-height pass
         // floors a negative content height at 0 anyway, so no assertion can
@@ -669,7 +678,7 @@ impl LayoutBox {
         }
 
         // Apply min-height constraint (also respects box-sizing)
-        let min_height_raw = self.resolve_viewport_height_bound(&self.style.min_height, 0.0);
+        let min_height_raw = self.height_bound(&self.style.min_height, percent_base, 0.0);
         let min_height = if min_height_raw > 0.0 {
             self.content_size_for_box_sizing(min_height_raw, padding_border_height)
         } else {
@@ -681,7 +690,7 @@ impl LayoutBox {
 
         // Apply max-height constraint (also respects box-sizing)
         let max_height_raw =
-            self.resolve_viewport_height_bound(&self.style.max_height, f32::INFINITY);
+            self.height_bound(&self.style.max_height, percent_base, f32::INFINITY);
         let max_height = if max_height_raw < f32::INFINITY {
             self.content_size_for_box_sizing(max_height_raw, padding_border_height)
         } else {
@@ -768,6 +777,18 @@ impl LayoutBox {
             (specified - padding_border).max(0.0)
         } else {
             specified
+        }
+    }
+
+    /// A `min-height` or `max-height`. A percentage is one of the containing block's definite height, `base`; in a
+    /// content-sized one it bounds nothing (CSS 2.1 §10.7). Elsewhere without a base the viewport stands in, as it
+    /// does for `height` in `calculate_block_height`.
+    fn height_bound(&self, length: &Length, base: Option<f32>, fallback: f32) -> f32 {
+        match base {
+            _ if !crate::flex::has_percentage(length) => self.resolve_viewport_height_bound(length, fallback),
+            Some(base) => self.length_to_px(length, base),
+            None if self.percent_height_is_auto => fallback,
+            None => self.resolve_viewport_height_bound(length, fallback),
         }
     }
 

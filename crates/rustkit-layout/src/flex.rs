@@ -1108,12 +1108,22 @@ fn layout_flex_container_at_run(
                                 .min(item.max_cross_size);
                             (outer - item.cross_pb()).max(0.0)
                         });
+                    //
+                    // A column item whose main size did not come from its
+                    // content has that definite height in a column of any
+                    // height (Chrome 148: the `height: 100%` child of a
+                    // `height: 300px` item is 300 in an auto-height column,
+                    // after the item's min-height and max-height). One whose
+                    // flex base size is 0 there takes its content's height,
+                    // which is not known yet: its children's percentages are
+                    // `auto`.
                     let flexed = percent_child
                         && main_axis == Axis::Vertical
-                        && !item.main_size_from_content
-                        && style_definite_inner_main.or(inset_inner_main).is_some();
-                    let fixed_by_flex = stretch_target
-                        .or(flexed.then_some(item.layout_box.dimensions.content.height));
+                        && !item.main_size_from_content;
+                    let main_is_known = style_definite_inner_main.or(inset_inner_main).is_some()
+                        || item.layout_box.dimensions.content.height > 0.0;
+                    let fixed_by_flex = stretch_target.or((flexed && main_is_known)
+                        .then_some(item.layout_box.dimensions.content.height));
                     // A percentage cross size that step 3 resolved is definite
                     // in the same way, and the pre-pass marked its children
                     // `auto` for the same reason.
@@ -1125,6 +1135,10 @@ fn layout_flex_container_at_run(
                         fixed_by_flex.is_some() || resolved_cross,
                         child_percent_base.is_some() || resolved_main_height.is_some(),
                     );
+                    if flexed && !main_is_known {
+                        let cb = item.layout_box.dimensions.clone();
+                        item.layout_box.mark_percent_height_bases(None, &cb);
+                    }
                     item.layout_box.layout_block_children_with_collapse(
                         &mut item_margin_context,
                         &mut item_float_context,
