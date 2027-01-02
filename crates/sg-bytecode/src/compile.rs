@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod annex_b;
+mod assign_run;
 mod async_fn;
 mod chain;
 mod dynamic_fn;
@@ -2529,6 +2530,7 @@ impl<'a> Body<'a, '_> {
     fn assign(&mut self, a: &Assign, d: Option<u8>) -> R {
         let name = match a.lhs() {
             AssignTarget::Identifier(id) => id.sym(),
+            AssignTarget::Access(_) if self.assign_run(a, d)? => return Ok(()),
             AssignTarget::Access(p) => return self.assign_property(p, a, d),
             AssignTarget::Pattern(p) => {
                 // The value is the whole right-hand side, whatever the pattern takes from it.
